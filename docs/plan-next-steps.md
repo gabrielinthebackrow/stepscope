@@ -793,3 +793,19 @@ Candidates (outside the list):
 
 - `ObjectBox` memo comparator (`objects.tsx:368`) omits `onInspect`, and `inspect` (`Viz.tsx:115`) closes over `runId`. Safe today only because `controller.ts:430` clears `snap` and `run` together; add a comment or make `inspect` independent of `runId`.
 - The inspector (`absolute top-3 right-3 w-80 z-10`) can cover an "Attributes" button in a large heap until the user pans or closes it; not tested.
+
+## Step 4 lane 2 console and input: status and candidates
+
+Closed: P1 (cancellation gap after the hash), C1 (input queue and `submitInput`/`sendEof`), C3 (`resumeRun`), C5 (step limit from state, default 10,000). Stopped at C2 on a requirement conflict:
+
+CONFLICT: The point text says the field's prompt is only its accessible name because "the prompt is already printed in the output". That isn't true while a request is pending. The tracer stores the prompt at the step of the `input()` call, which is the last committed step (`tracer.py:756`, `output` at `max(n-1,0)`; `test_protocol.py:94` asserts `output == [(progress-1, 1, "go")]`). While the run is live, the Console shows output only up to `cur-1` (`Console.tsx:18-19` visibleUpto), and no later step exists until the reply. So while the field is shown, "Name? " appears nowhere on screen: the user sees an empty textbox with no visible question. PRD, TDD and Q1-Q18 don't decide how the prompt is shown. Proposed option: show the pending prompt as a visible label in front of the field (`InputField.tsx`), keeping it as the accessible name. The other option is to make visibleUpto include the last step while `run.inputs.length > 0`. The field as built so far (`src/panels/InputField.tsx`) follows the point text, with the prompt only as `aria-label`; the decision above is open.
+
+Minor findings:
+- **Retry after a failed write (C1).** `Runner::send_input` (`src-tauri/src/runner.rs:305-318`) pops the request before it writes to stdin. If the write fails, `runIo.ts` keeps the prompt as the spec asks, but a retry is rejected with "the run is not waiting for input". A write only fails when the process has died, and the `done` that follows clears the queue, so ordinary use cannot hit it. Note it for C2/X4 if a retry-after-failure flow is tested end to end.
+- **Pause and input together (C3).** `src/runIo.ts:49`: after `continue_run` resolves the status is always set to "running", even when `run.inputs` is not empty. `ipc.md:56` and `:149` allow a pause and input requests pending together. Elsewhere `inputs.length > 0` means "input" (`controller.ts:362`). Result: input_request, limit_reached, `resumeRun("double")` gives "running" with 1 input pending, so the TopBar badge reads Running instead of Waiting for input until the next `progress`. Fix: `status: s.run.inputs.length > 0 ? "input" : "running"`.
+- **Test gaps (C1).** No test for "close clears the queue" (the code is correct: close drops the run object).
+- **Test gaps (C3).** The last test of the C3 describe in `src/controller.test.tsx` is named "a reply that arrives after the next event or for an old run does not overwrite the status" but only covers `done` during the call. Rename it, or add the replaced-run case and a new `limit_reached` mid-flight (the `steps === steps` guard).
+- **Limit not validated (C5).** "Integer >= 0" is only a comment at `src/store.ts:77`; nothing checks it before `startRun` (`controller.ts:459`). A negative, fractional or NaN value would only show up as a rejected `start_run` (u64 in `src-tauri/src/lib.rs:93`). Nothing writes the value in step 4: the F42 settings writer (step 6) should validate it, or `controller.ts` should assert `Number.isInteger(limit) && limit >= 0`.
+
+Candidates:
+(none)
