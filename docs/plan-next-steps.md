@@ -1364,7 +1364,9 @@ Common to X1 and X2: the step 4 harness (`npm run e2e`, `e2e/run.mjs`, `e2e/wdio
 
 ## Steps 6 and 7 (one run, with Step 8 items pulled forward)
 
-### Decisions (proposed)
+### Decisions (approved)
+
+The user approved Q1-Q23 as recommended, including Q8, Q14 and Q17 (coordinator, 6/12 14:38). The PRD and TDD texts that Q8 (criterion 8) and Q17 (TDD 7 and 8) need are written; Q14's TDD 7 sentence was written by UP6.
 
 - Q1 Settings dialog: a modal dialog opened by the gear button, with Save and Cancel (Esc cancels). A change applies on Save and from the next Run: a live run, its pause and the trace on screen do not change. No "Reset to defaults" button.
 - Q2 Bounds: the step limit is a whole number >= 0 (0 = no limit); the number of container items shown (F30) is a whole number from 1 to 10,000; the editor font size is a whole number from 10 to 24 px (default 13). An invalid value keeps Save disabled with a message.
@@ -2249,6 +2251,7 @@ Common to the E2E points (EH1, EX4, T6, CA7, T10, T11, T14): the step 4 harness 
 - **Depends on:** none.
 
 #### CA7: A multi-line prompt leaves room for the console
+- **Decided (coordinator, 6/12):** no layout change, the 60 px acceptance is dropped, and the limit is recorded in `docs/known-issues.md`. The text below is the original point and is not built; the code on `wip/step67-lane16-CA7` is not used.
 - **Source:** step 5 lane 4 minor (S7): the console shrinks to about 16 px at the default panel height.
 - **Current state:** the prompt area is capped at `max-h-28` (`src/panels/InputField.tsx:60`) whatever the panel height.
 - **What to do:** cap it at 40% of the bottom panel instead of a fixed height.
@@ -3479,6 +3482,18 @@ Candidates (outside the list):
 - Accessibility: once a long error reaches the `max-h-20` cap, the banner text span in `src/App.tsx` is a scroll area without keyboard focus (no `tabIndex`; WebKitGTK does not focus scroll areas). Keyboard-only users cannot scroll it. `tabIndex={0}` on the span would fix it.
 - One of three e2e runs of `banner.spec.mjs` exited 1 while its summary said 1 spec file passed (2 passing); the rerun exited 0. Cause unknown (the log was deleted); it looks like a flaky e2e teardown unrelated to T11.
 
+## Steps 6-7 lane 18 Rust env, pip gating and env errors: status and candidates
+
+Closed: CA8 (dead `python.tmp-<pid>` folders removed under `env.lock`), EC4 (`env_failed {step, detail}` for the venv, ensurepip, copy and lock failures). All points closed. The lane's end-of-lane gate failed after its points were merged into `step67` with the full gate, so the lane was parked as `wip/step67-lane18-end`; the run log (run 9c288295) does not record the failure's cause, and it was not investigated.
+
+Minor findings:
+- `src-tauri/src/pyenv.rs` `remove_dead_copies` (called at the top of `copy_runtime`) runs `read_dir` and `remove_dir_all` on the tokio worker thread; a leftover can be about 110 MB. It happens once after a crash, under `env.lock`. Moving it into a `spawn_blocking` closure would follow the pattern of `copy_bundle`.
+- `remove_dead_copies`: pids above `i32::MAX` parse as negative pids and a reused pid makes a dead folder look live; both keep the folder, which is the safe side.
+- The EC4 test covers only the `venv` step; the `copy`, `lock` and `ensurepip` mappings have no test (short `map_err` calls).
+
+Candidates (outside the list):
+- Two first-Run failures in `src-tauri/src/pyenv.rs` still reach `start_run` as plain English: the probe of the bundled Python in `runtime_dir` (`run_checked` with step `None`, and "the bundled Python printed no version"), and the `create_dir_all(data)` and marker-write errors in `ensure_until`. A later point could map the data-folder errors to `lock` or add a step for the probe.
+
 ## Steps 6-7 lane 19 Rust tests, package codes, strings and doc pass: status and candidates
 
 Closed: H7 (Rust timing tests wait for the condition), EC2 (`package_spec_invalid` with reasons), T19 (`hang_pip` clears inherited `PIP_*`), LG6 (dynamic i18n keys and the rendered App), H18 (doc entries and command tables). All points closed.
@@ -3597,3 +3612,12 @@ Minor findings:
 - `scripts/config.test.ts` compares the pubkey to the UP2 test-only key by raw string only; enough here (the config key matches `/root/.tauri/stepscope.key.pub` and differs from `test-only.key.pub`).
 
 Out-of-list candidates: none.
+
+## Fix lane C: release step and docs: status and candidates
+
+Closed: RC4V (the Mac release step runs `codesign --verify --deep --strict "$app"`), CA7X (CA7 decided: no layout change, known issue recorded), QAP (Q1-Q23 approved, PRD criterion 8 and TDD 7 and 8 text for Q8 and Q17), L18S (lane 18 status section), WFS (the steps 6-7 workflow scripts in `docs/workflows/`). All points closed.
+
+Minor findings:
+- `.github/workflows/release.yml`, step "Minimum macOS version and signature (RC3, RC4)": the job's bash runs with `-e`, so a failed `codesign --verify` ends the step before `echo "codesign verify exit $?"`. The line can only print `codesign verify exit 0`; a failure shows as the failed step and GitHub's "Process completed with exit code N". The RC4 evidence in the dry run log is `codesign verify exit 0`. The release dry run of this lane has not run yet.
+- The RC4V acceptance check (an awk and grep of the step text) is not kept in the repo; actionlint and the dry run cover the step.
+- This file, section "Steps 6-7 lane 21 CI workflow: status and candidates": the item "TDD text for Q17 (not applied, Q17 not approved)" is stale; QAP applied the text and Q17 is approved.

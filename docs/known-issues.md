@@ -168,3 +168,7 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 ## Session restore round
 
 - **Files outside `$HOME` are not reopened at start.** The fs scope reads `$HOME/**` plus the files the user picks in a dialog during the same launch (`src-tauri/capabilities/default.json`). A saved tab of a file outside `$HOME` was picked in an earlier launch, so it is skipped at every start and counted in the "could not be reopened" banner.
+
+## Console layout
+
+- **A long input prompt leaves a small console at the minimum window size.** The prompt area is capped at a fixed height (`max-h-28`), so with a long prompt at the minimum window size only a small part of the console output stays visible. The user can drag the panel border to give the console more room.
