@@ -28,7 +28,7 @@ def test_input_returns_text_that_a_read_left_in_the_buffer(trace_run):
     """, replies=["hello"])
     assert r.done["status"] == "ok", r.stderr
     assert len([m for m in r.msgs if m["t"] == "input_request"]) == 1
-    assert printed(r) == "h ello\n"
+    assert printed(r) == "hello\nh ello\n"
 
 
 def test_stdin_buffer_reads_bytes_from_the_same_buffer(trace_run):
@@ -40,7 +40,7 @@ def test_stdin_buffer_reads_bytes_from_the_same_buffer(trace_run):
         print(io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8").readline())
     """, replies=["h\u00e9llo", "world"])
     assert r.done["status"] == "ok", r.stderr
-    assert printed(r) == "h\nb'\\xc3\\xa9llo\\n'\nb'wo'\nrld\n\n"
+    assert printed(r) == "h\u00e9llo\nh\nb'\\xc3\\xa9llo\\n'\nworld\nb'wo'\nrld\n\n"
 
 
 def test_stdout_and_stderr_buffers_are_captured_without_the_control_pipe(trace_run):
@@ -176,7 +176,7 @@ def test_iterating_sys_stdin_reads_lines_until_eof(trace_run):
         print('end')
     """, replies=["a", "b"])
     assert r.done["status"] == "ok", r.stderr
-    assert printed(r) == "'a\\n'\n'b\\n'\nend\n"
+    assert printed(r) == "a\n'a\\n'\nb\n'b\\n'\nend\n"
     assert len(requests(r)) == 3  # the third one is answered with EOF
 
 
@@ -186,7 +186,7 @@ def test_readlines_reads_to_eof_and_asks_no_more(trace_run):
         print(sys.stdin.readlines())
     """, replies=["a", "b"])
     assert r.done["status"] == "ok", r.stderr
-    assert printed(r) == "['a\\n', 'b\\n']\n"
+    assert printed(r) == "a\nb\n['a\\n', 'b\\n']\n"
     assert len(requests(r)) == 3
 
 
@@ -201,7 +201,7 @@ def test_input_flushes_a_reassigned_stdout_like_the_native_one(trace_run):
     assert r.done["status"] == "ok", r.stderr
     step = r.step_at_line(4)
     out = r.trace().output()
-    assert {o[0] for o in out} == {step} and "".join(o[2] for o in out) == "before\nname? "
+    assert {o[0] for o in out} == {step} and "".join(o[2] for o in out) == "before\nname? Ada\n"
 
 
 def test_stdio_replacements_reconfigure_and_stdout_has_a_file_descriptor(trace_run):
@@ -224,7 +224,7 @@ def test_stdin_never_hands_out_the_control_pipe_descriptor(trace_run):
         print(input("name? "))
     """, replies=["Ada"])
     assert r.done["status"] == "ok", r.stderr
-    assert printed(r) == "unsupported\nname? Ada\n"
+    assert printed(r) == "unsupported\nname? Ada\nAda\n"
 
 
 FLUSHES = {
@@ -274,7 +274,7 @@ def test_eof_is_remembered_by_the_text_and_binary_views(start):
     r.send({"t": "input", "id": request["id"], "value": None})
     assert r.until("done")["status"] == "ok"
     assert len(input_requests(r)) == 2
-    assert [o[2] for o in r.trace().output()] == ["'abc\\n'\n", "''\n", "b''\n", "b''\n", "''\n", "b''\n", "0\n", "eof\n"]
+    assert [o[2] for o in r.trace().output()] == ["abc\n", "'abc\\n'\n", "''\n", "b''\n", "b''\n", "''\n", "b''\n", "0\n", "eof\n"]
 
 
 def test_eof_leaves_the_buffered_data_readable_by_the_other_view(start):
@@ -290,7 +290,7 @@ def test_eof_leaves_the_buffered_data_readable_by_the_other_view(start):
     r.send({"t": "input", "id": request["id"], "value": None})
     assert r.until("done")["status"] == "ok"
     assert len(input_requests(r)) == 2
-    assert [o[2] for o in r.trace().output()] == ["one\n", "b''\n", "True\n"]
+    assert [o[2] for o in r.trace().output()] == ["one\none\n", "b''\n", "True\n"]
 
 
 def test_direct_reads_of_fd_zero_end_at_eof_and_leave_the_control_pipe_alone(start):
@@ -306,7 +306,7 @@ def test_direct_reads_of_fd_zero_end_at_eof_and_leave_the_control_pipe_alone(sta
     assert first["prompt"] == "name? "
     r.send({"t": "input", "id": first["id"], "value": "Ada"})
     assert r.until("done")["status"] == "ok", r.stderr
-    assert [o[2] for o in r.trace().output()] == ["''\n", "b''\n", "name? ", "Ada\n"]
+    assert [o[2] for o in r.trace().output()] == ["''\n", "b''\n", "name? ", "Ada\nAda\n"]
     assert len(input_requests(r)) == 1
 
 
@@ -326,7 +326,7 @@ def test_zero_size_reads_return_empty_without_asking_for_input(start):
     r.send({"t": "input", "id": first["id"] + 1, "value": "never"})
     assert r.until("done")["status"] == "ok", r.stderr
     assert len(input_requests(r)) == 2  # the second is for the last readline, once the buffer is empty
-    assert printed(r) == "'' ''\nb'' b'' b'' 0\nname? Ada\n'' b''\nnever\n\n"
+    assert printed(r) == "'' ''\nb'' b'' b'' 0\nname? Ada\nAda\n'' b''\nnever\nnever\n\n"
 
 
 def test_reads_of_a_closed_stdin_raise_without_asking_for_input(trace_run):
@@ -346,3 +346,50 @@ def test_reads_of_a_closed_stdin_raise_without_asking_for_input(trace_run):
     assert not input_requests(r)
     closed, text = "ValueError I/O operation on closed file.\n", "ValueError %s of closed file\n"
     assert printed(r) == closed * 3 + text % "read" + text % "readline" + text % "read" + closed + "True True\n"
+
+
+def test_a_typed_reply_is_echoed_into_the_output_of_the_step_of_the_prompt(trace_run):
+    r = trace_run("""
+        n = input("Name? ")
+        print(n)
+    """, replies=["Ada"])
+    assert r.done["status"] == "ok", r.stderr
+    out = r.trace().output()
+    assert "".join(text for _, stream, text in out if stream == 1) == "Name? Ada\nAda\n"
+    assert [o[1:] for o in out] == [(1, "Name? "), (1, "Ada\n"), (1, "Ada\n")]
+    assert out[1][0] == out[0][0] < out[2][0]  # the echo is on the step of the prompt
+
+
+def test_the_echo_is_not_written_to_the_program_stdout(trace_run):
+    r = trace_run("""
+        import io, sys
+        real = sys.stdout
+        sys.stdout = captured = io.StringIO()
+        input("Name? ")
+        sys.stdout = real
+        print(repr(captured.getvalue()))
+    """, replies=["Ada"])
+    assert r.done["status"] == "ok", r.stderr
+    # The prompt went to the program's own stream; the echo is only in the recorded output.
+    assert printed(r) == "Ada\n'Name? '\n"
+
+
+def test_eof_is_not_echoed(trace_run):
+    r = trace_run("""
+        try:
+            input("Name? ")
+        except EOFError:
+            print("eof")
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert printed(r) == "Name? eof\n"
+
+
+def test_a_reply_read_with_stdin_readline_is_echoed(trace_run):
+    r = trace_run("""
+        import sys
+        line = sys.stdin.readline()
+        print(repr(line))
+    """, replies=["Ada"])
+    assert r.done["status"] == "ok", r.stderr
+    assert printed(r) == "Ada\n'Ada\\n'\n"

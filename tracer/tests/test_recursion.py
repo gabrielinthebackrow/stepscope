@@ -26,7 +26,15 @@ def native_output(tmp_path, files, stdin=""):
 def traced_output(trace_run, files, **opts):
     r = trace_run(files, **opts)
     assert r.done["status"] == "ok", r.stderr
-    return "".join(text for _, stream, text in r.trace().output() if stream == 1)
+    # A native run with a pipe shows no typed text: leave out the echo of each reply, which comes first.
+    pending = [reply + "\n" for reply in opts.get("replies", ())]
+    chunks = []
+    for _, stream, text in r.trace().output():
+        if stream == 1 and pending and text == pending[0]:
+            pending.pop(0)
+        elif stream == 1:
+            chunks.append(text)
+    return "".join(chunks)
 
 
 def same_as_native(tmp_path, trace_run, files, replies=(), **opts):

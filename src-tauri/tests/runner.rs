@@ -87,7 +87,8 @@ async fn input_is_requested_and_answered() {
         ),
         ("ok", None)
     );
-    assert_eq!(output_text(&run), "Name? hi Ada\n");
+    // The typed reply is echoed into the output, as a terminal shows it.
+    assert_eq!(output_text(&run), "Name? Ada\nhi Ada\n");
     // The run is not waiting any more.
     assert!(run.send_input(None).await.is_err());
 }

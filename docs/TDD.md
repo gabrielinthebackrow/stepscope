@@ -164,6 +164,7 @@ Effetto collaterale documentato: `__del__` e le callback dei weakref scattano co
 - **Output**: `sys.stdout` e `sys.stderr` sono sostituiti da scrittori che salvano ogni testo nella tabella `output` con il numero di passo corrente.
 - **Input**:
   - `builtins.input` e `sys.stdin` sono sostituiti. Una lettura scrive il prompt nell'output, invia `{"t":"input_request","prompt":...}` su `ctl_out` e resta in attesa di una riga JSON su stdin.
+  - Come in un terminale, la risposta digitata (non l'EOF) viene registrata nell'output come chunk stdout seguito da `\n`, sul passo del prompt (quello prima dell'input). Va solo nella tabella `output`: non viene scritta in `sys.stdout` del programma, e non c'e' un nuovo valore di stream.
   - Come l'`input()` nativo, `input()` svuota `sys.stdout` prima del prompt e prima della richiesta (anche uno stdout riassegnato), cosi' il testo va al passo dell'input. Le sostituzioni hanno `reconfigure()` senza effetto; `sys.stdout.fileno()` e `sys.stderr.fileno()` danno 1 e 2, mentre `sys.stdin.fileno()` (come `sys.stdin.buffer.fileno()` e `sys.__stdin__.fileno()`) solleva `io.UnsupportedOperation`: il descrittore 0 e' a EOF (non e' il canale di controllo, che e' privato). `open(0)` e `os.read(0, n)` restituiscono subito vuoto senza bloccarsi e senza leggere il protocollo; i dati non arrivano al programma (vedi known-issues).
   - Prima dell'invio il database viene committato, cosi' la UI vede tutti i passi fino alla richiesta.
 - **Messaggi tracer -> Rust** (JSON lines):

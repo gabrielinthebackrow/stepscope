@@ -264,11 +264,17 @@ class Channel:
         if msg is None or self.stopped:
             return None
         value = msg.get("value")
-        return None if value is None else str(value)
+        if value is None:
+            return None
+        value = str(value)
+        # As a terminal shows what was typed: recorded in the output, not written to sys.stdout.
+        self.emit(1, value + "\n")
+        return value
 
     def install(self, emit, before_input):
         """Replace stdout, stderr, stdin and input(). before_input commits the trace."""
         self.before_input = before_input
+        self.emit = emit
         threading.Thread(target=self._route, daemon=True).start()
         sys.stdout = Writer(emit, 1)
         sys.stderr = Writer(emit, 2)
