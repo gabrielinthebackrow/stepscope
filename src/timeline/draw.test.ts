@@ -69,6 +69,19 @@ describe("draw", () => {
     expect(uncaught.filter((o) => o.op === "strokeRect")).toHaveLength(1);
   });
 
+  test("a bar too narrow to keep a red core inside the outline (one bucket per pixel) is solid red with no outline", () => {
+    const buckets = Array.from({ length: 100 }, (_, i) => bucket(i === 40 ? { exception: true, uncaught: true } : {}));
+    const ops = render(buckets, 100, null);
+    expect(ops.some((o) => o.op === "strokeRect")).toBe(false);
+    expect(rects(ops).filter((o) => o.fill === "DANGER").map((o) => o.args)).toEqual([[40, 0, 2, STRIP_H - 1]]);
+  });
+
+  test("an outlined bar leaves a red core: the outline is inset by half a pixel and the bar is at least 4 px wide", () => {
+    const ops = render([bucket({ exception: true, uncaught: true }), bucket(), bucket(), bucket(), bucket(), bucket(), bucket(), bucket(), bucket(), bucket()], 10, null, 40);
+    const stroke = ops.filter((o) => o.op === "strokeRect");
+    expect(stroke.map((o) => o.args)).toEqual([[0.5, 0.5, 3, STRIP_H - 2]]);
+  });
+
   test("a bucket with both flags draws the uncaught style, and the bar comes after every caught tick", () => {
     const ops = render([bucket({ exception: true, uncaught: true }), bucket({ exception: true })], 2, null);
     const danger = ops.filter((o) => o.fill === "DANGER" && o.op === "fillRect").map((o) => o.args[3]);

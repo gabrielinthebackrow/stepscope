@@ -4,6 +4,8 @@ import type { Timeline } from "@/trace/types";
 export const STRIP_H = 18;
 export const BAND_H = 30;
 export const HEIGHT = STRIP_H + BAND_H + 4;
+/** Narrowest uncaught bar that keeps a red core inside a 1 px outline on each side. */
+const MIN_OUTLINED_W = 4;
 
 export interface Colors {
   accent: string;
@@ -74,7 +76,8 @@ export function draw({ ctx, width, colors, timeline, steps: readable, cur }: Dra
     const w = Math.max(2, bw);
     ctx.fillStyle = colors.danger;
     ctx.fillRect(i * bw, 0, w, STRIP_H - 1);
-    ctx.strokeRect(i * bw + 0.5, 0.5, w - 1, STRIP_H - 2);
+    // NOTE: the outline takes 1 px on each side; a narrower bar would be all outline, so it stays solid red (still taller than the tick).
+    if (w >= MIN_OUTLINED_W) ctx.strokeRect(i * bw + 0.5, 0.5, w - 1, STRIP_H - 2);
   });
 
   ctx.fillStyle = colors.accent;
