@@ -7,9 +7,9 @@ import type { RunId } from "@/trace/types";
 /** The run whose send_input has not answered yet: one answer at a time per run. */
 let inFlight: RunId | null = null;
 
-async function answer(value: string | null): Promise<void> {
+async function answer(value: string | null): Promise<boolean> {
   const current = useApp.getState().run;
-  if (!current || current.inputs.length === 0 || inFlight === current.id) return;
+  if (!current || current.inputs.length === 0 || inFlight === current.id) return false;
   const id = current.id;
   inFlight = id;
   try {
@@ -21,18 +21,20 @@ async function answer(value: string | null): Promise<void> {
       const status = s.run.status === "input" && inputs.length === 0 ? "running" : s.run.status;
       return { run: { ...s.run, inputs, status } };
     });
+    return true;
   } catch (e) {
     reportFor(id, e);
+    return false;
   } finally {
     if (inFlight === id) inFlight = null;
   }
 }
 
-/** Sends one line to the oldest pending request. */
-export const submitInput = (text: string): Promise<void> => answer(text);
+/** Sends one line to the oldest pending request. True when Rust accepted it. */
+export const submitInput = (text: string): Promise<boolean> => answer(text);
 
-/** Sends EOF to the oldest pending request. */
-export const sendEof = (): Promise<void> => answer(null);
+/** Sends EOF to the oldest pending request. True when Rust accepted it. */
+export const sendEof = (): Promise<boolean> => answer(null);
 
 /** The run whose continue_run has not answered yet. */
 let resuming: RunId | null = null;

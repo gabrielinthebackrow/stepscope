@@ -1,4 +1,5 @@
-import { act, render } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "@/i18n";
 import { discardTrace, goTo, run } from "@/controller";
@@ -515,5 +516,100 @@ describe("late replies", () => {
     await settle();
     expect(container.textContent).toContain("answer of step 13");
     expect(lines(container)).toHaveLength(1);
+  });
+});
+
+describe("input field (F9, F36)", () => {
+  const sends = (b: { log: { cmd: string; args: Record<string, unknown> }[] }): Record<string, unknown>[] =>
+    b.log.filter((l) => l.cmd === "send_input").map((l) => l.args);
+  const field = (name: string | RegExp = /.*/): HTMLElement => screen.getByRole("textbox", { name });
+
+  async function waiting(prompt = "Name? ") {
+    const b = await startFixtureRun("recursion", { live: true });
+    const view = render(<Console />);
+    act(() => b.emit({ t: "input_request", prompt }));
+    return { b, view };
+  }
+
+  test("a request shows a textbox named by the prompt and an EOF button, and does not take the focus", async () => {
+    await startFixtureRun("recursion", { live: true }).then((b) => {
+      render(<Console />);
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(screen.queryByRole("button", { name: /EOF/ })).toBeNull();
+      act(() => b.emit({ t: "input_request", prompt: "Name? " }));
+    });
+    expect(field("Name?")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /EOF/ })).toBeEnabled();
+    expect(document.activeElement).not.toBe(field());
+  });
+
+  test("a request without a prompt still has an accessible name", async () => {
+    await waiting("");
+    expect(field(/input/i)).toBeInTheDocument();
+  });
+
+  test("Enter sends the line and the field goes away once it is answered", async () => {
+    const { b } = await waiting();
+    const user = userEvent.setup();
+    await user.type(field(), "Ada{Enter}");
+    expect(sends(b)).toEqual([{ runId: 1, value: "Ada" }]);
+    await vi.waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    expect(screen.queryByRole("button", { name: /EOF/ })).toBeNull();
+  });
+
+  test("an empty line is an answer", async () => {
+    const { b } = await waiting();
+    await userEvent.setup().type(field(), "{Enter}");
+    expect(sends(b)).toEqual([{ runId: 1, value: "" }]);
+  });
+
+  test("the EOF button and Ctrl+D send null", async () => {
+    const { b } = await waiting();
+    await userEvent.setup().click(screen.getByRole("button", { name: /EOF/ }));
+    expect(sends(b)).toEqual([{ runId: 1, value: null }]);
+    await vi.waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    act(() => b.emit({ t: "input_request", prompt: "Again? " }));
+    field().focus();
+    await userEvent.setup().keyboard("{Control>}d{/Control}");
+    expect(sends(b)).toEqual([{ runId: 1, value: null }, { runId: 1, value: null }]);
+  });
+
+  test("the field is disabled while the send is in flight, and a second Enter sends nothing", async () => {
+    const { b } = await waiting();
+    const reply = holdReplies((cmd) => cmd === "send_input");
+    const user = userEvent.setup();
+    await user.type(field(), "Ada{Enter}");
+    expect(field()).toBeDisabled();
+    expect(screen.getByRole("button", { name: /EOF/ })).toBeDisabled();
+    await act(async () => reply.release());
+    await vi.waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    expect(sends(b)).toHaveLength(1);
+  });
+
+  test("a rejection keeps the field and the typed text, and reports the error", async () => {
+    await waiting();
+    const reply = holdReplies((cmd) => cmd === "send_input");
+    const user = userEvent.setup();
+    await user.type(field(), "Ada{Enter}");
+    await act(async () => reply.release(true));
+    await vi.waitFor(() => expect(field()).toBeEnabled());
+    expect(field()).toHaveValue("Ada");
+    expect(useApp.getState().error).toBe("unknown run");
+  });
+
+  test("with another request pending the field stays, empty, and keeps the focus", async () => {
+    const { b } = await waiting("a? ");
+    act(() => b.emit({ t: "input_request", prompt: "b? " }));
+    const user = userEvent.setup();
+    await user.click(field());
+    await user.keyboard("1{Enter}");
+    await vi.waitFor(() => expect(field("b?")).toHaveValue(""));
+    await vi.waitFor(() => expect(field("b?")).toHaveFocus());
+  });
+
+  test("the field goes away when the run ends", async () => {
+    const { b } = await waiting();
+    act(() => b.emit({ t: "done", status: "ok", steps: b.trace.n }));
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 });

@@ -94,7 +94,9 @@
     "title": "Console",
     "empty": "L'output del programma appare qui.",
     "loading": "Caricamento dell'output...",
-    "tracerOutput": "Output del tracer"
+    "tracerOutput": "Output del tracer",
+    "input": "Input del programma",
+    "eof": "Invia EOF (Ctrl+D)"
   },
   "conflictDialog": {
     "title": "File modificato su disco",

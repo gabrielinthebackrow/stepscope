@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { useApp } from "@/store";
 import { command } from "@/trace/client";
 import type { OutputChunk } from "@/trace/types";
+import { InputField } from "./InputField";
 import { buildLines, lineStart, type Missing, type Piece } from "./lines";
 
 /**
@@ -223,10 +224,11 @@ export function Console() {
   const empty = total === 0 && raw === "" && (upto < 0 || ready);
   const loading = upto >= 0 && lines.length === 0 && !empty;
   return (
+    <>
     <div
       ref={scroller}
       data-testid="console"
-      className="h-full overflow-auto bg-surface px-3 py-2 font-mono text-[12px] leading-5"
+      className="min-h-0 flex-1 overflow-auto bg-surface px-3 py-2 font-mono text-[12px] leading-5"
       onScroll={onScroll}
     >
       {empty && <span className="font-sans text-muted">{t("console.empty")}</span>}
@@ -263,5 +265,7 @@ export function Console() {
         </>
       )}
     </div>
+    <InputField />
+    </>
   );
 }

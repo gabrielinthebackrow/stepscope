@@ -38,6 +38,30 @@ test("the top bar shows the app name and the primary actions from the i18n catal
   expect(screen.getByRole("button", { name: /Stop/ })).toBeDisabled();
 });
 
+describe("the console input field (F9, F36)", () => {
+  test("Space and the arrows typed in the field do not drive the timeline; Enter answers; a failure shows in the banner", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    render(<App />);
+    act(() => b.emit({ t: "input_request", prompt: "Name? " }));
+    const box = screen.getByRole("textbox", { name: "Name?" });
+    const before = useApp.getState().cur;
+    box.focus();
+    await act(async () => {
+      fireEvent.keyDown(box, { key: " " });
+      fireEvent.keyDown(box, { key: "ArrowRight" });
+      fireEvent.keyDown(box, { key: "End" });
+    });
+    expect(useApp.getState().cur).toBe(before);
+    expect(useApp.getState().playing).toBe(false);
+    const reply = holdReplies((cmd) => cmd === "send_input");
+    fireEvent.change(box, { target: { value: "Ada" } });
+    await act(async () => fireEvent.keyDown(box, { key: "Enter" }));
+    await act(async () => reply.release(true));
+    expect(await screen.findByText("unknown run")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Name?" })).toHaveValue("Ada");
+  });
+});
+
 describe("keyboard shortcuts drive the app (TDD 6.4)", () => {
   const cur = (): number | null => useApp.getState().cur;
   const key = (target: Element, init: KeyboardEventInit): void => {
