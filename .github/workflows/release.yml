@@ -1,5 +1,6 @@
 # Release (TDD 7). A `v*` tag builds the installers into a draft release; you publish the draft by hand.
 # A push to release-dry-run/** is a dry run: same build, into a throwaway draft named dry-run-<run id>.
+# This file holds the signing key: every action is pinned by commit SHA, with its tag in a comment.
 name: release
 
 on:
@@ -16,9 +17,10 @@ jobs:
   version:
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
       - run: node scripts/check-version.mjs "$GITHUB_REF_NAME"
@@ -29,6 +31,7 @@ jobs:
     if: ${{ !cancelled() && needs.version.result != 'failure' }}
     name: build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     container:
       image: ${{ matrix.container }}
       # FUSE for the AppImage mount check of check-bundle.mjs.
@@ -76,11 +79,14 @@ jobs:
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y git curl wget file ca-certificates build-essential pkg-config \
             libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev libxdo-dev patchelf rpm cpio libarchive-tools fuse libfuse2
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          # The action takes the toolchain from its ref, which is a SHA here.
+          toolchain: stable
       - run: npm ci
       - run: node scripts/fetch-python.mjs
       - name: Release tag and notes
@@ -99,7 +105,7 @@ jobs:
             echo "$notes"
             echo "RELEASE_NOTES_EOF"
           } >> "$GITHUB_OUTPUT"
-      - uses: tauri-apps/tauri-action@action-v1.0.0
+      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -122,7 +128,7 @@ jobs:
           # Both legs are ad hoc signed (RC4): a failed verification fails the leg and its exit code is in the log.
           codesign --verify --deep --strict "$app"
           echo "codesign verify exit $?"
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
           name: installers-${{ matrix.os }}
           path: ${{ matrix.installers }}
@@ -130,14 +136,20 @@ jobs:
 
   # Each installer is installed and started on a stock runner of its own platform. It passes when the app is
   # still running and the environment marker (TDD 5.2) appears within 180 s, and fails on a loader error.
-  # The runners have a system Python, so "no Python installed" is a manual check.
+  # "No Python installed" (PRD criterion 9) is asserted in every log: the Linux smoke runs in a bare ubuntu:24.04
+  # container, and the Windows and macOS apps start with a PATH from which every folder holding a Python is removed.
   smoke-linux:
     needs: build
     # The skipped version job (dry run) would skip this job too: wait only for the build result.
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container:
+      image: ubuntu:24.04
+      # The same options as the build container: the WebKit sandbox needs to create namespaces.
+      options: --cap-add SYS_ADMIN --security-opt apparmor:unconfined
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
           name: installers-ubuntu-24.04
           path: installers
@@ -146,7 +158,10 @@ jobs:
           smoke() {
             data=$1; shift
             marker="$data/env/.stepscope-ready"
-            rm -rf "$data/env"
+            # Each run copies the bundled Python again: the deb run must not leave its copy to the AppImage run.
+            rm -rf "$data/env" "$data/runtime"
+            command -v python3 && exit 1
+            echo "no python3 on the PATH"
             "$@" 2> stderr.log &
             pid=$!
             for _ in $(seq 90); do
@@ -166,8 +181,9 @@ jobs:
             return "$status"
           }
           data="${XDG_DATA_HOME:-$HOME/.local/share}/io.github.gabrielinthebackrow.stepscope"
-          sudo apt-get update
-          sudo apt-get install -y xvfb "$(realpath "$(find installers -name '*.deb')")"
+          apt-get update
+          # No Recommends: those of libgtk-3-0 and libwebkit2gtk-4.1-0 pull python3 in, which the smoke must not have.
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb procps "$(realpath "$(find installers -name '*.deb')")"
           smoke "$data" xvfb-run -a stepscope
           appimage=$(realpath "$(find installers -name '*.AppImage')")
           chmod +x "$appimage"
@@ -178,11 +194,12 @@ jobs:
     # The skipped version job (dry run) would skip this job too: wait only for the build result.
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: windows-2025
+    timeout-minutes: 10
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
           name: installers-windows-2025
           path: installers
@@ -194,7 +211,12 @@ jobs:
           dir="$LOCALAPPDATA/Stepscope"
           marker="$data/env/.stepscope-ready"
           "$(find installers -name '*-setup.exe')" /S
-          "$dir/stepscope.exe" 2> stderr.log &
+          # The runner has a Python: the app starts with a PATH from which every folder holding one is removed.
+          clean=$(printf '%s' "$PATH" | tr ':' '\n' | while read -r d; do
+            [ -e "$d/python.exe" ] || [ -e "$d/python3.exe" ] || echo "$d"
+          done | paste -sd: -)
+          PATH="$clean" "$BASH" -c 'command -v python3 && exit 1; command -v python && exit 1; echo "no Python on the PATH"'
+          PATH="$clean" "$dir/stepscope.exe" 2> stderr.log &
           pid=$!
           for _ in $(seq 90); do
             [ -f "$marker" ] && break
@@ -205,7 +227,7 @@ jobs:
           [ -f "$marker" ] || { echo "no ready marker: $marker"; status=1; }
           kill -0 "$pid" 2>/dev/null || { echo "the app is not running"; status=1; }
           tail -n 50 stderr.log
-          taskkill //F //IM stepscope.exe || true
+          taskkill /F /IM stepscope.exe
           sleep 2
           "$dir/uninstall.exe" /S "_?=$(cygpath -w "$dir")"
           [ ! -e "$dir/stepscope.exe" ] || { echo "the uninstaller left stepscope.exe"; status=1; }
@@ -222,8 +244,9 @@ jobs:
         os: [macos-15, macos-15-intel]
     name: smoke-macos (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
           name: installers-${{ matrix.os }}
           path: installers
@@ -235,7 +258,12 @@ jobs:
           mkdir "$RUNNER_TEMP/app"
           cp -R "$RUNNER_TEMP/dmg/Stepscope.app" "$RUNNER_TEMP/app/"
           hdiutil detach "$RUNNER_TEMP/dmg"
-          "$RUNNER_TEMP/app/Stepscope.app/Contents/MacOS/stepscope" 2> stderr.log &
+          # The runner has a Python: the app starts with a PATH from which every folder holding one is removed.
+          clean=$(printf '%s' "$PATH" | tr ':' '\n' | while read -r d; do
+            [ -e "$d/python" ] || [ -e "$d/python3" ] || echo "$d"
+          done | paste -sd: -)
+          PATH="$clean" "$BASH" -c 'command -v python3 && exit 1; command -v python && exit 1; echo "no Python on the PATH"'
+          PATH="$clean" "$RUNNER_TEMP/app/Stepscope.app/Contents/MacOS/stepscope" 2> stderr.log &
           pid=$!
           for _ in $(seq 90); do
             [ -f "$marker" ] && break
@@ -251,20 +279,21 @@ jobs:
           exit "$status"
 
   # latest.json of the draft (made by tauri-action from the build legs) must offer every platform with a signed
-  # URL (PRD criterion 10). A dry run then deletes its throwaway draft.
+  # URL (PRD criterion 10). The cleanup job below deletes the throwaway draft of a dry run.
   latest-json:
     needs: build
     # The skipped version job (dry run) would skip this job too: wait only for the build result.
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
       - name: Check latest.json of the draft
@@ -273,11 +302,33 @@ jobs:
           gh release download "$tag" -p latest.json -D "$RUNNER_TEMP"
           cat "$RUNNER_TEMP/latest.json"
           node scripts/check-latest-json.mjs "$RUNNER_TEMP/latest.json"
+
+  # A dry run deletes its throwaway draft whatever happened before: a failed or cancelled leg skips the jobs
+  # behind it, so this job waits for all of them and runs always. A tag never runs it.
+  cleanup:
+    needs: [build, latest-json, smoke-linux, smoke-macos, smoke-windows]
+    if: ${{ always() && github.ref_type != 'tag' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Delete the dry-run draft
-        if: ${{ !cancelled() && github.ref_type != 'tag' }}
         run: |
           tag="dry-run-$GITHUB_RUN_ID"
-          # A draft has no git tag yet: --cleanup-tag would fail with HTTP 422 after the delete.
-          gh release delete "$tag" --yes
+          if gh release view "$tag" > /dev/null 2> "$RUNNER_TEMP/view.err"; then
+            # A draft has no git tag yet: --cleanup-tag would fail with HTTP 422 after the delete.
+            gh release delete "$tag" --yes
+            echo "cleanup: deleted the draft $tag"
+          elif grep -q "release not found" "$RUNNER_TEMP/view.err"; then
+            echo "cleanup: no draft $tag to delete"
+          else
+            cat "$RUNNER_TEMP/view.err"
+            exit 1
+          fi
           if gh release view "$tag"; then echo "the draft is still there"; exit 1; fi
           if git ls-remote --exit-code --tags origin "refs/tags/$tag"; then echo "the tag is still there"; exit 1; fi

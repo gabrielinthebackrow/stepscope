@@ -20,6 +20,79 @@ describe("release configuration of the repository", () => {
     expect(run.status).toBe(0);
   });
 
+  describe("the release smoke (RL8)", () => {
+    const workflow = readFileSync(join(ROOT, ".github/workflows/release.yml"), "utf8");
+    /** The text of one top-level job of the workflow. */
+    const job = (name: string) => workflow.split(/^  (?=[a-z-]+:$)/m).find((j) => j.startsWith(`${name}:`)) ?? "";
+
+    test.each(["smoke-linux", "smoke-windows", "smoke-macos"])("%s asserts that no Python is on the PATH", (name) => {
+      expect(job(name)).toContain("command -v python3 && exit 1");
+    });
+
+    test("the Linux smoke runs in a bare ubuntu:24.04 container", () => {
+      expect(job("smoke-linux")).toMatch(/container:\s+image: ubuntu:24\.04/);
+    });
+
+    test("the Linux smoke installs without Recommends, which would pull python3 in", () => {
+      expect(job("smoke-linux")).toMatch(/apt-get install -y --no-install-recommends xvfb/);
+    });
+
+    test("every Linux smoke run starts without the env and the runtime copy", () => {
+      expect(job("smoke-linux")).toContain('rm -rf "$data/env" "$data/runtime"');
+    });
+
+    test("the Windows smoke kills the app with taskkill /F and does not hide a failure", () => {
+      expect(workflow).not.toContain("taskkill //");
+      expect(job("smoke-windows")).toMatch(/taskkill \/F \/IM stepscope\.exe\n/);
+    });
+  });
+
+  describe("the workflows (RL9, RL10)", () => {
+    const files = ["ci.yml", "native.yml", "release.yml"];
+    const read = (file: string) => readFileSync(join(ROOT, ".github/workflows", file), "utf8");
+    /** [name, text] of each job of a workflow file. */
+    const jobsOf = (file: string) =>
+      read(file)
+        .split(/^jobs:\n/m)[1]
+        .split(/^(?=  [a-z][a-z0-9-]*:$)/m)
+        .filter((text) => /^  [a-z][a-z0-9-]*:\n/.test(text))
+        .map((text) => [text.split(":")[0].trim(), text] as const);
+
+    test.each(files)("every job of %s has timeout-minutes", (file) => {
+      const jobs = jobsOf(file);
+      expect(jobs.length).toBeGreaterThan(0);
+      for (const [name, text] of jobs) {
+        expect(text, `job ${name}`).toMatch(/^    timeout-minutes: \d+$/m);
+      }
+    });
+
+    test("every action of release.yml, which holds the signing key, is pinned by a 40 character commit SHA (Q28)", () => {
+      const uses = [...read("release.yml").matchAll(/^\s*(?:- )?uses: (\S+)/gm)].map((m) => m[1]);
+      expect(uses.length).toBeGreaterThan(0);
+      for (const action of uses) expect(action).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/);
+    });
+
+    test("a cleanup job runs always, not for a tag, after the jobs that use the draft, and deletes the dry-run draft (RL10)", () => {
+      const jobs = jobsOf("release.yml");
+      const cleanup = jobs.find(([name]) => name === "cleanup")?.[1] ?? "";
+      expect(cleanup).toContain("if: ${{ always() && github.ref_type != 'tag' }}");
+      expect(cleanup).toContain('gh release delete "$tag" --yes');
+      const needs = cleanup.match(/^    needs: \[(.*)\]$/m)?.[1].split(", ") ?? [];
+      // `version` is skipped on a dry run and builds nothing: the jobs that use the draft are the ones to wait for.
+      const users = jobs.map(([name]) => name).filter((name) => name !== "cleanup" && name !== "version");
+      expect(needs.sort()).toEqual(users.sort());
+      // Only the cleanup job deletes: a delete behind `needs.build.result == 'success'` is skipped by a failed leg.
+      for (const [name, text] of jobs) if (name !== "cleanup") expect(text, `job ${name}`).not.toContain("gh release delete");
+    });
+
+    test("the tauri-driver of the e2e job has a fixed version that is part of its cache key", () => {
+      const e2e = jobsOf("ci.yml").find(([name]) => name === "e2e")?.[1] ?? "";
+      expect(e2e).toMatch(/^ {6}TAURI_DRIVER_VERSION: "\d+\.\d+\.\d+"$/m);
+      expect(e2e).toMatch(/key: tauri-driver-.*\$\{\{ env\.TAURI_DRIVER_VERSION \}\}/);
+      expect(e2e).toContain('cargo install tauri-driver --locked --version "$TAURI_DRIVER_VERSION"');
+    });
+  });
+
   test("the shared Tauri file has no bundle targets", () => {
     expect(readJson("src-tauri/tauri.conf.json").bundle).not.toHaveProperty("targets");
   });
