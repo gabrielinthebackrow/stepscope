@@ -102,21 +102,24 @@ pub struct PipPackage {
     pub version: String,
 }
 
-/// Runs `<python> -m pip list --format=json --disable-pip-version-check` with the environment of
-/// the app interpreter and a 30 s limit (the process is killed when it is over). A failure is
-/// the last error line of pip.
-pub async fn pip_list(python: &Path) -> Res<Vec<PipPackage>> {
+/// Runs `<python> -I -m pip list --format=json --disable-pip-version-check` in `cwd` (the app
+/// data folder, so no module of the launch folder is imported) with the environment of the app
+/// interpreter and a 30 s limit (the process is killed when it is over). A failure is the last
+/// error line of pip.
+pub async fn pip_list(python: &Path, cwd: &Path) -> Res<Vec<PipPackage>> {
     let mut cmd = Command::new(python);
     pyenv::clean_python_env(&mut cmd);
-    cmd.args([
-        "-m",
-        "pip",
-        "list",
-        "--format=json",
-        "--disable-pip-version-check",
-    ])
-    .stdin(Stdio::null())
-    .kill_on_drop(true);
+    cmd.current_dir(cwd)
+        .args([
+            "-I",
+            "-m",
+            "pip",
+            "list",
+            "--format=json",
+            "--disable-pip-version-check",
+        ])
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     let out = tokio::time::timeout(PIP_LIST_TIMEOUT, cmd.output())
@@ -158,40 +161,64 @@ pub struct PipResult {
     pub message: Option<String>,
 }
 
-/// `pip install` of `items` (already checked by `parse_spec`, so they come after `--`) in its
-/// own process group, tagged for the kill of its tree, with `extra_env` added.
+/// Install-destination settings pip reads from the environment: any of them would send the
+/// package outside the app environment.
+const DESTINATION_VARS: [&str; 4] = ["PIP_TARGET", "PIP_PREFIX", "PIP_ROOT", "PIP_USER"];
+
+/// `pip install` of `items` (already checked by `parse_spec`, so they come after `--`) in `cwd`
+/// (the app data folder, so no module of the launch folder is imported) and in its own process
+/// group, tagged for the kill of its tree, with `extra_env` added. `tmp` is the temporary folder
+/// of the install (`TMPDIR`, `TEMP` and `TMP`): pip's build folders go there, so the caller can
+/// remove them all. It installs into the
+/// interpreter's environment whatever the user's settings say: the destination variables are
+/// removed, `--no-user` is passed and no `pip.conf` is read (`PIP_CONFIG_FILE` is the null
+/// device). The index and offline variables still apply.
 pub fn install_command(
     python: &Path,
     items: &[String],
     extra_env: &[(String, String)],
     tag: &str,
+    cwd: &Path,
+    tmp: &Path,
 ) -> Command {
     let mut cmd = Command::new(python);
     pyenv::clean_python_env(&mut cmd);
-    cmd.args([
-        "-m",
-        "pip",
-        "install",
-        "--disable-pip-version-check",
-        "--no-input",
-    ])
-    .args([
-        "--progress-bar",
-        "off",
-        "--retries",
-        "1",
-        "--timeout",
-        "15",
-        "--",
-    ])
-    .args(items)
-    .env(TAG_VAR, tag)
-    .env("PYTHONUNBUFFERED", "1")
-    .envs(extra_env.iter().map(|(k, v)| (k, v)))
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .kill_on_drop(true);
+    for var in DESTINATION_VARS {
+        cmd.env_remove(var);
+    }
+    // `-I` ignores PYTHONUNBUFFERED, so `-u` asks for unbuffered output.
+    cmd.current_dir(cwd)
+        .args([
+            "-I",
+            "-u",
+            "-m",
+            "pip",
+            "install",
+            "--disable-pip-version-check",
+            "--no-input",
+            "--no-user",
+        ])
+        .args([
+            "--progress-bar",
+            "off",
+            "--retries",
+            "1",
+            "--timeout",
+            "15",
+            "--",
+        ])
+        .args(items)
+        .env(TAG_VAR, tag)
+        .envs(["TMPDIR", "TEMP", "TMP"].map(|name| (name, tmp)))
+        .env(
+            "PIP_CONFIG_FILE",
+            if cfg!(windows) { "nul" } else { "/dev/null" },
+        )
+        .envs(extra_env.iter().map(|(k, v)| (k, v)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
     // A group of its own, so the kill reaches every subprocess of pip.
     #[cfg(unix)]
     cmd.process_group(0);

@@ -47,6 +47,71 @@ fn offline_index(dir: &Path) -> Vec<(String, String)> {
     ]
 }
 
+/// A source package whose build backend writes the temporary folder it runs in to the file named
+/// by SLOW_BUILD_MARK and then sleeps (a `setup.py` that sleeps, without needing setuptools).
+const BUILD_SLOW_SDIST: &str = r#"
+import io, sys, tarfile
+files = {
+    'pyproject.toml': '[build-system]\nrequires = []\nbuild-backend = "slow_backend"\nbackend-path = ["."]\n',
+    'slow_backend.py': (
+        'import os, tempfile, time\n'
+        'def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):\n'
+        '    open(os.environ["SLOW_BUILD_MARK"], "w").write(tempfile.gettempdir())\n'
+        '    time.sleep(120)\n'
+    ),
+}
+with tarfile.open(sys.argv[1], 'w:gz') as t:
+    for name, text in files.items():
+        data = text.encode()
+        info = tarfile.TarInfo('slowpkg-1.0/' + name)
+        info.size = len(data)
+        t.addfile(info, io.BytesIO(data))
+"#;
+
+/// Offline index with a package whose build is slow, and the file in which its build reports the
+/// temporary folder it runs in.
+fn slow_build_index(dir: &Path) -> (Vec<(String, String)>, std::path::PathBuf) {
+    let mut env = offline_index(dir);
+    let built = Command::new(common::python())
+        .args(["-c", BUILD_SLOW_SDIST])
+        .arg(dir.join("links").join("slowpkg-1.0.tar.gz"))
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let mark = dir.join("build-tmp");
+    env.push((
+        "SLOW_BUILD_MARK".into(),
+        mark.to_string_lossy().into_owned(),
+    ));
+    (env, mark)
+}
+
+/// The temporary folder of the build, once it runs: it is under the app data folder and pip has
+/// put its build folders in it.
+async fn build_tmp(mark: &Path, data: &Path) -> std::path::PathBuf {
+    for _ in 0..1200 {
+        match std::fs::read_to_string(mark) {
+            Ok(text) if !text.is_empty() => {
+                let tmp = std::path::PathBuf::from(text);
+                assert!(
+                    tmp.starts_with(data),
+                    "{} is not in {}",
+                    tmp.display(),
+                    data.display()
+                );
+                assert!(
+                    tmp.read_dir().unwrap().next().is_some(),
+                    "{} is empty",
+                    tmp.display()
+                );
+                return tmp;
+            }
+            _ => tokio::time::sleep(Duration::from_millis(50)).await,
+        }
+    }
+    panic!("the build did not start");
+}
+
 fn output_text(run: &stepscope_lib::runner::Run) -> String {
     let n = run.readable();
     let page = serde_json::to_value(trace::get_output(&run.db, n, n, 0, 10_000).unwrap()).unwrap();
@@ -78,6 +143,92 @@ async fn pip_list_names_pip_in_the_app_environment() {
         "{}",
         pip.version
     );
+}
+
+#[tokio::test]
+async fn pip_never_imports_modules_from_the_launch_folder() {
+    let launch = common::LaunchFolder::new();
+    let h = Harness::new();
+    *h.runner.pip_env.lock().unwrap() = offline_index(h.dir.path());
+
+    // The environment is made, pip lists real packages, and an install that cannot succeed fails.
+    let list = h.runner.pip_list().await.unwrap();
+    assert!(list.iter().any(|p| p.name == "pip"), "{list:?}");
+    assert!(!list.iter().any(|p| p.name == "fake-pip"), "{list:?}");
+    let lines = Arc::new(Mutex::new(vec![]));
+    let result = h
+        .runner
+        .pip_install("not-there", lines_into(&lines))
+        .await
+        .unwrap();
+    let text = lines.lock().unwrap().join("\n");
+    assert_eq!(result.status, PipStatus::Failed, "{text}");
+    assert!(!launch.pip_ran(), "the pip.py of the launch folder ran");
+}
+
+/// Sets an environment variable of the test process (the app inherits its environment) and
+/// removes it when dropped.
+struct EnvVar(&'static str);
+
+impl EnvVar {
+    fn set(name: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
+        std::env::set_var(name, value);
+        EnvVar(name)
+    }
+}
+
+impl Drop for EnvVar {
+    fn drop(&mut self) {
+        std::env::remove_var(self.0);
+    }
+}
+
+#[tokio::test]
+async fn an_install_cannot_be_redirected_outside_the_environment() {
+    let h = Harness::new();
+    *h.runner.pip_env.lock().unwrap() = offline_index(h.dir.path());
+    let target = h.dir.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    let conf = h.dir.path().join("pip.conf");
+    std::fs::write(&conf, format!("[install]\ntarget = {}\n", target.display())).unwrap();
+    let cases = [
+        ("PIP_TARGET", target.as_os_str()),
+        ("PIP_PREFIX", target.as_os_str()),
+        ("PIP_ROOT", target.as_os_str()),
+        ("PIP_USER", "1".as_ref()),
+        ("PIP_CONFIG_FILE", conf.as_os_str()),
+    ];
+    let python = |args: &[&str]| {
+        let out = Command::new(h.runner.app_python().as_os_str())
+            .args(args)
+            .current_dir(h.dir.path())
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    for (name, value) in cases {
+        let _var = EnvVar::set(name, value);
+        let lines = Arc::new(Mutex::new(vec![]));
+        let result = h
+            .runner
+            .pip_install("stepscope-probe", lines_into(&lines))
+            .await
+            .unwrap();
+        let text = lines.lock().unwrap().join("\n");
+        assert_eq!(result.status, PipStatus::Ok, "{name}: {text}");
+        let (imported, stderr) = python(&["-c", "import stepscope_probe"]);
+        assert!(
+            imported,
+            "{name}: the package is not in the environment: {stderr}"
+        );
+        let left: Vec<_> = std::fs::read_dir(&target).unwrap().collect();
+        assert!(left.is_empty(), "{name}: {left:?}");
+        let (removed, stderr) = python(&["-m", "pip", "uninstall", "-y", "stepscope-probe"]);
+        assert!(removed, "{name}: {stderr}");
+    }
 }
 
 #[tokio::test]
@@ -202,34 +353,39 @@ async fn no_install_while_a_run_is_starting_or_live() {
 }
 
 /// A pip that waits for ever: the index is a socket that accepts and never answers. A
-/// `sitecustomize` on its PYTHONPATH writes the pid of the process to `pid`.
+/// `sitecustomize` in the environment writes the pid of the process to `pid` (pip runs isolated:
+/// it ignores PYTHONPATH, but not the site-packages of its venv).
 struct Hung {
     _listener: std::net::TcpListener,
     pid: std::path::PathBuf,
 }
 
-fn hang_pip(h: &Harness) -> Hung {
+async fn hang_pip(h: &Harness) -> Hung {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/simple", listener.local_addr().unwrap());
-    let site = h.dir.path().join("site");
-    std::fs::create_dir(&site).unwrap();
+    h.runner.ensure_env().await.unwrap();
+    let purelib = Command::new(h.runner.app_python())
+        .args([
+            "-c",
+            "import sysconfig; print(sysconfig.get_paths()['purelib'])",
+        ])
+        .output()
+        .unwrap();
+    let site = String::from_utf8(purelib.stdout).unwrap();
     let pid = h.dir.path().join("pip.pid");
     let code = format!(
         "import os\nopen({:?}, 'w').write(str(os.getpid()))\n",
         pid.to_string_lossy()
     );
-    std::fs::write(site.join("sitecustomize.py"), code).unwrap();
-    *h.runner.pip_env.lock().unwrap() = vec![
-        ("PIP_INDEX_URL".into(), url),
-        ("PYTHONPATH".into(), site.to_string_lossy().into_owned()),
-    ];
+    std::fs::write(Path::new(site.trim()).join("sitecustomize.py"), code).unwrap();
+    *h.runner.pip_env.lock().unwrap() = vec![("PIP_INDEX_URL".into(), url)];
     Hung {
         _listener: listener,
         pid,
     }
 }
 
-/// The pid pip wrote, once it is there (the environment may still be created first).
+/// The pid pip wrote, once it is there.
 async fn pip_pid(hung: &Hung) -> u32 {
     for _ in 0..1200 {
         if let Ok(text) = std::fs::read_to_string(&hung.pid) {
@@ -245,7 +401,7 @@ async fn pip_pid(hung: &Hung) -> u32 {
 #[tokio::test]
 async fn pip_cancel_ends_the_install_and_leaves_no_process() {
     let h = Harness::new();
-    let hung = hang_pip(&h);
+    let hung = hang_pip(&h).await;
     let install = h.runner.pip_install("slow-one", |_| {});
     let cancel = async {
         let pid = pip_pid(&hung).await;
@@ -287,9 +443,43 @@ async fn pip_cancel_while_the_environment_is_prepared_starts_no_pip() {
 }
 
 #[tokio::test]
+async fn cancelling_a_build_removes_the_temporary_folder_of_the_install() {
+    let h = Harness::new();
+    let (env, mark) = slow_build_index(h.dir.path());
+    *h.runner.pip_env.lock().unwrap() = env;
+    let install = h.runner.pip_install("slowpkg", |_| {});
+    let cancel = async {
+        let tmp = build_tmp(&mark, h.dir.path()).await;
+        h.runner.pip_cancel();
+        tmp
+    };
+    let (result, tmp) = tokio::join!(install, cancel);
+    assert_eq!(result.unwrap().status, PipStatus::Cancelled);
+    assert!(!tmp.exists(), "{} is still there", tmp.display());
+}
+
+#[tokio::test]
+async fn shutdown_during_a_build_removes_the_temporary_folder_of_the_install() {
+    let h = Harness::new();
+    let (env, mark) = slow_build_index(h.dir.path());
+    *h.runner.pip_env.lock().unwrap() = env;
+    let install = h.runner.pip_install("slowpkg", |_| {});
+    let close = async {
+        let tmp = build_tmp(&mark, h.dir.path()).await;
+        h.runner.shutdown().await;
+        // The folder is gone when `shutdown` returns, not only once the install task ends.
+        assert!(!tmp.exists(), "{} is still there", tmp.display());
+        tmp
+    };
+    let (result, tmp) = tokio::join!(install, close);
+    assert_eq!(result.unwrap().status, PipStatus::Cancelled);
+    assert!(!tmp.exists(), "{} is still there", tmp.display());
+}
+
+#[tokio::test]
 async fn shutdown_ends_the_install_and_leaves_no_process() {
     let h = Harness::new();
-    let hung = hang_pip(&h);
+    let hung = hang_pip(&h).await;
     let install = h.runner.pip_install("slow-one", |_| {});
     let close = async {
         let pid = pip_pid(&hung).await;

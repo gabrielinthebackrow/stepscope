@@ -26,6 +26,36 @@ pub fn python() -> PathBuf {
     python
 }
 
+/// Makes the working directory of the test process a "launch folder" with a `pip.py` that writes
+/// the marker `pip-ran` in its own working directory and fakes a successful pip. Restores the
+/// working directory when dropped. Use it in one test per test binary: the directory is global.
+pub struct LaunchFolder {
+    dir: TempDir,
+    previous: PathBuf,
+}
+
+impl LaunchFolder {
+    pub fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = "open('pip-ran', 'w').write('x')\nprint('[{\"name\": \"fake-pip\", \"version\": \"0\"}]')\n";
+        std::fs::write(dir.path().join("pip.py"), fake).unwrap();
+        let previous = std::env::current_dir().unwrap();
+        std::env::set_current_dir(dir.path()).unwrap();
+        LaunchFolder { dir, previous }
+    }
+
+    /// True when the `pip.py` of the folder was run.
+    pub fn pip_ran(&self) -> bool {
+        self.dir.path().join("pip-ran").exists()
+    }
+}
+
+impl Drop for LaunchFolder {
+    fn drop(&mut self) {
+        let _ = std::env::set_current_dir(&self.previous);
+    }
+}
+
 pub struct Harness {
     pub runner: Runner,
     pub dir: TempDir,

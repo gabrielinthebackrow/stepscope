@@ -975,6 +975,24 @@ async fn stop_keeps_the_announced_steps_when_the_database_is_missing_or_unreadab
 }
 
 #[tokio::test]
+async fn done_waits_for_the_read_guard_before_it_counts_the_steps() {
+    let body = "hello()\nc = make_db(3)\nready()\nwhile not os.path.exists('go'): time.sleep(0.05)\nsend(t='done', status='ok', steps=3)\n";
+    let (h, id, mut events) = run_fake(body).await;
+    wait_for_file(&h.root().join("ready")).await;
+    let run = h.runner.get(id).unwrap();
+
+    // A retirement holds the guard to delete the files: the final count must not read under it.
+    let guard = run.hold_reads().await;
+    std::fs::write(h.root().join("go"), "x").unwrap();
+    events.settle(1000).await;
+    assert_eq!(events.done_count(), 0, "{:?}", events.seen);
+
+    drop(guard);
+    let done = events.done().await;
+    assert_eq!((status_of(&done), steps_of(&done)), ("ok", 3));
+}
+
+#[tokio::test]
 async fn a_replaced_or_closed_run_sends_no_crashed_event() {
     let (h, id, mut events) = run_fake("hello()\nready()\ntime.sleep(300)\n").await;
     wait_for_file(&h.root().join("ready")).await;

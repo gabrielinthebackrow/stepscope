@@ -3293,6 +3293,23 @@ Minor findings:
 Candidates:
 - None.
 
+## Steps 6-7 lane 7 Rust pip and run end: status and candidates
+
+Closed: T8 (pip, venv and ensurepip run isolated in the app data folder), T9 (pip cannot be redirected outside the venv), T18 (per-install temp folder, removed after Cancel and on close), H5 (`Run::end` takes the read guard). All points closed.
+
+Minor findings:
+- T8: `repairing_an_environment_without_pip_ignores_the_launch_folder` (`src-tauri/tests/pyenv.rs`) builds the venv with the bundled Python, not the stable copy, so `ensure` runs `-m venv --upgrade`, which installs pip by itself; the `ensurepip` path is never reached and the `-m pip --version` assertion passes without the fix (only the marker assertion at `:180` fails on the old code). Use this setup instead: run `ensure` once, delete the `pip*` folders from purelib and `env/.stepscope-ready`, then run `ensure` again inside `LaunchFolder` (on the old code it fails with `No module named pip`).
+- T8, T9: tests change process-global state while the other tests of the same binary run in parallel. `LaunchFolder` (`tests/common/mod.rs`) changes the working directory (its TempDir is deleted on drop, so concurrent children can keep a deleted cwd, and a concurrent pip call can write the marker). `an_install_cannot_be_redirected_outside_the_environment` (`tests/packages.rs`, `EnvVar` and `cases`) sets PIP_TARGET, PIP_PREFIX, PIP_ROOT, PIP_USER and PIP_CONFIG_FILE for the whole process; `pip_list` and the test's own `pip uninstall` inherit them (`PIP_USER=1` makes `pip list` print `[]`). A concurrent test can fail by mistake, never pass by mistake. Stable in repeated runs. Fix: a shared mutex, `--test-threads=1`, a test binary of its own, or set the variables only on a child process.
+- T9: `PIP_CONFIG_FILE` is the null device (`/dev/null`, `nul`), not "an empty file of the app" as the point says. It is stricter: with an empty real file pip still reads the global and site config (checked with `XDG_CONFIG_DIRS`). The variable is set before `extra_env`, so an `extra_env` entry could override it; no caller passes one.
+- T9: `docs/ipc.md:59` shows the exact `pip install` command line; it lacks `--no-user` and does not say that destination variables and `pip.conf` are ignored.
+- T9: of the five cases of the redirect test, only `PIP_TARGET` and `PIP_CONFIG_FILE` were run against the old code; `PIP_PREFIX`, `PIP_ROOT` and `PIP_USER` were not.
+- T18: `<data>/pip-tmp/<pid>` is never swept at startup (`cleanup_stale`, `lib.rs:251`, scans only `runs_dir`). A folder that `shutdown` cannot delete within `CLEANUP_WAIT` (Windows, files locked) or that a crash leaves stays forever, and the "left for the next start" warning of `delete_with_retry` is wrong for it. Calling `cleanup_stale(&data_dir.join("pip-tmp"))` at startup would fix both.
+
+Candidates (outside the list):
+- `interpreters::probe` and `command_output` (`src-tauri/src/interpreters.rs`) still run user interpreters in the app's working directory and without `-I`: a `sqlite3.py` in the launch folder shadows the stdlib module during detection, so a valid interpreter can be rejected or misreported. Use a neutral cwd, or `-I` where the probe allows it.
+- An inherited `PIP_PYTHON` (pip >= 22.3, `--python`) still sends an install to another interpreter while pip reports success (checked with pip 26.3). Add it to `DESTINATION_VARS` in `packages.rs`. Related: `pip_list` still inherits `PIP_USER`, `PIP_PATH` and `pip.conf`, so the list can be empty or wrong.
+- `Runner::shutdown` deletes `pip-tmp` right after `install.kill()` without waiting for the tree to exit. On Linux and macOS SIGKILL makes that safe; on Windows `TerminateJobObject` is asynchronous and the deletion relies on `delete_with_retry` (5 s). Not run on Windows.
+
 ## Steps 6-7 lane 10 bundle checks: status and candidates
 
 Closed: BS3 (`--expect` kinds in `check-bundle`), BS4 (`scripts/check-glibc.mjs`), BS5 (AppImage glibc check, `--glibc-max`). All points closed.
