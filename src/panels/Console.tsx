@@ -85,6 +85,9 @@ export function Console() {
   const steps = useApp((s) => s.run?.steps ?? 0);
   const upto = cur === null ? -1 : visibleUpto(cur, steps, finished);
   const scroller = useRef<HTMLDivElement>(null);
+  // A hidden tab (display: none) has scrollHeight 0: a follow cannot scroll then and waits until the tab is shown.
+  const shown = useApp((s) => s.bottomTab === "console");
+  const followLater = useRef(false);
   const inflight = useRef(new Set<string>());
   /** Line under the top edge before the window slides: put back at the same place afterwards. */
   const anchor = useRef<{ key: string; top: number } | null>(null);
@@ -192,9 +195,18 @@ export function Console() {
       anchor.current = null;
       el.scrollTop += line.getBoundingClientRect().top - el.getBoundingClientRect().top - a.top;
     } else if (slid?.at !== at) {
-      el.scrollTop = el.scrollHeight;
+      if (useApp.getState().bottomTab === "console") el.scrollTop = el.scrollHeight;
+      else followLater.current = true;
     }
   }, [lines, slid, at]);
+  // The step changed while the tab was hidden: follow the output now that it can be scrolled. A tab hidden and shown again
+  // at the same step keeps the position the user left.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!shown || !el || !followLater.current) return;
+    followLater.current = false;
+    el.scrollTop = el.scrollHeight;
+  }, [shown]);
 
   // A window that does not overflow cannot be scrolled, so no scroll event would ever slide it: grow it instead.
   // Measuring after the render and growing before paint is the canonical use of a layout effect.

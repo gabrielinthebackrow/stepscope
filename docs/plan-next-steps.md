@@ -856,6 +856,23 @@ Minor findings:
 Candidates:
 - With `STEPSCOPE_N2_SCALE=3` the whole gate passes. Without it, `browser-check` fails three N2 "< 16 ms" checks (3,000-object list, 621-object retargeted arrow, 30 x 40 grid) on the VPS, also with the change stashed; the 16 ms check on reference hardware is already tracked in Step 8. One run also hit a 30 s timeout in `openState` (`scripts/browser-check.mjs:85`, wait for `[data-oid]`) and did not repeat in four later runs: a possible load flake, not seen again.
 
+## Step 4 lane 3 panels: status and candidates
+
+Closed: none. Stopped at N0 (bottom tab strip), not closed.
+
+Open:
+
+1. The gate fails at `npm test`: 1 failed, 683 passed (31 files, 30 passed). The failing test is `src/controller.test.tsx` "a launch cancelled while its source is being hashed > a newer Run during the hash wins: the old launch clears, closes and starts nothing" (line 1316): `TestTimeoutError: Test timed out in 30000ms`. typecheck and lint pass before it.
+
+Minor findings:
+
+- **Problems placeholder is false after a failure.** `src/i18n/en.json` and `it.json`, `problems.placeholder` ("No problems." / "Nessun problema."). It also shows after a run that raised an uncaught exception (seen in Chromium with the exception fixture: the badge reads "Raised an exception" and the panel reads "No problems."). Q7 sends students to the Problems tab after a failure. Use a neutral text like the Call tree one ("Problems appear here.") until N5/N6 land. Resolved in the merge with step4: the Problems tab now mounts the Problems panel and `problems.placeholder` is gone.
+- **Scroll test cannot fail.** The N0 test "Call tree shows its panel and hides the console..." (`src/App.test.tsx`): the `scrollTop` assertion passes in jsdom whether the node is hidden, unmounted or kept. The `toBe(consoleNode)` identity check is what catches an unmount, so the test stays valid. The scroll claim is covered in a real browser only for the follow case (`browser-check` item 13), not for keeping the position.
+
+Candidates (outside the list):
+
+- (none)
+
 ## Step 4 lane 4 editor and navigation: status and candidates
 
 Closed: E3, E2, E5, E4, M1, M4, M5, M3. All points closed.

@@ -104,6 +104,19 @@
       "stepOut": "No caller to step out to"
     }
   },
+  "bottomTabs": {
+    "label": "Bottom panels"
+  },
+  "callTree": {
+    "title": "Call tree",
+    "placeholder": "The call tree appears here.",
+    "line": "line {{n}}",
+    "running": "running",
+    "raised": "raised",
+    "loading": "Loading...",
+    "expand": "Expand",
+    "collapse": "Collapse"
+  },
   "console": {
     "title": "Console",
     "empty": "The program output appears here.",
@@ -121,6 +134,7 @@
     "cancel": "Cancel"
   },
   "problems": {
+    "title": "Problems",
     "empty": "No exceptions in this run.",
     "caught": "caught",
     "uncaught": "uncaught",

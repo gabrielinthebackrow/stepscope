@@ -877,3 +877,130 @@ describe("changed on disk (review frontend#0)", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 });
+
+describe("bottom tab strip (N0)", () => {
+  const strip = (): HTMLElement => screen.getByRole("tablist", { name: "Bottom panels" });
+  const tab = (name: string): HTMLElement => within(strip()).getByRole("tab", { name });
+
+  test("three tabs exist, Console selected, each controlling its panel", () => {
+    render(<App />);
+    expect(within(strip()).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Console", "Call tree", "Problems"]);
+    expect(tab("Console")).toHaveAttribute("aria-selected", "true");
+    expect(tab("Call tree")).toHaveAttribute("aria-selected", "false");
+    for (const t of within(strip()).getAllByRole("tab")) {
+      const id = t.getAttribute("aria-controls");
+      expect(id).toBeTruthy();
+      expect(document.getElementById(id ?? "")).toHaveAttribute("role", "tabpanel");
+    }
+  });
+
+  test("Call tree shows its panel and hides the console, which stays mounted with its scroll position", () => {
+    render(<App />);
+    // NOTE: jsdom has no layout, so the scrollTop checks pass even if the node were unmounted and rebuilt. The node
+    // identity checks are the real guard; the real scroll behaviour across a tab switch is exercised in scripts/browser-check.mjs.
+    const consoleNode = screen.getByTestId("console");
+    consoleNode.scrollTop = 40;
+    fireEvent.click(tab("Call tree"));
+    expect(tab("Call tree")).toHaveAttribute("aria-selected", "true");
+    expect(document.getElementById(tab("Call tree").getAttribute("aria-controls") ?? "")).toBeVisible();
+    expect(screen.getByTestId("console")).toBe(consoleNode);
+    expect(consoleNode).not.toBeVisible();
+    fireEvent.click(tab("Console"));
+    expect(consoleNode).toBeVisible();
+    expect(screen.getByTestId("console")).toBe(consoleNode);
+    expect(consoleNode.scrollTop).toBe(40);
+  });
+
+  test("the Problems tab shows the Problems panel", () => {
+    render(<App />);
+    fireEvent.click(tab("Problems"));
+    const panel = document.getElementById(tab("Problems").getAttribute("aria-controls") ?? "");
+    expect(panel).toBeVisible();
+    expect(within(panel as HTMLElement).getByTestId("problems")).toBeVisible();
+  });
+
+  test("ArrowRight on a focused tab moves the selection, ArrowLeft wraps back", () => {
+    render(<App />);
+    tab("Console").focus();
+    fireEvent.keyDown(tab("Console"), { key: "ArrowRight" });
+    expect(tab("Call tree")).toHaveAttribute("aria-selected", "true");
+    expect(tab("Call tree")).toHaveFocus();
+    expect(useApp.getState().bottomTab).toBe("callTree");
+    fireEvent.keyDown(tab("Call tree"), { key: "ArrowLeft" });
+    fireEvent.keyDown(tab("Console"), { key: "ArrowLeft" });
+    expect(tab("Problems")).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("the arrows, Home and End on a focused tab do not move the timeline", async () => {
+    await startFixtureRun("recursion");
+    render(<App />);
+    await act(async () => fireEvent.keyDown(document.body, { key: "ArrowRight" }));
+    await vi.waitFor(() => expect(useApp.getState().cur).toBe(1));
+    tab("Console").focus();
+    for (const key of ["ArrowRight", "ArrowLeft", "End", "Home"]) {
+      await act(async () => fireEvent.keyDown(document.activeElement as Element, { key }));
+      await act(async () => undefined);
+    }
+    expect(useApp.getState().cur).toBe(1);
+    expect(useApp.getState().bottomTab).toBe("console"); // right, left, End to Problems, Home back to Console
+  });
+
+  test("the arrows on the focused call tree move its rows, not the timeline", async () => {
+    await startFixtureRun("recursion");
+    render(<App />);
+    fireEvent.click(tab("Call tree"));
+    const tree = await screen.findByRole("tree");
+    tree.focus();
+    const before = useApp.getState().cur;
+    for (const key of ["ArrowRight", "End"]) {
+      await act(async () => fireEvent.keyDown(tree, { key }));
+      await act(async () => undefined);
+      expect(useApp.getState().cur).toBe(before);
+    }
+  });
+
+  test("the arrows on a focused expander of the call tree do not move the timeline either", async () => {
+    // jsdom has no layout: a 240px viewport gives the tree its rows.
+    const saved = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight");
+    Object.defineProperty(Element.prototype, "clientHeight", { configurable: true, get: (): number => 240 });
+    try {
+      await startFixtureRun("recursion");
+      render(<App />);
+      fireEvent.click(tab("Call tree"));
+      const expander = await screen.findByRole("button", { name: "Expand" });
+      expander.focus(); // a click on the chevron leaves the focus on it, not on the tree
+      const before = useApp.getState().cur;
+      for (const key of ["ArrowRight", "End"]) {
+        await act(async () => fireEvent.keyDown(document.activeElement as Element, { key }));
+        await act(async () => undefined);
+        expect(useApp.getState().cur).toBe(before);
+      }
+    } finally {
+      if (saved) Object.defineProperty(Element.prototype, "clientHeight", saved);
+    }
+  });
+
+  test("Alt+ArrowRight on a focused tab steps over and leaves the selected tab alone", async () => {
+    await startFixtureRun("recursion");
+    render(<App />);
+    await act(async () => fireEvent.keyDown(document.body, { key: "ArrowRight" }));
+    await vi.waitFor(() => expect(useApp.getState().cur).toBe(1));
+    tab("Console").focus();
+    await act(async () => fireEvent.keyDown(tab("Console"), { key: "ArrowRight", altKey: true }));
+    await vi.waitFor(() => expect(useApp.getState().cur).toBeGreaterThan(1));
+    expect(useApp.getState().bottomTab).toBe("console");
+    for (const mod of [{ shiftKey: true }, { ctrlKey: true }, { metaKey: true }]) {
+      await act(async () => fireEvent.keyDown(tab("Console"), { key: "ArrowRight", ...mod }));
+      expect(useApp.getState().bottomTab).toBe("console");
+    }
+  });
+
+  test("an input_request selects Console again", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    render(<App />);
+    fireEvent.click(tab("Problems"));
+    expect(tab("Console")).toHaveAttribute("aria-selected", "false");
+    await act(async () => b.emit({ t: "input_request", prompt: "Name? " }));
+    expect(tab("Console")).toHaveAttribute("aria-selected", "true");
+  });
+});

@@ -51,6 +51,9 @@ export interface Project {
   entry: string | null;
 }
 
+export const BOTTOM_TABS = ["console", "callTree", "problems"] as const;
+export type BottomTab = (typeof BOTTOM_TABS)[number];
+
 export interface AppState {
   tabs: Tab[];
   activeId: string;
@@ -72,6 +75,8 @@ export interface AppState {
   speed: number;
   selected: Selection | null;
   goToOpen: boolean;
+  /** Selected tab of the bottom panel. */
+  bottomTab: BottomTab;
   /** Id of a tab with unsaved edits that the user is closing. */
   closing: string | null;
   /** Id of a tab whose file changed on disk since the app read it: reload, overwrite or save as. */
@@ -107,6 +112,7 @@ export const useApp = create<AppState>(() => ({
   speed: 1,
   selected: null,
   goToOpen: false,
+  bottomTab: "console",
   closing: null,
   conflict: null,
   quitting: false,

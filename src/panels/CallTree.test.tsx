@@ -1,0 +1,161 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import "@/i18n";
+import { useApp } from "@/store";
+import { command } from "@/trace/client";
+import type { CallRow } from "@/trace/types";
+import { goTo } from "@/controller";
+import { resetApp, startFixtureRun, type Backend } from "@/test-support";
+import { CallTree } from "./CallTree";
+
+beforeEach(() => resetApp());
+
+// jsdom has no layout: give every scroll area a 240px viewport (10 rows of 24px).
+const saved = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight");
+beforeAll(() => {
+  Object.defineProperty(Element.prototype, "clientHeight", { configurable: true, get: (): number => 240 });
+});
+afterAll(() => {
+  if (saved) Object.defineProperty(Element.prototype, "clientHeight", saved);
+});
+
+const tree = (): HTMLElement => screen.getByRole("tree");
+const items = (): HTMLElement[] => within(tree()).queryAllByRole("treeitem");
+const level = (el: HTMLElement): number => Number(el.getAttribute("aria-level"));
+const rowOf = (text: string): HTMLElement => {
+  const hit = items().find((r) => r.textContent?.includes(text));
+  if (!hit) throw new Error(`no row with ${text}: ${items().map((r) => r.textContent).join(" | ")}`);
+  return hit;
+};
+const cur = (): number | null => useApp.getState().cur;
+
+/** A finished recursion run with the Call tree tab shown. */
+async function shown(opts: { live?: boolean } = {}): Promise<Backend> {
+  const b = await startFixtureRun("recursion", opts);
+  useApp.setState({ bottomTab: "callTree" });
+  render(<CallTree />);
+  await waitFor(() => expect(items().length).toBeGreaterThan(1));
+  return b;
+}
+
+describe("call tree (N2)", () => {
+  test("rows show the function, its line and the return value, at the depth of the call", async () => {
+    await shown();
+    // The module call is the root, opened: its children are one level down
+    const [root, fact] = items();
+    expect(root?.textContent).toContain("<module>");
+    expect(level(root as HTMLElement)).toBe(1);
+    expect(fact?.textContent).toContain("fact");
+    expect(fact?.textContent).toContain("line 1");
+    expect(fact?.textContent).toContain("→ 120");
+    expect(level(fact as HTMLElement)).toBe(2);
+    expect(fact).toHaveAttribute("aria-expanded", "false");
+
+    // Opening fact shows the call it made, one level deeper, with its own return value
+    fireEvent.click(within(fact as HTMLElement).getByRole("button", { name: "Expand" }));
+    await waitFor(() => expect(items().find((r) => r.textContent?.includes("→ 24"))).toBeDefined());
+    expect(level(rowOf("→ 24"))).toBe(3);
+    expect(fact).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(within(rowOf("→ 120")).getByRole("button", { name: "Collapse" }));
+    expect(items().find((r) => r.textContent?.includes("→ 24"))).toBeUndefined();
+  });
+
+  test("a running call shows a marker and a call that raised says so", async () => {
+    await shown({ live: true });
+    const rows: CallRow[] = [
+      { id: 90, parent: 1, func: "slow", file_id: 0, line: 3, start_step: 1, end_step: null, ret: null, child_count: 0 },
+      { id: 91, parent: 1, func: "boom", file_id: 0, line: 4, start_step: 2, end_step: 5, ret: null, child_count: 0 },
+    ];
+    const real = vi.mocked(command).getMockImplementation() as (cmd: string, args: unknown) => Promise<unknown>;
+    vi.mocked(command).mockImplementation((async (cmd: string, args: { parent: number }) =>
+      cmd === "get_calls" && args.parent === 1 ? { calls: rows, total: 2 } : real(cmd, args)) as never);
+    // Closing and opening the module call again asks it again
+    fireEvent.click(within(rowOf("<module>")).getByRole("button", { name: "Collapse" }));
+    fireEvent.click(within(rowOf("<module>")).getByRole("button", { name: "Expand" }));
+    await waitFor(() => expect(rowOf("slow")).toBeDefined());
+    expect(rowOf("slow").textContent).toContain("running");
+    expect(rowOf("slow").textContent).not.toContain("→");
+    expect(rowOf("boom").textContent).toContain("raised");
+    expect(rowOf("boom").textContent).not.toContain("→");
+  });
+
+  test("clicking a row moves cur to the first step of that call", async () => {
+    await shown();
+    expect(cur()).toBe(0);
+    fireEvent.click(rowOf("→ 120"));
+    await waitFor(() => expect(cur()).toBe(4)); // call 2 starts at step 4
+  });
+
+  test("the keyboard walks the tree: Down, Right to expand, Enter to jump, Left to collapse", async () => {
+    await shown();
+    act(() => tree().focus());
+    expect(tree()).toHaveFocus();
+    fireEvent.keyDown(tree(), { key: "ArrowDown" }); // module -> fact
+    expect(tree().getAttribute("aria-activedescendant")).toBe(rowOf("→ 120").id);
+    fireEvent.keyDown(tree(), { key: "ArrowRight" }); // opens fact
+    await waitFor(() => expect(items().find((r) => r.textContent?.includes("→ 24"))).toBeDefined());
+    fireEvent.keyDown(tree(), { key: "ArrowRight" }); // already open: goes to its first child
+    expect(tree().getAttribute("aria-activedescendant")).toBe(rowOf("→ 24").id);
+    fireEvent.keyDown(tree(), { key: "Enter" });
+    await waitFor(() => expect(cur()).toBe(7)); // call 3 starts at step 7
+    fireEvent.keyDown(tree(), { key: "ArrowLeft" }); // a closed call: goes to its parent
+    expect(tree().getAttribute("aria-activedescendant")).toBe(rowOf("→ 120").id);
+    fireEvent.keyDown(tree(), { key: "ArrowLeft" }); // an open call: closes
+    expect(rowOf("→ 120")).toHaveAttribute("aria-expanded", "false");
+    expect(items().find((r) => r.textContent?.includes("→ 24"))).toBeUndefined();
+    fireEvent.keyDown(tree(), { key: "ArrowUp" });
+    expect(tree().getAttribute("aria-activedescendant")).toBe(rowOf("<module>").id);
+  });
+
+  test("100k children: the DOM stays bounded, and the page under the scroll position is loaded on demand", async () => {
+    const b = await startFixtureRun("recursion");
+    const real = vi.mocked(command).getMockImplementation() as (cmd: string, args: unknown) => Promise<unknown>;
+    const total = 100_000;
+    vi.mocked(command).mockImplementation((async (cmd: string, args: { parent: number; offset: number; limit: number }) => {
+      if (cmd !== "get_calls" || args.parent !== 1) return real(cmd, args);
+      b.log.push({ cmd, args });
+      const n = Math.max(0, Math.min(args.limit, total - args.offset));
+      const calls: CallRow[] = Array.from({ length: n }, (_, i) => ({
+        id: 1000 + args.offset + i, parent: 1, func: `child${args.offset + i}`, file_id: 0, line: 1, start_step: 1, end_step: 2, ret: "None", child_count: 0,
+      }));
+      return { calls, total };
+    }) as never);
+    useApp.setState({ bottomTab: "callTree" });
+    render(<CallTree />);
+    await waitFor(() => expect(items().length).toBeGreaterThan(5));
+    expect(items().length).toBeLessThan(100);
+    expect(tree().textContent).toContain("child0");
+
+    tree().scrollTop = 24 * 50_000;
+    fireEvent.scroll(tree());
+    await waitFor(() => expect(b.log.some((l) => l.cmd === "get_calls" && l.args.parent === 1 && (l.args.offset as number) === 49_800)).toBe(true));
+    await waitFor(() => expect(tree().textContent).toContain("child49999"));
+    expect(items().length).toBeLessThan(100);
+    expect(items().find((r) => r.textContent?.includes("child0"))).toBeUndefined();
+  });
+
+  test("the row of the call that owns the current step is marked, and only when it is loaded", async () => {
+    await shown();
+    const current = (): HTMLElement[] => items().filter((r) => r.hasAttribute("aria-current"));
+    // Step 0 belongs to the module call
+    expect(current().map((r) => r.textContent)).toEqual([rowOf("<module>").textContent]);
+    fireEvent.click(within(rowOf("→ 120")).getByRole("button", { name: "Expand" }));
+    await waitFor(() => expect(items().find((r) => r.textContent?.includes("→ 24"))).toBeDefined());
+    // Step 7 is inside the second fact call (call 3, returns 24)
+    await act(() => goTo(7));
+    await waitFor(() => expect(current()).toHaveLength(1));
+    expect(current()[0]).toBe(rowOf("→ 24"));
+    expect(current()[0]).toHaveAttribute("aria-current", "true");
+    // Step 10 is inside call 4, whose parent is not open: no row is marked
+    await act(() => goTo(10));
+    await waitFor(() => expect(cur()).toBe(10));
+    expect(current()).toHaveLength(0);
+  });
+
+  test("without a run it says where the call tree will appear", () => {
+    useApp.setState({ bottomTab: "callTree" });
+    render(<CallTree />);
+    expect(screen.queryByRole("tree")).toBeNull();
+    expect(screen.getByText("The call tree appears here.")).toBeInTheDocument();
+  });
+});

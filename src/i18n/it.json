@@ -104,6 +104,19 @@
       "stepOut": "Nessun chiamante a cui uscire"
     }
   },
+  "bottomTabs": {
+    "label": "Pannelli inferiori"
+  },
+  "callTree": {
+    "title": "Albero delle chiamate",
+    "placeholder": "L'albero delle chiamate appare qui.",
+    "line": "riga {{n}}",
+    "running": "in esecuzione",
+    "raised": "eccezione",
+    "loading": "Caricamento...",
+    "expand": "Espandi",
+    "collapse": "Comprimi"
+  },
   "console": {
     "title": "Console",
     "empty": "L'output del programma appare qui.",
@@ -121,6 +134,7 @@
     "cancel": "Annulla"
   },
   "problems": {
+    "title": "Problemi",
     "empty": "Nessuna eccezione in questa esecuzione.",
     "caught": "catturata",
     "uncaught": "non catturata",

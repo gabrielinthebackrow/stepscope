@@ -393,6 +393,7 @@ function onEvent(id: RunId, e: RunEvent): void {
       break;
     case "input_request":
       set((s) => (s.run?.id === id ? { run: { ...s.run, status: "input", inputs: [...s.run.inputs, e.prompt] } } : s));
+      set({ bottomTab: "console" });
       break;
     case "limit_reached":
       if (states) states.steps = e.steps;

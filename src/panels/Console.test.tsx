@@ -374,6 +374,34 @@ describe("scrolling follows the output and holds its place (review frontend#12)"
     }
   });
 
+  test("a step reached while the tab is hidden is followed when the tab is shown, a hide and show at one step keeps the scroll", async () => {
+    await startFixtureRun("exception");
+    serve(total, text);
+    const scroll = fakeScroll();
+    try {
+      const { container } = render(<Console />);
+      await act(() => goTo(12));
+      await vi.waitFor(() => expect(texts(container).at(-1)).toBe(`line ${total - 1}`));
+      const el = container.querySelector<HTMLElement>("[data-testid=console]") as HTMLElement;
+      // same step: the user scrolled up, hides and shows the tab, the place is kept
+      el.scrollTop = 1234;
+      act(() => useApp.setState({ bottomTab: "callTree" }));
+      act(() => useApp.setState({ bottomTab: "console" }));
+      expect(el.scrollTop).toBe(1234);
+      // a new step while hidden: nothing can scroll now, and the follow happens when the tab is shown
+      act(() => useApp.setState({ bottomTab: "callTree" }));
+      const before = scroll.sets.length;
+      await act(() => goTo(11));
+      await vi.waitFor(() => expect(texts(container).length).toBeGreaterThan(0));
+      expect(scroll.sets.slice(before)).toEqual([]);
+      el.scrollTop = 0;
+      act(() => useApp.setState({ bottomTab: "console" }));
+      expect(el.scrollTop).toBe(5000);
+    } finally {
+      scroll.restore();
+    }
+  });
+
   test("a window that slides to the earlier output keeps the line under the top edge where it was", async () => {
     await startFixtureRun("exception");
     serve(total, text);
