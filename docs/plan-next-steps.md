@@ -3470,3 +3470,11 @@ Minor findings:
 
 Candidates (outside the list):
 - BS6: `find()` walks the whole mounted DMG with `readdirSync`; an unreadable folder (for example a root-owned `.Trashes`) would throw EACCES before `Stepscope.app` is reached. To confirm in the macOS legs of the post-merge dry run; if it happens, start the search at `<mount>/Stepscope.app`.
+
+## Steps 6-7 lane 23 release configuration and restart: status and candidates
+
+Closed points: none. All points closed.
+
+Minor findings: none.
+
+Candidates (outside the list): none.

@@ -1,6 +1,6 @@
 [package]
 name = "stepscope"
-version = "0.1.0"
+version = "1.0.0"
 description = "Step-by-step Python execution visualizer"
 edition = "2021"
 license = "MIT"
