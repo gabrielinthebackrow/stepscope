@@ -81,9 +81,9 @@ export function TopBar() {
             onClick={() => activateTab(tb.id)}
           >
             <FileCode2 size={13} className={tb.id === activeId ? "text-accent" : ""} />
-            <span>{tb.name}</span>
+            <span className={cn(tb.trace && "italic")}>{tb.name}</span>
             {tb.dirty && <span className="size-1.5 rounded-full bg-muted" title={t("top.unsaved")} />}
-            {tabs.length > 1 && (
+            {(tb.trace || tabs.some((x) => x.id !== tb.id && !x.trace)) && (
               <button
                 className="rounded p-0.5 opacity-0 hover:bg-surface-2 group-hover:opacity-100 focus-visible:opacity-100"
                 onClick={(e) => {
@@ -109,7 +109,7 @@ export function TopBar() {
         </button>
         <button
           className="btn-icon"
-          disabled={!tab}
+          disabled={!tab || tab.trace !== undefined}
           onClick={() => tab && void saveTab(tab.id)}
           title={t("top.save")}
           aria-label={t("top.save")}

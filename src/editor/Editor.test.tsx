@@ -238,6 +238,24 @@ describe("jump to a line (F21)", () => {
   });
 });
 
+describe("the traced source of a file without a tab (M4)", () => {
+  test("stepping into util.py shows its source read-only, with the current line on the right line", async () => {
+    await startFixtureRun("project");
+    const main = useApp.getState().tabs[0];
+    useApp.setState({ tabs: main ? [main] : [], activeId: "t1" }); // only main.py is open
+    await mount();
+    await act(() => goTo(7)); // util.py, line 2
+    const trace = useApp.getState().tabs.find((t) => t.trace);
+    expect(trace).toBeDefined();
+    await vi.waitFor(() => expect(fake.path).toBe(trace?.id));
+    expect(fake.options.readOnly).toBe(true);
+    await vi.waitFor(() => expect(lines("line-current")).toEqual([2]));
+    await act(() => discardTrace());
+    expect(useApp.getState().tabs.some((t) => t.trace)).toBe(false);
+    await vi.waitFor(() => expect(fake.path).toBe("t1"));
+  });
+});
+
 describe("current line (F23)", () => {
   test("the current and the previous line are decorated, the previous only when it differs", async () => {
     const b = await startFixtureRun("recursion");

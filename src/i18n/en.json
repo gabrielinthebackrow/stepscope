@@ -11,6 +11,7 @@
     "settingsSoon": "Settings (coming soon)",
     "open": "Open file",
     "openFolder": "Open folder",
+    "traceTab": "{{name}} (trace)",
     "save": "Save",
     "newFile": "New file",
     "recent": "Recent files",

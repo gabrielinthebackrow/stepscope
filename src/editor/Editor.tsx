@@ -5,7 +5,7 @@ import { Lock } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { discardTrace, editTab, jumpToLine, moveBreakpoints, reportFor, toggleBreakpoint } from "@/controller";
-import { activeTab, fileIdOf, locksEditor, useApp } from "@/store";
+import { activeTab, locksEditor, tabFileId, useApp } from "@/store";
 import { command } from "@/trace/client";
 import type { ExceptionSummary } from "@/trace/types";
 import { cn } from "@/lib/utils";
@@ -80,9 +80,9 @@ export function EditorPane() {
     knownIds.current = ids;
   }, [m, tabIds]);
 
-  const fileId = fileIdOf(run, tab?.path ?? null);
+  const fileId = tabFileId(run, tab);
   // A pending launch owns its entry tab: an edit now would not be the text that the run attaches with.
-  const readOnly = locksEditor(run) || (starting !== null && starting === tab?.id);
+  const readOnly = locksEditor(run) || (starting !== null && starting === tab?.id) || tab?.trace !== undefined;
 
   // Follow the system theme.
   useEffect(() => {

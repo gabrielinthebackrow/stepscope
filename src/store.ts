@@ -15,6 +15,8 @@ export interface Tab {
   rev: number;
   /** Text of the file as last read or written by the app, null for a file never saved. */
   disk: string | null;
+  /** A read-only view of the source that the trace ran for `file_id`, opened by stepping into a file that has no tab (F3). Never saved, closed with the trace. */
+  trace?: { file_id: number };
 }
 
 export type RunStatus = "running" | "input" | "paused" | "done";
@@ -116,6 +118,10 @@ export const activeTab = (s: AppState): Tab | undefined => s.tabs.find((t) => t.
 export function fileIdOf(run: RunInfo | null, path: string | null): number | undefined {
   return path === null ? undefined : run?.files.find((f) => f.path === path)?.id;
 }
+
+/** `file_id` of the trace file that a tab shows: the one it was opened for (a trace tab), or the one at its path. */
+export const tabFileId = (run: RunInfo | null, tab: Tab | undefined): number | undefined =>
+  tab?.trace?.file_id ?? fileIdOf(run, tab?.path ?? null);
 
 /** The process may still run or wait (not `done`): the only state in which Stop does something. */
 export const isLive = (run: RunInfo | null): boolean => run !== null && run.status !== "done";

@@ -1259,6 +1259,97 @@ describe("a folder opened as a project (F3)", () => {
   });
 });
 
+describe("the traced source of a file that has no tab (F3, M4)", () => {
+  const main = { id: "t1", path: "/project/main.py", name: "main.py", text: "import util\ntotal = util.double(2)\nprint(total)\n", dirty: false, rev: 0, disk: "import util\ntotal = util.double(2)\nprint(total)\n" };
+  const UTIL = "def double(x):\n    return x * 2\n";
+  /** The project fixture, run from main.py with only that tab open. */
+  async function started(extra: object[] = []): Promise<void> {
+    await startFixtureRun("project");
+    useApp.setState({ tabs: [main, ...extra] as never, activeId: "t1" });
+  }
+  const traceTabs = () => useApp.getState().tabs.filter((t) => t.trace);
+
+  test("stepping into util.py opens a read-only trace tab with its source and shows it", async () => {
+    await started();
+    await act(() => ctl.goTo(7)); // util.py, line 2
+    const [tab] = traceTabs();
+    expect(tab).toMatchObject({ path: null, name: "util.py (trace)", text: UTIL, dirty: false, trace: { file_id: 1 } });
+    expect(useApp.getState().activeId).toBe(tab?.id);
+    await act(() => ctl.goTo(9)); // back in main.py
+    expect(useApp.getState().activeId).toBe("t1");
+    await act(() => ctl.goTo(3)); // util.py again: the same tab
+    expect(traceTabs()).toHaveLength(1);
+    expect(useApp.getState().activeId).toBe(tab?.id);
+  });
+
+  test("a tab of the file with the traced text is used, a tab whose text differs is not", async () => {
+    await started([{ id: "t2", path: "/project/util.py", name: "util.py", text: UTIL, dirty: false, rev: 0, disk: UTIL }]);
+    await act(() => ctl.goTo(7));
+    expect(useApp.getState().activeId).toBe("t2");
+    expect(traceTabs()).toHaveLength(0);
+    useApp.setState((s) => ({ tabs: s.tabs.map((t) => (t.id === "t2" ? { ...t, text: UTIL + "# edited\n", dirty: true } : t)), activeId: "t1" }));
+    await act(() => ctl.goTo(9));
+    await act(() => ctl.goTo(7));
+    expect(traceTabs()).toHaveLength(1);
+    expect(useApp.getState().activeId).toBe(traceTabs()[0]?.id);
+  });
+
+  test("a CRLF file on disk does not make its own tab look different from the traced source", async () => {
+    await started([{ id: "t2", path: "/project/util.py", name: "util.py", text: UTIL.replaceAll("\n", "\r\n"), dirty: false, rev: 0, disk: null }]);
+    await act(() => ctl.goTo(7));
+    expect(useApp.getState().activeId).toBe("t2");
+    expect(traceTabs()).toHaveLength(0);
+  });
+
+  test("the trace tabs go when the trace is discarded or a new run starts, and the entry tab comes back", async () => {
+    await started();
+    await act(() => ctl.goTo(7));
+    expect(traceTabs()).toHaveLength(1);
+    await act(() => ctl.discardTrace());
+    expect(useApp.getState().tabs.map((t) => t.id)).toEqual(["t1"]);
+    expect(useApp.getState().activeId).toBe("t1");
+  });
+
+  test("a trace tab is never saved, and Run on it runs the entry tab", async () => {
+    await started();
+    await act(() => ctl.goTo(7));
+    const id = useApp.getState().activeId;
+    expect(await ctl.saveTab(id)).toBeNull();
+    expect(save).not.toHaveBeenCalled();
+    expect(writeTextFileAtomic).not.toHaveBeenCalled();
+    vi.mocked(startRun).mockClear();
+    vi.mocked(readSourceFile).mockResolvedValue(main.text);
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/project/main.py" });
+    expect(traceTabs()).toHaveLength(0); // the new run starts without the old trace tabs
+  });
+
+  test("the top bar marks the trace tab, can close it, and does not offer to save it", async () => {
+    await started();
+    render(<TopBar />);
+    await act(() => ctl.goTo(7));
+    expect(screen.getByRole("tab", { name: /util\.py \(trace\)/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    // main.py is the only file tab: it cannot be closed, the trace tab can
+    expect(screen.getAllByRole("button", { name: "Close tab" })).toHaveLength(1);
+    await act(async () => screen.getByRole("button", { name: "Close tab" }).click());
+    expect(traceTabs()).toHaveLength(0);
+    expect(useApp.getState().activeId).toBe("t1");
+  });
+
+  test("closing the entry tab drops the trace and its trace tabs with it; the last tab of its own cannot be closed", async () => {
+    await started();
+    await act(() => ctl.goTo(7));
+    ctl.closeTab("t1");
+    expect(useApp.getState().tabs.map((t) => t.id)).toContain("t1"); // t1 is the only file tab
+    useApp.setState((s) => ({ tabs: [...s.tabs, { id: "t9", path: "/project/other.py", name: "other.py", text: "", dirty: false, rev: 0, disk: "" }] }));
+    ctl.closeTab("t1");
+    expect(useApp.getState().tabs.map((t) => t.id)).toEqual(["t9"]);
+    expect(useApp.getState().activeId).toBe("t9");
+    expect(useApp.getState().run).toBeNull();
+  });
+});
+
 describe("a launch that has not answered yet (review frontend#2, integration#6)", () => {
   const tab = { id: "t1", path: "/p/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: "x" };
   async function pending(): Promise<{ b: ReturnType<typeof backendFor>; reply: (id: number) => void; launch: Promise<void> }> {
