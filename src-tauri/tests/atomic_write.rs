@@ -226,6 +226,31 @@ mod unix_access {
         assert_eq!(names(dir.path()), ["main.py"]);
     }
 
+    /// Kills the child on drop so that the tempdir can be removed.
+    struct Running(std::process::Child);
+
+    impl Drop for Running {
+        fn drop(&mut self) {
+            drop(self.0.kill());
+            drop(self.0.wait());
+        }
+    }
+
+    // The mode bits say writable, and even root cannot open a running program for writing
+    // (ETXTBSY); a rename would silently replace it. So this fails before the fix as root too.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_that_cannot_be_opened_for_writing_is_refused_whatever_its_mode_bits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("busy");
+        fs::copy("/bin/sleep", &path).unwrap();
+        chmod(&path, 0o755);
+        let _child = Running(std::process::Command::new(&path).arg("60").spawn().unwrap());
+        assert!(write_atomic(&path, "y = 1\n").is_err());
+        assert!(fs::metadata(&path).unwrap().len() > 100, "the program was replaced");
+        assert_eq!(names(dir.path()), ["busy"]);
+    }
+
     #[test]
     fn a_new_file_in_a_read_only_folder_is_refused() {
         if is_root() {
