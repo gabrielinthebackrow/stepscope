@@ -243,8 +243,12 @@ export function createMockBackend(): Backend {
     get_files: async ({ runId }) => current(runId).getFiles(),
     get_app_interpreter: async () => "/usr/bin/python3",
     list_interpreters: async () => [{ path: "/usr/bin/python3", version: [3, 13, 0], source: "app" }],
-    pip_list: async () => [{ name: "pip", version: "26.0" }],
-    pip_install: () => Promise.reject("pip_install is not available in the dev mock"),
+    pip_list: async () => ["pip", "numpy", "pandas", "python-dateutil", "pytz", "six", "tzdata"].map((name) => ({ name, version: "1.0" })),
+    // Streams a screenful of lines, as pip does.
+    pip_install: async ({ onEvent }) => {
+      for (let i = 1; i <= 30; i++) onEvent.onmessage({ t: "line", text: `Collecting package ${i}` });
+      return { status: "ok", code: 0, message: null };
+    },
     pip_cancel: async () => null,
     list_project_files: () => Promise.reject("list_project_files is not available in the dev mock"),
     write_text_file_atomic: () => Promise.reject("write_text_file_atomic is not available in the dev mock"),

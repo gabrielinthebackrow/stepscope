@@ -58,7 +58,7 @@ export interface ProjectListing {
   truncated: boolean;
 }
 
-export const BOTTOM_TABS = ["console", "callTree", "problems"] as const;
+export const BOTTOM_TABS = ["console", "callTree", "problems", "packages"] as const;
 export type BottomTab = (typeof BOTTOM_TABS)[number];
 
 export interface AppState {

@@ -1,6 +1,6 @@
 // Shared helpers for the UI tests: a fixture-backed `command`, and a way to start a run without Tauri.
 // A test file must mock the modules itself (vi.mock is hoisted per file):
-//   vi.mock("@/trace/client", () => ({ command: vi.fn(), startRun: vi.fn(), inTauri: true, isMock: false }));
+//   vi.mock("@/trace/client", () => ({ command: vi.fn(), startRun: vi.fn(), pipInstall: vi.fn(), inTauri: true, isMock: false }));
 import { readSourceFile } from "@/fs";
 import { vi } from "vitest";
 import { run } from "@/controller";

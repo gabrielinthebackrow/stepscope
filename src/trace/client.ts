@@ -1,7 +1,7 @@
 // Command client for the IPC contract (docs/ipc.md). Without Tauri, `npm run dev` serves the
 // fixtures through the same interface (see mock.ts).
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { Commands, RunConfig, RunEvent, RunId } from "./types";
+import type { Commands, PipEvent, PipResult, RunConfig, RunEvent, RunId } from "./types";
 
 export type Backend = <C extends keyof Commands>(
   cmd: C,
@@ -33,4 +33,11 @@ export function startRun(cfg: RunConfig, onEvent: (e: RunEvent) => void): Promis
   const channel = inTauri ? new Channel<RunEvent>() : ({} as Channel<RunEvent>);
   channel.onmessage = onEvent;
   return command("start_run", { cfg, onEvent: channel });
+}
+
+/** Installs `spec` into the app environment. `onEvent` receives every line of pip's output. */
+export function pipInstall(spec: string, onEvent: (e: PipEvent) => void): Promise<PipResult> {
+  const channel = inTauri ? new Channel<PipEvent>() : ({} as Channel<PipEvent>);
+  channel.onmessage = onEvent;
+  return command("pip_install", { spec, onEvent: channel });
 }

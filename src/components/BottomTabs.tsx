@@ -1,20 +1,21 @@
-// Bottom panel with tabs (PRD 8.1): Console, Call tree, Problems. Every panel stays mounted and is only hidden when
+// Bottom panel with tabs (PRD 8.1): Console, Call tree, Problems, Packages. Every panel stays mounted and is only hidden when
 // inactive, so the Console keeps its page cache and scroll position.
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { CallTree } from "@/panels/CallTree";
 import { Console } from "@/panels/Console";
+import { Packages } from "@/panels/Packages";
 import { Problems } from "@/panels/Problems";
 import { BOTTOM_TABS, useApp, type BottomTab } from "@/store";
 import { cn } from "@/lib/utils";
 
-const LABEL: Record<BottomTab, string> = { console: "console.title", callTree: "callTree.title", problems: "problems.title" };
+const LABEL: Record<BottomTab, string> = { console: "console.title", callTree: "callTree.title", problems: "problems.title", packages: "packages.title" };
 
 export function BottomTabs() {
   const { t } = useTranslation();
   const active = useApp((s) => s.bottomTab);
   const problemCount = useApp((s) => s.problemCount);
-  const buttons = useRef<Record<BottomTab, HTMLButtonElement | null>>({ console: null, callTree: null, problems: null });
+  const buttons = useRef<Record<BottomTab, HTMLButtonElement | null>>({ console: null, callTree: null, problems: null, packages: null });
 
   const onKeyDown = (e: KeyboardEvent): void => {
     // Alt+Right is step over, not a move between tabs.
@@ -63,6 +64,7 @@ export function BottomTabs() {
         {panel("console", <div className="flex h-full flex-col"><Console /></div>)}
         {panel("callTree", <CallTree />)}
         {panel("problems", <Problems />)}
+        {panel("packages", <Packages />)}
       </div>
     </section>
   );
