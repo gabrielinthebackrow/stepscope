@@ -14,6 +14,8 @@ export function BottomTabs() {
   const buttons = useRef<Record<BottomTab, HTMLButtonElement | null>>({ console: null, callTree: null, problems: null });
 
   const onKeyDown = (e: KeyboardEvent): void => {
+    // Alt+Right is step over, not a move between tabs.
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
     const to = e.key === "Home" ? 0 : e.key === "End" ? BOTTOM_TABS.length - 1 : null;
     if (step === 0 && to === null) return;

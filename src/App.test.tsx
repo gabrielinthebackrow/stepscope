@@ -810,6 +810,21 @@ describe("bottom tab strip (N0)", () => {
     expect(useApp.getState().bottomTab).toBe("console"); // right, left, End to Problems, Home back to Console
   });
 
+  test("Alt+ArrowRight on a focused tab steps over and leaves the selected tab alone", async () => {
+    await startFixtureRun("recursion");
+    render(<App />);
+    await act(async () => fireEvent.keyDown(document.body, { key: "ArrowRight" }));
+    await vi.waitFor(() => expect(useApp.getState().cur).toBe(1));
+    tab("Console").focus();
+    await act(async () => fireEvent.keyDown(tab("Console"), { key: "ArrowRight", altKey: true }));
+    await vi.waitFor(() => expect(useApp.getState().cur).toBeGreaterThan(1));
+    expect(useApp.getState().bottomTab).toBe("console");
+    for (const mod of [{ shiftKey: true }, { ctrlKey: true }, { metaKey: true }]) {
+      await act(async () => fireEvent.keyDown(tab("Console"), { key: "ArrowRight", ...mod }));
+      expect(useApp.getState().bottomTab).toBe("console");
+    }
+  });
+
   test("an input_request selects Console again", async () => {
     const b = await startFixtureRun("recursion", { live: true });
     render(<App />);
