@@ -100,8 +100,9 @@ export default function App() {
       <div className="flex h-full flex-col" inert={dialog}>
         <TopBar />
         {error && (
-          <div className="flex items-center gap-2 border-b border-border bg-surface-2 px-3 py-1.5 text-[12px]" role="alert">
-            <span className="min-w-0 flex-1 truncate">{error}</span>
+          <div className="flex items-start gap-2 border-b border-border bg-surface-2 px-3 py-1.5 text-[12px]" role="alert">
+            {/* The reason is read whole: a long path wraps (even inside a word), and past a few lines (max-h-20) the text scrolls. */}
+            <span className="max-h-20 min-w-0 flex-1 overflow-y-auto [overflow-wrap:anywhere]">{error}</span>
             <button className="btn-icon size-5" onClick={() => useApp.setState({ error: null })} aria-label={t("top.dismiss")}>
               <X size={12} />
             </button>

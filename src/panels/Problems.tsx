@@ -152,22 +152,24 @@ export function Problems() {
         </div>
       </div>
       {detail && (
-        <div data-testid="problems-detail" className="max-h-[45%] shrink-0 overflow-auto border-t border-border px-3 py-2">
+        // At least one traceback line (20 px) stays visible whatever the panel height: 1 px border + 2 x 8 px padding + 20 px.
+        <div data-testid="problems-detail" className="max-h-[45%] min-h-[37px] shrink-0 overflow-auto border-t border-border px-3 py-2">
           {detail.text === null ? (
             <span className="text-muted">{t("problems.noTraceback")}</span>
           ) : (
-            <>
+            // Copy sits beside the text, not above it: at the smallest panel the text keeps its first line in view.
+            <div className="flex items-start gap-2">
               <button
                 type="button"
-                className="mb-1 rounded border border-border px-2 py-0.5"
+                className="shrink-0 rounded border border-border px-2 py-0.5"
                 onClick={() => void navigator.clipboard.writeText(detail.text ?? "").catch(report)}
               >
                 {t("problems.copy")}
               </button>
-              <pre data-traceback className="m-0 font-mono text-[12px] leading-5 whitespace-pre-wrap">
+              <pre data-traceback className="m-0 min-w-0 flex-1 font-mono text-[12px] leading-5 whitespace-pre-wrap">
                 {detail.text}
               </pre>
-            </>
+            </div>
           )}
         </div>
       )}

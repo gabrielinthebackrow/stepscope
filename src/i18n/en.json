@@ -157,6 +157,7 @@
     "empty": "The program output appears here.",
     "loading": "Loading output...",
     "tracerOutput": "Tracer output",
+    "prompt": "Input prompt",
     "input": "Program input",
     "eof": "Send EOF (Ctrl+D)"
   },

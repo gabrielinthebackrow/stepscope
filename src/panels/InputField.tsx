@@ -17,11 +17,24 @@ function Field({ prompt }: { prompt: string }) {
   const area = useRef<HTMLLabelElement>(null);
   const id = useId();
   const refocus = useRef(false);
+  const [overflows, setOverflows] = useState(false);
 
   // The request takes the focus (Q6), so that the answer can be typed at once, unless the user is typing somewhere else.
   useEffect(() => {
     if (!typingElsewhere(document.activeElement)) box.current?.focus();
   }, []);
+
+  // A prompt taller than its area is reached with the keyboard (Shift+Tab from the field, then PageDown): WebKit does not
+  // focus a scroll area by itself. The area changes size with the bottom panel, so it is watched.
+  useEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    const measure = (): void => setOverflows(el.scrollHeight > el.clientHeight);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [prompt]);
 
   // A disabled field cannot take the focus: it comes back once the send is over, if the user had it in the field
   // and has not put it somewhere else meanwhile (then the body has it).
@@ -63,13 +76,15 @@ function Field({ prompt }: { prompt: string }) {
       <label
         ref={area}
         htmlFor={id}
+        {...(overflows ? { tabIndex: 0, role: "region", "aria-label": t("console.prompt") } : {})}
         className="block max-h-28 min-h-0 shrink overflow-y-auto px-3 pt-1.5 font-mono text-[12px] leading-4 break-words whitespace-pre-wrap"
       >
-        {prompt === "" ? t("console.input") : prompt}
+        <span id={`${id}-prompt`}>{prompt === "" ? t("console.input") : prompt}</span>
       </label>
       <div className="flex shrink-0 items-center gap-2 px-3 py-1.5">
         <input
           id={id}
+          aria-labelledby={`${id}-prompt`}
           ref={box}
           value={text}
           disabled={sending}
