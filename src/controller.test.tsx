@@ -1259,6 +1259,73 @@ describe("a folder opened as a project (F3)", () => {
   });
 });
 
+describe("the other files of a project are saved or checked before Run (F3, F6, M3)", () => {
+  const T = (id: string, path: string, text: string, disk: string | null, dirty = false) => ({ id, path, name: path.split("/").pop() ?? path, text, dirty, rev: dirty ? 1 : 0, disk });
+  const MAIN = "import util\n";
+  /** What is on disk, by path. */
+  const onDisk = (files: Record<string, string>): void => {
+    vi.mocked(readSourceFile).mockImplementation(async (p) => files[p] ?? Promise.reject("failed to open file at path: " + p + " with error: No such file or directory (os error 2)"));
+  };
+  const project = { root: "/proj", entry: null };
+
+  test("a dirty tab of the project is written before start_run, a clean one that matches the disk is not", async () => {
+    backendFor("recursion");
+    useApp.setState({
+      tabs: [T("t1", "/proj/main.py", MAIN, MAIN), T("t2", "/proj/util.py", "x = 2\n", "x = 1\n", true), T("t3", "/proj/pkg/clean.py", "c\n", "c\n")],
+      activeId: "t1",
+      project,
+    });
+    onDisk({ "/proj/main.py": MAIN, "/proj/util.py": "x = 1\n", "/proj/pkg/clean.py": "c\n" });
+    await ctl.run();
+    expect(writeTextFileAtomic).toHaveBeenCalledTimes(1);
+    expect(writeTextFileAtomic).toHaveBeenCalledWith("/proj/util.py", "x = 2\n");
+    expect(startRun).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(writeTextFileAtomic).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(startRun).mock.invocationCallOrder[0] ?? 0);
+    expect(useApp.getState().tabs.find((t) => t.id === "t2")).toMatchObject({ dirty: false, disk: "x = 2\n" });
+  });
+
+  test("a file of the project that changed on disk opens the conflict dialog and nothing starts", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [T("t1", "/proj/main.py", MAIN, MAIN), T("t2", "/proj/util.py", "x = 1\n", "x = 1\n")], activeId: "t1", project });
+    onDisk({ "/proj/main.py": MAIN, "/proj/util.py": "x = 99\n" });
+    await ctl.run();
+    expect(useApp.getState().conflict).toBe("t2");
+    expect(startRun).not.toHaveBeenCalled();
+    expect(writeTextFileAtomic).not.toHaveBeenCalled();
+    expect(useApp.getState().starting).toBeNull();
+  });
+
+  test("a dirty file of the project that changed on disk is not overwritten: the conflict dialog opens", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [T("t1", "/proj/main.py", MAIN, MAIN), T("t2", "/proj/util.py", "x = 2\n", "x = 1\n", true)], activeId: "t1", project });
+    onDisk({ "/proj/main.py": MAIN, "/proj/util.py": "x = 99\n" });
+    await ctl.run();
+    expect(useApp.getState().conflict).toBe("t2");
+    expect(startRun).not.toHaveBeenCalled();
+    expect(writeTextFileAtomic).not.toHaveBeenCalled();
+  });
+
+  test("tabs outside the project, untitled tabs and runs without a project are left alone", async () => {
+    backendFor("recursion");
+    const tabs = [
+      T("t1", "/proj/main.py", MAIN, MAIN),
+      T("t2", "/elsewhere/x.py", "x = 2\n", "x = 1\n", true),
+      { ...T("t3", "/x", "u\n", null, true), path: null, name: "untitled.py" },
+    ];
+    onDisk({ "/proj/main.py": MAIN });
+    useApp.setState({ tabs, activeId: "t1", project });
+    await ctl.run();
+    expect(writeTextFileAtomic).not.toHaveBeenCalled();
+    expect(startRun).toHaveBeenCalledTimes(1);
+    // no project: a single-file run, the other dirty tab of the same folder is not touched
+    vi.mocked(startRun).mockClear();
+    useApp.setState({ tabs: [T("t1", "/proj/main.py", MAIN, MAIN), T("t2", "/proj/util.py", "x = 2\n", "x = 1\n", true)], activeId: "t1", project: null });
+    await ctl.run();
+    expect(writeTextFileAtomic).not.toHaveBeenCalled();
+    expect(startRun).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("the traced source of a file that has no tab (F3, M4)", () => {
   const main = { id: "t1", path: "/project/main.py", name: "main.py", text: "import util\ntotal = util.double(2)\nprint(total)\n", dirty: false, rev: 0, disk: "import util\ntotal = util.double(2)\nprint(total)\n" };
   const UTIL = "def double(x):\n    return x * 2\n";

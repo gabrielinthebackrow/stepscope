@@ -435,6 +435,23 @@ async function prepareEntry(tab: Tab, live: () => boolean): Promise<string | nul
   return live() ? holdForConflict(tab.id) : null;
 }
 
+/**
+ * In project mode the tracer reads the other modules from disk: every other open tab of the project is saved if dirty, or
+ * compared with its file if clean, like the entry. False if the user must decide on one first (the conflict dialog is open).
+ */
+async function prepareProject(entryId: string, entry: string, live: () => boolean): Promise<boolean> {
+  const root = get().project?.root;
+  if (root === undefined || !isInside(root, entry)) return true;
+  const ids = get().tabs.filter((t) => t.id !== entryId && !t.trace && t.path !== null && isInside(root, t.path)).map((t) => t.id);
+  for (const id of ids) {
+    // The tab as it is now: an earlier file took time, and the tab may have been closed meanwhile.
+    const tab = get().tabs.find((t) => t.id === id);
+    if (!tab) continue;
+    if ((await prepareEntry(tab, live)) === null || !live()) return false;
+  }
+  return true;
+}
+
 export async function run(): Promise<void> {
   // The entry is the file pinned in the project, if it has a tab, else the active tab (Q12).
   const { tabs, project: pinned } = get();
@@ -462,6 +479,7 @@ export async function run(): Promise<void> {
     if (!isMock) {
       const saved = await prepareEntry(tab, live);
       if (!saved || !live()) return;
+      if (!(await prepareProject(tab.id, saved, live))) return;
       // NOTE: an edit typed while the save was pending leaves the tab dirty: nothing runs, the user presses Run again.
       const now = get().tabs.find((t) => t.id === tab.id);
       if (!now || now.dirty) return;
