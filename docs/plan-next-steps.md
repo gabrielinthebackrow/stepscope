@@ -3275,6 +3275,26 @@ Candidates (outside the list):
 - There is no React error boundary in `src/`: one render error in a visualizer card unmounted the editor and the timeline (the T1 symptom). A boundary around the visualizer panel would keep them alive for any future render bug.
 - DOC2 asks for a changelog "in Keep a Changelog style", whose usual heading is `## [1.0.0] - YYYY-MM-DD`. `scripts/release-notes.mjs` matches only when the first word of the heading equals the version, so a bracketed heading would make RL1 exit 1 (loudly). Write the heading without brackets, or let the script also accept `[x.y.z]`.
 
+## Steps 6-7 lane 2 export and view checks: status and candidates
+
+Closed points: EX1, EX2, EX3, EX4, H15. All points closed.
+
+Minor findings:
+- `src/viz/export.ts` (`renderSvg`, html-to-image): the exported image does not match the page for text that is slightly wider in the SVG renderer. On the live page JetBrains Mono advances 7.0 px per character at 12 px and 11.9 px; inside the SVG it advances 7.13 to 7.2 px. html-to-image fixes every element's width and height to the live values, so `kind "point"` shows as `"poin` and `moved(self, dx)` wraps out of its 28 px `function` card. Not a missing property (restoring `font-size` to 12px does not help). Look at the exported image, not only at counts, in a later point.
+- `src/viz/export.ts:63` (`dataUrl`): it never checks `response.ok`, so a failed font fetch embeds the error body as `font/woff2` and the text silently falls back to another font. It should reject or skip that font. The local `const dataUrl` in `renderSvg` (line 108) shadows the helper.
+- `src/viz/export.ts` (`usedFontCss`): `sheet.cssRules` is read without a guard; a cross-origin stylesheet would throw `SecurityError` and reject the whole export. None exists today (hardening).
+- `src/viz/export.ts:50` (`FACE_URL`): it matches only a `url(...)` ending in `.woff2`. Vite inlines font files under 4 KB as `data:font/woff2;base64,...`; the JetBrains Mono 400 cyrillic-ext and vietnamese faces are such, so they are skipped and those characters use a fallback font in the export. Accept a `data:font/woff2` source (no fetch needed).
+- `src/viz/export.ts` (`renderPng`): `await renderSvg(world)` runs before the `try`, so a failure of the SVG step (font fetch, html-to-image) rejects with the raw error, not `errors.exportFailed` (checked with `window.fetch` stubbed to reject: "net down"). EX4 sends failures to the banner, so an untranslated message can reach it. Move the call inside the `try`; browser-check only covers the null-blob case.
+- `scripts/browser-check.mjs` 19b/19c: they check only MIME type, size and proportions, so a blank canvas of the right size would pass. Checked by hand with a real deviceScaleFactor of 2: 1728 x 1472, 1834 distinct colors, 25.6% of pixels differ from the background. Add a check that pixels were drawn.
+- `scripts/browser-check.mjs` 19d: the export runs at 92% zoom (accepts 90% or more), not the 100% of the point; wheel steps from the 8% fit cannot land on 100%. Culling is still active (14 of 621 cards in the DOM), so the check is valid.
+- `src/viz/export.ts`: `registerWorldExport`/`exportWorld` (one global `mounted` slot) and the dev-only `window.__exportWorld` bridge (`import.meta.env.DEV`, absent from a release build) stay: `save.ts` uses the registry and browser-check 19d the bridge. Not in the point's file list.
+- `src/viz/Viz.tsx` (`saveAs`): the default file name takes the step at click time, but the capture runs after the save dialog returns; during Play the file can be named `prog.py-step-3.png` and show step 40. Stop playback when an export starts, or take the step when the capture runs.
+- `e2e/export.spec.mjs`: it wraps `window.fetch`, not `__TAURI_INTERNALS__.invoke` (both are non-writable), and answers with a path in the scratch `XDG_DATA_HOME`, not `$HOME`: a faked dialog never adds the path to the fs scope, so the point as written would need a `$HOME` write scope. "The picked path is in the fs scope" is verified in the plugin source (tauri-plugin-dialog 2.9.0 `commands.rs`), not at runtime. Read the plan text of EX4 with this when the full gate runs it. `e2e/run.mjs` now forwards `--spec`; `src/viz/save.ts` is a new file (browser-check bundles `export.ts` alone).
+- `docs/TDD.md:332` (H15): the edit goes beyond numbers: it drops "tranne la variabile `cur` dentro la catena" and adds the 30% and 55% minimums (they describe what browser-check checks, not a requirement). The commit message should say so. The depth-4 minimum reads better in the "alberi di profondita' da 2 a 4" clause than in the linked-list one.
+
+Candidates (outside the list):
+- `src/viz/Viz.tsx` (`exportWorld`): the two `requestAnimationFrame` waits have no time limit. If the webview stops delivering frames (window minimized or hidden during an export), the promise never settles, `exporting` stays true, and the view stays at scale 1 with every card mounted and the buttons busy. Unlikely (the export starts from a visible window). A timeout, or restoring the view when the page becomes visible, would remove it.
+
 ## Steps 6-7 lane 3 run and tabs in the controller: status and candidates
 
 Closed: H13 (tab of a file listed after its step), H12 (real file closes its trace tab), CA2 (Clear entry), CA4b (folder closes the untouched sample). All points closed.

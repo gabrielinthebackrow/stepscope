@@ -5,10 +5,10 @@
 //   2. dragging over the timeline asks the backend for no more steps than the pointer moved (frontend#8);
 //   3. the console of a 2,000,004-chunk output reaches its last line and stays far below the 33,554,432 px limit of
 //      the browser, with a bounded DOM (frontend#12);
-//   4. a heap of 621 objects fits the window with every card inside it (frontend#13);
+//   4. a heap of 621 objects fits the window with every card inside it, at 8% or more (frontend#13);
 //   5-6. an ordinary heap and a few small variables: whole cards, readable zoom, no overlap, no arrow over a card;
-//   7. linked lists and trees of instances: no overlap; no arrow over a card for lists (but `cur` into a chain, deferred),
-//      tree arrows may cross cards (D1);
+//   7. linked lists and trees of instances: no overlap; no arrow over a card for lists, `cur` into a chain included,
+//      tree arrows may cross cards (D1); Fit stays readable: 15-node list >= 30%, depth-4 tree >= 55%;
 //   8. the attributes of an opaque object open in an inspector panel, one at a time, and no card moves (D6);
 //   9. a card that moved to grow returns to its place at a step seen before;
 //   10. dict cards with descriptive keys and a long text value do not overlap the next card (D4), and Fit contains both;
@@ -23,6 +23,9 @@
 //   17. Next in the section control of a 3-d array moves no card, and four 50 x 20 arrays, one changing per step, keep a cached
 //       step within the N2 budget (W2).
 //   18. the install log of the Packages tab keeps its height beside a list of 7 packages in the default panel (U5).
+//   19. the current step exports as a standalone SVG that loads as an image, with every card and arrow, arrows unfilled, under
+//       600 KB (EX1); its PNG is the world size times the pixel ratio, at most 8,192 px on the longest side (EX2); at about 100% the
+//       export of 621 objects has all their cards although the DOM has only those near the viewport (EX3).
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -32,6 +35,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { build } from "vite";
 import { median, percentile } from "./stats.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -804,6 +808,7 @@ try {
     console.log(`     621 objects: ${o.cards} cards drawn at ${o.zoom}, ${r.inside} of them inside the viewport, ${o.n} overlapping pairs`);
     check(o.cards === 621 && r.inside === o.cards, "all 621 cards lie inside the window after the first fit");
     check(o.n === 0, "no two of the 621 cards overlap");
+    check(Number.parseInt(o.zoom, 10) >= 8, `Fit shows the 621 cards at 8% or more (${o.zoom})`);
     await page.close();
   }
 
@@ -906,8 +911,8 @@ try {
 
   // 7. Linked lists and trees of instances: nothing overlaps; no arrow of a list runs over a card that is not its own
   // (tree arrows may cross cards, D1: only their count is checked).
-  // (Not covered, see docs/plan-next-steps.md step 8: an arrow from a variable into the middle of a chain still crosses
-  // the nodes before it, and Fit shows these structures whole but small.)
+  // An arrow from a variable into the middle of a chain (`cur`) crosses no card either (route.ts). Fit shows these structures
+  // whole but small: the minimum zooms below are what it measures today.
   const treeJs = (depth) =>
     `const heap = {};
      const total = 2 ** ${depth} - 1;
@@ -929,16 +934,16 @@ try {
   const studentsJs = `const heap = { "1": { k: "list", items: [{ r: 2 }, { r: 3 }, { r: 4 }], len: 3 } };
      for (let o = 2; o <= 4; o++) heap[String(o)] = { k: "instance", cls: "Student", attrs: { name: { v: "s" + o }, grade: { v: o } } };
      return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { students: { r: 1 } } }], heap };`;
-  for (const [what, js, arrows, allowed] of [
+  for (const [what, js, arrows, allowed, minZoom] of [
     ["a list of 3 instances (its item arrows stay Bezier curves, as before)", studentsJs, 4, 2],
-    ["a linked list of 15 nodes", listJs(""), 15, 0],
-    ["a linked list of 15 nodes with `cur` into the middle", listJs(", cur: { r: 8 }"), 16, 1],
+    ["a linked list of 15 nodes", listJs(""), 15, 0, 30],
+    ["a linked list of 15 nodes with `cur` into the middle", listJs(", cur: { r: 8 }"), 16, 0],
     ["a binary tree of depth 3 with a wide node", namedTreeJs(complete(7), wide(7, 3)), 7, null],
     ["a binary tree of depth 4 with a wide node", namedTreeJs(complete(15), wide(15, 3)), 15, null],
     ["a tree with a wide card under a node that has children", namedTreeJs([[2, 3, 6], [4, 7], [5], [], [], [], []], [1, 1, 1, 40, 1, 40, 40]), 7, null],
     ["a binary tree of depth 2", treeJs(2), 3, null],
     ["a binary tree of depth 3", treeJs(3), 7, null],
-    ["a binary tree of depth 4", treeJs(4), 15, null],
+    ["a binary tree of depth 4", treeJs(4), 15, null, 55],
   ]) {
     const page = await openState(browser, served.url, js);
     const o = await page.evaluate(overlaps);
@@ -951,7 +956,8 @@ try {
       check(d.every((x) => !/ H.* V/.test(x ?? "")), "no arrow of a list of instances is an orthogonal route");
     }
     check(crossings.arrows === arrows, `${what} has ${arrows} arrows`);
-    if (allowed !== null) check(crossings.n <= allowed, `at most ${allowed} arrow(s) of ${what} run over a card that is not their own`);
+    if (allowed !== null) check(crossings.n <= allowed, allowed === 0 ? `no arrow of ${what} runs over a card that is not its own` : `at most ${allowed} arrow(s) of ${what} run over a card that is not their own`);
+    if (minZoom) check(Number.parseInt(o.zoom, 10) >= minZoom, `Fit shows ${what} at ${minZoom}% or more (${o.zoom})`);
     await page.close();
   }
 
@@ -1437,6 +1443,131 @@ try {
     console.log(`     4 arrays of 50 x 20, one changing per step: p50 ${percentile(result.out, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms (step shown: ${result.step})`);
     check(result.step && result.section, "the steps advanced and the chosen section stayed");
     check(p95 < N2_MS, `N2: a cached step updates in under ${N2_MS} ms (p95) with four 50 x 20 arrays in view`);
+    await page.close();
+  }
+  // 19. The current step as a standalone SVG (EX1): src/viz/export.ts is bundled on its own (the app bundle does not expose it) and
+  // loaded in the page. The text loads as an image, holds every card and arrow of the DOM, draws arrows unfilled, and stays small.
+  {
+    const lib = join(dist, "export-lib");
+    await build({
+      configFile: false,
+      logLevel: "error",
+      build: { lib: { entry: join(ROOT, "src/viz/export.ts"), name: "stepscopeExport", formats: ["iife"], fileName: () => "export.js" }, outDir: lib, emptyOutDir: true },
+    });
+    const page = await open(browser, served.url, "class_instances");
+    await page.keyboard.press("End"); // the last step has the most cards
+    await page.waitForSelector("[data-oid]");
+    await page.addScriptTag({ path: join(lib, "export.js") });
+    const r = await page.evaluate(async () => {
+      const world = document.querySelector("[data-heap]").parentElement;
+      const attrs = () => [...world.querySelectorAll("path.arrow, marker path")].map((p) => [...p.attributes].map((a) => `${a.name}=${a.value}`).join(" ")).join("|");
+      const attrsBefore = attrs();
+      const text = await window.stepscopeExport.renderSvg(world);
+      const restored = attrs() === attrsBefore && attrsBefore.includes("fill=var(--muted)");
+      const doc = new DOMParser().parseFromString(text, "image/svg+xml");
+      const arrows = [...doc.querySelectorAll("path.arrow")];
+      const loaded = await new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
+        img.onerror = () => resolve(null);
+        img.src = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
+      });
+      return {
+        restored,
+        parsed: doc.querySelector("parsererror") === null && doc.documentElement.localName === "svg",
+        loaded,
+        cards: doc.querySelectorAll("[data-oid]").length,
+        domCards: world.querySelectorAll("[data-oid]").length,
+        arrows: arrows.length,
+        domArrows: world.querySelectorAll("path.arrow").length,
+        unfilled: arrows.every((a) => a.getAttribute("fill") === "none"),
+        stroked: arrows.every((a) => /^(rgb|oklch|color|lab|#)/.test(a.getAttribute("stroke") ?? "")),
+        bytes: new TextEncoder().encode(text).length,
+      };
+    });
+    console.log(`     class_instances: ${r.cards} cards, ${r.arrows} arrows, ${Math.round(r.bytes / 1024)} KB, image ${r.loaded?.w} x ${r.loaded?.h}`);
+    check(r.parsed && r.loaded !== null, "the exported SVG parses and loads in an <img>");
+    check(r.domCards > 0 && r.cards === r.domCards, `the SVG holds every card of the DOM (${r.cards} of ${r.domCards})`);
+    check(r.domArrows > 0 && r.arrows === r.domArrows, `the SVG holds every arrow of the DOM (${r.arrows} of ${r.domArrows})`);
+    check(r.unfilled && r.stroked, "every arrow has fill=none and a resolved stroke color");
+    check(r.restored, "the attributes of the live arrows and arrowheads are the same after the export");
+    check(r.bytes < 600 * 1024, `the SVG is under 600 KB (${Math.round(r.bytes / 1024)} KB)`);
+    // 19b. The PNG (EX2) is the same image at the pixel ratio; the world plus its 24 px margin on each side.
+    const png = await page.evaluate(async () => {
+      Object.defineProperty(window, "devicePixelRatio", { value: 2, configurable: true });
+      const world = document.querySelector("[data-heap]").parentElement;
+      const blob = await window.stepscopeExport.renderPng(world);
+      const bitmap = await createImageBitmap(blob);
+      const toBlob = HTMLCanvasElement.prototype.toBlob; // an empty result (a canvas the browser refused) rejects with the i18n key
+      HTMLCanvasElement.prototype.toBlob = function (callback) { callback(null); };
+      const refused = await window.stepscopeExport.renderPng(world).then(() => null, (e) => e.message);
+      HTMLCanvasElement.prototype.toBlob = toBlob;
+      return { refused, type: blob.type, w: bitmap.width, h: bitmap.height, expectW: (world.offsetWidth + 48) * 2, expectH: (world.offsetHeight + 48) * 2 };
+    });
+    console.log(`     class_instances PNG at pixel ratio 2: ${png.w} x ${png.h}`);
+    check(png.type === "image/png" && Math.abs(png.w - png.expectW) <= 1 && Math.abs(png.h - png.expectH) <= 1, `the PNG is the world size times the pixel ratio (${png.w} x ${png.h}, expected ${png.expectW} x ${png.expectH})`);
+    check(png.refused === "errors.exportFailed", `an empty PNG rejects with errors.exportFailed (${png.refused})`);
+    await page.close();
+  }
+  // 19c. A world past the cap: the 621 object grid at pixel ratio 2 is scaled down so its longest side is 8,192 px, never cut.
+  {
+    const lib = join(dist, "export-lib");
+    const page = await openState(
+      browser,
+      served.url,
+      `const heap = { "1": { k: "list", items: Array.from({ length: 20 }, (_, i) => ({ r: 2 + i })), len: 20 } };
+       let oid = 22;
+       for (let i = 0; i < 20; i++) heap[String(2 + i)] = { k: "list", items: Array.from({ length: 30 }, () => ({ r: oid++ })), len: 30 };
+       for (let o = 22; o < oid; o++) heap[String(o)] = { k: "instance", cls: "Cell", attrs: { v: { v: o } } };
+       return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { grid: { r: 1 } } }], heap };`,
+    );
+    await page.addScriptTag({ path: join(lib, "export.js") });
+    const png = await page.evaluate(async () => {
+      Object.defineProperty(window, "devicePixelRatio", { value: 2, configurable: true });
+      const world = document.querySelector("[data-heap]").parentElement;
+      const blob = await window.stepscopeExport.renderPng(world);
+      const bitmap = await createImageBitmap(blob);
+      return { w: bitmap.width, h: bitmap.height, side: (Math.max(world.offsetWidth, world.offsetHeight) + 48) * 2, ratio: bitmap.width / bitmap.height, worldRatio: (world.offsetWidth + 48) / (world.offsetHeight + 48) };
+    });
+    console.log(`     621 objects PNG at pixel ratio 2: ${png.w} x ${png.h} (uncapped longest side ${png.side} px)`);
+    check(png.side > 8192, `the 621 grid at pixel ratio 2 is past the cap (${png.side} px)`);
+    check(Math.max(png.w, png.h) === 8192 && Math.abs(png.ratio - png.worldRatio) < 0.01, "its PNG has a longest side of 8,192 px and the proportions of the world");
+    await page.close();
+  }
+  // 19d. Whatever the zoom (EX3): at 100% only the cards near the viewport are in the DOM, yet the export has all 621 and the view goes back.
+  {
+    const lib = join(dist, "export-lib");
+    const page = await openState(
+      browser,
+      served.url,
+      `const heap = { "1": { k: "list", items: Array.from({ length: 20 }, (_, i) => ({ r: 2 + i })), len: 20 } };
+       let oid = 22;
+       for (let i = 0; i < 20; i++) heap[String(2 + i)] = { k: "list", items: Array.from({ length: 30 }, () => ({ r: oid++ })), len: 30 };
+       for (let o = 22; o < oid; o++) heap[String(o)] = { k: "instance", cls: "Cell", attrs: { v: { v: o } } };
+       return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { grid: { r: 1 } } }], heap };`,
+    );
+    await page.addScriptTag({ path: join(lib, "export.js") });
+    const zoom = () => page.evaluate(() => Number.parseInt(document.querySelector(".font-mono.w-10")?.textContent ?? "0", 10));
+    const corner = await page.locator(".dot-grid").boundingBox(); // the wheel zooms around the pointer: the frames and the first cards stay in view
+    await page.mouse.move(corner.x + 32, corner.y + 32);
+    for (let i = 0; i < 30 && (await zoom()) < 90; i++) await page.mouse.wheel(0, -200);
+    await page.waitForTimeout(300);
+    const level = await zoom();
+    const domCards = () => page.evaluate(() => document.querySelectorAll("[data-oid]").length);
+    const before = await domCards();
+    const t0 = Date.now();
+    const exported = await page.evaluate(async () => {
+      const text = await window.__exportWorld(window.stepscopeExport.renderSvg);
+      return new DOMParser().parseFromString(text, "image/svg+xml").querySelectorAll("[data-oid]").length;
+    });
+    const ms = Date.now() - t0;
+    await page.waitForTimeout(300);
+    const after = await domCards();
+    console.log(`     621 objects at ${level}%: ${before} cards in the DOM, ${exported} in the export (${ms} ms), ${after} in the DOM after`);
+    check(level >= 90 && before < 621, `at ${level}% only part of the 621 cards is in the DOM (${before})`);
+    check(exported === 621, `the export at ${level}% holds all 621 cards (${exported})`);
+    check(ms < 10000, `the export of the 621 grid takes under 10 s (${ms} ms)`);
+    check(after === before, `the DOM goes back to ${before} cards after the export (${after})`);
     await page.close();
   }
 } finally {

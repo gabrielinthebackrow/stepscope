@@ -115,6 +115,7 @@ const [driverPort, nativePort] = await freePorts(2);
 process.env.STEPSCOPE_E2E_PORT = String(driverPort);
 process.env.STEPSCOPE_E2E_NATIVE_PORT = String(nativePort);
 
-const wdio = [npx, "wdio", "run", join("e2e", "wdio.conf.mjs")];
+// Arguments after `npm run e2e --` go to wdio, for example `--spec e2e/export.spec.mjs`.
+const wdio = [npx, "wdio", "run", join("e2e", "wdio.conf.mjs"), ...process.argv.slice(2)];
 const headless = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
 run(...(headless ? ["xvfb-run", ["-a", "-s", "-screen 0 1600x1200x24", ...wdio]] : [wdio[0], wdio.slice(1)]));
