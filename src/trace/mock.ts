@@ -5,6 +5,7 @@ import type { Backend } from "./client";
 import type { RawFixture } from "./fixtures";
 import type {
   CallsPage,
+  CallStep,
   Commands,
   ExceptionRow,
   ExceptionSummary,
@@ -108,6 +109,16 @@ export class FixtureTrace {
       child_count: visible.filter((k) => k.parent === c.id).length,
     }));
     return { calls: calls as CallsPage["calls"], total: children.length };
+  }
+
+  locateCall(callId: number): CallStep[] {
+    const visible = this.fx.calls.filter((c) => (c.start_step as number) < this.n);
+    const path: CallStep[] = [];
+    for (let c = visible.find((k) => k.id === callId); c; c = visible.find((k) => k.id === c?.parent)) {
+      const offset = visible.filter((k) => k.parent === c?.parent && (k.id as number) < (c?.id as number)).length;
+      path.unshift({ id: c.id as number, parent: c.parent as number, offset });
+    }
+    return path;
   }
 
   getExceptions(): ExceptionRow[] {
@@ -224,6 +235,7 @@ export function createMockBackend(): Backend {
     get_timeline: async ({ runId, buckets, breakpoints }) => current(runId).getTimeline(buckets, breakpoints),
     find_step: async ({ runId, query }) => current(runId).findStep(query),
     get_calls: async ({ runId, parent, offset, limit }) => current(runId).getCalls(parent, offset, limit),
+    locate_call: async ({ runId, callId }) => current(runId).locateCall(callId),
     get_exceptions: async ({ runId }) => current(runId).getExceptions(),
     get_exceptions_at: async ({ runId, steps }) => current(runId).getExceptionsAt(steps),
     get_problems: async ({ runId, offset, limit }) => current(runId).getProblems(offset, limit),

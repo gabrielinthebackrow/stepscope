@@ -38,6 +38,7 @@ export function backendFor(name: string, readable?: number): Backend {
     get_timeline: (a: Commands["get_timeline"]["args"]) => trace.getTimeline(a.buckets, a.breakpoints),
     find_step: (a: Commands["find_step"]["args"]) => trace.findStep(a.query),
     get_calls: (a: Commands["get_calls"]["args"]) => trace.getCalls(a.parent, a.offset, a.limit),
+    locate_call: (a: Commands["locate_call"]["args"]) => trace.locateCall(a.callId),
     get_exceptions: () => trace.getExceptions(),
     get_exceptions_at: (a: Commands["get_exceptions_at"]["args"]) => trace.getExceptionsAt(a.steps),
     get_problems: (a: Commands["get_problems"]["args"]) => trace.getProblems(a.offset, a.limit),

@@ -283,6 +283,14 @@ export interface CallsPage {
   total: number;
 }
 
+export interface CallStep {
+  id: number;
+  /** 0 for the root call. */
+  parent: number;
+  /** Number of children of `parent` with a smaller id: the position of this call in `get_calls`. */
+  offset: number;
+}
+
 export interface ExceptionRow {
   step: number;
   type: string;
@@ -443,6 +451,8 @@ export interface Commands {
     args: { runId: RunId; parent: number; offset: number; limit: number };
     result: CallsPage;
   };
+  /** The calls from the root to `callId`, each with the `get_calls` offset that shows it among its siblings. `[]` for an unknown id or a module scope frame id. */
+  locate_call: { args: { runId: RunId; callId: number }; result: CallStep[] };
   get_exceptions: { args: { runId: RunId }; result: ExceptionRow[] };
   /** The latest row of each of `steps` that has one, without traceback. At most 10000 steps. */
   get_exceptions_at: { args: { runId: RunId; steps: number[] }; result: ExceptionSummary[] };

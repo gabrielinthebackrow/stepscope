@@ -560,6 +560,48 @@ pub fn get_calls(db: &Path, n: u64, parent: u64, offset: u64, limit: u64) -> Res
     Ok(CallsPage { calls, total })
 }
 
+/// One call on the path to a call: `offset` is its position among the children of `parent`.
+#[derive(Serialize)]
+pub struct CallStep {
+    id: u64,
+    parent: u64,
+    offset: u64,
+}
+
+/// The calls from the root to `call_id`, each with the `get_calls` offset that shows it. Empty for
+/// an id that is not a readable call (unknown, or the id of a module scope frame).
+pub fn locate_call(db: &Path, n: u64, call_id: u64) -> Res<Vec<CallStep>> {
+    let Some(conn) = open(db, n)? else {
+        return Ok(vec![]);
+    };
+    let mut stmt = conn
+        .prepare(
+            "WITH RECURSIVE up(id, parent, depth) AS (
+                SELECT id, parent, 0 FROM calls WHERE id = ?1 AND start_step < ?2
+                UNION ALL
+                SELECT c.id, c.parent, up.depth + 1 FROM calls c JOIN up ON c.id = up.parent
+                WHERE c.start_step < ?2
+             )
+             SELECT id, parent,
+                    (SELECT COUNT(*) FROM calls s
+                     WHERE s.parent = up.parent AND s.id < up.id AND s.start_step < ?2)
+             FROM up ORDER BY depth DESC",
+        )
+        .map_err(err)?;
+    let path = stmt
+        .query_map([call_id, n], |r| {
+            Ok(CallStep {
+                id: r.get(0)?,
+                parent: r.get(1)?,
+                offset: r.get(2)?,
+            })
+        })
+        .map_err(err)?
+        .collect::<Result<_, _>>()
+        .map_err(err)?;
+    Ok(path)
+}
+
 #[derive(Serialize)]
 pub struct ExceptionRow {
     step: u64,

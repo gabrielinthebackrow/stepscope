@@ -666,6 +666,82 @@ async fn the_traceback_of_a_group_is_the_one_of_its_last_row() {
     assert_eq!(trace::get_traceback(std::path::Path::new("/nonexistent/run.sqlite"), 0, 0).unwrap(), None);
 }
 
+/// Every call of the run as `(id, parent)`, read through `get_calls` in pages of 2.
+fn all_calls(db: &std::path::Path, n: u64) -> Vec<(u64, u64)> {
+    let mut out = vec![];
+    let mut todo = vec![0];
+    while let Some(parent) = todo.pop() {
+        let mut offset = 0;
+        loop {
+            let page = serde_json::to_value(trace::get_calls(db, n, parent, offset, 2).unwrap()).unwrap();
+            let calls = page["calls"].as_array().unwrap();
+            for c in calls {
+                out.push((c["id"].as_u64().unwrap(), parent));
+                todo.push(c["id"].as_u64().unwrap());
+            }
+            offset += 2;
+            if offset >= page["total"].as_u64().unwrap() {
+                break;
+            }
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn locate_call_gives_the_path_and_the_page_offsets_of_a_call() {
+    let h = Harness::new();
+    let source = "def fact(n):\n    if n <= 1:\n        return 1\n    return n * fact(n - 1)\nfact(4)\nfact(2)\n";
+    let (run, _) = h.finished(source).await;
+    let n = run.readable();
+    let calls = all_calls(&run.db, n);
+    assert_eq!(calls.len(), 1 + 4 + 2);
+    for &(id, parent) in &calls {
+        let path = serde_json::to_value(trace::locate_call(&run.db, n, id).unwrap()).unwrap();
+        let path = path.as_array().unwrap();
+        let last = path.last().unwrap();
+        assert_eq!((last["id"].as_u64(), last["parent"].as_u64()), (Some(id), Some(parent)));
+        assert_eq!(path[0]["parent"], 0, "the path starts at the root");
+        for (i, step) in path.iter().enumerate() {
+            if i > 0 {
+                assert_eq!(step["parent"], path[i - 1]["id"]);
+            }
+            // The offset is the position that `get_calls` gives the call among its siblings.
+            let at = serde_json::to_value(
+                trace::get_calls(&run.db, n, step["parent"].as_u64().unwrap(), step["offset"].as_u64().unwrap(), 1).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(at["calls"][0]["id"], step["id"], "{step}");
+        }
+    }
+    // The second call of `fact` made by the module is its sibling number 1.
+    let second = serde_json::to_value(trace::locate_call(&run.db, n, calls.iter().find(|c| c.1 == 1 && c.0 > 2).unwrap().0).unwrap()).unwrap();
+    assert_eq!(second.as_array().unwrap().last().unwrap()["offset"], 1);
+    // Unknown, zero and unreadable ids give an empty path.
+    for id in [0, 9999] {
+        assert!(trace::locate_call(&run.db, n, id).unwrap().is_empty());
+    }
+    assert!(trace::locate_call(&run.db, 1, calls.last().unwrap().0).unwrap().is_empty());
+    assert!(trace::locate_call(&run.db, 0, 1).unwrap().is_empty());
+    assert!(trace::locate_call(std::path::Path::new("/nonexistent/run.sqlite"), 0, 1).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn locate_call_gives_nothing_for_the_id_of_a_module_scope_frame() {
+    let h = Harness::new();
+    std::fs::write(h.root().join("util.py"), "def work():\n    return 1\n").unwrap();
+    let (run, _) = h.finished("import util\nutil.work()\nutil.work()\n").await;
+    let n = run.readable();
+    let ids: Vec<u64> = all_calls(&run.db, n).iter().map(|c| c.0).collect();
+    // The scope of `util` took an id from the counter of call ids: a gap.
+    let gaps: Vec<u64> = (1..*ids.iter().max().unwrap()).filter(|i| !ids.contains(i)).collect();
+    assert!(!gaps.is_empty(), "{ids:?}");
+    for gap in gaps {
+        assert!(trace::locate_call(&run.db, n, gap).unwrap().is_empty());
+    }
+    assert!(!trace::locate_call(&run.db, n, ids[0]).unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn a_run_with_only_caught_exceptions_has_no_uncaught_problem() {
     let h = Harness::new();

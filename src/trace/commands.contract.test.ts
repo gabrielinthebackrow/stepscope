@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, expectTypeOf, test } from "vitest";
 import { FIND_QUERY, RUN_CONFIG, RUN_EVENT, SOURCE_LINE } from "./key-tables";
 import type {
-  CallsPage, Commands, ExceptionRow, ExceptionSummary, OutputPage, Problems, ReservedCommand, RunId, StepBatch, Timeline,
+  CallsPage, CallStep, Commands, ExceptionRow, ExceptionSummary, OutputPage, Problems, ReservedCommand, RunId, StepBatch, Timeline,
   TraceFile,
 } from "./types";
 
@@ -22,6 +22,7 @@ const ARGS: { [C in keyof Commands]: Record<keyof Commands[C]["args"], true> } =
   get_timeline: { runId: true, buckets: true, breakpoints: true },
   find_step: { runId: true, query: true },
   get_calls: { runId: true, parent: true, offset: true, limit: true },
+  locate_call: { runId: true, callId: true },
   get_exceptions: { runId: true },
   get_exceptions_at: { runId: true, steps: true },
   get_problems: { runId: true, offset: true, limit: true },
@@ -73,6 +74,7 @@ const RESULT: { [C in keyof Commands]: string } = {
   get_timeline: "Timeline",
   find_step: "number | null",
   get_calls: "CallsPage",
+  locate_call: "CallStep[]",
   get_exceptions: "ExceptionRow[]",
   get_exceptions_at: "ExceptionSummary[]",
   get_problems: "Problems",
@@ -94,6 +96,7 @@ test("type level: the documented result names are the result types", () => {
   expectTypeOf<Commands["get_timeline"]["result"]>().toEqualTypeOf<Timeline>();
   expectTypeOf<Commands["find_step"]["result"]>().toEqualTypeOf<number | null>();
   expectTypeOf<Commands["get_calls"]["result"]>().toEqualTypeOf<CallsPage>();
+  expectTypeOf<Commands["locate_call"]["result"]>().toEqualTypeOf<CallStep[]>();
   expectTypeOf<Commands["get_exceptions"]["result"]>().toEqualTypeOf<ExceptionRow[]>();
   expectTypeOf<Commands["get_exceptions_at"]["result"]>().toEqualTypeOf<ExceptionSummary[]>();
   expectTypeOf<Commands["get_problems"]["result"]>().toEqualTypeOf<Problems>();

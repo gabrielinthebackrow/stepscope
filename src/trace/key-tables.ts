@@ -4,6 +4,7 @@
 import { expect } from "vitest";
 import type {
   CallRow,
+  CallStep,
   CallsPage,
   DeltaData,
   ExceptionRow,
@@ -159,6 +160,7 @@ export const PROBLEM_GROUP: KeyTable<ProblemGroup> = {
   caught: "required",
   frames: "required",
 };
+export const CALL_STEP: KeyTable<CallStep> = { id: "required", parent: "required", offset: "required" };
 export const CALLS_PAGE: KeyTable<CallsPage> = { calls: "required", total: "required" };
 export const OUTPUT_PAGE: KeyTable<OutputPage> = { chunks: "required", total: "required" };
 

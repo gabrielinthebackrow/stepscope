@@ -131,6 +131,18 @@ async fn get_calls(
 }
 
 #[tauri::command]
+async fn locate_call(
+    runner: State<'_, Runner>,
+    run_id: u64,
+    call_id: u64,
+) -> Res<Vec<trace::CallStep>> {
+    runner
+        .get(run_id)?
+        .query(move |db, n| trace::locate_call(db, n, call_id))
+        .await
+}
+
+#[tauri::command]
 async fn get_exceptions(runner: State<'_, Runner>, run_id: u64) -> Res<Vec<trace::ExceptionRow>> {
     runner.get(run_id)?.query(trace::get_exceptions).await
 }
@@ -259,6 +271,7 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
         get_timeline,
         find_step,
         get_calls,
+        locate_call,
         get_exceptions,
         get_exceptions_at,
         get_problems,
@@ -528,7 +541,7 @@ mod tests {
             .filter(|l| l.starts_with("  ") && !l.starts_with("   "))
             .filter_map(|l| l.trim().split_once(": {").map(|(name, _)| name))
             .collect();
-        assert_eq!(names.len(), 18, "{names:?}");
+        assert_eq!(names.len(), 19, "{names:?}");
         let (_app, w, _rx) = build_app(None);
         for name in names {
             let err = call(&w, name, json!({})).err().map(|e| e.to_string());
@@ -624,6 +637,7 @@ mod tests {
                 json!({"query": {"kind": "step_over", "from": 0}}),
             ),
             ("get_calls", json!({"parent": 0, "offset": 0, "limit": 10})),
+            ("locate_call", json!({"callId": 1})),
             ("get_exceptions", json!({})),
             ("get_exceptions_at", json!({"steps": [0]})),
             ("get_problems", json!({"offset": 0, "limit": 10})),
@@ -673,6 +687,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(calls["total"], 1);
+        assert_eq!(
+            call(&w, "locate_call", run(json!({"callId": 1}))).unwrap(),
+            json!([{"id": 1, "parent": 0, "offset": 0}])
+        );
+        assert_eq!(
+            call(&w, "locate_call", run(json!({"callId": 99}))).unwrap(),
+            json!([])
+        );
         assert_eq!(
             call(&w, "get_exceptions", run(json!({}))).unwrap(),
             json!([])

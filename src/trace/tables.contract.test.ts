@@ -4,7 +4,7 @@ import { fixtures } from "./fixtures";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  CALL_ROW, CALLS_PAGE, EXCEPTION_ROW, expectKeys, OUTPUT_CHUNK, OUTPUT_PAGE, PROBLEM_GROUP, PROBLEMS, RUN_EVENT, STEP_BATCH,
+  CALL_ROW, CALL_STEP, CALLS_PAGE, EXCEPTION_ROW, expectKeys, OUTPUT_CHUNK, OUTPUT_PAGE, PROBLEM_GROUP, PROBLEMS, RUN_EVENT, STEP_BATCH,
   TIMELINE, TIMELINE_BUCKET, TRACE_FILE,
 } from "./key-tables";
 import { FixtureTrace } from "./mock";
@@ -53,7 +53,7 @@ describe("calls", () => {
 describe("types produced by Rust", () => {
   test("every field is documented in ipc.md", () => {
     const doc = readFileSync(join(import.meta.dirname, "../../docs/ipc.md"), "utf8");
-    const tables = [STEP_BATCH, TIMELINE, TIMELINE_BUCKET, CALLS_PAGE, OUTPUT_PAGE, PROBLEMS, PROBLEM_GROUP];
+    const tables = [STEP_BATCH, TIMELINE, TIMELINE_BUCKET, CALLS_PAGE, OUTPUT_PAGE, PROBLEMS, PROBLEM_GROUP, CALL_STEP];
     for (const key of tables.flatMap((t) => Object.keys(t))) expect(doc, key).toContain("`" + key + "`");
   });
 });
@@ -168,5 +168,22 @@ describe("the mock problems", () => {
       expect(trace.getTraceback(g.origin)).toBe(own.at(-1)?.traceback);
     }
     expect(trace.getTraceback(-1)).toBeNull();
+  });
+});
+
+describe("the mock locate_call", () => {
+  test.each(named)("%s: the path ends at the call and its offsets are the get_calls positions", (_name, fx) => {
+    const trace = new FixtureTrace(fx);
+    for (const c of fx.calls) {
+      const path = trace.locateCall(c.id as number);
+      expect(path.length).toBeGreaterThan(0);
+      expect(path.at(-1)?.id).toBe(c.id);
+      expect(path[0]?.parent).toBe(0);
+      for (const step of path) {
+        expectKeys(step, CALL_STEP);
+        expect(trace.getCalls(step.parent, step.offset, 1).calls[0]?.id).toBe(step.id);
+      }
+    }
+    expect(trace.locateCall(-1)).toEqual([]);
   });
 });
