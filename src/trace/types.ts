@@ -53,6 +53,15 @@ export interface Frame {
   vars: Record<string, Value>;
   /** Only on a `return` step that is not an exception unwind. */
   ret?: Value;
+  /** Only with `ret`: the return step is a yield of a generator (also the suspension of a `yield from`), `ret` is the yielded value. */
+  yielded?: true;
+  /**
+   * The exception in flight in this frame, as `repr` prints it with the type and the arguments (`KeyError('k')`, at most
+   * 200 chars): from the frame's exception event until a line that is not in a `finally` block or the exit of a `with`
+   * runs (the except clause that caught it), or the frame ends. The frame it propagates to has it from its own exception
+   * event. On the last step of an uncaught exception, on the global frame.
+   */
+  exc?: string;
 }
 
 /** list, tuple, set, frozenset. A deque is reported as `list` with `cls: "deque"`. */

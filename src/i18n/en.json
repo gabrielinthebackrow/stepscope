@@ -86,6 +86,8 @@
     "globalFrame": "Global frame",
     "comprehension": "comprehension",
     "returnValue": "Returns",
+    "yieldValue": "Yield",
+    "exception": "Exception: {{exc}}",
     "line": "line {{line}}",
     "instance": "instance",
     "class": "class",

@@ -99,6 +99,7 @@ class Encoder:
         self.dumps = json.JSONEncoder(separators=(",", ":"), check_circular=False,
                                       allow_nan=False, default=unexpected).encode
         self.suspending = None  # frame of a generator that is yielding at this step
+        self.yielding = False  # the return step of this snapshot is a yield
         self.next_oid = 0
         self.near_powers = {}  # id(huge int) -> (the int, its digits), a few
         self.table = {}        # id(obj) -> (oid, obj): every object that got an oid and is still alive
@@ -679,12 +680,13 @@ class Encoder:
             variables[k] = self.value(v)
         return variables
 
-    def snapshot(self, frames, ret, keyframe):
+    def snapshot(self, frames, ret, keyframe, flights=None):
         """Encode one step.
 
         frames: [(fid, name, file_id, line, locals, is_module, comp)] from global to current; comp: the variables
         of an inlined comprehension running in the frame (PEP 709) or None, listed in vars as COMP_PREFIX + name.
         ret: return value of the last frame, or NO_RET.
+        flights: {fid: text} of the exceptions in flight in the frames.
         Returns the JSON text of the keyframe or delta payload.
         """
         self.new = {}
@@ -699,6 +701,10 @@ class Encoder:
             frame = {"fid": fid, "name": name, "file_id": file_id, "line": line, "vars": variables}
             if i == last and ret is not NO_RET:
                 frame["ret"] = self.value(ret)
+                if self.yielding:
+                    frame["yielded"] = True
+            if flights and fid in flights:
+                frame["exc"] = flights[fid]
             frame_json.append((fid, self.dumps(frame)))
 
         cur = {}
@@ -731,6 +737,7 @@ class Encoder:
                 parts.append('"hdel":' + json.dumps(hdel))
             text = "{%s}" % ",".join(parts)
         self.suspending = None
+        self.yielding = False
         self.last_stack = stack
         self.last_frames = dict(frame_json)
         self.last = cur

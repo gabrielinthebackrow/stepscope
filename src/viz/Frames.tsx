@@ -47,8 +47,13 @@ function FrameCard({ frame, current }: { frame: Frame; current: boolean }) {
       ))}
       {frame.ret && (
         <div className="viz-var cursor-default border-accent/40 bg-accent-soft hover:bg-accent-soft" data-ret>
-          <span className="font-sans text-[11px] font-medium text-accent">{t("viz.returnValue")}</span>
+          <span className="font-sans text-[11px] font-medium text-accent">{t(frame.yielded ? "viz.yieldValue" : "viz.returnValue")}</span>
           <ValueView value={frame.ret} />
+        </div>
+      )}
+      {frame.exc !== undefined && (
+        <div className="viz-var cursor-default border-danger/40 bg-danger-soft font-sans text-[11px] font-medium text-danger [overflow-wrap:anywhere] hover:bg-danger-soft" data-exc>
+          {t("viz.exception", { exc: frame.exc })}
         </div>
       )}
     </div>

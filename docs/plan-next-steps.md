@@ -5172,3 +5172,17 @@ Minor findings:
 - No test compares the order with the oracle (it is not in the repo); `test_comprehension_variables_come_in_the_order_of_the_code_whatever_the_hash_seed` asserts the code order literally.
 
 Candidates: none.
+
+## Corr E: exception row and yield label (C4, C6): status and candidates
+
+Closed: C4 (`Frame.exc`, the red exception row from the exception step until the except clause that catches it or the frame ends, kept through `finally` and `with` exits), C6 (`Frame.yielded`, "Yield" label for a generator yield, "Returns" for a real return). All points closed.
+
+Minor findings:
+
+- C4, `tracer/stepscope_tracer/tracer.py` `cleanup_lines`: a `with` statement inside a `finally` that runs while an exception propagates still hides the row for the rest of the `finally` (`kinds[with.lineno]` overwrites the enclosing True; entering the `with` comes from outside its body). Not listed in `docs/known-issues.md`. Fix: fall back to the enclosing kind when `prev_line` is outside the body.
+- C4, `viewers.arg_repr` (used by `exception_text`): a plain `str` argument is cut at 100 characters with no closing quote and no marker (`ValueError('aaaa...a)` for `'a' * 150`), so it is not the repr Python prints. Fix: use the full `repr` for the exact `str`/`int`/`float`/`bool`/`None` types and rely on the 200-character cap.
+- C4, `src/viz/Frames.test.tsx` and `scripts/bc-frames.mjs`: the cross-frame re-raise (a function that leaves through a bare `raise` in `except`: the row comes back at its return step and on the caller) is covered only by pytest (`test_a_bare_reraise_clears_the_row_in_the_except_clause_and_shows_it_again_on_its_way_out`). The vitest and browser-check re-raise case is module level, where no step can show the row. Fix: add a re-raising function to `exception_flight`.
+- C4 and C6: the fixtures `exception_flight` and `generator_yield` are inline entries of `PROGRAMS` in `scripts/gen_fixtures.py`, not programs in `fixtures/programs` listed in `VIZBUGS`, on purpose: `scripts/viz-geometry.test.ts` pins `VIZBUGS` to 20 names.
+- The Italian texts ("Eccezione: ...", "Restituisce") are asserted only in vitest, not in browser-check.
+
+Candidates: none.

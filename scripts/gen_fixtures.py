@@ -73,6 +73,99 @@ PROGRAMS = {
             print("caught", err)
         risky(values, 9)
     """),
+    # A generator that yields, receives a value with send, delegates with yield from and returns (C6): the step of a
+    # yield is labelled "Yield", the return of a generator "Returns".
+    "generator_yield": dict(source="""
+        def average():
+            total = 0
+            n = 0
+            mean = None
+            while True:
+                x = yield mean
+                total += x
+                n += 1
+                mean = total / n
+
+        def inner():
+            yield 1
+            return "fine"
+
+        def outer():
+            r = yield from inner()
+            yield r
+
+        g = average()
+        next(g)
+        print(g.send(10))
+        g.close()
+        print(list(outer()))
+    """),
+    # An exception in flight (C4): through a finally and two frames, swallowed by a with block, re-raised in an except,
+    # raised in a comprehension, also a nested one (3.12+ runs its line again, once per level, while the
+    # exception unwinds), an except clause that does not match followed by a finally.
+    "exception_flight": dict(source="""
+        def inner(log, n):
+            try:
+                return 10 // n
+            finally:
+                log.append("cleanup")
+                log.append("done")
+
+        def outer(log, n):
+            return inner(log, n)
+
+        class Quiet:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, kind, value, tb):
+                return True
+
+        log = []
+        try:
+            outer(log, 0)
+        except ZeroDivisionError as err:
+            print("caught", err)
+        with Quiet():
+            raise ValueError("swallowed")
+        try:
+            try:
+                raise KeyError("k")
+            except KeyError:
+                raise
+        except KeyError as again:
+            print("again", again)
+
+        def convert(items):
+            return [int(item) for item in items]
+
+        try:
+            convert(["1", "x"])
+        except ValueError as bad:
+            print("bad", bad)
+
+        def matrix(rows):
+            return [[int(item) for item in row] for row in rows]
+
+        try:
+            matrix([["1"], ["x"]])
+        except ValueError as worse:
+            print("worse", worse)
+
+        def other():
+            try:
+                raise ValueError("w")
+            except TypeError:
+                print("not here")
+            finally:
+                done = 3
+
+        try:
+            other()
+        except ValueError as last:
+            print("last", last)
+        print(log)
+    """),
     "input_reply": dict(source="""
         name = input("Name? ")
         greeting = "Hello, " + name

@@ -88,6 +88,7 @@ def test_the_entry_is_stored_from_the_compiled_bytes_and_not_read_again(tmp_path
     stored = []
     t = Tracer.__new__(Tracer)
     t.file_ids = {}
+    t.sources = {}
     t.entry = real(str(entry))
     t.entry_source = VERIFIED
     t.store = types.SimpleNamespace(add_file=lambda *row: stored.append(row))

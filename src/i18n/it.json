@@ -86,6 +86,8 @@
     "globalFrame": "Frame globale",
     "comprehension": "comprehension",
     "returnValue": "Restituisce",
+    "yieldValue": "Yield",
+    "exception": "Eccezione: {{exc}}",
     "line": "riga {{line}}",
     "instance": "istanza",
     "class": "classe",
