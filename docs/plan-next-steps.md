@@ -3621,3 +3621,14 @@ Minor findings:
 - `.github/workflows/release.yml`, step "Minimum macOS version and signature (RC3, RC4)": the job's bash runs with `-e`, so a failed `codesign --verify` ends the step before `echo "codesign verify exit $?"`. The line can only print `codesign verify exit 0`; a failure shows as the failed step and GitHub's "Process completed with exit code N". The RC4 evidence in the dry run log is `codesign verify exit 0`. The release dry run of this lane has not run yet.
 - The RC4V acceptance check (an awk and grep of the step text) is not kept in the repo; actionlint and the dry run cover the step.
 - This file, section "Steps 6-7 lane 21 CI workflow: status and candidates": the item "TDD text for Q17 (not applied, Q17 not approved)" is stale; QAP applied the text and Q17 is approved.
+
+## Fix lane A: runner test: status and candidates
+
+- Closed: FL1 (`two_threads_in_input_get_their_own_answers` is deterministic; the test program prints under a lock, and `Stdin.prompt` in `tracer/stepscope_tracer/ipc.py` is thread-local, a real bug the test exposed, with its own barrier test in `tracer/tests/test_stdio.py`).
+- All points closed.
+
+Minor findings and candidates:
+
+- `tracer/tests/test_stdio.py` `test_each_overlapping_input_request_carries_the_prompt_of_its_own_thread` takes about 10 s per Python version: at exit MainThread also reads `sys.stdin.buffer.closed` and waits in the 2-party barrier until `timeout=10`. Fix: wait only while fewer than two threads have arrived (`if len(seen) < 2:`) or skip `threading.main_thread()`.
+- `docs/known-issues.md` line 88 ("Threads share one `sys.stdin` buffer") is partly stale: `stdin.prompt` is now thread-local, and the rare test failure it blames on the shared buffer was the interleaved print plus the shared prompt. Keep only the deferred `Stdin._buf` sharing (the H6 note above asked for this update).
+- Evidence gap on FL1: the old code did not fail in 30 or 300 single-test runs under load, nor in 30 full-binary runs, nor with `sys.setswitchinterval(1e-6)`. The race showed once in 400 loaded runs; the barrier test (fails 3 of 3 before the fix) and the broken-routing check (fails 10 of 10) are the deterministic evidence.
