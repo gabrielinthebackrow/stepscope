@@ -13,7 +13,8 @@ export type ShortcutAction =
   | "playPause"
   | "nextBreakpoint"
   | "prevBreakpoint"
-  | "goTo";
+  | "goTo"
+  | "save";
 
 export interface KeyInfo {
   key: string;
@@ -41,6 +42,7 @@ export function resolveShortcut(e: KeyInfo, focus: FocusContext): ShortcutAction
   if (mod && !e.altKey && !e.shiftKey) {
     if (e.key === "Enter") return "run";
     if (e.key.toLowerCase() === "g") return "goTo";
+    if (e.key.toLowerCase() === "s") return "save";
     return null;
   }
   if (e.key === "F8" && !mod && !e.altKey) return e.shiftKey ? "prevBreakpoint" : "nextBreakpoint";

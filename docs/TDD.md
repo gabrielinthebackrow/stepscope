@@ -346,6 +346,7 @@ Culling: N2 e' misurato in Chromium. Lo slot di ogni oggetto e' noto senza misur
 | Riproduci / pausa | Spazio |
 | Prossimo / precedente breakpoint | F8 / Shift+F8 |
 | Vai al passo | Ctrl/Cmd+G |
+| Salva | Ctrl/Cmd+S |
 
 Le frecce controllano la timeline solo quando il focus non e' nell'editor.
 
