@@ -10,7 +10,6 @@
     "run": "Run",
     "stop": "Stop",
     "settings": "Settings",
-    "settingsSoon": "Settings (coming soon)",
     "open": "Open file",
     "openFolder": "Open folder",
     "traceTab": "{{name}} (trace)",
@@ -210,5 +209,25 @@
     "install_running": "A package installation is running. Wait for it to finish or cancel it.",
     "update_failed": "The update failed: {{detail}}",
     "env_failed": "Could not prepare the Python environment ({{step}}): {{detail}}"
+  },
+  "settings": {
+    "title": "Settings",
+    "run": "Run",
+    "visualization": "Visualization",
+    "shortcuts": "Shortcuts",
+    "save": "Save",
+    "cancel": "Cancel",
+    "limit": "Step limit",
+    "noLimit": "No limit",
+    "limitHint": "The run pauses when it reaches this many steps.",
+    "limitInvalid": "Use a whole number, 0 or more.",
+    "preview": "Items shown in a container",
+    "previewInvalid": "Use a whole number from 1 to 10,000.",
+    "simple": "Simple values inside frames",
+    "stdlib": "Show imported modules and builtins",
+    "applies": "Changes apply from the next Run.",
+    "saveFailed": "The settings could not be saved.",
+    "args": "Arguments for {{name}}",
+    "argsInvalid": "A double quote is not closed."
   }
 }

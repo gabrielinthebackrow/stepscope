@@ -3287,6 +3287,26 @@ Minor findings:
 Candidates (outside the list):
 - Save As does not trigger the twin check: `saveTab` (`src/controller.ts`, about line 310, `{ ...t, path, name: baseName(path), ... }`) never calls `closeTraceTwin`. An untitled tab with the traced text of util.py saved as `/project/util.py` during the trace keeps its trace tab, and `breakpointLines()` counts the breakpoints of that file for both. Rare; H12 names only "opened or its text changes".
 
+## Steps 6-7 lane 4 settings core: status and candidates
+
+Closed points: ST1 (settings module), ST2 (settings dialog), ST3 (limit, items, simple values, imports), ST4 (arguments per file), SR1 (session record). All points closed.
+
+Minor findings:
+- `src/settings/settings.ts` `loadSettings`: reads the 10 keys one after another (10 IPC round trips before the first render); one `entries()` call or a `Promise.all` would cut it (`allow-entries` is in `store:default`).
+- `sanitize`: `interpreter` and `customInterpreter` accept `""`; a hand-edited file would skip the `get_app_interpreter` fallback in `controller.ts`. Treat `""` as null (Q2 does not bound it).
+- `src/test-setup.ts`: the plugin-store spies are never cleared between tests; `expect(store.save).toHaveBeenCalledTimes(1)` passes only because no earlier test saves. Clear them in `beforeEach`.
+- `saveSettings` on a failed `save()`: `set` has already changed the plugin's in-memory store (and localStorage writes at once), so the next successful save writes the values the dialog reported as failed. The failed-write test checks only `useApp`.
+- `SettingsDialog.tsx` submit: no guard while the save is in flight. Esc or Cancel after Save still lets `useApp.setState({...patch})` apply; a double click starts two saves. Keep Save disabled while pending.
+- `SettingsDialog.tsx`: no element has initial focus (the other modals use `autoFocus`); focus falls to the body, Enter and Space do nothing until Tab. Add `autoFocus` (Cancel, or the first control).
+- `SettingsDialog.tsx`: the inline error messages are `role=alert`, but the inputs have no `aria-invalid` or `aria-describedby`. The dialog validates with `isInt` and the shared bounds, not by calling `sanitize` (same behavior).
+- `SettingsDialog.tsx` `entryPath()` duplicates the `entryTab()` closure in `run()` (`src/controller.ts`); they can drift once ST6 reads `args[entry]`. Use one shared helper. The trace-tab branch of `entryPath` has no test.
+- `SettingsDialog.test.tsx`: "No limit saves 0, and unticking it brings the number back" never unticks it, so the second half is untested.
+- `src/session.test.ts`: "open two saved files, pin one" is faked with `useApp.setState`; no test drives the real open, pin and Save As actions. The "(next test)" isolation case depends on file order.
+- `src/test-support.ts` is unchanged although the point lists it (`resetApp` clears the record): the global `beforeEach(() => stored.clear())` in `src/test-setup.ts` gives the isolation. Not a defect. `Storage.remove` (`settings.ts`) and the `delete` mock (`test-setup.ts`) are outside the point's file list but needed to remove the record.
+
+Candidates (outside the list):
+- `startSession` (`src/session.ts`, timer in the subscribe callback) loses a change made in the last 300 ms before the window closes (the code has a NOTE). Opening a file and quitting at once reopens the old set of tabs. A flush on close-request could come with SR2 or the close handler.
+
 ## Steps 6-7 lane 5 theme, language and editor font: status and candidates
 
 Closed: TH2, TH3, LG1, LG2. All points closed.
