@@ -14,6 +14,7 @@ use stepscope_lib::tree::process_alive;
 use stepscope_lib::update::finish_install;
 use stepscope_lib::update::{before_exit_hook, find_update, install_update, should_check_at_start};
 use tauri::test::{mock_builder, mock_context, noop_assets};
+use tauri::utils::config::BundleType;
 use tauri::Url;
 use tauri_plugin_updater::{Updater, UpdaterExt};
 
@@ -218,7 +219,7 @@ async fn installs_a_signed_appimage_over_the_executable_path() {
     let executable = h.dir.path().join("Stepscope.AppImage");
     std::fs::write(&executable, "old").unwrap();
     let (url, server) = serve_package(PACKAGE.to_vec());
-    install_update(&h.runner, &updater(url, &executable))
+    install_update(&h.runner, &updater(url, &executable), None)
         .await
         .unwrap();
     server.join().unwrap();
@@ -234,7 +235,7 @@ async fn refuses_a_tampered_package() {
     let mut tampered = PACKAGE.to_vec();
     *tampered.last_mut().unwrap() ^= 1;
     let (url, server) = serve_package(tampered);
-    let error = install_update(&h.runner, &updater(url, &executable))
+    let error = install_update(&h.runner, &updater(url, &executable), None)
         .await
         .unwrap_err();
     server.join().unwrap();
@@ -262,7 +263,7 @@ async fn install_is_refused_while_a_run_is_active_and_asks_no_server() {
         .run_source("import time\nwhile True:\n    time.sleep(0.05)\n")
         .await;
     let (url, listener) = silent_server();
-    let error = install_update(&h.runner, &updater(url, Path::new("unused")))
+    let error = install_update(&h.runner, &updater(url, Path::new("unused")), None)
         .await
         .unwrap_err();
     assert_eq!(coded(&error).0, "run_active");
@@ -277,13 +278,95 @@ async fn install_is_refused_while_a_package_install_runs_and_asks_no_server() {
     let updater = updater(url, Path::new("unused"));
     let install = h.runner.pip_install("slow-one", |_| {});
     let refused = async {
-        let error = install_update(&h.runner, &updater).await.unwrap_err();
+        let error = install_update(&h.runner, &updater, None).await.unwrap_err();
         h.runner.pip_cancel();
         error
     };
     let (_, error) = tokio::join!(install, refused);
     assert_eq!(coded(&error).0, "install_running");
     assert!(listener.accept().is_err(), "the server was asked");
+}
+
+/// A server that takes the connection of a check and leaves it unanswered, so an `install_update`
+/// stays in flight until `release`.
+async fn in_flight(listener: &TcpListener) -> TcpStream {
+    let end = Instant::now() + LIMIT;
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => return stream,
+            Err(_) if Instant::now() < end => tokio::time::sleep(Duration::from_millis(10)).await,
+            Err(e) => panic!("the update did not ask the server within {LIMIT:?}: {e}"),
+        }
+    }
+}
+
+/// Ends the check of an in-flight update with "no update".
+fn release(mut stream: TcpStream) {
+    stream
+        .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn install_is_refused_on_a_deb_or_rpm_install_and_asks_no_server() {
+    for bundle in [BundleType::Deb, BundleType::Rpm] {
+        let h = Harness::new();
+        let (url, listener) = silent_server();
+        let error = install_update(
+            &h.runner,
+            &updater(url, Path::new("unused")),
+            Some(bundle.clone()),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(coded(&error).0, "update_not_installable", "{bundle:?}");
+        assert!(listener.accept().is_err(), "the server was asked");
+    }
+}
+
+#[tokio::test]
+async fn a_second_install_is_refused_while_one_is_running() {
+    let h = Harness::new();
+    let (url, listener) = silent_server();
+    let updater = updater(url, Path::new("unused"));
+    let first = install_update(&h.runner, &updater, None);
+    let second = async {
+        let stream = in_flight(&listener).await;
+        let error = install_update(&h.runner, &updater, None).await.unwrap_err();
+        release(stream);
+        error
+    };
+    let (first, error) = tokio::join!(first, second);
+    assert_eq!(coded(&error).0, "install_running");
+    // The refused call asked no server, and the first one ended with its own error.
+    assert_eq!(coded(&first.unwrap_err()).0, "update_failed");
+    assert!(
+        listener.accept().is_err(),
+        "the second call asked the server"
+    );
+    // Once the update is over another one may begin.
+    assert!(h.runner.busy().is_none());
+}
+
+#[tokio::test]
+async fn packages_and_runs_are_refused_while_an_update_runs() {
+    let h = Harness::new();
+    let (url, listener) = silent_server();
+    let updater = updater(url, Path::new("unused"));
+    let update = install_update(&h.runner, &updater, None);
+    let others = async {
+        let stream = in_flight(&listener).await;
+        let pip = h.runner.pip_install("some-package", |_| {}).await;
+        let run = h.runner.start(h.config("print(1)\n"), |_| {}).await;
+        release(stream);
+        (pip, run)
+    };
+    let (_, (pip, run)) = tokio::join!(update, others);
+    assert_eq!(coded(&pip.unwrap_err()).0, "update_running");
+    assert_eq!(coded(&run.unwrap_err()).0, "update_running");
+    // No run began, and both work again after the update.
+    assert!(h.runner.busy().is_none());
+    h.run_source("print(1)\n").await.1.done().await;
 }
 
 /// Starts a program that writes its own pid (the tracer's) to `pid` and runs until stopped.
@@ -324,11 +407,11 @@ async fn install_ends_the_run_before_restart() {
     let executable = h.dir.path().join("Stepscope.AppImage");
     std::fs::write(&executable, "old").unwrap();
     let (url, server) = serve_package(PACKAGE.to_vec());
-    install_update(&h.runner, &updater(url, &executable))
+    install_update(&h.runner, &updater(url, &executable), None)
         .await
         .unwrap();
     server.join().unwrap();
-    // A run that started during the download (nothing prevents it).
+    // A run that started after the install (`finish_install` ends any run).
     let pid = live_run(&h).await;
     assert!(process_alive(pid));
     let restarts = AtomicUsize::new(0);

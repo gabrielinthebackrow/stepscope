@@ -227,6 +227,8 @@
     },
     "run_active": "Un'esecuzione è attiva. Fermala e riprova.",
     "install_running": "Un'installazione di pacchetti è in corso. Attendi che finisca o annullala.",
+    "update_running": "Un'aggiornamento è in corso. Attendi che finisca.",
+    "update_not_installable": "Questa installazione non si aggiorna da sola. Scarica la nuova versione dalla pagina delle release.",
     "update_failed": "L'aggiornamento non è riuscito: {{detail}}",
     "env_failed": "Impossibile preparare l'ambiente Python ($t(codes.env_steps.{{step}})): {{detail}}",
     "env_steps": {
