@@ -381,6 +381,8 @@ Le frecce controllano la timeline solo quando il focus non e' nell'editor.
 | E2E | WebdriverIO + tauri-driver (Linux, Windows) | Apri esempio, Esegui, naviga, verifica variabile e freccia; Stop su ciclo infinito; `input()` |
 | Prestazioni | `scripts/bench` | Fibonacci ricorsivo (circa 1M passi), costruzione di una lista da 100k elementi, programma con dizionari; misura passi/s, dimensione del database, latenza di `get_steps` e di ricostruzione. I risultati verificano N1, N2 e N5 |
 
+`npm run e2e` (cartella `e2e/`): `run.mjs` compila l'app in debug senza bundle (`tauri build --debug --no-bundle`) e lancia WebdriverIO (runner locale, mocha) con `wdio.conf.mjs`; su Linux senza display passa da `xvfb-run`. La configurazione avvia `tauri-driver` (`~/.cargo/bin`, che usa `WebKitWebDriver`) e lo ferma alla fine; i dati dell'app (venv Python, tracce, storage di WebKit) stanno in una cartella temporanea, non in quella dell'utente. I dialoghi nativi non sono pilotabili: una spec apre il suo programma da un file scritto sotto `$HOME`, messo in `localStorage` (`stepscope.recent`) e aperto dal menu Recenti. Per lo stesso motivo la scheda di esempio (`untitled.py`, mai salvata) non si esegue nel test: Run aprirebbe il dialogo "Salva". La spec `main-flow.spec.mjs` verifica la scheda di esempio, poi esegue lo stesso programma da file, naviga con le frecce, legge il valore di una variabile a un passo scelto e la freccia da una variabile alla scheda del suo oggetto.
+
 Su macOS l'e2e non e' automatizzato: tauri-driver supporta solo Linux e Windows. La verifica su macOS e' manuale prima di ogni release, con la checklist dei criteri di accettazione del PRD.
 
 ## 9. Verifiche iniziali

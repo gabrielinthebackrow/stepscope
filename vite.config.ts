@@ -1,5 +1,5 @@
 import path from "node:path";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
@@ -13,5 +13,6 @@ export default defineConfig(({ mode }) => ({
   server: { port: 5173, strictPort: true, watch: { ignored: ["**/src-tauri/**"] } },
   // The jsdom tests of big heaps take 2-4 s idle: under load the 5 s default times out, and the state a timed-out test
   // leaves fails the tests after it (a cascade of unrelated failures).
-  test: { environment: "jsdom", setupFiles: ["./src/test-setup.ts"], testTimeout: 30_000 },
+  // e2e/*.spec.mjs are WebdriverIO specs (npm run e2e), not vitest tests.
+  test: { environment: "jsdom", setupFiles: ["./src/test-setup.ts"], testTimeout: 30_000, exclude: [...configDefaults.exclude, "e2e/**"] },
 }));
