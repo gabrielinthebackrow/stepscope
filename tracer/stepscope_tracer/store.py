@@ -112,16 +112,16 @@ class Store:
 
         origin: id of the first row of the same propagation (the one written where the exception
         was raised). None for that first row: it is its own origin.
-        parts: (frame lines, last line) of `traceback`. When the last row of the group had the same
+        traceback: a function that returns the full text, called only when it is stored.
+        parts: (frame lines, last line) of the text. When the last row of the group had the same
         last line and its frames are the end of these, only the new frames are stored, after
         SEGMENT_MARK (TDD 4.7): the text of a deep unwind is stored once, not once per row.
         """
         with self.lock:
             self.exception_count += 1
             row = self.exception_count
-            if parts is not None:
-                traceback = self._segment(origin or row, parts) or traceback
-            self.exceptions.append((row, step, type_name, clean(message), clean(traceback), origin or row))
+            text = self._segment(origin or row, parts) if parts is not None else None
+            self.exceptions.append((row, step, type_name, clean(message), clean(text or traceback()), origin or row))
             return row
 
     def _segment(self, group, parts):

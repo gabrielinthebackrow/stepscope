@@ -144,6 +144,10 @@ class Run:
             self._trace = Trace(self.db)
         return self._trace
 
+    def printed(self, stream):
+        """The text written to stream (1 stdout, 2 stderr), joined."""
+        return "".join(text for _, s, text in self.trace().output() if s == stream)
+
     def kill(self):
         self.proc.kill()
         self.proc.wait(timeout=TIMEOUT)

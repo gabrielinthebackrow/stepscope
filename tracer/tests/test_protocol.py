@@ -258,9 +258,6 @@ def test_database_is_in_wal_mode(trace_run):
 
 
 def test_database_connection_is_not_synchronous(tmp_path):
-    import os
-    import sys
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     from stepscope_tracer.store import Store
     store = Store(str(tmp_path / "t.sqlite"))
     try:
@@ -355,7 +352,7 @@ def test_shutdown_work_after_an_uncaught_exception_follows_the_traceback(start):
     out = r.trace().output()
     texts = [o[2] for o in out]
     assert "ValueError: x" in texts[0] and out[0][1] == 2  # the traceback comes first
-    assert "".join(o[2] for o in out if o[1] == 1) == "worker done\nbye sees 42\n"
+    assert r.printed(1) == "worker done\nbye sees 42\n"
     assert r.stderr == ""
 
 
@@ -478,4 +475,4 @@ def test_a_system_exit_subclass_with_a_code_property_is_finished_without_running
         raise Quit(3)
     """ % hook)
     assert r.done == {"t": "done", "status": "ok", "steps": r.trace().count(), "exit_code": 3}, r.stderr
-    assert "".join(text for _, stream, text in r.trace().output() if stream == 1) == "[]\n"
+    assert r.printed(1) == "[]\n"

@@ -5,10 +5,6 @@ import pytest
 from reconstruct import var
 
 
-def printed(r):
-    return "".join(text for _, stream, text in r.trace().output() if stream == 1)
-
-
 def test_input_reads_from_a_stdin_the_program_replaced(trace_run):
     r = trace_run("""
         import io, sys
@@ -17,7 +13,7 @@ def test_input_reads_from_a_stdin_the_program_replaced(trace_run):
     """)
     assert r.done["status"] == "ok", r.stderr
     assert not [m for m in r.msgs if m["t"] == "input_request"]
-    assert printed(r) == "name? local\n"
+    assert r.printed(1) == "name? local\n"
 
 
 def test_input_returns_text_that_a_read_left_in_the_buffer(trace_run):
@@ -28,7 +24,7 @@ def test_input_returns_text_that_a_read_left_in_the_buffer(trace_run):
     """, replies=["hello"])
     assert r.done["status"] == "ok", r.stderr
     assert len([m for m in r.msgs if m["t"] == "input_request"]) == 1
-    assert printed(r) == "hello\nh ello\n"
+    assert r.printed(1) == "hello\nh ello\n"
 
 
 def test_stdin_buffer_reads_bytes_from_the_same_buffer(trace_run):
@@ -40,7 +36,7 @@ def test_stdin_buffer_reads_bytes_from_the_same_buffer(trace_run):
         print(io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8").readline())
     """, replies=["h\u00e9llo", "world"])
     assert r.done["status"] == "ok", r.stderr
-    assert printed(r) == "h\u00e9llo\nh\nb'\\xc3\\xa9llo\\n'\nworld\nb'wo'\nrld\n\n"
+    assert r.printed(1) == "h\u00e9llo\nh\nb'\\xc3\\xa9llo\\n'\nworld\nb'wo'\nrld\n\n"
 
 
 def test_stdout_and_stderr_buffers_are_captured_without_the_control_pipe(trace_run):
@@ -79,7 +75,7 @@ def test_overlapping_input_requests_have_ids_and_are_answered_by_id(start):
         r.send({"t": "input", "id": req["id"], "value": req["prompt"] + "!"})
     r.drive()
     assert r.done["status"] == "ok", r.stderr
-    assert printed(r).endswith("[('a?', 'a?!'), ('b?', 'b?!')]\n")
+    assert r.printed(1).endswith("[('a?', 'a?!'), ('b?', 'b?!')]\n")
 
 
 def test_each_overlapping_input_request_carries_the_prompt_of_its_own_thread(start):
@@ -90,7 +86,7 @@ def test_each_overlapping_input_request_carries_the_prompt_of_its_own_thread(sta
         barrier = threading.Barrier(2, timeout=10)
         seen = set()
         def closed(self):
-            if threading.current_thread() not in seen:
+            if threading.current_thread() in threads and threading.current_thread() not in seen:
                 seen.add(threading.current_thread())
                 barrier.wait()
             return False
@@ -128,7 +124,7 @@ def test_an_input_request_and_a_limit_pause_do_not_compete_for_replies(start):
     r.send({"t": "input", "id": request["id"], "value": "x"})
     r.drive()
     assert r.done["status"] == "ok", r.stderr
-    assert printed(r).endswith("got x\n")
+    assert r.printed(1).endswith("got x\n")
 
 
 def test_eof_reply_and_stop_release_every_waiting_request(start):
@@ -152,7 +148,7 @@ def test_eof_reply_and_stop_release_every_waiting_request(start):
     r.send({"t": "input", "id": first["id"], "value": None})
     r.send({"t": "stop"})  # the other request ends as EOF too
     r.drive()
-    assert printed(r) == "['eof', 'eof']\n"
+    assert r.printed(1) == "['eof', 'eof']\n"
 
 
 def test_restoring_sys_stdin_from_dunder_stdin_brings_back_the_ui_input(trace_run):
@@ -167,7 +163,7 @@ def test_restoring_sys_stdin_from_dunder_stdin_brings_back_the_ui_input(trace_ru
     """, replies=["ada", "tail"])
     assert r.done["status"] == "ok", r.stderr
     assert [m["prompt"] for m in r.msgs if m["t"] == "input_request"] == ["name? ", ""]
-    assert printed(r).endswith("5 ada tail\n")
+    assert r.printed(1).endswith("5 ada tail\n")
 
 
 def test_a_wrapped_stdout_is_flushed_at_the_end_of_the_run(trace_run):
@@ -178,7 +174,7 @@ def test_a_wrapped_stdout_is_flushed_at_the_end_of_the_run(trace_run):
         print("second")
     """)
     assert r.done["status"] == "ok", r.stderr
-    assert printed(r) == "h\u00e9llo\nsecond\n"
+    assert r.printed(1) == "h\u00e9llo\nsecond\n"
 
 
 def test_a_wrapped_stderr_gets_the_uncaught_traceback_flushed(trace_run):
@@ -188,7 +184,7 @@ def test_a_wrapped_stderr_gets_the_uncaught_traceback_flushed(trace_run):
         raise ValueError("x")
     """)
     assert r.done["status"] == "exception", r.stderr
-    assert "ValueError: x" in "".join(o[2] for o in r.trace().output() if o[1] == 2)
+    assert "ValueError: x" in r.printed(2)
 
 
 def requests(r):
@@ -203,7 +199,7 @@ def test_iterating_sys_stdin_reads_lines_until_eof(trace_run):
         print('end')
     """, replies=["a", "b"])
     assert r.done["status"] == "ok", r.stderr
-    assert printed(r) == "a\n'a\\n'\nb\n'b\\n'\nend\n"
+    assert r.printed(1) == "a\n'a\\n'\nb\n'b\\n'\nend\n"
     assert len(requests(r)) == 3  # the third one is answered with EOF
 
 
@@ -213,7 +209,7 @@ def test_readlines_reads_to_eof_and_asks_no_more(trace_run):
         print(sys.stdin.readlines())
     """, replies=["a", "b"])
     assert r.done["status"] == "ok", r.stderr
-    assert printed(r) == "a\nb\n['a\\n', 'b\\n']\n"
+    assert r.printed(1) == "a\nb\n['a\\n', 'b\\n']\n"
     assert len(requests(r)) == 3
 
 
@@ -238,7 +234,7 @@ def test_stdio_replacements_reconfigure_and_stdout_has_a_file_descriptor(trace_r
         print(sys.stdout.fileno(), sys.stderr.fileno())
     """)
     assert r.done["status"] == "ok", r.stderr
-    assert printed(r) == "1 2\n"
+    assert r.printed(1) == "1 2\n"
 
 
 def test_stdin_never_hands_out_the_control_pipe_descriptor(trace_run):
@@ -251,7 +247,7 @@ def test_stdin_never_hands_out_the_control_pipe_descriptor(trace_run):
         print(input("name? "))
     """, replies=["Ada"])
     assert r.done["status"] == "ok", r.stderr
-    assert printed(r) == "unsupported\nname? Ada\nAda\n"
+    assert r.printed(1) == "unsupported\nname? Ada\nAda\n"
 
 
 FLUSHES = {
@@ -354,7 +350,7 @@ def test_zero_size_reads_return_empty_without_asking_for_input(start):
     r.send({"t": "input", "id": first["id"] + 1, "value": "never"})
     assert r.until("done")["status"] == "ok", r.stderr
     assert len(input_requests(r)) == 2  # the second is for the last readline, once the buffer is empty
-    assert printed(r) == "'' ''\nb'' b'' b'' 0\nname? Ada\nAda\n'' b''\nnever\nnever\n\n"
+    assert r.printed(1) == "'' ''\nb'' b'' b'' 0\nname? Ada\nAda\n'' b''\nnever\nnever\n\n"
 
 
 def test_reads_of_a_closed_stdin_raise_without_asking_for_input(trace_run):
@@ -373,7 +369,7 @@ def test_reads_of_a_closed_stdin_raise_without_asking_for_input(trace_run):
     assert r.done["status"] == "ok", r.stderr
     assert not input_requests(r)
     closed, text = "ValueError I/O operation on closed file.\n", "ValueError %s of closed file\n"
-    assert printed(r) == closed * 3 + text % "read" + text % "readline" + text % "read" + closed + "True True\n"
+    assert r.printed(1) == closed * 3 + text % "read" + text % "readline" + text % "read" + closed + "True True\n"
 
 
 def test_a_typed_reply_is_echoed_into_the_output_of_the_step_of_the_prompt(trace_run):
@@ -383,7 +379,7 @@ def test_a_typed_reply_is_echoed_into_the_output_of_the_step_of_the_prompt(trace
     """, replies=["Ada"])
     assert r.done["status"] == "ok", r.stderr
     out = r.trace().output()
-    assert "".join(text for _, stream, text in out if stream == 1) == "Name? Ada\nAda\n"
+    assert r.printed(1) == "Name? Ada\nAda\n"
     assert [o[1:] for o in out] == [(1, "Name? "), (1, "Ada\n"), (1, "Ada\n")]
     assert out[1][0] == out[0][0] < out[2][0]  # the echo is on the step of the prompt
 
@@ -399,7 +395,7 @@ def test_the_echo_is_not_written_to_the_program_stdout(trace_run):
     """, replies=["Ada"])
     assert r.done["status"] == "ok", r.stderr
     # The prompt went to the program's own stream; the echo is only in the recorded output.
-    assert printed(r) == "Ada\n'Name? '\n"
+    assert r.printed(1) == "Ada\n'Name? '\n"
 
 
 def test_eof_is_not_echoed(trace_run):
@@ -410,7 +406,7 @@ def test_eof_is_not_echoed(trace_run):
             print("eof")
     """)
     assert r.done["status"] == "ok", r.stderr
-    assert printed(r) == "Name? eof\n"
+    assert r.printed(1) == "Name? eof\n"
 
 
 def test_a_reply_read_with_stdin_readline_is_echoed(trace_run):
@@ -420,7 +416,7 @@ def test_a_reply_read_with_stdin_readline_is_echoed(trace_run):
         print(repr(line))
     """, replies=["Ada"])
     assert r.done["status"] == "ok", r.stderr
-    assert printed(r) == "Ada\n'Ada\\n'\n"
+    assert r.printed(1) == "Ada\n'Ada\\n'\n"
 
 
 def test_closing_only_the_buffer_closes_stdin_as_natively(trace_run):
@@ -436,7 +432,7 @@ def test_closing_only_the_buffer_closes_stdin_as_natively(trace_run):
     """, replies=["Ada"])
     assert r.done["status"] == "ok", r.stderr
     assert not input_requests(r)
-    assert printed(r) == "False False\nTrue True\nValueError I/O operation on closed file.\n"
+    assert r.printed(1) == "False False\nTrue True\nValueError I/O operation on closed file.\n"
 
 
 def test_zero_size_reads_return_empty_when_the_buffer_holds_text(trace_run):
@@ -450,7 +446,7 @@ def test_zero_size_reads_return_empty_when_the_buffer_holds_text(trace_run):
     """, replies=["abc"])
     assert r.done["status"] == "ok", r.stderr
     assert len(input_requests(r)) == 1  # the zero-size reads did not ask, and the buffer had the rest
-    assert printed(r) == "abc\na\n'' ''\nb'' b'' b'' 0\n'bc\\n'\n"
+    assert r.printed(1) == "abc\na\n'' ''\nb'' b'' b'' 0\n'bc\\n'\n"
 
 
 ROW_CHARS = 16384
@@ -479,9 +475,6 @@ def test_a_long_write_is_split_into_rows_of_at_most_row_chars(trace_run):
 
 
 def test_many_small_writes_of_one_step_fill_the_rows_of_the_store(tmp_path):
-    import os
-    import sys
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     from stepscope_tracer.store import Store
     store = Store(str(tmp_path / "t.sqlite"))
     try:

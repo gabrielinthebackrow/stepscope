@@ -101,9 +101,7 @@ class StdinBuffer(io.BufferedIOBase):
         stdin = self._stdin
         if size == 0:
             return b""
-        while b"\n" not in stdin._buf and stdin._fill():
-            pass
-        end = stdin._buf.find(b"\n") + 1 or len(stdin._buf)
+        end = stdin._line_end()
         return self._take(end if size is None or size < 0 else min(end, size))
 
     def readinto(self, b):
@@ -149,7 +147,7 @@ class Stdin(io.TextIOBase):
         self.buffer.close()
 
     def _check(self):
-        if self.closed or self.buffer.closed:
+        if self.closed:
             raise ValueError("I/O operation on closed file.")
 
     def _fill(self):
@@ -162,13 +160,17 @@ class Stdin(io.TextIOBase):
         self._buf += (value + "\n").encode("utf-8", ERRORS)
         return True
 
+    def _line_end(self):
+        """Read until the buffer holds a whole line; the offset where that line ends."""
+        while b"\n" not in self._buf and self._fill():
+            pass
+        return self._buf.find(b"\n") + 1 or len(self._buf)
+
     def readline(self, size=-1):
         self._check()
         if size == 0:
             return ""
-        while b"\n" not in self._buf and self._fill():
-            pass
-        end = self._buf.find(b"\n") + 1 or len(self._buf)
+        end = self._line_end()
         line, rest = decode(self._buf[:end]), self._buf[end:]
         if size is not None and 0 <= size < len(line):
             line, rest = line[:size], line[size:].encode("utf-8", ERRORS) + rest
@@ -194,8 +196,8 @@ class Channel:
         # ctl_out is the private channel to Rust; fd 1 now goes to stderr.
         self.out = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
         os.dup2(2, 1)
-        # The control input is private too. Until raw stdin is supported (plan step 4) fd 0 is
-        # EOF (/dev/null) for the program, so open(0) and os.read(0, n) end and never read the protocol.
+        # The control input is private too. fd 0 is EOF (/dev/null) for the program (TDD 4.6),
+        # so open(0) and os.read(0, n) end and never read the protocol.
         self.inp = os.fdopen(os.dup(0), "r", encoding="utf-8")
         devnull = os.open(os.devnull, os.O_RDONLY)
         os.dup2(devnull, 0)

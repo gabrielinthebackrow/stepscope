@@ -414,7 +414,7 @@ def test_a_uncaught_exception_whose_context_raises_keyboard_interrupt_keeps_the_
     assert r.trace().count() == control.trace().count()
     row = r.trace().exceptions()[-1]
     assert row["type"] == "E" and row["message"] == "actual error"
-    err = "".join(text for _, stream, text in r.trace().output() if stream == 2)
+    err = r.printed(2)
     assert "line 6, in <module>" in err and 'raise E("actual error")' in err and err.endswith("E: actual error\n")
 
 
@@ -426,7 +426,7 @@ def test_an_uncaught_exception_report_does_not_depend_on_sys_stderr(trace_run):
     """)
     assert r.done["status"] == "exception", r.stderr
     assert "AttributeError" not in r.stderr and "Traceback" not in r.stderr
-    err = "".join(text for _, stream, text in r.trace().output() if stream == 2)
+    err = r.printed(2)
     assert "line 3, in <module>" in err and err.endswith("ValueError: x\n")
 
 
@@ -440,7 +440,7 @@ def test_raise_from_none_hides_the_suppressed_context_in_the_uncaught_report(tra
     assert r.done["status"] == "exception", r.stderr
     text = r.trace().exceptions()[-1]["traceback"]
     assert "ZeroDivisionError" not in text and "During handling" not in text and text.endswith("ValueError: v\n")
-    assert "".join(t for _, stream, t in r.trace().output() if stream == 2) == text
+    assert r.printed(2) == text
 
 
 def test_a_project_module_that_shadows_a_library_one_keeps_its_instances_live(trace_run):
@@ -658,7 +658,7 @@ def test_an_uncaught_report_shows_the_native_message_of_plain_arguments(trace_ru
     row = r.trace().exceptions()[-1]
     assert row["message"] == expected.split(": ", 1)[1]
     assert row["traceback"].endswith(expected + "\n")
-    err = "".join(text for _, stream, text in r.trace().output() if stream == 2)
+    err = r.printed(2)
     assert err.endswith(expected + "\n")
 
 
@@ -693,7 +693,7 @@ def test_a_fraction_with_int_subclass_components_is_previewed_without_running_th
         print(hooks)
     """)
     assert r.done["status"] == "ok", r.stderr
-    assert "".join(text for _, stream, text in r.trace().output() if stream == 1) == "[]\n"
+    assert r.printed(1) == "[]\n"
     s = r.state_at_line(17)
     assert deref(s, var(s, "f")) == {"k": "opaque", "type": "fractions.Fraction", "repr": "<Fraction>", "attrs": {}}
     assert deref(s, var(s, "g"))["repr"] == "Fraction(1, 3)"
@@ -738,5 +738,5 @@ def test_an_oserror_with_objects_in_its_fields_is_formatted_without_running_thei
         print(hooks, handled)
     """ % (hook, hook, hook, make, assign))
     assert r.done["status"] == "ok", r.stderr
-    assert "".join(text for _, stream, text in r.trace().output() if stream == 1) == "[] 1\n"
+    assert r.printed(1) == "[] 1\n"
     assert r.trace().exceptions()[0]["message"] == message

@@ -655,18 +655,19 @@ class Tracer:
         if sys.gettrace() is None:
             sys.settrace(self.global_trace)
         elif len(self.stack) < REARM_DEPTH:
-            self.watching = False
-            sys.monitoring.set_events(WATCH_TOOL, 0)
-            sys.monitoring.free_tool_id(WATCH_TOOL)
+            self._unwatch()
+
+    def _unwatch(self):
+        self.watching = False
+        sys.monitoring.set_events(WATCH_TOOL, 0)
+        sys.monitoring.free_tool_id(WATCH_TOOL)
 
     def stop_tracing(self):
         """The program is over: no more steps, whatever runs next (atexit callbacks, cleanup)."""
         self.rearm = False
         sys.settrace(None)
         if self.watching:
-            self.watching = False
-            sys.monitoring.set_events(WATCH_TOOL, 0)
-            sys.monitoring.free_tool_id(WATCH_TOOL)
+            self._unwatch()
 
     def _profile(self, frame, event, arg):
         """3.11: count the builtin functions that run (c_levels). While armed: turn tracing back on."""
@@ -782,7 +783,8 @@ class Tracer:
             else:
                 # absorbed[0] is the row written where this exception was raised, whatever happened in between.
                 row = self.store.add_exception(self.n, viewers.name_of(t), message,
-                                               traceback_text(tb, t, message), absorbed[0] if absorbed else None,
+                                               lambda: traceback_text(tb, t, message),
+                                               absorbed[0] if absorbed else None,
                                                (frame_lines(tb), tail_line(t, message)))
                 entry.rows = absorbed + [row]
             entry.exc = exc
@@ -1056,7 +1058,7 @@ class Tracer:
         raised = self._resolve_chain(exc)
         self.stack = [self.main]
         self._record(EV_UNCAUGHT)
-        self.store.add_exception(self.n - 1, viewers.name_of(type(exc)), self._message(exc), text,
+        self.store.add_exception(self.n - 1, viewers.name_of(type(exc)), self._message(exc), lambda: text,
                                  raised[0] if raised else None)
         self.output(2, text)  # not sys.stderr: the program may have replaced it
         self.finish("exception")

@@ -4831,6 +4831,15 @@ Minor findings:
 
 Candidates: none.
 
+## Cleanup L2: tracer: status and candidates
+
+Closed: C2-1, C2-2, C2-3. All points closed.
+
+- C2-2, P6 (`tracer/stepscope_tracer/store.py:120-124`): the full traceback text is now built inside `with self.lock` in `Store.add_exception`; before, it was built before the lock was taken. The background committer (`tracer.py:993-1007`) takes the same RLock, so it can wait while a traceback is built. This happens only for the first row of a group, it is pure string building with no program code, and the output is the same. Nothing needs to change.
+- C2-2, P6: the plan's micro benchmark (`traceback_text` calls per unwind) was not measured. The new test `test_the_full_traceback_text_is_built_only_when_it_is_stored` checks the same property: the full text is built once per group.
+
+Candidates: none.
+
 ## Cleanup L3: frontend app: status and candidates
 
 Closed: C3-1, C3-2, C3-3, C3-4, C3-5, C3-6, C3-7. All points closed.

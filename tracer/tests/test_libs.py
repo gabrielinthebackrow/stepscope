@@ -1,15 +1,11 @@
 """Library objects: numpy and pandas views (job with the libraries), opaque fallback."""
-import os
-import sys
 import time
 import tracemalloc
 
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-
-from reconstruct import deref, var  # noqa: E402
-from stepscope_tracer import viewers  # noqa: E402
+from reconstruct import deref, var
+from stepscope_tracer import viewers
 
 
 def test_opaque_objects_for_library_types(trace_run):

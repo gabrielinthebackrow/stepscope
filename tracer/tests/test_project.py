@@ -199,9 +199,6 @@ def test_project_at_the_filesystem_root_traces_the_project_and_not_the_libraries
 
 
 def test_root_prefix_ends_with_exactly_one_separator():
-    import os
-    import sys
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     from stepscope_tracer.tracer import with_sep
     assert with_sep(os.sep) == os.sep
     assert with_sep(os.sep + "a") == os.sep + "a" + os.sep
