@@ -8,7 +8,21 @@ use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::interpreters::coded;
+
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+/// The error of `write_text_file_atomic` for the UI: `save_failed {path, detail}`, with the OS text
+/// in `detail`.
+pub fn save_failed(path: &Path, err: &io::Error) -> String {
+    let (path, detail) = (path.display().to_string(), err.to_string());
+    let message = format!("cannot write {path}: {detail}");
+    coded(
+        "save_failed",
+        serde_json::json!({"path": path, "detail": detail}),
+        &message,
+    )
+}
 
 fn invalid(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, what)

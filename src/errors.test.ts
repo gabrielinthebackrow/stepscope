@@ -1,0 +1,57 @@
+import { afterEach, expect, test } from "vitest";
+import { translateError } from "./errors";
+import i18n from "./i18n";
+
+const coded = (code: string, params: object, message = "english text from Rust"): string =>
+  JSON.stringify({ code, params, message });
+
+afterEach(async () => {
+  await i18n.changeLanguage("en");
+});
+
+const tooOld = coded("interpreter_too_old", { path: "/usr/bin/python", version: "3.8", min: "3.9" });
+
+test("a known code is a sentence in the UI language, with its parameters", async () => {
+  await i18n.changeLanguage("en");
+  const english = translateError(tooOld);
+  expect(english).toContain("/usr/bin/python");
+  expect(english).toContain("3.8");
+  expect(english).toContain("3.9");
+  expect(english).not.toContain("english text from Rust");
+
+  await i18n.changeLanguage("it");
+  const italian = translateError(tooOld);
+  expect(italian).toContain("3.9");
+  expect(italian).toContain("/usr/bin/python");
+  expect(italian).not.toBe(english);
+});
+
+test("an unknown code gives its message", () => {
+  expect(translateError(coded("from_the_future", { x: 1 }))).toBe("english text from Rust");
+});
+
+test("a package spec error is translated by its reason; an unknown reason gives the message", () => {
+  const known = translateError(coded("package_spec_invalid", { spec: "-r x", reason: "option" }));
+  expect(known).toContain("-r x");
+  expect(known).not.toContain("english text from Rust");
+  expect(translateError(coded("package_spec_invalid", { spec: "x", reason: "new_reason" }))).toBe(
+    "english text from Rust",
+  );
+});
+
+test("a plain string, an Error and other values give their text", () => {
+  expect(translateError("cannot write /a: disk full")).toBe("cannot write /a: disk full");
+  expect(translateError(new Error("boom"))).toBe("boom");
+  expect(translateError({ code: 1 })).toBe("[object Object]");
+  expect(translateError(undefined)).toBe("undefined");
+});
+
+test("text that looks like JSON but is not a coded error is returned as it is", () => {
+  expect(translateError("{not json")).toBe("{not json");
+  expect(translateError('{"code":7}')).toBe('{"code":7}');
+  expect(translateError('["interpreter_not_found"]')).toBe('["interpreter_not_found"]');
+});
+
+test("an Error that carries the coded text is translated too", () => {
+  expect(translateError(new Error(tooOld))).toBe(translateError(tooOld));
+});

@@ -103,3 +103,22 @@ fn rejects_a_relative_root_and_a_root_that_is_not_a_folder() {
     assert!(list_project_files(&dir.path().join("missing")).is_err());
     assert_eq!(listed(dir.path()), (vec!["main.py".to_string()], false));
 }
+
+#[test]
+fn an_unreadable_root_is_coded_with_the_path_and_the_os_reason() {
+    let dir = TempDir::new().unwrap();
+    touch(dir.path(), "main.py");
+    // A missing folder fails at the first step, a file in place of the folder at the listing.
+    for root in [dir.path().join("missing"), dir.path().join("main.py")] {
+        let err = list_project_files(&root).unwrap_err();
+        let coded: serde_json::Value = serde_json::from_str(&err).unwrap();
+        assert_eq!(coded["code"], "project_unreadable", "{err}");
+        assert_eq!(coded["params"]["path"], root.to_str().unwrap());
+        let detail = coded["params"]["detail"].as_str().unwrap();
+        assert!(!detail.is_empty());
+        assert_eq!(
+            coded["message"],
+            format!("cannot read {}: {detail}", root.display())
+        );
+    }
+}

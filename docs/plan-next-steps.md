@@ -3304,3 +3304,24 @@ Minor findings and candidates:
 - `scripts/fetch-python.test.ts`: the "never contains latest-release" test reads the source text, not behavior; `main()` is not exercised (it needs the network).
 - `docs/known-issues.md` (`fetch-python.mjs` list, about lines 78-79): the new `PBS_RELEASE` item follows the item that ends the list and starts with "bundles" instead of "its ...". Cosmetic.
 - Not wired: `check-version.mjs` is not called from `release.yml` or `package.json` yet (the RL point).
+
+## Steps 6-7 lane 12 error codes and discovery: status and candidates
+
+Closed: EC1 (coded interpreter errors), T16 (relative PATH entries), EC3 (`save_failed`, `project_unreadable`), T5 (probes from the project root with `-I`), EC5 (`src/errors.ts`, `codes.*`). All points closed.
+
+Minor findings:
+- `src-tauri/src/interpreters.rs` `require`: a timeout is told from other probe failures by comparing the error string with `TIMED_OUT`. A broken interpreter whose last stderr line is exactly `timed out` is coded `interpreter_timeout` instead of `interpreter_unusable`. Very unlikely, and the `message` is the same. A typed probe error (enum or flag) would remove the sentinel.
+- `docs/ipc.md` (`start_run`, `write_text_file_atomic`, `list_project_files`) says "the UI translates by `code` and `params`", but until LG4 wires `translateError` the student sees the raw JSON text.
+- Timeout coverage: `interpreter_timeout` is asserted only in the 5 s hang test of `src-tauri/tests/runner.rs` (substring of the JSON text); `src-tauri/tests/interpreters.rs` has no timeout test.
+- T16: an empty `PATH` entry (leading or trailing `:`) now also searches the launch folder (POSIX meaning, not asked by the point). A `python3` in that folder can be listed; it is probed and deduplicated like any other.
+- EC3: the acceptance test `a_failed_save_is_coded_with_the_path_and_the_os_reason` (`src-tauri/tests/atomic_write.rs`) builds the error itself with `save_failed`: it tests the formatter, not the command. Only the lib test `write_text_file_atomic_replaces_the_file_and_reports_a_failure_as_a_string` (`src-tauri/src/lib.rs`) would catch a revert of the one-line `map_err`. A relative `root` of `list_project_files` still rejects with the plain `the path is not absolute` string (a malformed call, not a student case).
+- EC3 and T5 touch files outside the point's list for a reason: `src-tauri/src/lib.rs` (one line, may conflict with the lane that owns it) and `docs/ipc.md`.
+- T5 test `probes_run_from_the_project_root_without_importing_its_modules`: the `sitecustomize.py` trap and its marker assertion can never fire (`site` imports sitecustomize before the working directory enters `sys.path`, with or without `-I`); only the `sqlite3.py` trap and the shim's dependence on the working directory prove the fix. The dead trap could be dropped or commented.
+- T5 test uses the bundled Python behind the shim (3.13 here), not a 3.12 as the point says. It proves the shim is probed from the root, but it cannot catch a probe that reaches some other default Python and reports a wrong version.
+- `docs/TDD.md:258` still quotes the probe as `-c "import sys, sqlite3; ..."` without `-I` and without the working directory (an implementation detail the TDD may change; `docs/ipc.md` is already updated).
+- EC5 `src/errors.ts` `translateError`: a coded error whose key is a group (`codes.package_spec_invalid`) with a missing or non-string `reason` returns the raw key `codes.package_spec_invalid`, not the `message`, because `i18n.exists` is true for an object. Reproduced; EC2 is planned to always send `reason`. Resolving the value and calling `t` only when it is a string would fall back to `message`.
+- EC5: a code with a string `reason` param is looked up only as `codes.<code>.<reason>`, never as `codes.<code>`; a future flat code with a `reason` param falls back to the English message. The one-element `keys` array with `.find` could be a single `key`.
+
+Candidates (outside the list):
+- Windows: a drive-relative `PATH` entry such as `C:foo` counts as relative and `launch.join("C:foo")` replaces the launch folder, so the result is not the absolute path the point guarantees. Very rare; the T16 test is in a `#![cfg(unix)]` file, so Windows is not tested.
+- `-I` exists from Python 3.4: a 3.0-3.3 interpreter now exits with `Unknown option: -I` and is reported as `interpreter_unusable` with the usage text instead of `interpreter_too_old`. Practically extinct.

@@ -4,6 +4,8 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use crate::interpreters::coded;
+
 /// At most this many files are listed; more sets `truncated`.
 pub const MAX_FILES: usize = 5000;
 
@@ -25,6 +27,17 @@ pub struct ProjectFiles {
     pub truncated: bool,
 }
 
+/// The error for a root that cannot be read: `project_unreadable {path, detail}`, the OS text in `detail`.
+fn unreadable(root: &Path, err: &std::io::Error) -> String {
+    let (path, detail) = (root.display().to_string(), err.to_string());
+    let message = format!("cannot read {path}: {detail}");
+    coded(
+        "project_unreadable",
+        serde_json::json!({"path": path, "detail": detail}),
+        &message,
+    )
+}
+
 pub fn list_project_files(root: &Path) -> Result<ProjectFiles, String> {
     list_project_files_capped(root, MAX_FILES)
 }
@@ -35,16 +48,13 @@ pub fn list_project_files_capped(root: &Path, cap: usize) -> Result<ProjectFiles
     if !root.is_absolute() {
         return Err("the path is not absolute".into());
     }
-    let real_root =
-        fs::canonicalize(root).map_err(|e| format!("cannot read {}: {e}", root.display()))?;
+    let real_root = fs::canonicalize(root).map_err(|e| unreadable(root, &e))?;
     let mut files = vec![];
     let mut todo = vec![(real_root.clone(), String::new())];
     while let Some((dir, prefix)) = todo.pop() {
         let mut entries: Vec<_> = match fs::read_dir(&dir) {
             Ok(entries) => entries.filter_map(Result::ok).collect(),
-            Err(e) if dir == real_root => {
-                return Err(format!("cannot read {}: {e}", root.display()))
-            }
+            Err(e) if dir == real_root => return Err(unreadable(root, &e)),
             Err(_) => continue, //NOTE: a folder that cannot be read is left out
         };
         entries.sort_by_key(|e| e.file_name());

@@ -15,6 +15,15 @@ use crate::trace::Res;
 /// Oldest Python that Stepscope supports.
 const MIN_VERSION: (u32, u32) = (3, 9);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+/// The probe error of a probe that ran out of time, which `require` codes as `interpreter_timeout`.
+const TIMED_OUT: &str = "timed out";
+
+/// A user-facing error as JSON text, `{"code","params","message"}`: the UI translates by `code`
+/// and `params`, `message` is the English text.
+//NOTE: lives here because a new module needs `lib.rs`; the codes of the other modules import it.
+pub(crate) fn coded(code: &str, params: serde_json::Value, message: &str) -> String {
+    serde_json::json!({"code": code, "params": params, "message": message}).to_string()
+}
 
 #[derive(Debug, PartialEq)]
 pub struct Probe {
@@ -44,16 +53,22 @@ async fn output_within(mut cmd: Command) -> Res<std::process::Output> {
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     tokio::time::timeout(PROBE_TIMEOUT, cmd.output())
         .await
-        .map_err(|_| "timed out".to_string())?
+        .map_err(|_| TIMED_OUT.to_string())?
         .map_err(|e| e.to_string())
 }
 
 /// Runs the interpreter once, with the environment of a run and a 5 s limit (the process is
-/// killed when it is over). The error is the reason, for the message to the user.
-pub async fn probe(path: &Path) -> Res<Probe> {
+/// killed when it is over). `cwd` is the project root, where a version shim (pyenv) reads its
+/// `.python-version`; `-I` keeps the modules of that folder from being imported. The error is the
+/// reason, for the message to the user.
+pub async fn probe(path: &Path, cwd: Option<&Path>) -> Res<Probe> {
     let mut cmd = Command::new(path);
     pyenv::clean_user_python_env(&mut cmd);
+    if let Some(cwd) = cwd {
+        cmd.current_dir(cwd);
+    }
     cmd.args([
+        "-I",
         "-c",
         "import sys, sqlite3; print(sys.version_info[:3], sys.prefix)",
     ]);
@@ -68,21 +83,47 @@ pub async fn probe(path: &Path) -> Res<Probe> {
     parse(line).ok_or_else(|| format!("unexpected output: {line:?}"))
 }
 
-/// The checks of `start_run` for an interpreter that is not the app one.
-pub async fn require(path: &Path) -> Res<()> {
-    let shown = path.display();
+/// The checks of `start_run` for an interpreter that is not the app one, probed from `cwd` (the
+/// root of the run). The errors are `coded`:
+/// `interpreter_not_found`, `interpreter_timeout`, `interpreter_unusable` and `interpreter_too_old`.
+pub async fn require(path: &Path, cwd: &Path) -> Res<()> {
+    let shown = path.display().to_string();
     if !path.exists() {
-        return Err(format!("interpreter not found: {shown}"));
+        let message = format!("interpreter not found: {shown}");
+        return Err(coded(
+            "interpreter_not_found",
+            serde_json::json!({"path": shown}),
+            &message,
+        ));
     }
-    let probe = probe(path)
-        .await
-        .map_err(|reason| format!("{shown} is not a usable Python: {reason}"))?;
+    let probe = probe(path, Some(cwd)).await.map_err(|reason| {
+        let message = format!("{shown} is not a usable Python: {reason}");
+        if reason == TIMED_OUT {
+            coded(
+                "interpreter_timeout",
+                serde_json::json!({"path": shown}),
+                &message,
+            )
+        } else {
+            coded(
+                "interpreter_unusable",
+                serde_json::json!({"path": shown, "detail": reason}),
+                &message,
+            )
+        }
+    })?;
     let (major, minor, patch) = probe.version;
     if (major, minor) < MIN_VERSION {
-        return Err(format!(
+        let message = format!(
             "{shown} is Python {major}.{minor}.{patch}; Stepscope needs Python {}.{} or newer",
             MIN_VERSION.0, MIN_VERSION.1
-        ));
+        );
+        let params = serde_json::json!({
+            "path": shown,
+            "version": format!("{major}.{minor}"),
+            "min": format!("{}.{}", MIN_VERSION.0, MIN_VERSION.1),
+        });
+        return Err(coded("interpreter_too_old", params, &message));
     }
     Ok(())
 }
@@ -161,7 +202,8 @@ fn conda_python(prefix: &Path) -> PathBuf {
     }
 }
 
-/// `python3` and `python` in the folders of PATH, except the ones inside the AppImage.
+/// `python3` and `python` in the folders of PATH (a relative one is read from the launch folder),
+/// except the ones inside the AppImage.
 fn path_candidates(path_var: &OsStr) -> Vec<PathBuf> {
     let appdir = std::env::var_os("APPDIR");
     let names = if cfg!(windows) {
@@ -169,8 +211,14 @@ fn path_candidates(path_var: &OsStr) -> Vec<PathBuf> {
     } else {
         ["python3", "python"]
     };
+    // A relative entry is read from the launch folder; the path is joined, never canonicalized.
+    let launch = std::env::current_dir().ok();
     let dirs = std::env::split_paths(path_var)
-        .filter(|d| d.is_absolute() && !appdir.as_ref().is_some_and(|a| d.starts_with(a)));
+        .filter_map(|d| match &launch {
+            Some(launch) if d.is_relative() => Some(launch.join(d)),
+            _ => d.is_absolute().then_some(d),
+        })
+        .filter(|d| !appdir.as_ref().is_some_and(|a| d.starts_with(a)));
     dirs.flat_map(|d| names.map(|n| d.join(n)))
         .filter(|p| p.is_file())
         .collect()
@@ -187,11 +235,18 @@ async fn command_output(command: &OsStr, args: &[&str]) -> Option<Vec<u8>> {
 
 /// Probes the candidates in parallel and keeps, in order, the usable ones: they start, import
 /// `sqlite3` and are 3.9 or newer. The prefix of each is returned for the removal of duplicates.
-async fn probe_all(candidates: Vec<PathBuf>, source: Source) -> Vec<(Interpreter, String)> {
+async fn probe_all(
+    candidates: Vec<PathBuf>,
+    source: Source,
+    cwd: Option<&Path>,
+) -> Vec<(Interpreter, String)> {
     let probes: Vec<_> = candidates
         .into_iter()
         .filter(|p| !is_windows_apps_alias(p))
-        .map(|path| tokio::spawn(async move { (probe(&path).await, path) }))
+        .map(|path| {
+            let cwd = cwd.map(Path::to_path_buf);
+            tokio::spawn(async move { (probe(&path, cwd.as_deref()).await, path) })
+        })
         .collect();
     let mut found = vec![];
     for probe in probes {
@@ -218,8 +273,10 @@ async fn probe_all(candidates: Vec<PathBuf>, source: Source) -> Vec<(Interpreter
 /// then PATH, `py -0p`, the project's `.venv` and `venv`, and conda. Every candidate is probed;
 /// one with the same `(sys.prefix, version)` as an earlier one is dropped.
 pub async fn discover(app_python: &Path, bundled: &Path, found: &Discovery) -> Vec<Interpreter> {
+    // A root that is not a folder (yet) is not a working directory: the probes run where the app is.
+    let cwd = found.root.as_deref().filter(|r| r.is_dir());
     let app = async {
-        let probe = probe(bundled).await.ok()?;
+        let probe = probe(bundled, cwd).await.ok()?;
         let path = app_python.to_string_lossy().into_owned();
         // The venv is its own prefix, which no other candidate can share.
         Some((
@@ -231,11 +288,16 @@ pub async fn discover(app_python: &Path, bundled: &Path, found: &Discovery) -> V
             path,
         ))
     };
-    let on_path = probe_all(path_candidates(&found.path_var), Source::Path);
+    let on_path = probe_all(path_candidates(&found.path_var), Source::Path, cwd);
     let py = async {
         let Some(py) = &found.py else { return vec![] };
         let text = command_output(py, &["-0p"]).await.unwrap_or_default();
-        probe_all(parse_py_list(&String::from_utf8_lossy(&text)), Source::Py).await
+        probe_all(
+            parse_py_list(&String::from_utf8_lossy(&text)),
+            Source::Py,
+            cwd,
+        )
+        .await
     };
     let project = {
         let dirs = found
@@ -246,7 +308,7 @@ pub async fn discover(app_python: &Path, bundled: &Path, found: &Discovery) -> V
             .map(|d| pyenv::venv_python(&d))
             .filter(|p| p.exists())
             .collect();
-        probe_all(pythons, Source::Project)
+        probe_all(pythons, Source::Project, cwd)
     };
     let conda = async {
         let json = command_output(&found.conda, &["env", "list", "--json"])
@@ -256,7 +318,7 @@ pub async fn discover(app_python: &Path, bundled: &Path, found: &Discovery) -> V
             .iter()
             .map(|p| conda_python(p))
             .collect();
-        probe_all(pythons, Source::Conda).await
+        probe_all(pythons, Source::Conda, cwd).await
     };
     let (app, on_path, py, project, conda) = tokio::join!(app, on_path, py, project, conda);
 
