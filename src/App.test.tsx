@@ -163,6 +163,31 @@ describe("keyboard shortcuts drive the app (TDD 6.4)", () => {
     expect(cur()).toBeGreaterThanOrEqual(hit ?? 0);
   });
 
+  test("F8 and Shift+F8 land on the exact hits, with the find_step query of the key", async () => {
+    const b = await started();
+    // recursion fixture: line 3 runs at step 18, line 4 at steps 6, 9, 12, 15
+    toggleBreakpoint("t1", 3);
+    toggleBreakpoint("t1", 4);
+    const lastQuery = (): unknown => b.log.findLast((l) => l.cmd === "find_step")?.args.query;
+    const bps = expect.arrayContaining([
+      { file_id: 0, line: 3 },
+      { file_id: 0, line: 4 },
+    ]);
+    const press = async (shiftKey: boolean, direction: "next" | "prev", from: number, to: number): Promise<void> => {
+      await act(async () => key(document.body, { key: "F8", shiftKey }));
+      await vi.waitFor(() => expect(cur()).toBe(to));
+      expect(lastQuery()).toEqual({ kind: "breakpoint", direction, breakpoints: bps, from });
+    };
+    expect(cur()).toBe(0);
+    await press(false, "next", 0, 6);
+    await press(false, "next", 6, 9);
+    await press(false, "next", 9, 12);
+    await press(false, "next", 12, 15);
+    await press(false, "next", 15, 18);
+    await press(true, "prev", 18, 15);
+    await press(true, "prev", 15, 12);
+  });
+
   test("Ctrl+G opens the go-to dialog", async () => {
     await started();
     expect(useApp.getState().goToOpen).toBe(false);
