@@ -68,6 +68,8 @@ RAISE_OPS = _ops("RAISE_VARARGS", "RERAISE")
 # The instruction of a frame that finishes a yield from or an await: YIELD_FROM on 3.9 and 3.10, SEND
 # on 3.11, END_SEND on 3.12 and later. The StopIteration of the delegate's return is an event there.
 DELEGATION_OPS = _ops("YIELD_FROM", "SEND", "END_SEND")
+RERAISE_OPS = _ops("RERAISE")
+CLEANUP_OPS = _ops("COPY", "POP_EXCEPT", "LOAD_CONST", "STORE_FAST", "DELETE_FAST", "STORE_DEREF", "DELETE_DEREF")
 FOR_ITER = dis.opmap["FOR_ITER"]
 CACHE = dis.opmap.get("CACHE", -1)
 GET_ANEXT = dis.opmap["GET_ANEXT"]  # the instruction two before the SEND of an async for
@@ -115,9 +117,22 @@ def ends_iteration(t, tb, frame):
         and code[at] in DELEGATION_OPS and at >= 4 and code[at - 4] == GET_ANEXT
 
 
+def only_reraises(code, target):
+    """Whether the handler at target only cleans up and re-raises (the exit of an except clause: COPY, POP_EXCEPT,
+    the name of an except as, RERAISE): it catches nothing."""
+    for ins in dis.get_instructions(code):
+        if ins.offset >= target:
+            if ins.opcode in RERAISE_OPS:
+                return True
+            if ins.opcode not in CLEANUP_OPS:
+                return False
+    return False
+
+
 def has_handler(frame):
     """Whether the running frame may catch what is raised at its current instruction: a try or with block
-    around it. 3.9 and 3.10 have no table of the blocks: any in the function counts. From 3.12 the wrapper
+    around it. 3.9 and 3.10 have no table of the blocks: any in the function counts. From 3.11 the exit of an
+    except clause (it only re-raises) is not one. From 3.12 the wrapper
     around a generator or coroutine body (its entries all lead to the last handler) is not one."""
     code = frame.f_code
     if not hasattr(code, "co_exceptiontable"):
@@ -130,7 +145,7 @@ def has_handler(frame):
     entries = parse(code)
     wrapper = max(e.target for e in entries) if sys.version_info >= (3, 12) and code.co_flags & GENERATOR_FLAGS else -1
     at = frame.f_lasti
-    return any(e.start <= at < e.end and e.target != wrapper for e in entries)
+    return any(e.start <= at < e.end and e.target != wrapper and not only_reraises(code, e.target) for e in entries)
 
 
 def ends_loop(t, tb, frame):
