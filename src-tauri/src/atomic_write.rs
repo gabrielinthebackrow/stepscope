@@ -1,8 +1,10 @@
 //! Saving without ever leaving a half-written file in place of the old one: the text goes to a
 //! synced temporary file in the same folder, which then replaces the file in one rename. A failure
 //! at any point leaves the old file as it was. (The fs plugin truncates the destination first.)
+//! In a folder we cannot write to, a file we can write is rewritten in place, with the old bytes
+//! put back if that fails; a crash in the middle of that write is the one case that can lose text.
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -26,22 +28,35 @@ pub fn write_atomic_with(
     }
     // A symlink is written through, so that it stays a link. A path that does not exist yet is new.
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let name = target
-        .file_name()
-        .ok_or_else(|| invalid("the path has no file name"))?
-        .to_string_lossy();
+    if target.file_name().is_none() {
+        return Err(invalid("the path has no file name"));
+    }
+    // A fixed prefix and a counter: the name of the file is not copied, so it cannot get too long.
     let temp: PathBuf = target.with_file_name(format!(
-        ".{name}.{}.{}.tmp",
+        ".stepscope-save.{}.{}.tmp",
         std::process::id(),
         NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
     ));
     let existing = fs::metadata(&target).ok().filter(|m| m.is_file());
-    // The plugin could not write a read-only file; a rename would silently replace it.
-    if existing.as_ref().is_some_and(|m| m.permissions().readonly()) {
-        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    // The plugin could not write a file we cannot write; a rename would silently replace it.
+    // Mode bits do not tell (owner, ACLs), so the file is opened for writing, without truncating.
+    if existing.is_some() {
+        OpenOptions::new().write(true).open(&target)?;
     }
 
-    let mut file = OpenOptions::new().write(true).create_new(true).open(&temp)?;
+    let mut file = match OpenOptions::new().write(true).create_new(true).open(&temp) {
+        Ok(file) => file,
+        Err(err)
+            if existing.is_some()
+                && matches!(
+                    err.kind(),
+                    io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+                ) =>
+        {
+            return write_in_place(&target, fill);
+        }
+        Err(err) => return Err(err),
+    };
     let written = (|| {
         if let Some(meta) = &existing {
             file.set_permissions(meta.permissions())?;
@@ -56,4 +71,22 @@ pub fn write_atomic_with(
         drop(fs::remove_file(&temp));
     }
     result
+}
+
+/// For a folder we cannot create files in: no temporary file is possible, so the old bytes are kept
+/// in memory and put back when the write fails.
+fn write_in_place(target: &Path, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    let old = fs::read(target)?;
+    let mut file = OpenOptions::new().write(true).truncate(true).open(target)?;
+    let written = fill(&mut file).and_then(|()| file.sync_all());
+    if let Err(err) = written {
+        let restored = file
+            .set_len(0)
+            .and_then(|()| file.seek(SeekFrom::Start(0)))
+            .and_then(|_| file.write_all(&old))
+            .and_then(|()| file.sync_all());
+        drop(restored); //NOTE: if the old bytes cannot be put back either, the first error is still the one reported.
+        return Err(err);
+    }
+    Ok(())
 }

@@ -687,6 +687,27 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn write_text_file_atomic_saves_a_writable_file_in_a_read_only_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root writes anywhere
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (_app, w, _rx) = build_app(None);
+        let path = dir.path().join("main.py");
+        std::fs::write(&path, "old").unwrap();
+        let chmod = |mode| std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+        chmod(0o555);
+        let saved = call(&w, "write_text_file_atomic", json!({"path": &path, "text": "new"}));
+        chmod(0o755);
+        assert_eq!(saved, Ok(Value::Null));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
     /// Reads channel messages up to and including the first one with `t == kind`.
     fn events_until(rx: &Receiver<Value>, kind: &str) -> Vec<Value> {
         let mut events = vec![];

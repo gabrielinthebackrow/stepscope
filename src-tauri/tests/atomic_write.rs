@@ -92,18 +92,6 @@ fn the_mode_of_the_file_is_kept() {
 
 #[cfg(unix)]
 #[test]
-fn a_read_only_file_is_not_replaced() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let path = saved(dir.path());
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
-    assert!(write_atomic(&path, "y = 1\n").is_err());
-    assert_eq!(fs::read_to_string(&path).unwrap(), ORIGINAL);
-    assert_eq!(names(dir.path()), ["main.py"]);
-}
-
-#[cfg(unix)]
-#[test]
 fn a_symlink_is_written_through_and_stays_a_link() {
     let dir = tempfile::tempdir().unwrap();
     let real = saved(dir.path());
@@ -113,4 +101,104 @@ fn a_symlink_is_written_through_and_stays_a_link() {
     assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
     assert_eq!(fs::read_to_string(&real).unwrap(), "y = 1\n");
     assert_eq!(names(dir.path()), ["link.py", "main.py"]);
+}
+
+#[cfg(unix)]
+mod unix_access {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn is_root() -> bool {
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        unsafe { libc::geteuid() == 0 }
+    }
+
+    fn chmod(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// The folder is made read-only; it is made writable again so that the tempdir can be removed.
+    struct ReadOnlyFolder<'a>(&'a Path);
+
+    impl<'a> ReadOnlyFolder<'a> {
+        fn new(dir: &'a Path) -> Self {
+            chmod(dir, 0o555);
+            Self(dir)
+        }
+    }
+
+    impl Drop for ReadOnlyFolder<'_> {
+        fn drop(&mut self) {
+            chmod(self.0, 0o755);
+        }
+    }
+
+    #[test]
+    fn a_writable_file_in_a_read_only_folder_is_saved_in_place() {
+        if is_root() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = saved(dir.path());
+        chmod(&path, 0o644);
+        let _guard = ReadOnlyFolder::new(dir.path());
+        write_atomic(&path, "y = 1\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "y = 1\n");
+        assert_eq!(names(dir.path()), ["main.py"]);
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o644);
+    }
+
+    #[test]
+    fn an_in_place_write_that_fails_halfway_restores_the_old_content() {
+        if is_root() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = saved(dir.path());
+        let _guard = ReadOnlyFolder::new(dir.path());
+        let err = write_atomic_with(&path, |file| {
+            file.write_all(b"print('half of the new")?;
+            Err(io::Error::other("disk full"))
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("disk full"), "{err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), ORIGINAL);
+        assert_eq!(names(dir.path()), ["main.py"]);
+    }
+
+    #[test]
+    fn a_file_we_cannot_write_in_a_writable_folder_is_refused_and_unchanged() {
+        if is_root() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = saved(dir.path());
+        chmod(&path, 0o444);
+        let err = write_atomic(&path, "y = 1\n").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read_to_string(&path).unwrap(), ORIGINAL);
+        assert_eq!(names(dir.path()), ["main.py"]);
+    }
+
+    #[test]
+    fn a_new_file_in_a_read_only_folder_is_refused() {
+        if is_root() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let _guard = ReadOnlyFolder::new(dir.path());
+        let err = write_atomic(&dir.path().join("new.py"), "y = 1\n").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert!(names(dir.path()).is_empty());
+    }
+}
+
+#[test]
+fn a_file_name_of_250_characters_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(format!("{}.py", "a".repeat(247)));
+    fs::write(&path, ORIGINAL).unwrap();
+    write_atomic(&path, "y = 1\n").unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "y = 1\n");
+    assert_eq!(names(dir.path()).len(), 1);
 }
