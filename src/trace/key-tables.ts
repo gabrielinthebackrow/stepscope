@@ -15,6 +15,7 @@ import type {
   InlineValue,
   OutputChunk,
   ProblemGroup,
+  ProjectFiles,
   Problems,
   OutputPage,
   RunConfig,
@@ -160,6 +161,7 @@ export const PROBLEM_GROUP: KeyTable<ProblemGroup> = {
   caught: "required",
   frames: "required",
 };
+export const PROJECT_FILES: KeyTable<ProjectFiles> = { files: "required", truncated: "required" };
 export const CALL_STEP: KeyTable<CallStep> = { id: "required", parent: "required", offset: "required" };
 export const CALLS_PAGE: KeyTable<CallsPage> = { calls: "required", total: "required" };
 export const OUTPUT_PAGE: KeyTable<OutputPage> = { chunks: "required", total: "required" };

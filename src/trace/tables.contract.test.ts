@@ -4,7 +4,7 @@ import { fixtures } from "./fixtures";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  CALL_ROW, CALL_STEP, CALLS_PAGE, EXCEPTION_ROW, expectKeys, OUTPUT_CHUNK, OUTPUT_PAGE, PROBLEM_GROUP, PROBLEMS, RUN_EVENT, STEP_BATCH,
+  CALL_ROW, CALL_STEP, CALLS_PAGE, EXCEPTION_ROW, expectKeys, OUTPUT_CHUNK, OUTPUT_PAGE, PROBLEM_GROUP, PROBLEMS, PROJECT_FILES, RUN_EVENT, STEP_BATCH,
   TIMELINE, TIMELINE_BUCKET, TRACE_FILE,
 } from "./key-tables";
 import { FixtureTrace } from "./mock";
@@ -53,7 +53,7 @@ describe("calls", () => {
 describe("types produced by Rust", () => {
   test("every field is documented in ipc.md", () => {
     const doc = readFileSync(join(import.meta.dirname, "../../docs/ipc.md"), "utf8");
-    const tables = [STEP_BATCH, TIMELINE, TIMELINE_BUCKET, CALLS_PAGE, OUTPUT_PAGE, PROBLEMS, PROBLEM_GROUP, CALL_STEP];
+    const tables = [STEP_BATCH, TIMELINE, TIMELINE_BUCKET, CALLS_PAGE, OUTPUT_PAGE, PROBLEMS, PROBLEM_GROUP, CALL_STEP, PROJECT_FILES];
     for (const key of tables.flatMap((t) => Object.keys(t))) expect(doc, key).toContain("`" + key + "`");
   });
 });

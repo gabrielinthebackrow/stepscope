@@ -1,4 +1,5 @@
 pub mod atomic_write;
+pub mod project;
 pub mod pyenv;
 pub mod runner;
 pub mod trace;
@@ -142,6 +143,14 @@ async fn locate_call(
         .await
 }
 
+/// The `.py` files under the absolute folder `root` (see `project`), for the sidebar.
+#[tauri::command]
+async fn list_project_files(root: String) -> Res<project::ProjectFiles> {
+    tauri::async_runtime::spawn_blocking(move || project::list_project_files(Path::new(&root)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn get_exceptions(runner: State<'_, Runner>, run_id: u64) -> Res<Vec<trace::ExceptionRow>> {
     runner.get(run_id)?.query(trace::get_exceptions).await
@@ -260,6 +269,7 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
     tauri::generate_handler![
         get_app_interpreter,
         write_text_file_atomic,
+        list_project_files,
         start_run,
         stop_run,
         cancel_start,
@@ -541,7 +551,7 @@ mod tests {
             .filter(|l| l.starts_with("  ") && !l.starts_with("   "))
             .filter_map(|l| l.trim().split_once(": {").map(|(name, _)| name))
             .collect();
-        assert_eq!(names.len(), 19, "{names:?}");
+        assert_eq!(names.len(), 20, "{names:?}");
         let (_app, w, _rx) = build_app(None);
         for name in names {
             let err = call(&w, name, json!({})).err().map(|e| e.to_string());
@@ -744,6 +754,19 @@ mod tests {
         assert!(err.as_str().unwrap().starts_with("cannot write "), "{err}");
         assert!(folder.is_dir());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn list_project_files_answers_through_the_command() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("main.py"), "").unwrap();
+        let (_app, w, _rx) = build_app(None);
+        assert_eq!(
+            call(&w, "list_project_files", json!({"root": dir.path()})),
+            Ok(json!({"files": ["main.py"], "truncated": false}))
+        );
+        let err = call(&w, "list_project_files", json!({"root": "relative"})).unwrap_err();
+        assert!(err.as_str().unwrap().contains("not absolute"), "{err}");
     }
 
     #[cfg(unix)]

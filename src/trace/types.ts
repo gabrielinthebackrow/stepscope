@@ -283,6 +283,12 @@ export interface CallsPage {
   total: number;
 }
 
+export interface ProjectFiles {
+  files: string[];
+  /** There are more than 5000 files: the list is cut. */
+  truncated: boolean;
+}
+
 export interface CallStep {
   id: number;
   /** 0 for the root call. */
@@ -463,6 +469,8 @@ export interface Commands {
   get_files: { args: { runId: RunId }; result: TraceFile[] };
   /** Absolute path of the app environment's Python: the default `RunConfig.interpreter`. */
   get_app_interpreter: { args: Record<never, never>; result: string };
+  /** The `.py` files under the absolute folder `root`, as sorted relative paths with `/`. Skips `.venv`, `venv`, `env`, `site-packages`, `__pycache__`, `.git` and `node_modules`; at most 5000 (`truncated`). */
+  list_project_files: { args: { root: string }; result: ProjectFiles };
   /** Replaces the file at the absolute `path` with `text` whole or not at all: a failed save leaves the old file. */
   write_text_file_atomic: { args: { path: string; text: string }; result: null };
 }
