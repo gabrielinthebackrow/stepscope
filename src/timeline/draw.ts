@@ -57,11 +57,24 @@ export function draw({ ctx, width, colors, timeline, steps: readable, cur }: Dra
     ctx.fillStyle = colors.muted;
     if (b.call) ctx.fillRect(x, STRIP_H - 6, w, 3);
     if (b.output) ctx.fillRect(x, 3, w, 3);
-    ctx.globalAlpha = 1;
-    if (b.exception) {
+    if (b.exception && !b.uncaught) {
+      // Caught: a short faint tick.
+      ctx.globalAlpha = 0.55;
       ctx.fillStyle = colors.danger;
-      ctx.fillRect(x, 0, Math.max(2, w), STRIP_H - 1);
+      ctx.fillRect(x, 0, Math.max(2, w), 3);
     }
+    ctx.globalAlpha = 1;
+  });
+
+  // Uncaught: the full bar with an outline (differs by shape, not by colour alone), over the caught ticks.
+  ctx.strokeStyle = colors.muted;
+  ctx.lineWidth = 1;
+  buckets.forEach((b, i) => {
+    if (!b.uncaught) return;
+    const w = Math.max(2, bw);
+    ctx.fillStyle = colors.danger;
+    ctx.fillRect(i * bw, 0, w, STRIP_H - 1);
+    ctx.strokeRect(i * bw + 0.5, 0.5, w - 1, STRIP_H - 2);
   });
 
   ctx.fillStyle = colors.accent;
