@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { BottomTabs } from "@/components/BottomTabs";
 import { CloseDialog } from "@/components/CloseDialog";
 import { ConflictDialog } from "@/components/ConflictDialog";
 import { GoToDialog } from "@/components/GoToDialog";
@@ -10,7 +11,6 @@ import { QuitDialog } from "@/components/QuitDialog";
 import { TopBar } from "@/components/TopBar";
 import * as ctl from "@/controller";
 import { EditorPane } from "@/editor/Editor";
-import { Console } from "@/panels/Console";
 import { focusContext, resolveShortcut, type ShortcutAction } from "@/shortcuts";
 import { useApp } from "@/store";
 import { inTauri } from "@/trace/client";
@@ -111,16 +111,7 @@ export default function App() {
           </Panel>
           <Separators vertical />
           <Panel defaultSize="26%" minSize="8%" maxSize="60%">
-            <section className="flex h-full flex-col bg-surface">
-              <div className="flex h-8 shrink-0 items-center gap-1 border-b border-border px-2" role="tablist">
-                <button role="tab" aria-selected className="rounded-md bg-surface-2 px-2.5 py-0.5 text-[12px] font-medium">
-                  {t("console.title")}
-                </button>
-              </div>
-              <div className="min-h-0 flex-1">
-                <Console />
-              </div>
-            </section>
+            <BottomTabs />
           </Panel>
         </Group>
         <Timeline />

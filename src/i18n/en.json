@@ -90,6 +90,17 @@
     "goTo": "Go to step (Ctrl+G)",
     "goToStep": "Go to step (1 to {{max}})"
   },
+  "bottomTabs": {
+    "label": "Bottom panels"
+  },
+  "callTree": {
+    "title": "Call tree",
+    "placeholder": "The call tree appears here."
+  },
+  "problems": {
+    "title": "Problems",
+    "placeholder": "No problems."
+  },
   "console": {
     "title": "Console",
     "empty": "The program output appears here.",

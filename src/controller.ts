@@ -364,6 +364,7 @@ function onEvent(id: RunId, e: RunEvent): void {
       break;
     case "input_request":
       patchRun(id, { status: "input" });
+      set({ bottomTab: "console" });
       break;
     case "limit_reached":
       if (states) states.steps = e.steps;

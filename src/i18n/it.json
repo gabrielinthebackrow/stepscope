@@ -90,6 +90,17 @@
     "goTo": "Vai al passo (Ctrl+G)",
     "goToStep": "Vai al passo (da 1 a {{max}})"
   },
+  "bottomTabs": {
+    "label": "Pannelli inferiori"
+  },
+  "callTree": {
+    "title": "Albero delle chiamate",
+    "placeholder": "L'albero delle chiamate appare qui."
+  },
+  "problems": {
+    "title": "Problemi",
+    "placeholder": "Nessun problema."
+  },
   "console": {
     "title": "Console",
     "empty": "L'output del programma appare qui.",
