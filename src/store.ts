@@ -35,6 +35,8 @@ export interface RunInfo {
   /** Text from the tracer's stderr, not tied to a step. */
   raw: string;
   files: TraceFile[];
+  /** Prompts of the `input()` calls that wait for an answer, oldest first (runIo.ts). */
+  inputs: string[];
 }
 
 /** A variable picked by a click (F33). */
@@ -83,6 +85,8 @@ export interface AppState {
   /** i18n key of the short text shown in the timeline area after a jump that found nothing (Q16), cleared by the next navigation. */
   notice: string | null;
   error: string | null;
+  /** Step count at which a run pauses (F11): an integer >= 0, 0 for none. The settings dialog (F42) writes it. */
+  limit: number;
 }
 
 export const useApp = create<AppState>(() => ({
@@ -110,6 +114,7 @@ export const useApp = create<AppState>(() => ({
   editWarning: false,
   notice: null,
   error: null,
+  limit: 10_000,
 }));
 
 export const activeTab = (s: AppState): Tab | undefined => s.tabs.find((t) => t.id === s.activeId);

@@ -191,7 +191,7 @@ fn the_run_config_the_frontend_sends_deserializes() {
     );
     assert!(cfg.single_file && !cfg.show_stdlib);
     assert!(cfg.args.is_empty() && cfg.exclude.is_empty());
-    assert_eq!((cfg.limit, cfg.preview), (1_000_000, 100));
+    assert_eq!((cfg.limit, cfg.preview), (10_000, 100));
     assert_eq!(cfg.primitives, "inline");
     assert_eq!(cfg.entry_sha256.as_deref(), value["entry_sha256"].as_str());
 }

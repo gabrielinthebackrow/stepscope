@@ -1,0 +1,68 @@
+// The answer to the program's input() calls (F9, F36): one line per request, or EOF.
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useTranslation } from "react-i18next";
+import { sendEof, submitInput } from "@/runIo";
+import { useApp } from "@/store";
+
+function Field({ prompt }: { prompt: string }) {
+  const { t } = useTranslation();
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const box = useRef<HTMLInputElement>(null);
+  const id = useId();
+  const refocus = useRef(false);
+
+  // A disabled field cannot take the focus: it comes back once the send is over, if the user had it in the field.
+  useEffect(() => {
+    if (!sending && refocus.current) {
+      refocus.current = false;
+      box.current?.focus();
+    }
+  }, [sending]);
+
+  const send = async (eof: boolean): Promise<void> => {
+    if (sending) return;
+    refocus.current = document.activeElement === box.current;
+    setSending(true);
+    const ok = await (eof ? sendEof() : submitInput(text));
+    if (ok) setText("");
+    setSending(false);
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>): void => {
+    if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      void send(false);
+    } else if (e.key.toLowerCase() === "d" && e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      void send(true);
+    }
+  };
+
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-t border-border bg-surface px-3 py-1.5">
+      {/* The console shows output up to the step before the current one: the pending prompt is not in it yet. */}
+      <label htmlFor={id} className="max-w-[40%] shrink-0 truncate font-mono text-[12px]">
+        {prompt === "" ? t("console.input") : prompt}
+      </label>
+      <input
+        id={id}
+        ref={box}
+        value={text}
+        disabled={sending}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={onKeyDown}
+        className="min-w-0 flex-1 rounded-md border border-border bg-surface-2 px-2 py-0.5 font-mono text-[12px]"
+      />
+      <button type="button" className="btn" disabled={sending} onClick={() => void send(true)}>
+        {t("console.eof")}
+      </button>
+    </div>
+  );
+}
+
+/** Shown while the run has an unanswered request: its visibility comes from the queue, not from the status. */
+export function InputField() {
+  const prompt = useApp((s) => s.run?.inputs[0]);
+  return prompt === undefined ? null : <Field prompt={prompt} />;
+}

@@ -27,6 +27,11 @@
     "discard": "Non salvare",
     "cancel": "Annulla"
   },
+  "limit": {
+    "stoppedAt": "Fermato a {{steps}} passi",
+    "double": "Raddoppia la soglia",
+    "unlimited": "Continua senza soglia"
+  },
   "status": {
     "running": "In esecuzione",
     "input": "In attesa di input",
@@ -103,7 +108,9 @@
     "title": "Console",
     "empty": "L'output del programma appare qui.",
     "loading": "Caricamento dell'output...",
-    "tracerOutput": "Output del tracer"
+    "tracerOutput": "Output del tracer",
+    "input": "Input del programma",
+    "eof": "Invia EOF (Ctrl+D)"
   },
   "conflictDialog": {
     "title": "File modificato su disco",

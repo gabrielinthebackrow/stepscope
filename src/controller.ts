@@ -386,12 +386,13 @@ function onEvent(id: RunId, e: RunEvent): void {
   switch (e.t) {
     case "progress":
       if (states) states.steps = e.steps;
-      patchRun(id, { steps: e.steps, status: "running" });
+      // A request that is still unanswered keeps the status at "input".
+      set((s) => (s.run?.id === id ? { run: { ...s.run, steps: e.steps, status: s.run.inputs.length > 0 ? "input" : "running" } } : s));
       if (get().cur === null && e.steps > 0) showFirst();
       void refreshMeta(id);
       break;
     case "input_request":
-      patchRun(id, { status: "input" });
+      set((s) => (s.run?.id === id ? { run: { ...s.run, status: "input", inputs: [...s.run.inputs, e.prompt] } } : s));
       break;
     case "limit_reached":
       if (states) states.steps = e.steps;
@@ -399,7 +400,7 @@ function onEvent(id: RunId, e: RunEvent): void {
       break;
     case "done":
       if (states) states.steps = e.steps;
-      patchRun(id, { status: "done", done: e, steps: e.steps });
+      patchRun(id, { status: "done", done: e, steps: e.steps, inputs: [] });
       if (e.status === "source_changed") {
         // The file was saved by someone else after the check: nothing ran. The user decides, as for any file conflict.
         const entryTab = get().run?.id === id ? get().run?.entryTab : undefined;
@@ -487,6 +488,7 @@ export async function run(): Promise<void> {
       source = now.text;
       // Python checks the file against this when it opens it: a save by someone else since the check above is refused.
       entrySha256 = await sha256Hex(source);
+      if (!live()) return; // cancelled during the hash: the trace on screen stays, and nothing is closed
     }
     stopPlay();
     const launch = ++epoch;
@@ -507,7 +509,7 @@ export async function run(): Promise<void> {
       root: inProject ? project.root : dirName(entry),
       single_file: !inProject,
       args: [],
-      limit: 1_000_000,
+      limit: get().limit,
       preview: PREVIEW,
       primitives: "inline",
       show_stdlib: false,
@@ -535,7 +537,7 @@ export async function run(): Promise<void> {
     const store = new StateStore(async (from, to) => command("get_steps", { runId, from, to }));
     states = store;
     launched = true;
-    set({ starting: null, run: { id, entryTab: tab.id, source, status: "running", steps: 0, done: null, raw: "", files: [] } });
+    set({ starting: null, run: { id, entryTab: tab.id, source, status: "running", steps: 0, done: null, raw: "", files: [], inputs: [] } });
     for (const e of early) onEvent(id, e);
   } catch (e) {
     closePrevious();
@@ -567,6 +569,8 @@ export async function stop(): Promise<void> {
   if (starting !== null) return cancelLaunch();
   if (!current || !isLive(current)) return;
   stopPlay();
+  // The process is going away: its requests will not be answered.
+  patchRun(current.id, { inputs: [], status: current.status === "input" ? "running" : current.status });
   try {
     await command("stop_run", { runId: current.id });
   } catch (e) {

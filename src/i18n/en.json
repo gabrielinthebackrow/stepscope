@@ -27,6 +27,11 @@
     "discard": "Don't save",
     "cancel": "Cancel"
   },
+  "limit": {
+    "stoppedAt": "Stopped at {{steps}} steps",
+    "double": "Double the limit",
+    "unlimited": "Continue without a limit"
+  },
   "status": {
     "running": "Running",
     "input": "Waiting for input",
@@ -103,7 +108,9 @@
     "title": "Console",
     "empty": "The program output appears here.",
     "loading": "Loading output...",
-    "tracerOutput": "Tracer output"
+    "tracerOutput": "Tracer output",
+    "input": "Program input",
+    "eof": "Send EOF (Ctrl+D)"
   },
   "conflictDialog": {
     "title": "File changed on disk",

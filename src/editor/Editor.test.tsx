@@ -51,7 +51,7 @@ describe("read only (F6)", () => {
     await mount();
     expect(fake.options.readOnly).toBe(false);
     expect(screen.queryByRole("status")).toBeNull();
-    await act(async () => useApp.setState({ run: { id: 1, files: [], steps: 0, raw: "", status: "running", done: null, entryTab: "t1", source: "" } as RunInfo }));
+    await act(async () => useApp.setState({ run: { id: 1, files: [], steps: 0, raw: "", inputs: [], status: "running", done: null, entryTab: "t1", source: "" } as RunInfo }));
     expect(fake.options.readOnly).toBe(true);
     expect(screen.getByRole("status").textContent).toContain("Read-only");
   });
@@ -425,7 +425,7 @@ describe("exceptions (F38)", () => {
 
   test("the fallback texts come from the catalog, in both locales", async () => {
     const run = {
-      id: 1, entryTab: "t1", source: "x = 1\n", status: "done", steps: 0, raw: "", files: [],
+      id: 1, entryTab: "t1", source: "x = 1\n", status: "done", steps: 0, raw: "", files: [], inputs: [],
       done: { t: "done", status: "syntax_error", steps: 0, line: 1, col: 3 },
     } as RunInfo;
     useApp.setState({ tabs, activeId: "t1", run });
@@ -455,6 +455,7 @@ describe("exceptions (F38)", () => {
         status: "done",
         steps: 0,
         raw: "",
+        inputs: [],
         files: [],
         done: { t: "done", status: "syntax_error", steps: 0, line: 1, col: 3, message: "invalid syntax" },
       } as RunInfo,

@@ -828,6 +828,34 @@ Candidates (outside the list):
 
 - Hidden tool folders other than `.venv` and `.git` (`.cache`, `.local`, `.tox`, `.mypy_cache`) are walked by `list_project_files`, and they come first in the name order ('.' sorts before letters). On a large folder such as `$HOME`, the 5000 files the cap keeps can all come from them and cut the user's own files. Decide before M2 (sidebar), where `truncated` shows a notice.
 
+## Step 4 lane 2 console and input: status and candidates
+
+Closed: P1 (cancellation gap after the hash), C1 (input queue and `submitInput`/`sendEof`), C3 (`resumeRun`), C5 (step limit from state, default 10,000). Stopped at C2 on a requirement conflict:
+
+CONFLICT: The point text says the field's prompt is only its accessible name because "the prompt is already printed in the output". That isn't true while a request is pending. The tracer stores the prompt at the step of the `input()` call, which is the last committed step (`tracer.py:756`, `output` at `max(n-1,0)`; `test_protocol.py:94` asserts `output == [(progress-1, 1, "go")]`). While the run is live, the Console shows output only up to `cur-1` (`Console.tsx:18-19` visibleUpto), and no later step exists until the reply. So while the field is shown, "Name? " appears nowhere on screen: the user sees an empty textbox with no visible question. PRD, TDD and Q1-Q18 don't decide how the prompt is shown. Proposed option: show the pending prompt as a visible label in front of the field (`InputField.tsx`), keeping it as the accessible name. The other option is to make visibleUpto include the last step while `run.inputs.length > 0`. The field as built so far (`src/panels/InputField.tsx`) follows the point text, with the prompt only as `aria-label`; the decision above is open.
+
+Minor findings:
+- **Retry after a failed write (C1).** `Runner::send_input` (`src-tauri/src/runner.rs:305-318`) pops the request before it writes to stdin. If the write fails, `runIo.ts` keeps the prompt as the spec asks, but a retry is rejected with "the run is not waiting for input". A write only fails when the process has died, and the `done` that follows clears the queue, so ordinary use cannot hit it. Note it for C2/X4 if a retry-after-failure flow is tested end to end.
+- **Pause and input together (C3).** `src/runIo.ts:49`: after `continue_run` resolves the status is always set to "running", even when `run.inputs` is not empty. `ipc.md:56` and `:149` allow a pause and input requests pending together. Elsewhere `inputs.length > 0` means "input" (`controller.ts:362`). Result: input_request, limit_reached, `resumeRun("double")` gives "running" with 1 input pending, so the TopBar badge reads Running instead of Waiting for input until the next `progress`. Fix: `status: s.run.inputs.length > 0 ? "input" : "running"`.
+- **Test gaps (C1).** No test for "close clears the queue" (the code is correct: close drops the run object).
+- **Test gaps (C3).** The last test of the C3 describe in `src/controller.test.tsx` is named "a reply that arrives after the next event or for an old run does not overwrite the status" but only covers `done` during the call. Rename it, or add the replaced-run case and a new `limit_reached` mid-flight (the `steps === steps` guard).
+- **Limit not validated (C5).** "Integer >= 0" is only a comment at `src/store.ts:77`; nothing checks it before `startRun` (`controller.ts:459`). A negative, fractional or NaN value would only show up as a rejected `start_run` (u64 in `src-tauri/src/lib.rs:93`). Nothing writes the value in step 4: the F42 settings writer (step 6) should validate it, or `controller.ts` should assert `Number.isInteger(limit) && limit >= 0`.
+
+Candidates:
+(none)
+
+## Step 4 recovery lane 2 console and input: status and candidates
+
+Closed: C2 (visible prompt label in front of the input field), C3.1 (status `input` after `resumeRun` with requests pending), C4 (pause banner with Double, No limit and Stop), C6 (stderr neutral until `get_exceptions_at` answers, cheaper `errKey`). All points closed.
+
+Minor findings:
+- **Long and multi-line prompts (C2).** The label in `src/panels/InputField.tsx:45` uses `truncate` and `max-w-[40%]`: a prompt like `input("Menu:\n1) add\n2) quit\nChoice: ")` is squashed onto one line and a long one is cut with an ellipsis. There is no `title`, and the prompt is not in the Console while the request is pending (output stops at `cur-1`). The accessible name stays complete. The spec does not decide this. Possible fix: `whitespace-pre-wrap` or `break-words` instead of `truncate`, or at least `title={prompt}`. jsdom cannot see it, so no test covers it.
+- **Locale of counts (C4).** `src/components/LimitBanner.tsx:12` uses `steps.toLocaleString()` (system locale); the timeline uses `n.toLocaleString(i18n.language)` (`src/timeline/Timeline.tsx:78`). With the UI in Italian on an en-US system the banner reads "1,000" and the timeline "1.000". `GoToDialog.tsx:29` has the same mismatch.
+- **Test gaps (C6).** The test "a window with no stderr never asks get_exceptions_at" (`src/panels/Console.test.tsx:135-142`) also passes on the old code (it returned early when `errKey === ""`): it is a guard, and the `errKey` cost change has no test that fails before it. `errKey` still scans every span of the window on each `lines` change (now one loop, no allocation per span). No test covers the reject path (`Console.tsx:175-179`): a failed lookup reports the error and turns the stderr to muted italic, never red and not neutral forever.
+
+Candidates:
+- With `STEPSCOPE_N2_SCALE=3` the whole gate passes. Without it, `browser-check` fails three N2 "< 16 ms" checks (3,000-object list, 621-object retargeted arrow, 30 x 40 grid) on the VPS, also with the change stashed; the 16 ms check on reference hardware is already tracked in Step 8. One run also hit a 30 s timeout in `openState` (`scripts/browser-check.mjs:85`, wait for `[data-oid]`) and did not repeat in four later runs: a possible load flake, not seen again.
+
 ## Step 4 lane 4 editor and navigation: status and candidates
 
 Closed: E3, E2, E5, E4, M1, M4, M5, M3. All points closed.
