@@ -242,13 +242,17 @@ mod unix_access {
     #[test]
     fn a_file_that_cannot_be_opened_for_writing_is_refused_whatever_its_mode_bits() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("busy");
+        // Named `sleep`: a multicall coreutils binary picks its program from its own name.
+        let path = dir.path().join("sleep");
         fs::copy("/bin/sleep", &path).unwrap();
         chmod(&path, 0o755);
-        let _child = Running(std::process::Command::new(&path).arg("60").spawn().unwrap());
-        assert!(write_atomic(&path, "y = 1\n").is_err());
+        let mut child = Running(std::process::Command::new(&path).arg("60").spawn().unwrap());
+        assert!(child.0.try_wait().unwrap().is_none(), "the program is not running");
+        let result = write_atomic(&path, "y = 1\n");
+        assert!(child.0.try_wait().unwrap().is_none(), "the program stopped during the save");
+        assert!(result.is_err());
         assert!(fs::metadata(&path).unwrap().len() > 100, "the program was replaced");
-        assert_eq!(names(dir.path()), ["busy"]);
+        assert_eq!(names(dir.path()), ["sleep"]);
     }
 
     #[test]
