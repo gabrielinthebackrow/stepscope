@@ -250,6 +250,8 @@ export function createMockBackend(): Backend {
       return { status: "ok", code: 0, message: null };
     },
     pip_cancel: async () => null,
+    get_update_status: async () => null,
+    install_update: async () => null,
     list_project_files: () => Promise.reject("list_project_files is not available in the dev mock"),
     write_text_file_atomic: () => Promise.reject("write_text_file_atomic is not available in the dev mock"),
   };

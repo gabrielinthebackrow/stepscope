@@ -1,0 +1,258 @@
+//! The update check against a local manifest server, signed with the test-only key of
+//! `tests/fixtures/updater` (never the release key).
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::Path;
+use std::thread::JoinHandle;
+
+use serde_json::json;
+use stepscope_lib::update::{find_update, install_update, should_check_at_start};
+use tauri::test::{mock_builder, mock_context, noop_assets};
+use tauri::Url;
+use tauri_plugin_updater::{Updater, UpdaterExt};
+
+mod common;
+use common::Harness;
+
+const PUBKEY: &str = include_str!("fixtures/updater/test-only.key.pub");
+const PACKAGE: &[u8] = include_bytes!("fixtures/updater/Stepscope-test.AppImage");
+const SIGNATURE: &str = include_str!("fixtures/updater/Stepscope-test.AppImage.sig");
+/// The version `tauri::test` gives the mock app.
+const CURRENT: &str = "0.1.0";
+
+/// Answers one request to `/latest.json` with `status` and `body`, then ends.
+fn serve(status: &str, body: String) -> (Url, JoinHandle<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/latest.json", listener.local_addr().unwrap());
+    let status = status.to_string();
+    let thread = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 4096];
+        let n = stream.read(&mut request).unwrap();
+        let reply = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(reply.as_bytes()).unwrap();
+        String::from_utf8_lossy(&request[..n]).into_owned()
+    });
+    (url.parse().unwrap(), thread)
+}
+
+fn manifest(version: &str) -> String {
+    let platform =
+        json!({"url": "http://127.0.0.1:1/Stepscope.AppImage", "signature": SIGNATURE.trim()});
+    json!({
+        "version": version,
+        "notes": "Faster timeline",
+        "pub_date": "2026-12-01T10:00:00Z",
+        "platforms": {"linux-x86_64": platform, "linux-x86_64-appimage": platform},
+    })
+    .to_string()
+}
+
+/// An updater reading `endpoint` and installing over `executable`, in a mock app with the plugin.
+fn updater(endpoint: Url, executable: &Path) -> Updater {
+    let mut context = mock_context(noop_assets());
+    context.config_mut().plugins.0.insert(
+        "updater".into(),
+        json!({"pubkey": PUBKEY.trim(), "dangerousInsecureTransportProtocol": true}),
+    );
+    let app = mock_builder()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .build(context)
+        .unwrap();
+    app.handle()
+        .updater_builder()
+        .target("linux-x86_64")
+        .endpoints(vec![endpoint])
+        .unwrap()
+        .pubkey(PUBKEY.trim())
+        .executable_path(executable)
+        .build()
+        .unwrap()
+}
+
+async fn check(endpoint: Url) -> Result<Option<stepscope_lib::update::UpdateInfo>, String> {
+    find_update(&updater(endpoint, Path::new("unused"))).await
+}
+
+#[tokio::test]
+async fn finds_a_newer_version_in_the_manifest() {
+    let (url, server) = serve("200 OK", manifest("1.0.1"));
+    let info = check(url).await.unwrap().expect("an update");
+    let request = server.join().unwrap();
+    assert!(request.starts_with("GET /latest.json"), "{request}");
+    assert_eq!(info.version, "1.0.1");
+    assert_eq!(info.notes.as_deref(), Some("Faster timeline"));
+    assert_eq!(info.date.as_deref(), Some("2026-12-01T10:00:00Z"));
+}
+
+#[tokio::test]
+async fn a_204_reply_means_no_update() {
+    let (url, server) = serve("204 No Content", String::new());
+    assert!(check(url).await.unwrap().is_none());
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn the_current_version_is_not_an_update() {
+    let (url, server) = serve("200 OK", manifest(CURRENT));
+    assert!(check(url).await.unwrap().is_none());
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn an_unreachable_server_is_an_error() {
+    let url = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}/latest.json", listener.local_addr().unwrap())
+    };
+    assert!(check(url.parse().unwrap()).await.is_err());
+}
+
+/// The `plugins.updater` section of tauri.conf.json is required: without it the plugin gets a null
+/// config and the app does not start.
+#[test]
+fn the_shipped_config_initializes_the_plugin() {
+    let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    let mut context = mock_context(noop_assets());
+    context
+        .config_mut()
+        .plugins
+        .0
+        .insert("updater".into(), conf["plugins"]["updater"].clone());
+    mock_builder()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .build(context)
+        .unwrap();
+}
+
+/// Serves `/latest.json` (version 1.0.1, the package signed with the test-only key) and
+/// `/Stepscope.AppImage` (the bytes `served`), then ends.
+fn serve_package(served: Vec<u8>) -> (Url, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let thread = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let n = stream.read(&mut request).unwrap();
+            let body = if request[..n].starts_with(b"GET /latest.json") {
+                let platform = json!({
+                    "url": format!("http://{address}/Stepscope.AppImage"),
+                    "signature": SIGNATURE.trim(),
+                });
+                json!({
+                    "version": "1.0.1",
+                    "platforms": {"linux-x86_64": platform, "linux-x86_64-appimage": platform},
+                })
+                .to_string()
+                .into_bytes()
+            } else {
+                served.clone()
+            };
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(head.as_bytes()).unwrap();
+            stream.write_all(&body).unwrap();
+        }
+    });
+    (
+        format!("http://{address}/latest.json").parse().unwrap(),
+        thread,
+    )
+}
+
+/// The `code` and `params` of a coded rejection (`{"code":..,"params":{..},"message":..}`).
+fn coded(error: &str) -> (String, serde_json::Value) {
+    let error: serde_json::Value = serde_json::from_str(error).expect(error);
+    assert!(error["message"].is_string(), "{error}");
+    (
+        error["code"].as_str().unwrap().into(),
+        error["params"].clone(),
+    )
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn installs_a_signed_appimage_over_the_executable_path() {
+    let h = Harness::new();
+    let executable = h.dir.path().join("Stepscope.AppImage");
+    std::fs::write(&executable, "old").unwrap();
+    let (url, server) = serve_package(PACKAGE.to_vec());
+    install_update(&h.runner, &updater(url, &executable))
+        .await
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(std::fs::read(&executable).unwrap(), PACKAGE);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn refuses_a_tampered_package() {
+    let h = Harness::new();
+    let executable = h.dir.path().join("Stepscope.AppImage");
+    std::fs::write(&executable, "old").unwrap();
+    let mut tampered = PACKAGE.to_vec();
+    *tampered.last_mut().unwrap() ^= 1;
+    let (url, server) = serve_package(tampered);
+    let error = install_update(&h.runner, &updater(url, &executable))
+        .await
+        .unwrap_err();
+    server.join().unwrap();
+    let (code, params) = coded(&error);
+    assert_eq!(code, "update_failed");
+    assert!(
+        params["detail"].as_str().unwrap().contains("signature"),
+        "{params}"
+    );
+    assert_eq!(std::fs::read(&executable).unwrap(), b"old");
+}
+
+/// A local server that records whether anything connected.
+fn silent_server() -> (Url, TcpListener) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/latest.json", listener.local_addr().unwrap());
+    (url.parse().unwrap(), listener)
+}
+
+#[tokio::test]
+async fn install_is_refused_while_a_run_is_active_and_asks_no_server() {
+    let h = Harness::new();
+    let (_id, _events) = h
+        .run_source("import time\nwhile True:\n    time.sleep(0.05)\n")
+        .await;
+    let (url, listener) = silent_server();
+    let error = install_update(&h.runner, &updater(url, Path::new("unused")))
+        .await
+        .unwrap_err();
+    assert_eq!(coded(&error).0, "run_active");
+    assert!(listener.accept().is_err(), "the server was asked");
+    h.runner.shutdown().await;
+}
+
+#[tokio::test]
+async fn install_is_refused_while_a_package_install_runs_and_asks_no_server() {
+    let h = Harness::new();
+    let (url, listener) = silent_server();
+    let updater = updater(url, Path::new("unused"));
+    let install = h.runner.pip_install("slow-one", |_| {});
+    let refused = async {
+        let error = install_update(&h.runner, &updater).await.unwrap_err();
+        h.runner.pip_cancel();
+        error
+    };
+    let (_, error) = tokio::join!(install, refused);
+    assert_eq!(coded(&error).0, "install_running");
+    assert!(listener.accept().is_err(), "the server was asked");
+}
+
+#[test]
+fn debug_builds_never_check_at_start() {
+    assert!(!should_check_at_start(true));
+    assert!(should_check_at_start(false));
+}

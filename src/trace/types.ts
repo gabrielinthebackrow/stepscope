@@ -315,6 +315,15 @@ export interface PipPackage {
 /** A line of pip's output (stdout or stderr) during `pip_install`. */
 export type PipEvent = { t: "line"; text: string };
 
+/** A newer version found in the update manifest. `installable` is false for deb and rpm installs. */
+export interface UpdateInfo {
+  version: string;
+  notes: string | null;
+  /** The manifest's `pub_date`, RFC 3339. */
+  date: string | null;
+  installable: boolean;
+}
+
 export interface PipResult {
   status: "ok" | "failed" | "cancelled";
   /** Exit code of pip; `null` when it was killed. */
@@ -515,4 +524,8 @@ export interface Commands {
   list_project_files: { args: { root: string }; result: ProjectFiles };
   /** Replaces the file at the absolute `path` with `text` whole or not at all: a failed save leaves the old file. */
   write_text_file_atomic: { args: { path: string; text: string }; result: null };
+  /** The update the check at start found, or `null`: no update, no check yet (debug builds never check), or a check that failed. */
+  get_update_status: { args: Record<never, never>; result: UpdateInfo | null };
+  /** Downloads the update, checks its signature and replaces the app. Rejects with the coded `run_active` or `install_running` while a run is live or starting or pip is installing (nothing is downloaded), and with `update_failed {detail}` when the download, the signature check or the install fails. Does not restart the app. */
+  install_update: { args: Record<never, never>; result: null };
 }

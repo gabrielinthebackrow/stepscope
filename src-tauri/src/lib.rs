@@ -6,11 +6,13 @@ pub mod pyenv;
 pub mod runner;
 pub mod trace;
 pub mod tree;
+pub mod update;
 
 use std::path::{Path, PathBuf};
 
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime, State};
+use tauri_plugin_updater::UpdaterExt;
 
 use runner::{RunConfig, RunEvent, Runner};
 use trace::{FindQuery, Res, SourceLine};
@@ -244,6 +246,21 @@ async fn get_files(runner: State<'_, Runner>, run_id: u64) -> Res<Vec<trace::Tra
     runner.get(run_id)?.query(trace::get_files).await
 }
 
+/// The update the check at start found (F43), or null.
+#[tauri::command]
+async fn get_update_status(status: State<'_, update::Status>) -> Res<Option<update::UpdateInfo>> {
+    Ok(status.get())
+}
+
+/// Installs the update the check found; see `update::install_update`.
+#[tauri::command]
+async fn install_update<R: Runtime>(app: AppHandle<R>, runner: State<'_, Runner>) -> Res<()> {
+    let updater = app
+        .updater()
+        .map_err(|e| update::update_failed(&e.to_string()))?;
+    update::install_update(&runner, &updater).await
+}
+
 /// Startup (TDD 5.2, 5.3): removes the traces of dead sessions, registers the runner and
 /// starts creating the app environment, so the first run does not wait for it.
 /// `resources` is the `resources` folder of the bundle.
@@ -261,6 +278,13 @@ fn setup<R: Runtime>(app: &AppHandle<R>, runs_dir: PathBuf, resources: PathBuf, 
             eprintln!("{e}");
         }
     });
+    app.manage(update::Status::default());
+    if update::should_check_at_start(cfg!(debug_assertions)) {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            update::check_at_start(&handle, &handle.state::<update::Status>()).await;
+        });
+    }
 }
 
 /// App close (TDD 5.3): kills the active run and deletes the traces.
@@ -342,7 +366,9 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
         get_exceptions_at,
         get_problems,
         get_traceback,
-        get_files
+        get_files,
+        get_update_status,
+        install_update
     ]
 }
 
@@ -379,6 +405,7 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_os::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             setup(
                 app.handle(),
@@ -450,6 +477,7 @@ mod tests {
             builder = builder.manage(runner);
         }
         let app = builder
+            .manage(update::Status::default())
             .invoke_handler(invoke_handler())
             .build(mock_context(noop_assets()))
             .unwrap();
@@ -619,7 +647,7 @@ mod tests {
             .filter(|l| l.starts_with("  ") && !l.starts_with("   "))
             .filter_map(|l| l.trim().split_once(": {").map(|(name, _)| name))
             .collect();
-        assert_eq!(names.len(), 24, "{names:?}");
+        assert_eq!(names.len(), 26, "{names:?}");
         let (_app, w, _rx) = build_app(None);
         for name in names {
             let err = call(&w, name, json!({})).err().map(|e| e.to_string());
@@ -862,6 +890,25 @@ mod tests {
         let list = call(&w, "pip_list", json!({})).unwrap();
         let pip = list.as_array().unwrap().iter().find(|p| p["name"] == "pip");
         assert!(pip.is_some_and(|p| p["version"].is_string()), "{list}");
+    }
+
+    #[test]
+    fn get_update_status_is_null_until_a_check_finds_an_update() {
+        let (app, w, _rx) = build_app(None);
+        assert_eq!(call(&w, "get_update_status", json!({})), Ok(Value::Null));
+        let info = update::UpdateInfo {
+            version: "1.0.1".into(),
+            notes: Some("Faster timeline".into()),
+            date: None,
+            installable: true,
+        };
+        app.state::<update::Status>().set(Some(info));
+        assert_eq!(
+            call(&w, "get_update_status", json!({})),
+            Ok(json!({
+                "version": "1.0.1", "notes": "Faster timeline", "date": null, "installable": true,
+            }))
+        );
     }
 
     #[cfg(unix)]

@@ -3563,3 +3563,37 @@ Minor findings:
 - `docs/known-issues.md`, the widened in-place save entry: it still says "no backup can be kept beside the file because the folder is read-only". That holds for the read-only folder only; in the sticky folder case the folder is writable and the rename over the file is what is denied. Reword it to cover both.
 - `src-tauri/tests/atomic_write.rs`, `another_users_writable_file_in_a_sticky_folder_is_saved_in_place` (uid 65534 branch): the SAFETY comment says the process "has not started any thread of its own", but libtest runs the test on a spawned thread. It works because glibc's `setuid`, `setgid` and `setgroups` apply to every thread, and `dropped` is asserted; the comment should say that.
 - Not done in H6 (outside its files): `two_threads_in_input_get_their_own_answers` (`src-tauri/tests/runner.rs`, `THREADS_PROGRAM`) fails now and then under load (4 in 25 runs of the full binary on the loaded host, none alone). The program's `print('got', prompt, input(prompt))` writes its pieces separately from two threads and the lines interleave (`"gotgot b  2\na 1\n"`). One `sys.stdout.write` per line gave 0 failures in 40 runs. `docs/known-issues.md` (line 91) attributes the rare failure to the shared stdin buffer instead; it needs its own point and an updated entry.
+
+## Steps 6-7 updater side run: status and candidates
+
+Closed: UP1, UP2, UP3, UP4.
+
+Parked: UP6 on `wip/step67u-UP6` on a requirement conflict: `CONFLICT: A1 (updater public key) not available`. UP6 needs the real public key in `plugins.updater.pubkey` (`src-tauri/tauri.conf.json:29` still has the UP1 placeholder `""`), and its acceptance test checks that value. The only key pair in the repo is the test-only one (`src-tauri/tests/fixtures/updater/`), which the test must reject; a made-up key would make every real update fail its signature check. Proposed option: the user sends the content of the minisign public key file (the base64 text `tauri signer generate` prints); UP6 is then rerun with `bundle.createUpdaterArtifacts: true`, that pubkey, `scripts/config.test.ts`, the corrected TDD 7 sentence on deb and rpm (Q14, proposed, not yet approved) and the bundling note in `docs/handoff-regia.md`.
+
+Minor findings:
+- UP1 `src-tauri/tests/updater.rs`: `an_unreachable_server_is_an_error` binds port 0, drops the listener and expects the connection to fail; another process could take the port in between (small window).
+- UP1 `src-tauri/src/update.rs` `installable()`: the Deb/Rpm branch has no test (under `tauri::test` `bundle_type()` is `None`, so `installable` is always true). UP8 (the deb/rpm notice) is the natural place.
+- UP1 `pub mod update;` and the plugin registration in `lib.rs` are not gated with `cfg(desktop)` while the dependency is desktop-only; a mobile build would fail. Desktop only, so harmless.
+- UP2 `src-tauri/tests/updater.rs` `serve_package`: it calls `accept()` twice and the test then `join()`s; if the updater stops after the manifest request, the thread blocks and the test hangs instead of failing. A timeout, or joining only on success, would avoid it.
+- UP2 fixture `src-tauri/tests/fixtures/updater/Stepscope-test.AppImage` is cut at 64 bytes and ends in "padded to 6" (cosmetic; 64 bytes are needed for the ELF header check).
+- UP3 `src-tauri/src/lib.rs` (`get_update_status_is_null_until_a_check_finds_an_update`, ~864) is a lib unit test, not in `tests/updater.rs` as the point says: `call`, `build_app` and `invoke_handler` are private to `lib.rs`. The contract test has no red run of its own (TS and docs were changed with it); the Rust count test covers the gap.
+- UP3 `update::check_at_start` has no test of the release path (a found update fills `Status`; a failed check, including `app.updater()` erroring, leaves it null and only logs). Not asked by the point.
+- UP4 `src-tauri/tests/updater.rs`: without the fix the two refusal tests hang rather than fail: `silent_server()` accepts into the backlog and never replies, and `updater()` sets no timeout, so `updater.check()` waits forever. Add `.timeout(Duration::from_secs(5))` to the builder in `updater()` or wrap the call in `tokio::time::timeout`.
+- UP4 `src-tauri/src/runner.rs` (~515): `pub enum Busy` sits between the doc comment of `struct Lifecycle` ("The shutdown flag and the current run change together, under one lock.") and the struct, so `Busy` carries both doc lines and `Lifecycle` has none. Move the enum next to `Runner::busy`.
+- UP4 `Runner::busy()` repeats the run-active condition of `pip_install` (`life.starting > 0 || life.current ... is_live()`, `runner.rs` ~684 and ~831); a small private helper on `Lifecycle` would keep one copy (optional).
+
+Candidates (outside the list):
+- `install_update` (`src-tauri/src/update.rs`) does not check `installable()`: on a deb or rpm install the plugin would run its deb/rpm installer (pkexec dpkg/rpm), while Q14 says those installs only show the release page. No UI caller exists yet; the guard (reject when `!installable()`) should go into UP7/UP8 or UP5.
+- Nothing stops two `install_update` calls at once (a double-click on Install in the later dialog would start two downloads writing over the AppImage), and `busy()` does not report an update in progress, so `pip_install` and `start_run` can start while it downloads (the `//NOTE:` in `update.rs` acknowledges the second gap). Handle it in UP5 or the dialog point with an in-flight flag or a disabled button.
+
+## Steps 6-7 UP6 side run: status and candidates
+
+Closed: UP6.
+
+All points closed.
+
+Minor findings:
+- UP6 bundling claim confirmed by the review in a throwaway worktree (`tauri build --bundles appimage`): without the signing env the AppImage is built, then the command exits 1 ("A public key has been found, but no private key"); with the key and password env it exits 0 and writes `Stepscope_0.1.0_amd64.AppImage.sig` (key id matches `plugins.updater.pubkey`, Ed25519 check passes); without the key and with `--config '{"bundle":{"createUpdaterArtifacts":false}}'` it exits 0 with no `.sig`. The handoff note in `docs/handoff-regia.md` is correct. The developer's report did not include this evidence.
+- `scripts/config.test.ts` compares the pubkey to the UP2 test-only key by raw string only; enough here (the config key matches `/root/.tauri/stepscope.key.pub` and differs from `test-only.key.pub`).
+
+Out-of-list candidates: none.
