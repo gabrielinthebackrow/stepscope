@@ -56,7 +56,7 @@ stepscope/
 |---|---|---|
 | Shell desktop | Tauri 2 | Installer leggeri, WebView di sistema, updater e bundler multipiattaforma |
 | Frontend | React 19, TypeScript, Vite | Ecosistema maturo per editor e componenti |
-| UI | Tailwind CSS 4, shadcn/ui (Radix), lucide-react | Componenti accessibili, stile neutro e moderno |
+| UI | Tailwind CSS 4 (componenti scritti a mano), lucide-react | Componenti accessibili, stile neutro e moderno |
 | Editor | monaco-editor via @monaco-editor/react, caricato in locale (no CDN) | Stesso editor di VS Code; funziona offline |
 | Pannelli | react-resizable-panels | Separatori trascinabili |
 | Stato UI | Zustand | Semplice, senza boilerplate |

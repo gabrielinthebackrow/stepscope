@@ -4876,3 +4876,64 @@ Closed: C4-1, C4-2, C4-3, C4-4, C4-5. All points closed.
 - `scripts/browser-check.mjs`: section 19d (about line 1585) has `const corner = ...` indented 8 spaces instead of 4 (cosmetic). The header numbering is still partly out of order (12, 3c to 3g, 13, 14, 17). `arrowStartIn` keeps the last arrow that starts inside the card, as section 11 did; the old section 1d copy kept the first (same result on today's fixture).
 
 Candidates: none beyond the bullets above.
+
+## Cleanup before 1.0.0: deferred to after 1.0
+
+Items of the approved cleanup plan (review of main 14909ea, approved by the user on 10/12) that are not done before 1.0.0. File:line were read on 14909ea: find the code by name if it moved.
+
+- D1 (R3): remove the `get_exceptions` command from the IPC contract (option A, after 1.0; rewrite the Rust tests that use it as an oracle). It is never called by the product. Command in `src-tauri/src/lib.rs:234-237`, registered at `:459`; `ExceptionRow` and `get_exceptions` in `src-tauri/src/trace.rs:614-623,681-725`; tests in `lib.rs:708,841,899` and `src-tauri/tests/trace.rs` (13 calls); frontend `src/trace/types.ts:505`, `mock.ts:239`, `test-support.ts:42`; docs `docs/ipc.md:37,97,100` and `docs/TDD.md:251`. The command count in `every_frontend_command_is_registered` goes from 28 to 27.
+- D4 (P16): one short-repr truncation rule for `brief` and `arg_repr`: use `brief`'s rule (cut before repr, huge-int guard) and regenerate the fixtures (`tracer/stepscope_tracer/tracer.py:189-201`, `tracer/stepscope_tracer/viewers.py:166-170`). It changes stored text.
+- D5 (P17): one definition of the library folders, built from one list of sysconfig names that includes `platstdlib`, tested on all three OSes of the CI matrix (`tracer/stepscope_tracer/tracer.py:173-174` `LIBRARY_PREFIXES`, `tracer/stepscope_tracer/viewers.py:38-39` `LIB_DIRS`).
+- D8 (B3, option a): take the Rust compile out of the CI frontend job. The rust job writes the `dump_trace_for_frontend` output with `STEPSCOPE_E2E_OUT=... cargo test --lib dump_trace_for_frontend -- --ignored` and uploads it as an artifact; `e2e.test.ts` reads it when the variable is set (`.github/workflows/ci.yml:17-40` frontend job and `:41-70` rust job; `src/trace/e2e.test.ts:57-62`). Option (b), a shared rust-cache key, is dropped.
+- R4: cache the bundled-Python version probe per Runner (`src-tauri/src/pyenv.rs:395` and `:241-259`, `src-tauri/src/runner.rs:689-698`, `src-tauri/src/interpreters.rs:291`). Touches environment setup.
+- P5: cache unchanged frames in the snapshot (`tracer/stepscope_tracer/encoder.py:687-702`, `tracer/stepscope_tracer/tracer.py:946-960`). Risk is high because of the reference-count checks.
+- S18: read each project file once per Run (`src/controller.ts:581-591,611-613,672`).
+- S19: cheaper weight estimate for the state cache (`src/trace/states.ts:78-92`).
+- S21: move navigation and playback out of `src/controller.ts` (1022 lines: navigation `:807-975`, playback `:977-1022`). Risk is high.
+- V21: move the pure arrow-routing geometry into `src/viz/route.ts` (`src/viz/Viz.tsx:76-127,285-322`). Do V1 first.
+- U13: one source for "a dialog is open", taken from Modal (`src/App.tsx:45,65-66`, `src/components/Modal.tsx:6,22-25`).
+- U14: shared throttled refresh for `calls.ts` and `Problems.tsx` (`src/panels/calls.ts:11,34-35,66-80,132-141`, `src/panels/Problems.tsx:19,45,49,65-77`).
+- U15: woff2-only fonts, -438.8 kB in dist (`src/main.tsx:3-6` `@fontsource` imports, `vite.config.ts:9`).
+- B16: `e2e/helpers.mjs` (waitFor, openFromRecent, consoleLines, counter) for the 16 specs (`e2e/*.spec.mjs`, e.g. `banner.spec.mjs:16,35-39`, `export.spec.mjs:15,27-32`, `input.spec.mjs:14,16,34-38`).
+- B17: shared smoke-wait script for the release workflow (`.github/workflows/release.yml:158-186` smoke-linux, `:210-226` smoke-windows, `:255-273` smoke-macos). Risk is high.
+- B18: type-check and lint `scripts/*.test.ts` and fix 17 tsc and 6 eslint findings (`tsconfig.json:20` include, `eslint.config.js:8` ignores `scripts`).
+- B19: shared `tracerFiles()` for prepare-resources and check-bundle (`scripts/prepare-resources.mjs:13-20,31`, `scripts/check-bundle.mjs:92-97,107-108`, comment at `scripts/check-bundle.test.ts:28`).
+
+### wip branches kept for review
+
+The 16 branches of report B21 that hold one commit of their own (not in main by ancestry or patch-id). None is deleted here: the orchestrator deletes the merged ones after the merge. Each one parks a point of an earlier step; its open items are in the section of this file named by the commit message. The three marked "local only" exist in the repository clone but not on origin.
+
+- `wip/fix8-c-end`: docs only, the "Fix 8 lane C: controller and settings: status and candidates" section (16 lines): closed SF2, SD3, RN1, with minor findings and candidates for `SettingsDialog.tsx` and `restoreTabs`.
+- `wip/step5-lane4-S13`: S13 "The final uncaught bar stays visible under the cursor": `src/timeline/draw.ts` and `draw.test.ts`. Parked on a conflict.
+- `wip/step5-lane4-S2`: S2 "Read-only tab switches keep Undo and never mark an untouched file as edited": `src/editor/Editor.tsx` and `Editor.monaco.test.tsx`. Parked on a conflict.
+- `wip/step5-lane7-U3`: U3 "The selector lists the detected interpreters": `InterpreterSelect.tsx` and its test, `src/interpreters.ts`, `en.json`, `it.json`. Parked on a conflict.
+- `wip/step5-lane7-end`: docs only, the "Step 5 lane 7 interpreter detection and E2E: status and candidates" section (14 lines): X1 closed, U3 parked, minor findings on `e2e/numpy-venv.spec.mjs`.
+- `wip/step5-lane8-end`: docs only, the "Step 5 lane 8 package UI and E2E: status and candidates" section (18 lines): U4, U5, X2 closed, minor findings on `Packages.tsx`, `client.ts` and `e2e/packages.spec.mjs`.
+- `wip/step5-lane9-end`: docs only, the "Step 5 lane 9 frontend viz cards: status and candidates" section (13 lines): W1, W2 closed, minor findings on ndarray sections and the N2 timing.
+- `wip/step67-lane11-EH1` (local only): EH1 "Each E2E spec starts with empty settings and session": `e2e/wdio.conf.mjs`, `e2e/isolation-a.spec.mjs`, `e2e/isolation-b.spec.mjs`, one line of `docs/TDD.md`. Parked on a conflict.
+- `wip/step67-lane18-end`: docs only, the "Steps 6-7 lane 18 Rust env, pip gating and env errors: status and candidates" section (12 lines): CA8, EC4 closed, minor findings on `pyenv.rs` `remove_dead_copies`, and two first-Run failures that still reach `start_run` as plain English.
+- `wip/step67-lane4-ST1` (local only): ST1 "Settings module: schema, validation and persistence": `src/settings/settings.ts` and test, `src/store.ts`, `src/main.tsx`, `src/test-setup.ts`. Parked on a conflict.
+- `wip/step67-lane8-UP1`: UP1 "Rust finds a newer version in a manifest": `src-tauri/src/update.rs`, `Cargo.toml` and `Cargo.lock` (updater plugin), `tauri.conf.json`, `src-tauri/tests/updater.rs` and test-only signing fixtures. Parked on a conflict.
+- `wip/step67-lane9-H8` (local only): H8 "The state cache is bounded by an estimate of its bytes": `src/trace/cache.ts`, `states.ts`, `states.test.ts`. Parked on a conflict.
+- `wip/step8-lane12-UG1`: UG1 "`install_update` accepts deb and rpm installs and two calls at once": `src-tauri/src/update.rs`, `runner.rs`, `pyenv.rs`, `lib.rs`, `src-tauri/tests/updater.rs`, `docs/TDD.md`, `docs/ipc.md`, `types.ts`, `en.json`, `it.json`. The commit is a "pi-extensible-workflows runtime snapshot".
+- `wip/step8-lane7-SV9`: SV9 "On Python 3.14 an `atexit` callback adds steps after the uncaught exception": `tracer/stepscope_tracer/tracer.py`, `tracer/run.py`, tracer tests and `src-tauri/tests/trace.rs`. Parked at the gate.
+- `wip/step8-lane8-NO1`: NO1 "No third-party notices ship with the app": `scripts/notices.mjs` and test, `THIRD-PARTY-NOTICES.md`, `check-bundle`, `prepare-resources`, `README.md`, `.gitignore`, `src-tauri/src/lib.rs`. Parked on a conflict.
+- `wip/step8-lane9-PF3`: PF3 "N3 (start under 2 s) and N4 (idle RAM under 250 MB) are not measured anywhere": `e2e/startup.spec.mjs`, `e2e/wdio.conf.mjs`, `docs/manual-checks.md`, `docs/known-issues.md`. Parked on a conflict.
+
+## Cleanup L5: dependencies, build, CI, scripts: status and candidates
+
+Closed: C5-1 (unused dependencies and scaffold leftovers, D10), C5-2 (script and test cleanups, untracked tsbuildinfo), C5-3 (heap-memory test moved, separate vitest projects, process-only doc tests out), C5-4 (native.yml aligned with ci.yml), C5-5 (deferred items and kept wip branches recorded above). All points closed.
+
+Minor findings:
+
+- C5-1: `THIRD-PARTY-NOTICES.md` still lists the removed packages until the orchestrator regenerates it; no test compares it with the lock file. e2e and a before/after browser-check were not run for R2+B1 (the frontend bundle is byte-identical, so the risk is nil); the gate covers browser-check.
+- C5-2 B5: the file got about 0.45 s faster, not the 4.5 s of the plan.
+- C5-2 B8: the negative case for a malformed date (`## 1.0.0 - soon`) is gone, as the plan accepts; `release-notes.test.ts` covers the dated and prefix cases.
+- C5-2 B11: a real `npm ci` and the full `npm run e2e` were not run (only `npm ci --dry-run` and the n2 spec); the gate covers them.
+- C5-4: no speed gain is measured yet (11m28s on windows-2025, 6m36s on macos-15, against 9-11 min and about 6.5 min before). The run was the first on its branch, so the rust cache was only saved. Compare again on a second push or a run on main.
+- C5-5: the intro of "wip branches kept for review" says the open items are in the section named by the commit message, but no commit message names a section. Most of that work probably landed on main another way: `src/settings/settings.ts` (ST1), the H8 cache, `e2e/isolation-a.spec.mjs` (EH1), `e2e/startup.spec.mjs` (PF3) and `scripts/notices.mjs` (NO1) exist, and the five `-end` sections are already on main. The points are in this file at S2 `:1002`, S13 `:1029`, U3 `:1202`, ST1 `:1658`, UP1 `:1849`, H8 `:1901`, EH1 `:1999`. Check each branch against them before keeping it.
+- C5-5: `wip/step67-lane11-EH1`, `wip/step67-lane4-ST1` and `wip/step67-lane9-H8` are not on origin (report B21 listed them as if they were). Do not run `git push origin --delete` on them.
+
+Candidates (outside the list):
+
+- PRD N7 (`docs/PRD.md:126`) still lists msi among the installers under the 40-60 MB budget, but `check-bundle.mjs` no longer accepts or budgets `.msi` and no build produces one (`tauri.windows.conf.json` targets nsis only). Dropping msi from the PRD wording needs the user's approval.

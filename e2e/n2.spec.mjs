@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { median, percentile } from "../scripts/stats.mjs";
 
 // The instances point to their neighbours and their list (about 2,400 arrows), so that a step which measures every arrow again
 // (`measure(false)` in Viz.tsx, instead of only the one that moved) costs several times more than one that does not.
@@ -36,8 +37,6 @@ const STEPS = 100;
 const RUNS = 3;
 
 const waitFor = (condition, timeoutMsg) => browser.waitUntil(condition, { timeout: 120_000, interval: 100, timeoutMsg });
-const percentile = (values, q) => [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(q * values.length))];
-const median = (values) => percentile(values, 0.5);
 
 describe("N2 in the real app", () => {
   let folder;

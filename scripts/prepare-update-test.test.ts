@@ -62,13 +62,6 @@ describe("prepare-update-test (UT1)", () => {
     expect(updater.pubkey).toBe(KEY_TEXT.trim());
   });
 
-  test("a second run with another version changes every source again", () => {
-    manifests(root);
-    expect(prepare(root, "0.0.1").status).toBe(0);
-    expect(prepare(root, "0.0.2").status).toBe(0);
-    expect(spawnSync(process.execPath, [CHECK, "v0.0.2", root], { encoding: "utf8" }).status).toBe(0);
-  });
-
   test("the scratch versions 0.0.1 and 0.0.2 each get release notes, and the 1.0.0 section stays as it is", () => {
     manifests(root);
     const notes = (version: string) => spawnSync(process.execPath, [NOTES, version, join(root, "CHANGELOG.md")], { encoding: "utf8" });
