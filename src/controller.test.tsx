@@ -1253,6 +1253,30 @@ describe("a folder opened as a project (F3)", () => {
     expect(useApp.getState().project).toEqual({ root: "/proj", entry: null });
   });
 
+  test("opening a folder closes the untouched untitled sample, and keeps an edited one or a saved file (CA4b, Q12)", async () => {
+    const folder = async (): Promise<void> => {
+      vi.mocked(open).mockResolvedValueOnce("/proj");
+      await ctl.openFolder();
+    };
+    await ctl.initTabs();
+    const sample = useApp.getState().tabs[0];
+    expect(sample).toMatchObject({ name: "untitled.py", path: null, dirty: false });
+    await folder();
+    expect(useApp.getState().tabs).toEqual([]);
+    expect(useApp.getState().project?.root).toBe("/proj");
+    // the sample next to a file: it goes, the file becomes the active tab
+    useApp.setState({ tabs: [tab("/proj/main.py", "t9"), { ...sample, id: "t10" }] as never, activeId: "t10", project: null });
+    await folder();
+    expect(useApp.getState().tabs.map((t) => t.id)).toEqual(["t9"]);
+    expect(useApp.getState().activeId).toBe("t9");
+    // the sample was edited: it stays
+    useApp.setState({ tabs: [{ ...sample, id: "t11" }] as never, activeId: "t11", project: null });
+    ctl.editTab("t11", "x = 1\n");
+    await folder();
+    expect(useApp.getState().tabs.map((t) => t.id)).toEqual(["t11"]);
+    expect(useApp.getState().activeId).toBe("t11");
+  });
+
   test("a project path takes the separator of the root", () => {
     expect(ctl.projectPath("/proj", "pkg/mod.py")).toBe("/proj/pkg/mod.py");
     expect(ctl.projectPath("/proj/", "main.py")).toBe("/proj/main.py");
@@ -1313,8 +1337,9 @@ describe("a folder opened as a project (F3)", () => {
 
   test("the pinned entry is the file that runs, when it has a tab in the project", async () => {
     backendFor("recursion");
+    vi.mocked(readSourceFile).mockResolvedValue("x = 1"); // both files exist
     useApp.setState({
-      tabs: [tab("/proj/util.py", "t1"), tab("/proj/main.py", "t2")],
+      tabs: [{ ...tab("/proj/util.py", "t1"), disk: "x = 1" }, { ...tab("/proj/main.py", "t2"), disk: "x = 1" }],
       activeId: "t1",
       project: { root: "/proj", entry: "/proj/main.py" },
     });
@@ -1414,6 +1439,24 @@ describe("the traced source of a file that has no tab (F3, M4)", () => {
     expect(useApp.getState().activeId).toBe(tab?.id);
   });
 
+  test("a file that reaches run.files after its step gets its tab then (H13)", async () => {
+    const b = await startFixtureRun("project", { live: true });
+    useApp.setState({ tabs: [main], activeId: "t1" });
+    // the first get_files reply listed file 0 only
+    useApp.setState((s) => (s.run ? { run: { ...s.run, files: s.run.files.filter((f) => f.id === 0) } } : s));
+    await act(() => ctl.goTo(7)); // util.py: not listed yet, so no tab shows it
+    expect(useApp.getState().activeId).toBe("t1");
+    expect(traceTabs()).toHaveLength(0);
+    const files = holdReplies((cmd) => cmd === "get_files");
+    b.emit({ t: "progress", steps: b.trace.n });
+    await vi.waitFor(() => expect(files.held).toHaveLength(1));
+    files.release();
+    await vi.waitFor(() => expect(useApp.getState().run?.files).toHaveLength(2));
+    const [tab] = traceTabs();
+    expect(tab).toMatchObject({ trace: { file_id: 1 }, text: UTIL });
+    expect(useApp.getState().activeId).toBe(tab?.id);
+  });
+
   test("a tab of the file with the traced text is used, a tab whose text differs is not", async () => {
     await started([{ id: "t2", path: "/project/util.py", name: "util.py", text: UTIL, dirty: false, rev: 0, disk: UTIL }]);
     await act(() => ctl.goTo(7));
@@ -1479,6 +1522,37 @@ describe("the traced source of a file that has no tab (F3, M4)", () => {
     // they go with the trace
     await act(() => ctl.discardTrace());
     expect(useApp.getState().breakpoints[id]).toBeUndefined();
+  });
+
+  test("opening the real file closes its trace tab when the text is the same, and keeps both when it differs (H12)", async () => {
+    await started();
+    await act(() => ctl.goTo(7)); // util.py: a trace tab opens
+    const traceId = useApp.getState().activeId;
+    ctl.toggleBreakpoint(traceId, 3);
+    vi.mocked(readSourceFile).mockResolvedValue(UTIL + "# edited\n");
+    await ctl.openPath("/project/util.py"); // another text: both tabs stay
+    expect(useApp.getState().tabs.filter((t) => t.name.startsWith("util.py"))).toHaveLength(2);
+    expect(ctl.breakpointLines()).toEqual([{ file_id: 1, line: 3 }]);
+    const real = useApp.getState().tabs.find((t) => t.path === "/project/util.py");
+    ctl.closeTab(real?.id ?? "");
+    vi.mocked(readSourceFile).mockResolvedValue(UTIL);
+    await ctl.openPath("/project/util.py"); // the traced text: the trace tab goes, its breakpoint moves
+    const utils = useApp.getState().tabs.filter((t) => t.name.startsWith("util.py"));
+    expect(utils).toHaveLength(1);
+    expect(utils[0]?.path).toBe("/project/util.py");
+    expect(utils[0]?.trace).toBeUndefined();
+    expect(useApp.getState().activeId).toBe(utils[0]?.id);
+    expect(useApp.getState().breakpoints[traceId]).toBeUndefined();
+    expect(ctl.breakpointLines()).toEqual([{ file_id: 1, line: 3 }]);
+  });
+
+  test("editing a tab of the file back to the traced text closes its trace tab (H12)", async () => {
+    await started([{ id: "t2", path: "/project/util.py", name: "util.py", text: UTIL + "# edited\n", dirty: true, rev: 0, disk: UTIL }]);
+    await act(() => ctl.goTo(7));
+    expect(traceTabs()).toHaveLength(1);
+    ctl.editTab("t2", UTIL);
+    expect(traceTabs()).toHaveLength(0);
+    expect(useApp.getState().activeId).toBe("t2");
   });
 
   test("the breakpoints of a trace tab that was closed go with the trace", async () => {
@@ -2446,5 +2520,29 @@ describe("Run while it reopens the pinned file (S15)", () => {
     expect(useApp.getState().error).toBe("forbidden path");
     expect(startRun).not.toHaveBeenCalled();
     expect(useApp.getState().starting).toBeNull();
+  });
+});
+
+describe("a pinned file renamed outside the app is neither recreated nor run (T3)", () => {
+  const gone = "failed to open file at path: /p/util.py with error: No such file or directory (os error 2)";
+  const util = (dirty: boolean) => ({ id: "t1", path: "/p/util.py", name: "util.py", text: dirty ? "edited\n" : "u = 1\n", dirty, rev: 0, disk: "u = 1\n" });
+  const main = { id: "t2", path: "/p/main.py", name: "main.py", text: "x = 1\n", dirty: false, rev: 0, disk: "x = 1\n" };
+
+  test.each([false, true])("Run stops with the path in the banner, unpins, keeps the buffer and writes nothing (dirty: %s)", async (dirty) => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [util(dirty), main], activeId: "t2", project: { root: "/p", entry: "/p/util.py" } });
+    vi.mocked(readSourceFile).mockReset().mockImplementation(async (p) => (p === "/p/main.py" ? main.text : Promise.reject(gone)));
+    vi.mocked(startRun).mockClear();
+    await ctl.run();
+    expect(writeTextFileAtomic).not.toHaveBeenCalled();
+    expect(startRun).not.toHaveBeenCalled();
+    expect(useApp.getState().project?.entry).toBeNull();
+    expect(useApp.getState().error).toContain("/p/util.py");
+    expect(useApp.getState().tabs.find((t) => t.id === "t1")).toMatchObject({ text: util(dirty).text, dirty });
+    expect(useApp.getState().starting).toBeNull();
+    // The next Run prepares only the files that exist and runs the active tab.
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/p/main.py" });
+    expect(vi.mocked(writeTextFileAtomic).mock.calls.filter(([p]) => p === "/p/util.py")).toEqual([]);
   });
 });

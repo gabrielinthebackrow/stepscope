@@ -76,6 +76,10 @@ export function activateTab(id: string): void {
 export function closeTab(id: string): void {
   // The last tab of its own (not a view of the trace) stays.
   if (get().tabs.every((t) => t.id === id || t.trace)) return;
+  removeTab(id);
+}
+
+function removeTab(id: string): void {
   // The trace belongs to the tab that was run: closing the tab kills the run and deletes the trace (TDD 5.3), and its trace tabs with it.
   dropLaunchOf(id);
   const { tabs, activeId } = get();
@@ -97,6 +101,25 @@ export function requestClose(id: string): void {
 /** A trace tab is read-only: what the editor reports for it (Monaco drops a BOM) is not an edit. */
 export function editTab(id: string, text: string): void {
   set((s) => ({ tabs: s.tabs.map((t) => (t.id === id && !t.trace && t.text !== text ? { ...t, text, dirty: true, rev: t.rev + 1 } : t)) }));
+  closeTraceTwin(id);
+}
+
+/** A tab of a file with the text that was traced is the tab of that file: its trace tab closes and the breakpoints move to it (same lines). */
+function closeTraceTwin(id: string): void {
+  const { tabs, run } = get();
+  const tab = tabs.find((t) => t.id === id);
+  const fileId = tab?.trace ? undefined : tabFileId(run, tab);
+  const twin = tabs.find((t) => t.trace && t.trace.file_id === fileId);
+  if (!tab || !twin) return;
+  set((s) => {
+    const { [twin.id]: moved = [], ...breakpoints } = s.breakpoints;
+    const lines = [...new Set([...(breakpoints[id] ?? []), ...moved])].sort((a, b) => a - b);
+    return {
+      tabs: s.tabs.filter((t) => t.id !== twin.id),
+      activeId: s.activeId === twin.id ? id : s.activeId,
+      breakpoints: lines.length > 0 ? { ...breakpoints, [id]: lines } : breakpoints,
+    };
+  });
 }
 
 /** The tabs without the trace tabs, and the active one moved to the entry tab if it was a trace tab: for the moment the trace goes. */
@@ -129,6 +152,7 @@ async function load(path: string, live: () => boolean = () => true): Promise<voi
   if (raced) return activateTab(raced.id);
   const tab: Tab = { id: newId(), path, name: baseName(path), text, dirty: false, rev: 0, disk: text };
   set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
+  closeTraceTwin(tab.id);
   remember(path);
 }
 
@@ -163,6 +187,9 @@ export async function openFolder(): Promise<void> {
     // The sidebar loads the list when the root changes: the same folder again is listed here, as files may have appeared outside the app.
     const same = get().project?.root === dir;
     set({ project: { root: dir, entry: null }, projectFiles: null });
+    // The untouched sample is no program of the project (Q12): it goes, even if it is the last tab. A tab that was edited or saved stays.
+    const sample = get().tabs.find((t) => t.path === null && !t.trace && !t.dirty && t.text === SAMPLE);
+    if (sample) removeTab(sample.id);
     if (same) await loadProjectFiles(dir);
   } catch (e) {
     report(e);
@@ -195,6 +222,11 @@ export async function setEntry(rel: string): Promise<void> {
   set((s) => (s.project?.root === root ? { project: { ...s.project, entry: path } } : {}));
 }
 
+/** Unpins the entry of the project: Run runs the active tab again. */
+export function clearEntry(): void {
+  set((s) => (s.project ? { project: { ...s.project, entry: null } } : {}));
+}
+
 /** A recent file. Outside $HOME the access granted by the picker ends with the session: ask again, at its location. */
 export async function openRecent(path: string): Promise<void> {
   try {
@@ -221,6 +253,16 @@ async function readDisk(path: string): Promise<string | null> {
   } catch (e) {
     if (isMissing(e)) return null;
     throw e;
+  }
+}
+
+/** The file is missing on disk. Any other read failure is not "gone": the save or the comparison that follows reports it. */
+async function isGone(path: string): Promise<boolean> {
+  try {
+    await readSourceFile(path);
+    return false;
+  } catch (e) {
+    return isMissing(e);
   }
 }
 
@@ -317,6 +359,7 @@ export async function reloadTab(id: string): Promise<void> {
     // The trace, or the launch still starting it, belongs to the text that was run: the new text does not match it (F6).
     dropLaunchOf(id);
     set((s) => ({ conflict: null, tabs: s.tabs.map((t) => (t.id === id ? { ...t, text, disk: text, dirty: false, rev: t.rev + 1 } : t)) }));
+    closeTraceTwin(id);
   } catch (e) {
     if (gen === reloadGen) report(e);
   }
@@ -412,7 +455,11 @@ async function refreshMeta(id: RunId): Promise<void> {
       meta.dirty = false;
       const files = await command("get_files", { runId: id });
       if (meta.id !== id) return;
+      const { run, snap } = get();
+      const fileId = run?.id === id && snap && !run.files.some((f) => f.id === snap.meta.file_id) ? snap.meta.file_id : null;
       patchRun(id, { files });
+      // The step shown is in a file that was not listed when it was shown: its tab opens now (the rule of `show`). A tab the user chose later is left alone.
+      if (fileId !== null) activateTabShowing(fileId);
     } while (meta.dirty);
   } catch (e) {
     reportFor(id, e);
@@ -488,6 +535,9 @@ async function prepareProject(entryId: string, entry: string, live: () => boolea
     // The tab as it is now: an earlier file took time, and the tab may have been closed meanwhile.
     const tab = get().tabs.find((t) => t.id === id);
     if (!tab) continue;
+    // A file that is gone (renamed or deleted outside the app) is not recreated for a module: its buffer stays as it is.
+    if (tab.path !== null && (await isGone(tab.path))) continue;
+    if (!live()) return false;
     if ((await prepareEntry(tab, live)) === null || !live()) return false;
   }
   return true;
@@ -542,6 +592,16 @@ export async function run(): Promise<void> {
     let source = tab.text;
     let entrySha256: string | undefined;
     if (!isMock) {
+      // A pinned file that was renamed or deleted outside the app is not recreated by the save below: Run stops, the buffer stays (Q16).
+      const pinned = get().project?.entry;
+      if (tab.path !== null && tab.path === pinned && (await isGone(tab.path))) {
+        if (live()) {
+          set((st) => (st.project?.entry === pinned ? { project: { ...st.project, entry: null } } : st));
+          report(i18n.t("errors.entryRenamed", { path: pinned }));
+        }
+        return;
+      }
+      if (!live()) return;
       const saved = await prepareEntry(tab, live);
       if (!saved || !live()) return;
       if (!(await prepareProject(tab.id, saved, live))) return;
@@ -675,7 +735,11 @@ let drained: Promise<void> = Promise.resolve();
 
 function show(target: number, snap: Snapshot, prev: Snapshot | null): void {
   set((s) => ({ cur: target, snap, prev, seq: s.seq + 1 }));
-  const id = tabShowing(snap.meta.file_id);
+  activateTabShowing(snap.meta.file_id);
+}
+
+function activateTabShowing(fileId: number): void {
+  const id = tabShowing(fileId);
   if (id && id !== get().activeId) set({ activeId: id });
 }
 

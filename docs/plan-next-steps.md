@@ -3275,6 +3275,18 @@ Candidates (outside the list):
 - There is no React error boundary in `src/`: one render error in a visualizer card unmounted the editor and the timeline (the T1 symptom). A boundary around the visualizer panel would keep them alive for any future render bug.
 - DOC2 asks for a changelog "in Keep a Changelog style", whose usual heading is `## [1.0.0] - YYYY-MM-DD`. `scripts/release-notes.mjs` matches only when the first word of the heading equals the version, so a bracketed heading would make RL1 exit 1 (loudly). Write the heading without brackets, or let the script also accept `[x.y.z]`.
 
+## Steps 6-7 lane 3 run and tabs in the controller: status and candidates
+
+Closed: H13 (tab of a file listed after its step), H12 (real file closes its trace tab), CA2 (Clear entry), CA4b (folder closes the untouched sample). All points closed.
+
+Minor findings:
+- H13 test setup: the test cuts `run.files` to file 0 with `useApp.setState` (`src/controller.test.tsx:1421`) instead of making the mock answer `get_files` with file 0 first. Same end state, and it fails without the fix.
+- H13 guard has no test: `refreshMeta` (`src/controller.ts:426`) activates the tab only when the shown step's file was missing from `run.files` before the patch, so a refresh never pulls the user back from a tab they chose. With the guard removed all 176 controller tests still pass. A test is missing: at a step in a listed file, pick another tab, a progress refresh keeps it.
+- H12 `reloadTab` has no test: `closeTraceTwin` runs after a reload from disk, but the tests cover only `load` (`openPath`) and `editTab`. A test is missing: a tab of util.py with another text gets the traced text from disk, the trace tab closes, its breakpoints move.
+
+Candidates (outside the list):
+- Save As does not trigger the twin check: `saveTab` (`src/controller.ts`, about line 310, `{ ...t, path, name: baseName(path), ... }`) never calls `closeTraceTwin`. An untitled tab with the traced text of util.py saved as `/project/util.py` during the trace keeps its trace tab, and `breakpointLines()` counts the breakpoints of that file for both. Rare; H12 names only "opened or its text changes".
+
 ## Steps 6-7 lane 5 theme, language and editor font: status and candidates
 
 Closed: TH2, TH3, LG1, LG2. All points closed.

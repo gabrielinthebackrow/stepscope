@@ -1,8 +1,8 @@
 // Left panel of an open project (PRD F3, 8.1): its .py files as a collapsible tree.
-import { ChevronDown, ChevronRight, FileCode2, Flag } from "lucide-react";
+import { ChevronDown, ChevronRight, FileCode2, Flag, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { loadProjectFiles, openPath, projectPath, setEntry } from "@/controller";
+import { clearEntry, loadProjectFiles, openPath, projectPath, setEntry } from "@/controller";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/store";
 
@@ -86,9 +86,19 @@ export function FileTree() {
                 <span className="truncate">{name}</span>
               </button>
               {isEntry ? (
-                <span role="img" aria-label={t("files.entry")} title={t("files.entry")} className="mr-1.5 text-accent">
-                  <Flag size={12} aria-hidden />
-                </span>
+                <>
+                  <span role="img" aria-label={t("files.entry")} title={t("files.entry")} className="text-accent">
+                    <Flag size={12} aria-hidden />
+                  </span>
+                  <button
+                    className="btn-icon mr-0.5 size-5"
+                    aria-label={t("files.clearEntry")}
+                    title={t("files.clearEntry")}
+                    onClick={clearEntry}
+                  >
+                    <X size={12} aria-hidden />
+                  </button>
+                </>
               ) : (
                 <button
                   className="btn-icon mr-0.5 size-5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"

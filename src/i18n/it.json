@@ -3,6 +3,7 @@
   "errors": {
     "needsTauri": "Le finestre di file e il salvataggio sono disponibili solo nell'app desktop.",
     "entryGone": "Il file di ingresso {{path}} non esiste più, quindi non è più fissato. Premi di nuovo Esegui per eseguire il file attivo.",
+    "entryRenamed": "Il file fissato {{path}} non esiste più (è stato rinominato o eliminato fuori da Stepscope). Non è più fissato e non viene ricreato. Premi di nuovo Esegui per eseguire il file attivo.",
     "sourceEncoding": "{{path}} non è un sorgente Python UTF-8 (i byte non sono UTF-8 valido, oppure dichiara un'altra codifica). Stepscope ne cambierebbe i byte al salvataggio, quindi non lo apre."
   },
   "top": {
@@ -126,6 +127,7 @@
     "label": "File del progetto",
     "entry": "File di ingresso",
     "setEntry": "Imposta come ingresso: {{path}}",
+    "clearEntry": "Rimuovi ingresso",
     "truncated": "Sono mostrati solo i primi {{n}} file."
   },
   "callTree": {
