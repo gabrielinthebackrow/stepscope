@@ -52,11 +52,40 @@ describe("draw", () => {
     expect(rects(ops)[0]).toMatchObject({ args: [0, STRIP_H - 1, 100, 1], fill: "BORDER" });
   });
 
-  test("an exception bucket gets a red bar over the marker strip, at its own pixels", () => {
-    const ops = rects(render([bucket(), bucket({ exception: true }), bucket(), bucket()], 4, null));
+  test("an uncaught bucket gets a red bar over the marker strip, at its own pixels", () => {
+    const ops = rects(render([bucket(), bucket({ exception: true, uncaught: true }), bucket(), bucket()], 4, null));
     const red = ops.filter((o) => o.fill === "DANGER");
     expect(red).toHaveLength(1);
     expect(red[0]?.args).toEqual([25, 0, 25, STRIP_H - 1]);
+  });
+
+  test("a caught bucket gets a short faint tick, an uncaught one the full bar and an outline", () => {
+    const caught = render([bucket({ exception: true })], 1, null);
+    expect(rects(caught).filter((o) => o.fill === "DANGER").map((o) => [o.args, o.alpha])).toEqual([[[0, 0, 100, 3], 0.55]]);
+    expect(caught.some((o) => o.op === "strokeRect")).toBe(false);
+
+    const uncaught = render([bucket({ exception: true, uncaught: true })], 1, null);
+    expect(rects(uncaught).filter((o) => o.fill === "DANGER").map((o) => [o.args, o.alpha])).toEqual([[[0, 0, 100, STRIP_H - 1], 1]]);
+    expect(uncaught.filter((o) => o.op === "strokeRect")).toHaveLength(1);
+  });
+
+  test("a bar too narrow to keep a red core inside the outline (one bucket per pixel) is solid red with no outline", () => {
+    const buckets = Array.from({ length: 100 }, (_, i) => bucket(i === 40 ? { exception: true, uncaught: true } : {}));
+    const ops = render(buckets, 100, null);
+    expect(ops.some((o) => o.op === "strokeRect")).toBe(false);
+    expect(rects(ops).filter((o) => o.fill === "DANGER").map((o) => o.args)).toEqual([[40, 0, 2, STRIP_H - 1]]);
+  });
+
+  test("an outlined bar leaves a red core: the outline is inset by half a pixel and the bar is at least 4 px wide", () => {
+    const ops = render([bucket({ exception: true, uncaught: true }), bucket(), bucket(), bucket(), bucket(), bucket(), bucket(), bucket(), bucket(), bucket()], 10, null, 40);
+    const stroke = ops.filter((o) => o.op === "strokeRect");
+    expect(stroke.map((o) => o.args)).toEqual([[0.5, 0.5, 3, STRIP_H - 2]]);
+  });
+
+  test("a bucket with both flags draws the uncaught style, and the bar comes after every caught tick", () => {
+    const ops = render([bucket({ exception: true, uncaught: true }), bucket({ exception: true })], 2, null);
+    const danger = ops.filter((o) => o.fill === "DANGER" && o.op === "fillRect").map((o) => o.args[3]);
+    expect(danger).toEqual([3, STRIP_H - 1]);
   });
 
   test("output and call markers are drawn per bucket in their rows", () => {
@@ -78,7 +107,7 @@ describe("draw", () => {
 
   test("a timeline older than the run covers only its part of the strip, on the scale of the cursor", () => {
     // 2 steps were readable when the reply was made, 4 are now: its buckets fill the left half
-    const ops = render([bucket({ exception: true }), bucket({ breakpoint: true })], 2, 3, 100, 4);
+    const ops = render([bucket({ exception: true, uncaught: true }), bucket({ breakpoint: true })], 2, 3, 100, 4);
     expect(rects(ops).find((o) => o.fill === "DANGER")?.args).toEqual([0, 0, 25, STRIP_H - 1]);
     expect(ops.find((o) => o.op === "moveTo")?.args[0]).toBeCloseTo(37.5 - 4);
     expect(rects(ops).find((o) => o.args[3] === HEIGHT)?.args[0]).toBeCloseTo(87.5 - 1);
@@ -114,7 +143,7 @@ describe("draw", () => {
   });
 
   test("fewer buckets than pixels: each bucket is wider than a pixel", () => {
-    const ops = rects(render([bucket({ exception: true }), bucket()], 2, null, 200));
+    const ops = rects(render([bucket({ exception: true, uncaught: true }), bucket()], 2, null, 200));
     expect(ops.find((o) => o.fill === "DANGER")?.args[2]).toBe(100);
   });
 });
