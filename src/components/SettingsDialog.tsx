@@ -1,10 +1,11 @@
 // Settings dialog (F42, step 6 Q1): opened by the gear button; Save applies from the next Run, Cancel and Esc change nothing.
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { getVersion } from "@tauri-apps/api/app";
 import { Modal } from "@/components/Modal";
 import { setEditorFontSize } from "@/editor/font";
 import { setLanguage } from "@/i18n";
-import { DEFAULTS, LIMIT_MAX, PREVIEW_MAX, isInt, saveSettings, splitArgs, type Settings } from "@/settings/settings";
+import { DEFAULTS, LIMIT_MAX, PREVIEW_MAX, closed, isInt, saveSettings, type Settings } from "@/settings/settings";
 import { SHORTCUTS } from "@/shortcuts";
 import { applyTheme } from "@/theme";
 import { activeTab, useApp, type AppState } from "@/store";
@@ -17,14 +18,6 @@ function entryPath(s: AppState): string | null {
   return s.project?.entry ?? (tab?.trace ? s.tabs.find((t) => t.id === s.run?.entryTab) : tab)?.path ?? null;
 }
 
-const closed = (line: string): boolean => {
-  try {
-    splitArgs(line);
-    return true;
-  } catch {
-    return false;
-  }
-};
 const baseName = (path: string): string => path.split(/[\\/]/).at(-1) ?? path;
 const field = "h-8 w-28 rounded-md border border-border bg-background px-2 font-mono text-[12px] disabled:opacity-50";
 
@@ -42,6 +35,24 @@ function Form() {
   const [theme, setTheme] = useState(start.theme);
   const [fontSize, setFontSize] = useState(String(start.editorFontSize));
   const [failed, setFailed] = useState(false);
+  const [pending, setPending] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  const open = useRef(true); // false once the dialog is closed: a save that ends later changes nothing
+  useEffect(() => {
+    open.current = true;
+    form.current?.querySelector<HTMLElement>("input:not(:disabled)")?.focus();
+    return () => {
+      open.current = false;
+    };
+  }, []);
+  const [version, setVersion] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    getVersion().then((v) => live && setVersion(v), () => undefined); // outside Tauri (browser) there is no version to show
+    return () => {
+      live = false;
+    };
+  }, []);
 
   const limitOk = noLimit || isInt(count(limit), 0, LIMIT_MAX);
   const previewOk = isInt(count(preview), 1, PREVIEW_MAX);
@@ -50,7 +61,7 @@ function Form() {
   const close = (): void => useApp.setState({ settingsOpen: false });
   const submit = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
-    if (!limitOk || !previewOk || !argsOk || !fontOk) return;
+    if (pending || !limitOk || !previewOk || !argsOk || !fontOk) return;
     const patch: Partial<Settings> = {
       limit: noLimit ? 0 : count(limit),
       preview: count(preview),
@@ -64,11 +75,14 @@ function Form() {
       const others = Object.fromEntries(Object.entries(start.args).filter(([p]) => p !== path));
       patch.args = argLine.trim() === "" ? others : { ...others, [path]: argLine.trim() };
     }
+    setPending(true);
     try {
       await saveSettings(patch);
     } catch {
+      setPending(false);
       return setFailed(true); // the file was not written: the state and the dialog stay as they were
     }
+    if (!open.current) return; // Cancel or Esc came first: the dialog is closed and the patch is not applied
     useApp.setState({ ...patch, settingsOpen: false });
     setLanguage(language);
     applyTheme(theme);
@@ -77,27 +91,27 @@ function Form() {
 
   return (
     <Modal onCancel={close} labelledBy="settings-title" role="dialog" className="popover max-h-[calc(100vh-10rem)] w-[32rem] overflow-y-auto p-4">
-      <form onSubmit={(e) => void submit(e)}>
+      <form ref={form} onSubmit={(e) => void submit(e)}>
         <h2 id="settings-title" className="mb-3 text-[13px] font-semibold">{t("settings.title")}</h2>
         <section className="mb-3">
           <h3 className="mb-1.5 text-[12px] font-medium text-muted">{t("settings.run")}</h3>
           <div className="mb-1 flex items-center gap-2 text-[12px]">
             <label htmlFor="settings-limit">{t("settings.limit")}</label>
-            <input id="settings-limit" type="number" className={field} value={limit} disabled={noLimit} onChange={(e) => setLimit(e.target.value)} />
+            <input id="settings-limit" type="number" className={field} value={limit} disabled={noLimit} aria-invalid={!limitOk} aria-describedby={limitOk ? undefined : "settings-limit-error"} onChange={(e) => setLimit(e.target.value)} />
             <label className="flex items-center gap-1.5">
               <input type="checkbox" checked={noLimit} onChange={(e) => setNoLimit(e.target.checked)} />
               {t("settings.noLimit")}
             </label>
           </div>
           <p className="mb-2 text-[11px] text-muted">{t("settings.limitHint")}</p>
-          {!limitOk && <p className="mb-2 text-[11px] text-danger" role="alert">{t("settings.limitInvalid")}</p>}
+          {!limitOk && <p id="settings-limit-error" className="mb-2 text-[11px] text-danger" role="alert">{t("settings.limitInvalid")}</p>}
           {path !== null && (
-            <div className="mb-2 flex items-center gap-2 text-[12px]">
-              <label htmlFor="settings-args" className="shrink-0">{t("settings.args", { name: baseName(path) })}</label>
-              <input id="settings-args" spellCheck={false} className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 font-mono text-[12px]" value={argLine} onChange={(e) => setArgLine(e.target.value)} />
+            <div className="mb-2 flex flex-col gap-1 text-[12px]">
+              <label htmlFor="settings-args" className="break-all">{t("settings.args", { name: baseName(path) })}</label>
+              <input id="settings-args" spellCheck={false} aria-invalid={!argsOk} aria-describedby={argsOk ? undefined : "settings-args-error"} className="h-8 w-full rounded-md border border-border bg-background px-2 font-mono text-[12px]" value={argLine} onChange={(e) => setArgLine(e.target.value)} />
             </div>
           )}
-          {!argsOk && <p className="mb-2 text-[11px] text-danger" role="alert">{t("settings.argsInvalid")}</p>}
+          {!argsOk && <p id="settings-args-error" className="mb-2 text-[11px] text-danger" role="alert">{t("settings.argsInvalid")}</p>}
           <p className="mb-2 text-[12px]">
             {t("settings.interpreter")}: <span className="font-mono">{start.interpreter ?? t("settings.interpreterApp")}</span>
             <span className="ml-1 text-[11px] text-muted">{t("settings.interpreterHint")}</span>
@@ -111,9 +125,9 @@ function Form() {
           <h3 className="mb-1.5 text-[12px] font-medium text-muted">{t("settings.visualization")}</h3>
           <div className="mb-1 flex items-center gap-2 text-[12px]">
             <label htmlFor="settings-preview">{t("settings.preview")}</label>
-            <input id="settings-preview" type="number" className={field} value={preview} onChange={(e) => setPreview(e.target.value)} />
+            <input id="settings-preview" type="number" className={field} value={preview} aria-invalid={!previewOk} aria-describedby={previewOk ? undefined : "settings-preview-error"} onChange={(e) => setPreview(e.target.value)} />
           </div>
-          {!previewOk && <p className="mb-2 text-[11px] text-danger" role="alert">{t("settings.previewInvalid")}</p>}
+          {!previewOk && <p id="settings-preview-error" className="mb-2 text-[11px] text-danger" role="alert">{t("settings.previewInvalid")}</p>}
           <label className="flex items-center gap-1.5 text-[12px]">
             <input type="checkbox" checked={simple} onChange={(e) => setSimple(e.target.checked)} />
             {t("settings.simple")}
@@ -139,9 +153,9 @@ function Form() {
           </div>
           <div className="flex items-center gap-2 text-[12px]">
             <label htmlFor="settings-font">{t("settings.fontSize")}</label>
-            <input id="settings-font" type="number" className={field} value={fontSize} onChange={(e) => setFontSize(e.target.value)} />
+            <input id="settings-font" type="number" className={field} value={fontSize} aria-invalid={!fontOk} aria-describedby={fontOk ? undefined : "settings-font-error"} onChange={(e) => setFontSize(e.target.value)} />
           </div>
-          {!fontOk && <p className="mt-1 text-[11px] text-danger" role="alert">{t("settings.fontSizeInvalid")}</p>}
+          {!fontOk && <p id="settings-font-error" className="mt-1 text-[11px] text-danger" role="alert">{t("settings.fontSizeInvalid")}</p>}
         </section>
         <section className="mb-3">
           <h3 className="mb-1.5 text-[12px] font-medium text-muted">{t("settings.shortcuts")}</h3>
@@ -158,8 +172,9 @@ function Form() {
         {failed && <p className="mb-2 text-[11px] text-danger" role="alert">{t("settings.saveFailed")}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={close}>{t("settings.cancel")}</button>
-          <button type="submit" className="btn btn-primary" disabled={!limitOk || !previewOk || !argsOk || !fontOk}>{t("settings.save")}</button>
+          <button type="submit" className="btn btn-primary" disabled={pending || !limitOk || !previewOk || !argsOk || !fontOk}>{t("settings.save")}</button>
         </div>
+        {version !== null && <p className="mt-3 text-[11px] text-muted">{t("app.version", { version })}</p>}
       </form>
     </Modal>
   );

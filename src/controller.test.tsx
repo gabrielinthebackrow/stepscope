@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { load } from "@tauri-apps/plugin-store";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
@@ -16,6 +15,8 @@ import { fileIdOf, locksEditor, useApp } from "./store";
 import { command, pipInstall, startRun } from "./trace/client";
 import { fixtures } from "./trace/fixtures";
 import { backendFor, holdReplies, resetApp, startFixtureRun, type Backend } from "./test-support";
+import { loadSettings } from "@/settings/settings";
+import { files } from "@/test-kv";
 import { sha256Hex } from "@/lib/sha256";
 import { resumeRun, sendEof, submitInput } from "./runIo";
 import { startSession, stopSession } from "./session";
@@ -113,6 +114,20 @@ describe("running", () => {
     useApp.setState({ activeId: "t2" });
     await ctl.run();
     expect(vi.mocked(startRun).mock.calls[1]?.[0]).toMatchObject({ preview: 5, primitives: "heap", show_stdlib: true, args: [] });
+  });
+
+  test("a stored argument line with an unclosed quote runs with no arguments, the other file keeps its words", async () => {
+    backendFor("recursion");
+    files.set("settings", { args: { "/p/main.py": 'x "y', "/p/other.py": 'a "b c"' } });
+    await loadSettings();
+    const tab = (id: string, path: string) => ({ id, path, name: path.split("/").pop() ?? path, text: "x = 1", dirty: false, rev: 0, disk: "x = 1" });
+    useApp.setState({ tabs: [tab("t1", "/p/main.py"), tab("t2", "/p/other.py")], activeId: "t1" });
+    vi.mocked(readSourceFile).mockResolvedValue("x = 1");
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ args: [] });
+    useApp.setState({ activeId: "t2" });
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[1]?.[0]).toMatchObject({ args: ["a", "b c"] });
   });
 
   test.each([-1, 1.5, Number.NaN])("a step limit of %s that reaches Run is replaced by 10,000", async (limit) => {
@@ -2815,8 +2830,8 @@ describe("a pinned file renamed outside the app while its tab is active (SV3)", 
 
 describe("saved tabs reopen at start (F45, SR2)", () => {
   const record = { version: 1, project: null, active: "/p/b.py", tabs: ["/p/a.py", "/p/gone.py", "/p/b.py"] };
-  const seed = async (value: unknown): Promise<void> => void (await load("session.json")).set("session", value);
-  const stored = async (): Promise<unknown> => (await load("session.json")).get("session");
+  const seed = async (value: unknown): Promise<void> => void files.set("session", { session: value });
+  const stored = async (): Promise<unknown> => files.get("session")?.session;
   const disk = (files: Record<string, string>): void => {
     vi.mocked(readSourceFile).mockImplementation(async (p: string) => {
       const text = files[p];

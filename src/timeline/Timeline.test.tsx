@@ -651,5 +651,7 @@ describe("go to step", () => {
       await set(at);
       expect(reserved(), `at step ${at + 1}`).toBe(atStart);
     }
+    // the counter text is grouped by formatCount
+    expect(counter().textContent).toBe("600,200 / 600,200");
   });
 });

@@ -35,6 +35,8 @@ const ARGS: { [C in keyof Commands]: Record<keyof Commands[C]["args"], true> } =
   pip_cancel: {},
   list_project_files: { root: true },
   write_text_file_atomic: { path: true, text: true },
+  kv_read: { name: true },
+  kv_update: { name: true, set: true, remove: true },
   get_update_status: {},
   install_update: {},
 };
@@ -86,6 +88,8 @@ const RESULT: { [C in keyof Commands]: string } = {
   pip_cancel: "null",
   list_project_files: "ProjectFiles",
   write_text_file_atomic: "null",
+  kv_read: "Record<string, unknown>",
+  kv_update: "null",
   get_update_status: "UpdateInfo | null",
   install_update: "null",
 };
@@ -115,6 +119,8 @@ test("type level: the documented result names are the result types", () => {
   expectTypeOf<Commands["pip_cancel"]["result"]>().toEqualTypeOf<null>();
   expectTypeOf<Commands["list_project_files"]["result"]>().toEqualTypeOf<ProjectFiles>();
   expectTypeOf<Commands["write_text_file_atomic"]["result"]>().toEqualTypeOf<null>();
+  expectTypeOf<Commands["kv_read"]["result"]>().toEqualTypeOf<Record<string, unknown>>();
+  expectTypeOf<Commands["kv_update"]["result"]>().toEqualTypeOf<null>();
   expectTypeOf<Commands["get_update_status"]["result"]>().toEqualTypeOf<UpdateInfo | null>();
   expectTypeOf<Commands["install_update"]["result"]>().toEqualTypeOf<null>();
 });

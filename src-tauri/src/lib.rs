@@ -1,5 +1,6 @@
 pub mod atomic_write;
 pub mod interpreters;
+pub mod kv;
 pub mod packages;
 pub mod project;
 pub mod pyenv;
@@ -93,6 +94,31 @@ async fn write_text_file_atomic(path: String, text: String) -> Res<()> {
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| atomic_write::save_failed(Path::new(&path), &e))
+}
+
+/// The fields of `settings.json` or `session.json` in the app data folder, read from the file now (see `kv`).
+#[tauri::command]
+async fn kv_read<R: Runtime>(app: AppHandle<R>, name: String) -> Res<kv::Record> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || kv::read(&dir, &name).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Merges `set` into the file, after removing the fields of `remove`, under the lock of `kv::update`.
+#[tauri::command]
+async fn kv_update<R: Runtime>(
+    app: AppHandle<R>,
+    name: String,
+    set: kv::Record,
+    remove: Vec<String>,
+) -> Res<()> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        kv::update(&dir, &name, set, &remove).map_err(|e| format!("cannot write {name}.json: {e}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -370,6 +396,8 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
         pip_install,
         pip_cancel,
         write_text_file_atomic,
+        kv_read,
+        kv_update,
         list_project_files,
         start_run,
         stop_run,
@@ -424,7 +452,6 @@ pub fn run() {
     let app = configure(tauri::Builder::default(), guarded)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
@@ -668,7 +695,7 @@ mod tests {
             .filter(|l| l.starts_with("  ") && !l.starts_with("   "))
             .filter_map(|l| l.trim().split_once(": {").map(|(name, _)| name))
             .collect();
-        assert_eq!(names.len(), 26, "{names:?}");
+        assert_eq!(names.len(), 28, "{names:?}");
         let (_app, w, _rx) = build_app(None);
         for name in names {
             let err = call(&w, name, json!({})).err().map(|e| e.to_string());

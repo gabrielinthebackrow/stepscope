@@ -1,8 +1,9 @@
 // Settings (F42): the schema with its bounds (step 6 Q2), and their persistence.
-// Inside Tauri the values live in `settings.json` of the app data folder (plugin-store); in a browser (dev build, browser-check) in localStorage.
-import { load } from "@tauri-apps/plugin-store";
+// Inside Tauri the values live in `settings.json` of the app data folder (the `kv_read` and `kv_update` commands, src-tauri/src/kv.rs); in a browser (dev build, browser-check) in localStorage.
+import { invoke } from "@tauri-apps/api/core";
 import { useApp } from "@/store";
 import { inTauri } from "@/trace/client";
+import type { Commands } from "@/trace/types";
 
 export interface Settings {
   /** Step count at which a run pauses (F11): a whole number >= 0, 0 for none. */
@@ -43,7 +44,19 @@ export const PREVIEW_MAX = 10_000;
 
 export const isInt = (v: unknown, min: number, max: number): v is number => typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
 const isStr = (v: unknown): v is string => typeof v === "string";
+/** A stored path: a text that is not empty (an empty one, from a hand-edited file, is none). */
+const pathOrNull = (v: unknown): string | null => (isStr(v) && v !== "" ? v : null);
 const oneOf = <T extends string>(v: unknown, options: readonly T[]): v is T => options.includes(v as T);
+
+/** Whether `line` is a command line `splitArgs` accepts (a hand-edited file may hold an unclosed quote). */
+export const closed = (line: string): boolean => {
+  try {
+    splitArgs(line);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 /** Settings from any stored value: a field that is missing or out of bounds takes its default. */
 export function sanitize(raw: unknown): Settings {
@@ -54,9 +67,9 @@ export function sanitize(raw: unknown): Settings {
     preview: isInt(r.preview, 1, PREVIEW_MAX) ? r.preview : D.preview,
     primitives: oneOf(r.primitives, ["inline", "heap"]) ? r.primitives : D.primitives,
     showStdlib: typeof r.showStdlib === "boolean" ? r.showStdlib : D.showStdlib,
-    interpreter: isStr(r.interpreter) ? r.interpreter : D.interpreter,
-    customInterpreter: isStr(r.customInterpreter) ? r.customInterpreter : D.customInterpreter,
-    args: typeof r.args === "object" && r.args !== null && !Array.isArray(r.args) ? Object.fromEntries(Object.entries(r.args).filter(([, v]) => isStr(v))) : {},
+    interpreter: pathOrNull(r.interpreter),
+    customInterpreter: pathOrNull(r.customInterpreter),
+    args: typeof r.args === "object" && r.args !== null && !Array.isArray(r.args) ? Object.fromEntries(Object.entries(r.args).filter(([, v]) => isStr(v) && closed(v))) : {},
     language: oneOf(r.language, ["system", "en", "it"]) ? r.language : D.language,
     theme: oneOf(r.theme, ["system", "light", "dark"]) ? r.theme : D.theme,
     editorFontSize: isInt(r.editorFontSize, 10, 24) ? r.editorFontSize : D.editorFontSize,
@@ -87,24 +100,21 @@ export function splitArgs(line: string): string[] {
   return words;
 }
 
-/** A named key-value file: `<name>.json` in the app data folder in Tauri, `stepscope.<name>` in localStorage elsewhere. `set` is kept once `save` resolves. */
+/**
+ * A named file of fields: `<name>.json` in the app data folder in Tauri, `stepscope.<name>` in localStorage elsewhere.
+ * Nothing is cached: `read` gives the file as it is now, and `update` merges into it, so only the fields it names change
+ * (another window may have saved the others since the last read). In Tauri the merge runs in Rust under a lock (src-tauri/src/kv.rs).
+ */
 export interface Storage {
-  get(key: string): Promise<unknown>;
-  set(key: string, value: unknown): Promise<void>;
-  remove(key: string): Promise<void>;
-  save(): Promise<void>;
+  read(): Promise<Record<string, unknown>>;
+  update(set: Record<string, unknown>, remove?: string[]): Promise<void>;
 }
 
 export function storage(name: string): Storage {
   if (inTauri) {
-    // autoSave is off: `save` writes the file once per batch of `set` calls.
-    let store: ReturnType<typeof load> | undefined;
-    const open = () => (store ??= load(`${name}.json`, { defaults: {}, autoSave: false }));
     return {
-      get: async (key) => (await open()).get(key),
-      set: async (key, value) => (await open()).set(key, value),
-      remove: async (key) => void (await open()).delete(key),
-      save: async () => (await open()).save(),
+      read: () => invoke<Commands["kv_read"]["result"]>("kv_read", { name }),
+      update: async (set, remove = []) => void (await invoke<Commands["kv_update"]["result"]>("kv_update", { name, set, remove })),
     };
   }
   const id = `stepscope.${name}`;
@@ -117,10 +127,9 @@ export function storage(name: string): Storage {
     }
   };
   return {
-    get: async (key) => read()[key],
-    set: async (key, value) => localStorage.setItem(id, JSON.stringify({ ...read(), [key]: value })),
-    remove: async (key) => localStorage.setItem(id, JSON.stringify(Object.fromEntries(Object.entries(read()).filter(([k]) => k !== key)))),
-    save: async () => undefined,
+    read: async () => read(),
+    update: async (set, remove = []) =>
+      localStorage.setItem(id, JSON.stringify({ ...Object.fromEntries(Object.entries(read()).filter(([k]) => !remove.includes(k))), ...set })),
   };
 }
 
@@ -128,15 +137,12 @@ const settingsFile = storage("settings");
 
 /** Reads the stored settings, puts them in the app state and returns them. */
 export async function loadSettings(): Promise<Settings> {
-  const raw: Record<string, unknown> = {};
-  for (const k of KEYS) raw[k] = await settingsFile.get(k);
-  const settings = sanitize(raw);
+  const settings = sanitize(await settingsFile.read());
   useApp.setState(settings);
   return settings;
 }
 
 /** Stores the fields of `patch` (the caller checks them: `sanitize` runs again at the next load). */
 export async function saveSettings(patch: Partial<Settings>): Promise<void> {
-  for (const k of KEYS) if (patch[k] !== undefined) await settingsFile.set(k, patch[k]);
-  await settingsFile.save();
+  await settingsFile.update(Object.fromEntries(KEYS.filter((k) => patch[k] !== undefined).map((k) => [k, patch[k]])));
 }

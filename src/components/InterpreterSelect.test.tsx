@@ -1,11 +1,11 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { load } from "@tauri-apps/plugin-store";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import "../i18n";
 import { run } from "@/controller";
 import { loadSettings } from "@/settings/settings";
 import { useApp } from "@/store";
+import { beforeNextUpdate, files, updates } from "@/test-kv";
 import { backendFor, resetApp, type Backend } from "@/test-support";
 import { useInterpreters } from "@/interpreters";
 import { command, startRun } from "@/trace/client";
@@ -234,16 +234,14 @@ describe("the detected interpreters (U3)", () => {
 
 describe("the choice is remembered across restarts (F42)", () => {
   test("a custom path is stored with the last custom path, and the Stepscope entry stores null", async () => {
-    const store = await load("settings.json");
     mount();
     choose("Custom path...");
     type(PATH);
     fireEvent.click(okButton());
-    await vi.waitFor(() => expect(store.save).toHaveBeenCalledTimes(1));
-    expect(store.set).toHaveBeenCalledWith("interpreter", PATH);
-    expect(store.set).toHaveBeenCalledWith("customInterpreter", PATH);
+    await vi.waitFor(() => expect(updates).toHaveLength(1));
+    expect(files.get("settings")).toMatchObject({ interpreter: PATH, customInterpreter: PATH });
     choose("Stepscope (Python 3.13)");
-    await vi.waitFor(() => expect(store.set).toHaveBeenCalledWith("interpreter", null));
+    await vi.waitFor(() => expect(files.get("settings")).toMatchObject({ interpreter: null }));
     expect(useApp.getState().customInterpreter).toBe(PATH);
   });
 
@@ -256,7 +254,7 @@ describe("the choice is remembered across restarts (F42)", () => {
 
   test("a start with a stored interpreter shows it as the custom entry and detects nothing", async () => {
     const b = backendFor("recursion");
-    await (await load("settings.json")).set("interpreter", "/x/python");
+    files.set("settings", { interpreter: "/x/python" });
     await loadSettings();
     expect(useApp.getState().interpreter).toBe("/x/python");
     mount();
@@ -265,7 +263,7 @@ describe("the choice is remembered across restarts (F42)", () => {
   });
 
   test("a write that fails keeps the choice and reports the error", async () => {
-    vi.mocked((await load("settings.json")).save).mockRejectedValueOnce(new Error("disk full"));
+    beforeNextUpdate(() => Promise.reject(new Error("disk full")));
     useApp.setState({ interpreter: PATH });
     mount();
     choose("Stepscope (Python 3.13)");

@@ -1,0 +1,59 @@
+//! The small JSON files of the app data folder: `settings.json` and `session.json`, each one object of
+//! named fields. Two windows (two processes) share them, so nothing is kept open or cached: a read
+//! reads the file, and a save merges its fields into the file as it is on disk, under an exclusive lock
+//! on `<name>.json.lock`, then replaces the file whole (`atomic_write`). A window therefore only
+//! changes the fields it saves, and quitting writes nothing.
+use std::fs::{self, OpenOptions};
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value};
+
+use crate::atomic_write;
+
+pub type Record = Map<String, Value>;
+
+/// `name` is a plain lowercase word: it is part of a file name.
+fn file(dir: &Path, name: &str) -> io::Result<PathBuf> {
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_lowercase()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{name:?} is not a file name of the app"),
+        ));
+    }
+    Ok(dir.join(format!("{name}.json")))
+}
+
+/// The fields of `<name>.json`; none when the file is missing. A file that is not a JSON object (a
+/// hand edit gone wrong) reads as empty, as the settings fall back to their defaults.
+pub fn read(dir: &Path, name: &str) -> io::Result<Record> {
+    match fs::read(file(dir, name)?) {
+        Ok(bytes) => Ok(match serde_json::from_slice(&bytes) {
+            Ok(Value::Object(record)) => record,
+            _ => Record::new(),
+        }),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Record::new()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Removes the fields in `remove`, then sets the fields of `set`, in the file as it is now. The
+/// other fields are kept as they are, whoever wrote them.
+pub fn update(dir: &Path, name: &str, set: Record, remove: &[String]) -> io::Result<()> {
+    let target = file(dir, name)?;
+    fs::create_dir_all(dir)?;
+    // The lock lives as long as `lock`: the OS drops it with the file, also when the process dies.
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(format!("{name}.json.lock")))?;
+    lock.lock()?;
+    let mut record = read(dir, name)?;
+    for key in remove {
+        record.remove(key);
+    }
+    record.extend(set);
+    let text = serde_json::to_string_pretty(&record).map_err(io::Error::other)?;
+    atomic_write::write_atomic(&target, &text)
+}

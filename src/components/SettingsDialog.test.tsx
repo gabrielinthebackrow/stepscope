@@ -1,20 +1,22 @@
 import type { ReactNode } from "react";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { load } from "@tauri-apps/plugin-store";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "@/i18n";
 import en from "@/i18n/en.json";
 import { setLanguage } from "@/i18n";
+import { loadSettings } from "@/settings/settings";
 import { SHORTCUTS } from "@/shortcuts";
 import { useEditorFont, setEditorFontSize } from "@/editor/font";
 import { applyTheme } from "@/theme";
 import App from "@/App";
 import { stopPlay } from "@/controller";
 import { useApp, type Tab } from "@/store";
+import { beforeNextUpdate, files, updates } from "@/test-kv";
 import { resetApp, startFixtureRun } from "@/test-support";
 
 vi.mock("@monaco-editor/react", async () => (await import("@/test-monaco")).monacoReactMock);
+vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn(async () => "1.0.0") }));
 
 beforeAll(() => {
   vi.stubGlobal(
@@ -32,6 +34,14 @@ beforeAll(() => {
 beforeEach(() => {
   resetApp();
   stopPlay();
+});
+
+test("the dialog ends with the app version", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  const dialog = screen.getByRole("dialog", { name: "Settings" });
+  expect(await within(dialog).findByText("Stepscope 1.0.0")).toBeInTheDocument();
 });
 
 test("the gear button opens the settings dialog, the workspace is inert, Esc closes it", async () => {
@@ -98,7 +108,7 @@ describe("the values of the dialog", () => {
     await user.type(limit, "250");
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(useApp.getState().limit).toBe(250);
-    expect((await load("settings.json")).set).toHaveBeenCalledWith("limit", 250);
+    expect(files.get("settings")).toMatchObject({ limit: 250 });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -130,9 +140,7 @@ describe("the values of the dialog", () => {
     await user.click(within(dialog).getByRole("checkbox", { name: "Show imported modules and builtins" }));
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(useApp.getState()).toMatchObject({ primitives: "heap", showStdlib: true });
-    const store = await load("settings.json");
-    expect(store.set).toHaveBeenCalledWith("primitives", "heap");
-    expect(store.set).toHaveBeenCalledWith("showStdlib", true);
+    expect(files.get("settings")).toMatchObject({ primitives: "heap", showStdlib: true });
   });
 
   test("Cancel changes nothing", async () => {
@@ -140,15 +148,63 @@ describe("the values of the dialog", () => {
     await user.click(within(dialog).getByRole("checkbox", { name: "Simple values inside frames" }));
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(useApp.getState().primitives).toBe("inline");
-    expect((await load("settings.json")).set).not.toHaveBeenCalled();
+    expect(updates).toEqual([]);
   });
 
   test("a failed write keeps the dialog open with a message and the old values", async () => {
-    vi.mocked((await load("settings.json")).save).mockRejectedValueOnce(new Error("disk full"));
+    beforeNextUpdate(() => Promise.reject(new Error("disk full")));
     const { user, dialog } = await open();
     await user.click(within(dialog).getByRole("checkbox", { name: "Simple values inside frames" }));
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(await within(dialog).findByText("The settings could not be saved.")).toBeInTheDocument();
+    expect(useApp.getState().primitives).toBe("inline");
+  });
+
+  test("the first control has the focus when the dialog opens", async () => {
+    const { dialog } = await open();
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    expect(document.activeElement).toBe(within(dialog).getByRole("spinbutton", { name: "Step limit" }));
+  });
+
+  test("an invalid field is marked and points at its message", async () => {
+    const { user, dialog } = await open();
+    const limit = within(dialog).getByRole("spinbutton", { name: "Step limit" });
+    expect(limit).toHaveAttribute("aria-invalid", "false");
+    await user.clear(limit);
+    await user.type(limit, "-3");
+    expect(limit).toHaveAttribute("aria-invalid", "true");
+    expect(limit).toHaveAccessibleDescription("Use a whole number, 0 or more.");
+  });
+
+  test("a double click on Save writes the settings once", async () => {
+    let finish = (): void => undefined;
+    beforeNextUpdate(() => new Promise<void>((done) => (finish = done)));
+    const { user, dialog } = await open();
+    await user.dblClick(within(dialog).getByRole("button", { name: "Save" }));
+    await act(async () => finish());
+    expect(updates).toHaveLength(1);
+  });
+
+  test("Save is disabled while the write is pending", async () => {
+    let finish = (): void => undefined;
+    beforeNextUpdate(() => new Promise<void>((done) => (finish = done)));
+    const { user, dialog } = await open();
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    await act(async () => finish());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("Cancel during a pending save closes the dialog and the result is not applied", async () => {
+    let finish = (): void => undefined;
+    beforeNextUpdate(() => new Promise<void>((done) => (finish = done)));
+    const { user, dialog } = await open();
+    await user.click(within(dialog).getByRole("checkbox", { name: "Simple values inside frames" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(useApp.getState().settingsOpen).toBe(false);
+    await act(async () => finish());
+    expect(useApp.getState().settingsOpen).toBe(false);
     expect(useApp.getState().primitives).toBe("inline");
   });
 
@@ -175,13 +231,31 @@ describe("the arguments of the file that Run would run (F10)", () => {
     return { user, dialog: screen.getByRole("dialog", { name: "Settings" }) };
   }
 
+  test("the label is above the input and the file name wraps anywhere", async () => {
+    useApp.setState({ tabs: [tab("t1", "/p/main.py")], activeId: "t1" });
+    const { dialog } = await open();
+    const label = within(dialog).getByText("Arguments for main.py");
+    expect(label).toHaveClass("break-all");
+    expect(label.parentElement).toHaveClass("flex-col");
+    expect(label.parentElement).toContainElement(within(dialog).getByRole("textbox", { name: "Arguments for main.py" }));
+  });
+
+  test("a stored line with an unclosed quote does not disable Save", async () => {
+    files.set("settings", { args: { "/p/main.py": 'x "y' } });
+    await loadSettings();
+    useApp.setState({ tabs: [tab("t1", "/p/main.py")], activeId: "t1" });
+    const { dialog } = await open();
+    expect(within(dialog).getByRole("textbox", { name: "Arguments for main.py" })).toHaveValue("");
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
   test("the active file's arguments are typed and saved under its path", async () => {
     useApp.setState({ tabs: [tab("t1", "/p/main.py")], activeId: "t1" });
     const { user, dialog } = await open();
     await user.type(within(dialog).getByRole("textbox", { name: "Arguments for main.py" }), "1 2");
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(useApp.getState().args).toEqual({ "/p/main.py": "1 2" });
-    expect((await load("settings.json")).set).toHaveBeenCalledWith("args", { "/p/main.py": "1 2" });
+    expect(files.get("settings")).toMatchObject({ args: { "/p/main.py": "1 2" } });
   });
 
   test("the saved arguments come back, and other files keep theirs", async () => {
@@ -250,7 +324,7 @@ describe("the language (F40), theme and font size (F41)", () => {
     expect(screen.getByRole("button", { name: /Esegui/ })).toBeInTheDocument();
     expect(document.documentElement.lang).toBe("it");
     expect(useApp.getState().language).toBe("it");
-    expect((await load("settings.json")).set).toHaveBeenCalledWith("language", "it");
+    expect(files.get("settings")).toMatchObject({ language: "it" });
   });
 
   test("Dark and a font size of 16 are applied at once and stored", async () => {
@@ -270,9 +344,7 @@ describe("the language (F40), theme and font size (F41)", () => {
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
     expect(useEditorFont.getState().editorFontSize).toBe(16);
     expect(useApp.getState()).toMatchObject({ theme: "dark", editorFontSize: 16 });
-    const store = await load("settings.json");
-    expect(store.set).toHaveBeenCalledWith("theme", "dark");
-    expect(store.set).toHaveBeenCalledWith("editorFontSize", 16);
+    expect(files.get("settings")).toMatchObject({ theme: "dark", editorFontSize: 16 });
   });
 
   test("a font size outside 10 to 24 disables Save with a message", async () => {
@@ -305,10 +377,7 @@ describe("the language (F40), theme and font size (F41)", () => {
   test("a saved language, theme and font size are applied before the first render", async () => {
     vi.spyOn(navigator, "language", "get").mockReturnValue("it-IT");
     act(() => setLanguage("system"));
-    const store = await load("settings.json");
-    await store.set("language", "en");
-    await store.set("theme", "dark");
-    await store.set("editorFontSize", 16);
+    files.set("settings", { language: "en", theme: "dark", editorFontSize: 16 });
     let atFirstRender: { theme: string | null; font: number } | undefined;
     document.body.innerHTML = '<div id="root"></div>';
     vi.doMock("@/monaco", () => ({}));

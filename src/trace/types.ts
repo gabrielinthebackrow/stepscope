@@ -524,6 +524,10 @@ export interface Commands {
   list_project_files: { args: { root: string }; result: ProjectFiles };
   /** Replaces the file at the absolute `path` with `text` whole or not at all: a failed save leaves the old file. */
   write_text_file_atomic: { args: { path: string; text: string }; result: null };
+  /** The fields of `settings.json` or `session.json` (`name`: `settings` or `session`) in the app data folder, read from the file now; `{}` when it is missing or not a JSON object. */
+  kv_read: { args: { name: string }; result: Record<string, unknown> };
+  /** Removes the fields in `remove`, then sets the fields of `set`, in the file as it is on disk, under a lock (src-tauri/src/kv.rs): only those fields change. */
+  kv_update: { args: { name: string; set: Record<string, unknown>; remove: string[] }; result: null };
   /** The update the check at start found, or `null`: no update, no check yet (debug builds never check), or a check that failed. */
   get_update_status: { args: Record<never, never>; result: UpdateInfo | null };
   /** Downloads the update, checks its signature and replaces the app. Rejects with the coded `run_active` or `install_running` while a run is live or starting or pip is installing (nothing is downloaded), and with `update_failed {detail}` when the download, the signature check or the install fails. Does not restart the app. */

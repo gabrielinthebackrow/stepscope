@@ -4447,6 +4447,28 @@ Candidates (outside the list):
 
 - Seen only in jsdom, not checked in a real browser: after a dialog closes (Escape or Later), focus lands on a resizable-panel Separator instead of the button that opened it, although `Modal.tsx` restores focus to it. The Settings dialog does the same on the base code, so it predates UD2 and is probably a jsdom or react-resizable-panels artifact. Worth a WebKit check if focus return matters.
 
+## Step 8 lane 5 settings and i18n tests: status and candidates
+
+Closed: VR1 (app version line in the Settings dialog), SD1 (double Save, Cancel during a save, initial focus), SV16 (long file name no longer pushes the arguments field out), SV13 (a bad stored argument line is dropped by `sanitize`), SV2 (settings and session go through `kv_read`/`kv_update`, plugin-store removed), TS2 (mutation-proof i18n, contract, draw and counter tests).
+
+All points closed.
+
+Minor findings:
+
+- `src/components/SettingsDialog.tsx:89-93`: Save then Cancel/Esc while the save runs still writes the patch to `settings.json` but does not update the app state, so file and session differ until restart. The header comment "Cancel and Esc change nothing" is no longer fully true; note it in `docs/known-issues.md` or fix later.
+- `src/components/SettingsDialog.tsx:49`: no test for `getVersion` rejecting (browser, no Tauri); the line must stay hidden. One test with the mock rejecting would cover it.
+- `src/components/SettingsDialog.tsx:72`: the double-submit guard reads `pending` from React state; a `useRef` flag would not depend on re-render timing (optional).
+- `src/components/SettingsDialog.tsx` (SV16): `break-all` is on the whole arguments label, not on a span around the file name, so "Arguments for" could also break mid-word at narrow widths (does not happen at `w-[32rem]`).
+- SV13 widened scope: `SettingsDialog.tsx` now imports the `closed` helper exported from `settings.ts` instead of a private copy (same body).
+- `src-tauri/tests/kv.rs`: `a_window_that_loaded_and_then_exits_writes_nothing` only drops an in-memory map, and `no_store_plugin_is_part_of_the_app` greps for the plugin name; neither runs a stale exit writer. Another exit-time whole-copy writer would be caught only by the mocked App close tests. The real two-window and exit cases were verified by hand under Xvfb, not by a test.
+- `src/settings/settings.test.ts` "a save sends only its own fields": runs against the in-memory `src/test-kv.ts`, so it checks the call shape only; the cross-process merge is covered by the Rust test `a_save_of_one_field_keeps_what_another_window_saved_since_the_load`.
+- `src/i18n/i18n.test.ts` `literalKeys`: every top-level `?` empties the collected literals, so a chained ternary `t(a ? "x.y" : b ? "x.z" : "x.w")` would drop "x.y" silently. No such call exists today; document the limit or reset only when no `:` precedes the `?`.
+
+Candidates (outside the list):
+
+- The Settings dialog Save (`SettingsDialog.tsx` `submit`, about lines 65-77) still sends every field (limit, preview, primitives, showStdlib, language, theme, editorFontSize) and the whole `args` map built from the window's `start`. A second window that loaded earlier and changes one field reverts what the first saved (reproduced under Xvfb: font size change in B reset A's theme dark to system, and dropped A's args for other files). Fix: send only the fields changed from `start`, and for `args` only that file's entry, with a per-path merge of the map. Needs its own point.
+- `src-tauri/tests/packages.rs:439` `pip_cancel_ends_the_install_and_leaves_no_process` failed once with `install_running` under host load average 19-24 and passed on rerun. Looks like a load-dependent flake; not reproduced, not in `docs/known-issues.md`.
+
 ## Step 8 lane 6 Rust env and run: status and candidates
 
 Closed: EC6 (coded env errors with translated step names), PT1 (`pip-tmp/<pid>` swept at start, `PIP_PYTHON` cannot redirect an install), PJ1, SV12 (an alias of the app venv takes the venv lock), TS3 (env-sensitive tests moved to `tests/pip_environment.rs`), UX1 (5 s limits, hook order asserted).

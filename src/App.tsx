@@ -70,6 +70,7 @@ export default function App() {
     if (!inTauri) return;
     const off = getCurrentWindow().onCloseRequested(async (e) => {
       if (!(await ctl.requestQuit())) e.preventDefault();
+      else await ctl.recordSession(); // Tauri destroys the window once this promise is done
     });
     return () => void off.then((f) => f());
   }, []);

@@ -27,6 +27,8 @@
 //   19. the current step exports as a standalone SVG that loads as an image, with every card and arrow, arrows unfilled, under
 //       600 KB (EX1); its PNG is the world size times the pixel ratio, at most 8,192 px on the longest side (EX2); at about 100% the
 //       export of 621 objects has all their cards although the DOM has only those near the viewport (EX3).
+//   20. a 70-character file name wraps above the arguments field of the Settings dialog at 1000 x 640: the field stays at least
+//       200 px wide and inside the dialog (SV16).
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -1607,6 +1609,32 @@ try {
     check(exported === 621, `the export at ${level}% holds all 621 cards (${exported})`);
     check(ms < 10000, `the export of the 621 grid takes under 10 s (${ms} ms)`);
     check(after === before, `the DOM goes back to ${before} cards after the export (${after})`);
+    await page.close();
+  }
+
+  // 20. The label of the arguments field wraps above the field (SV16): the active file has a 70-character name, at 1000 x 640.
+  {
+    const name = `${"long_file_name_".repeat(5).slice(0, 67)}.py`;
+    const page = await browser.newPage({ viewport: { width: 1000, height: 640 } });
+    page.on("pageerror", (e) => console.log("page error:", e.message));
+    await page.route(/\/assets\/recursion-[^/]*\.js$/, (route) => {
+      const original = new URL(route.request().url()).pathname;
+      route.fulfill({
+        contentType: "text/javascript",
+        body: `import fx from "${original}?original";
+          export default { ...fx, files: fx.files.map((f) => ({ ...f, path: "/project/${name}" })) };`,
+      });
+    });
+    await page.goto(`${served.url}/?fixture=recursion`);
+    await page.getByRole("button", { name: "Settings" }).click();
+    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const field = dialog.getByRole("textbox", { name: new RegExp(name.replace(".", "\\.")) });
+    await field.waitFor();
+    const box = await field.boundingBox();
+    const frame = await dialog.boundingBox();
+    console.log(`     file name of ${name.length} characters: field ${Math.round(box.width)} px wide at x ${Math.round(box.x)}, dialog x ${Math.round(frame.x)} to ${Math.round(frame.x + frame.width)}`);
+    check(box.width >= 200, `the arguments field of a ${name.length}-character file name is at least 200 px wide (${Math.round(box.width)} px)`);
+    check(box.x >= frame.x && box.x + box.width <= frame.x + frame.width, "the arguments field is inside the Settings dialog");
     await page.close();
   }
 } finally {
