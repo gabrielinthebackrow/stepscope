@@ -321,6 +321,14 @@ pub(crate) fn install_running() -> String {
     )
 }
 
+pub(crate) fn update_running() -> String {
+    crate::interpreters::coded(
+        "update_running",
+        serde_json::json!({}),
+        "an update is being installed",
+    )
+}
+
 /// Takes the use lock `<data>/env.use` of the app environment, without waiting, and holds it
 /// until the returned file is dropped. Separate from `env.lock`, which only covers the making of
 /// the env. Shared for a run with the Stepscope Python (from its start to the exit of its

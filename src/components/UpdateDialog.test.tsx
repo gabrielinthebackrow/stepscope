@@ -1,11 +1,11 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import "../i18n";
 import { resetApp } from "@/test-support";
 import { useApp } from "@/store";
 import { command } from "@/trace/client";
-import { useUpdate } from "@/update";
+import { loadUpdateStatus, useUpdate } from "@/update";
 import { TopBar } from "./TopBar";
 
 const INFO = { version: "1.0.1", notes: "Faster timeline", date: "2026-12-01T10:00:00Z", installable: true };
@@ -14,6 +14,8 @@ beforeEach(() => {
   resetApp();
   useUpdate.setState(useUpdate.getInitialState(), true);
 });
+
+afterEach(() => vi.unstubAllGlobals());
 
 /** Answers the update commands: `status` for get_update_status, `install` for install_update (a function rejects or resolves). */
 function backend(status: () => unknown, install: () => unknown = () => null) {
@@ -61,11 +63,24 @@ test("Tab reaches the notes region, then Later and Install, and wraps inside the
   expect(install).toHaveFocus();
 });
 
-test("a known update shows the badge, and the status is asked once", async () => {
+test("a known update shows the badge, and the status is asked once however often it is loaded", async () => {
   const calls = backend(() => INFO);
-  const { rerender } = render(<TopBar />);
+  render(<TopBar />);
   expect(await screen.findByRole("button", { name: "Update available" })).toBeInTheDocument();
-  rerender(<TopBar />);
+  // `rerender` never re-runs the effect of the top bar: ask again the way another mount would.
+  await loadUpdateStatus();
+  await loadUpdateStatus();
+  expect(calls.filter((c) => c === "get_update_status")).toHaveLength(1);
+});
+
+test("a status the core holds until its check ends shows the badge when it arrives, without a reload", async () => {
+  let release = (): void => undefined;
+  const calls = backend(() => new Promise((resolve) => (release = () => resolve(INFO))));
+  render(<TopBar />);
+  await waitFor(() => expect(calls).toContain("get_update_status"));
+  expect(screen.queryByRole("button", { name: "Update available" })).toBeNull();
+  act(release);
+  expect(await screen.findByRole("button", { name: "Update available" })).toBeInTheDocument();
   expect(calls.filter((c) => c === "get_update_status")).toHaveLength(1);
 });
 
@@ -98,6 +113,30 @@ test("Install and restart calls install_update once and shows the progress", asy
   finish();
 });
 
+test("a feed that moved to another version shows the new version and notes for a new confirmation, and installs nothing", async () => {
+  const user = userEvent.setup();
+  const NEWER = { ...INFO, version: "1.0.2", notes: "Newer notes" };
+  const answers = [NEWER, null];
+  const calls = backend(
+    () => INFO,
+    () => answers.shift(),
+  );
+  render(<TopBar />);
+  await user.click(await screen.findByRole("button", { name: "Update available" }));
+  await user.click(within(dialog()).getByRole("button", { name: "Install and restart" }));
+  const newer = await screen.findByRole("dialog", { name: "Version 1.0.2 is available" });
+  expect(within(newer).getByText("Newer notes")).toBeInTheDocument();
+  expect(within(newer).queryByText("Installing the update...")).toBeNull();
+  expect(within(newer).queryByRole("alert")).toBeNull();
+  expect(within(newer).getByRole("button", { name: "Install and restart" })).toBeEnabled();
+  expect(useUpdate.getState().info).toEqual(NEWER);
+  expect(calls.filter((c) => c === "install_update")).toHaveLength(1);
+  // The new confirmation installs.
+  await user.click(within(newer).getByRole("button", { name: "Install and restart" }));
+  expect(calls.filter((c) => c === "install_update")).toHaveLength(2);
+  expect(within(newer).getByText("Installing the update...")).toBeInTheDocument();
+});
+
 test("a rejected install shows the translated error and allows another try", async () => {
   const user = userEvent.setup();
   const calls = backend(
@@ -110,6 +149,49 @@ test("a rejected install shows the translated error and allows another try", asy
   expect(await within(dialog()).findByRole("alert")).toHaveTextContent("The update failed: bad signature");
   expect(within(dialog()).queryByText("Installing the update...")).toBeNull();
   expect(within(dialog()).getByRole("button", { name: "Install and restart" })).toBeEnabled();
+  expect(calls.filter((c) => c === "install_update")).toHaveLength(1);
+});
+
+test("a refusal because another window is open shows the sentence and leaves Later and Install usable", async () => {
+  const user = userEvent.setup();
+  const calls = backend(
+    () => INFO,
+    () => Promise.reject(JSON.stringify({ code: "update_other_instances", params: {}, message: "close the other Stepscope windows first" })),
+  );
+  render(<TopBar />);
+  await user.click(await screen.findByRole("button", { name: "Update available" }));
+  await user.click(within(dialog()).getByRole("button", { name: "Install and restart" }));
+  expect(await within(dialog()).findByRole("alert")).toHaveTextContent("Close the other Stepscope windows first.");
+  expect(within(dialog()).getByRole("button", { name: "Later" })).toBeEnabled();
+  expect(within(dialog()).getByRole("button", { name: "Install and restart" })).toBeEnabled();
+  // The other window is closed: the same dialog installs.
+  await user.click(within(dialog()).getByRole("button", { name: "Install and restart" }));
+  expect(calls.filter((c) => c === "install_update")).toHaveLength(2);
+});
+
+test("after a stalled download is rejected Later and Install are enabled, and Esc closes the dialog", async () => {
+  const user = userEvent.setup();
+  let stall = (): void => undefined;
+  const calls = backend(
+    () => INFO,
+    () =>
+      new Promise((_, reject) => {
+        stall = () => reject(JSON.stringify({ code: "update_failed", params: { detail: "operation timed out" }, message: "the update failed: operation timed out" }));
+      }),
+  );
+  render(<TopBar />);
+  await user.click(await screen.findByRole("button", { name: "Update available" }));
+  await user.click(within(dialog()).getByRole("button", { name: "Install and restart" }));
+  // While the download is pending there is no way out: Later is disabled and Esc is ignored.
+  expect(within(dialog()).getByRole("button", { name: "Later" })).toBeDisabled();
+  await user.keyboard("{Escape}");
+  expect(dialog()).toBeInTheDocument();
+  act(stall);
+  expect(await within(dialog()).findByRole("alert")).toHaveTextContent("The update failed: operation timed out");
+  expect(within(dialog()).getByRole("button", { name: "Later" })).toBeEnabled();
+  expect(within(dialog()).getByRole("button", { name: "Install and restart" })).toBeEnabled();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(calls.filter((c) => c === "install_update")).toHaveLength(1);
 });
 
@@ -173,5 +255,4 @@ test("a deb or rpm install shows the release address and Copy instead of Install
   await user.click(within(dialog()).getByRole("button", { name: "Copy" }));
   expect(writeText).toHaveBeenCalledWith("https://github.com/gabrielinthebackrow/stepscope/releases/latest");
   expect(calls).not.toContain("install_update");
-  vi.unstubAllGlobals();
 });

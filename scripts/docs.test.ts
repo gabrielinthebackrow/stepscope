@@ -52,7 +52,7 @@ describe("docs/TDD.md", () => {
 describe("contract comments", () => {
   test("src/trace/types.ts says install_update restarts the app", () => {
     const text = read("src", "trace", "types.ts");
-    const line = text.split("\n").find((l) => l.includes("Downloads the update, checks its signature")) ?? "";
+    const line = text.split("\n").find((l) => l.includes("Downloads the update the user confirmed")) ?? "";
     expect(line).toMatch(/restarts the app/);
     expect(line).not.toMatch(/does not restart|Does not restart/);
   });

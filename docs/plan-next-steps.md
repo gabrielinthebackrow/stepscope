@@ -4574,3 +4574,25 @@ Minor findings:
 - `docs/release.md` A6 step 4 says the tag fails at the notes step without a `## 0.0.1` section in `CHANGELOG.md`, but not what to do when it is missing, and step 6 says only "as above". SV18 was not done in lane 8 (needs RL11), so the section is always missing. Tell the tester to add a short non-empty `## <version>` section before each commit (`release-notes.mjs` exits 1 on an empty one), until SV18 lands.
 
 Candidates (outside the list): none.
+
+## Step 8 lane 12 updater flow: status and candidates
+
+Closed: UG1 (deb and rpm refused with `update_not_installable`, one update at a time, `busy()` reports an update), SV11 (the confirmed version is the one installed; a moved feed returns the new offer), SV5 (connect, idle and manifest deadlines), SV6 (`get_update_status` waits for the check of this launch), SV7 (an extracted AppImage is relaunched extracted), SV1 (`update_other_instances` on Windows; native run 48302269362 green on windows-2025 and macos-15).
+
+All points closed.
+
+Minor findings:
+- `update::install_update` drops its `Updating` guard on return, before `finish_install` (`lib.rs`, command `install_update`) runs `runner.shutdown()`. In that gap `busy()` is `None`, so a `pip_install` or `start_run` can start and then be killed. Return the guard and keep it until `finish_install` has run.
+- `update_running` is missing from the `pip_install` paragraph of `docs/ipc.md` (line 70), from the `pip_install` comment in `src/trace/types.ts:519` and from the `start_run` error list at `docs/ipc.md:176`. The text of `codes.install_running` (`en.json`, `it.json`) says "A package installation is running", which is wrong when the other job is an update.
+- `src-tauri/tests/updater.rs`, `serve_stalled_package`: the comment says the server's last read ends when the client gives up; in fact `server.join()` blocks the runtime, so the read waits out its 5 s `LIMIT` and the test adds about 5 s to every run. The test asserts "within `LIMIT`", not "within the 300 ms idle deadline". Join after dropping the updater or through `spawn_blocking`, and assert the elapsed time against the deadline.
+- A stalled download shows "The update failed: error decoding response body" (the plugin's `to_string()` drops the timeout cause). The `UpdateDialog.test.tsx` stall test uses the detail "operation timed out", which the backend never sends. The 15 s connect deadline and a slow healthy download that finishes have no test (checked against reqwest 0.13.5: `read_timeout` resets on each body frame, and `configure_client` applies to both `check()` and `download()`).
+- `the_status_asked_while_the_check_runs_is_null_when_the_manifest_deadline_passes` does not test the bound in `update::check`: its updater uses `SLOW` (idle 5 s = `LIMIT`), so the idle timeout ends the check first, and replacing the `tokio::time::timeout` with a plain await keeps all four `the_status*` tests green. Give that updater idle and connect deadlines longer than `LIMIT`. The doc comment of `Deadlines::manifest` (`update.rs`) does not say the check at start uses it too.
+- Unbounded waits: the `lib.rs` test `get_update_status_asked_while_setup_check_runs_returns_what_it_finds` has no limit on the server's `accept` and on `call`, so a regression hangs it. In production `Status::wait` stays pending for the launch if the spawned `check_at_start` task panics; a drop guard calling `finish(None)` would close it (the user only loses the badge).
+- SV7: no test drives `finish_install` with a closure that builds `extracted_relaunch` and checks the run has ended, so reverting `restart_app` to `app.request_restart()` keeps every test green. The spawn-and-exit path of `restart_app` has no test. It starts the new process before `app.exit(0)`, where Tauri's restart starts it after the event loop ended; no state that breaks was found (two instances on one data folder are supported).
+- SV1: `other_instances_now()` and its call in `install_update` (`lib.rs`) have no test on any OS; the Windows CI test covers `windows::processes()` plus `other_instances`. The `UpdateDialog.test.tsx` tests for a stalled download and for `update_other_instances` pass without the fix (the dialog already re-enables Later and Install after any rejection); they only pin that behavior.
+
+Candidates (outside the list):
+
+- `UpdateDialog.tsx`, `install()`: when a new offer comes back only the title and notes change; the focused Install button was disabled meanwhile, so focus is probably lost and nothing announces the new version. A later UX pass could return focus to Install and announce it (Q12 specifies no message).
+- Decide whether to remove `x86_64-pc-windows-gnu`, which the SV1 run added to the shared Rust toolchain with `rustup target add` without asking (`rustup target remove x86_64-pc-windows-gnu`).
+- A6 on Windows with two real windows, and the packaged no-FUSE 1.0.0 to 1.0.1 check (SV7), are still to be done after the run.

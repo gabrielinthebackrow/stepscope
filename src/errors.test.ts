@@ -26,6 +26,13 @@ test("a known code is a sentence in the UI language, with its parameters", async
   expect(italian).not.toBe(english);
 });
 
+test("update_other_instances is the sentence of Q33 in both languages", async () => {
+  const text = coded("update_other_instances", {});
+  expect(translateError(text)).toBe("Close the other Stepscope windows first.");
+  await i18n.changeLanguage("it");
+  expect(translateError(text)).toBe("Chiudi prima le altre finestre di Stepscope.");
+});
+
 test("an unknown code gives its message", () => {
   expect(translateError(coded("from_the_future", { x: 1 }))).toBe("english text from Rust");
 });
