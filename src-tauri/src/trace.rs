@@ -641,6 +641,97 @@ pub fn get_exceptions_at(db: &Path, n: u64, steps: &[u64]) -> Res<Vec<ExceptionA
     Ok(rows)
 }
 
+/// One propagation of one exception: the rows of `exceptions` with the same origin.
+#[derive(Serialize)]
+pub struct ProblemGroup {
+    /// Step where the exception was raised, as in `ExceptionRow.origin`.
+    origin: u64,
+    first_step: u64,
+    last_step: u64,
+    r#type: String,
+    message: String,
+    /// From the last row of the group.
+    caught: bool,
+    /// Number of rows: the user frames the exception passed through, plus the uncaught step.
+    frames: u64,
+}
+
+#[derive(Serialize)]
+pub struct Problems {
+    groups: Vec<ProblemGroup>,
+    total: u64,
+    /// The final group, only when the last readable step is event 4 and its row is in.
+    uncaught: Option<ProblemGroup>,
+}
+
+/// The groups whose first row is readable, with their last readable row. `o` is the first row.
+const GROUPS: &str = "SELECT o.step, o.step, l.step, l.type, l.message, l.caught,
+        (SELECT COUNT(*) FROM exceptions e WHERE e.origin = o.rowid AND e.step < ?1)
+     FROM exceptions o
+     JOIN exceptions l ON l.rowid =
+        (SELECT MAX(e.rowid) FROM exceptions e WHERE e.origin = o.rowid AND e.step < ?1)
+     WHERE o.rowid = o.origin AND o.step < ?1";
+
+fn problem_group(r: &rusqlite::Row) -> rusqlite::Result<ProblemGroup> {
+    Ok(ProblemGroup {
+        origin: r.get(0)?,
+        first_step: r.get(1)?,
+        last_step: r.get(2)?,
+        r#type: r.get(3)?,
+        message: r.get(4)?,
+        caught: r.get(5)?,
+        frames: r.get(6)?,
+    })
+}
+
+/// The exceptions of the run, one group per propagation and without tracebacks, `limit` at most
+/// `MAX_PAGE` of them from `offset`, in the order they were first raised.
+pub fn get_problems(db: &Path, n: u64, offset: u64, limit: u64) -> Res<Problems> {
+    let Some(conn) = open(db, n)? else {
+        return Ok(Problems {
+            groups: vec![],
+            total: 0,
+            uncaught: None,
+        });
+    };
+    // One read transaction: the writer can add rows between two statements.
+    let conn = conn.unchecked_transaction().map_err(err)?;
+    let total = conn
+        .query_row(
+            "SELECT COUNT(*) FROM exceptions WHERE rowid = origin AND step < ?1",
+            [n],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    let groups = conn
+        .prepare(&format!("{GROUPS} ORDER BY o.rowid LIMIT ?2 OFFSET ?3"))
+        .map_err(err)?
+        .query_map([n, limit.min(MAX_PAGE), offset], problem_group)
+        .map_err(err)?
+        .collect::<Result<_, _>>()
+        .map_err(err)?;
+    let ended: u8 = conn
+        .query_row("SELECT event FROM steps WHERE idx = ?1", [n - 1], |r| r.get(0))
+        .map_err(err)?;
+    let uncaught = if ended == 4 {
+        conn.prepare(&format!(
+            "{GROUPS} AND o.rowid =
+                (SELECT origin FROM exceptions WHERE step = ?1 - 1 ORDER BY rowid DESC LIMIT 1)"
+        ))
+        .map_err(err)?
+        .query_row([n], problem_group)
+        .optional()
+        .map_err(err)?
+    } else {
+        None
+    };
+    Ok(Problems {
+        groups,
+        total,
+        uncaught,
+    })
+}
+
 #[derive(Serialize)]
 pub struct TraceFile {
     id: i64,

@@ -300,6 +300,27 @@ export interface ExceptionRow {
 /** An exception row without its traceback (`get_exceptions_at`). */
 export type ExceptionSummary = Omit<ExceptionRow, "traceback">;
 
+/** One propagation of one exception: the rows of `get_exceptions` with the same `origin`. */
+export interface ProblemGroup {
+  /** Step where the exception was raised. */
+  origin: number;
+  first_step: number;
+  last_step: number;
+  type: string;
+  message: string;
+  /** From the last row of the group. Can change until `done`. */
+  caught: boolean;
+  /** Number of rows: the user frames the exception passed through, plus the uncaught step. */
+  frames: number;
+}
+export interface Problems {
+  /** In the order the exceptions were first raised. */
+  groups: ProblemGroup[];
+  total: number;
+  /** The final group, only when the last readable step is event 4 and its row is in. */
+  uncaught: ProblemGroup | null;
+}
+
 export interface OutputChunk {
   step: number;
   /** 1 stdout, 2 stderr. */
@@ -425,6 +446,8 @@ export interface Commands {
   get_exceptions: { args: { runId: RunId }; result: ExceptionRow[] };
   /** The latest row of each of `steps` that has one, without traceback. At most 10000 steps. */
   get_exceptions_at: { args: { runId: RunId; steps: number[] }; result: ExceptionSummary[] };
+  /** Groups of exception rows by origin, without tracebacks, paginated. `limit` is capped at 10000. */
+  get_problems: { args: { runId: RunId; offset: number; limit: number }; result: Problems };
   get_files: { args: { runId: RunId }; result: TraceFile[] };
   /** Absolute path of the app environment's Python: the default `RunConfig.interpreter`. */
   get_app_interpreter: { args: Record<never, never>; result: string };

@@ -136,6 +136,19 @@ async fn get_exceptions(runner: State<'_, Runner>, run_id: u64) -> Res<Vec<trace
 }
 
 #[tauri::command]
+async fn get_problems(
+    runner: State<'_, Runner>,
+    run_id: u64,
+    offset: u64,
+    limit: u64,
+) -> Res<trace::Problems> {
+    runner
+        .get(run_id)?
+        .query(move |db, n| trace::get_problems(db, n, offset, limit))
+        .await
+}
+
+#[tauri::command]
 async fn get_exceptions_at(
     runner: State<'_, Runner>,
     run_id: u64,
@@ -236,6 +249,7 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
         get_calls,
         get_exceptions,
         get_exceptions_at,
+        get_problems,
         get_files
     ]
 }
@@ -501,7 +515,7 @@ mod tests {
             .filter(|l| l.starts_with("  ") && !l.starts_with("   "))
             .filter_map(|l| l.trim().split_once(": {").map(|(name, _)| name))
             .collect();
-        assert_eq!(names.len(), 16, "{names:?}");
+        assert_eq!(names.len(), 17, "{names:?}");
         let (_app, w, _rx) = build_app(None);
         for name in names {
             let err = call(&w, name, json!({})).err().map(|e| e.to_string());
@@ -599,6 +613,7 @@ mod tests {
             ("get_calls", json!({"parent": 0, "offset": 0, "limit": 10})),
             ("get_exceptions", json!({})),
             ("get_exceptions_at", json!({"steps": [0]})),
+            ("get_problems", json!({"offset": 0, "limit": 10})),
             ("get_files", json!({})),
         ];
         for (cmd, mut args) in cases {
@@ -651,6 +666,10 @@ mod tests {
         assert_eq!(
             call(&w, "get_exceptions_at", run(json!({"steps": [0, 1]}))).unwrap(),
             json!([])
+        );
+        assert_eq!(
+            call(&w, "get_problems", run(json!({"offset": 0, "limit": 10}))).unwrap(),
+            json!({"groups": [], "total": 0, "uncaught": null})
         );
         let files = call(&w, "get_files", run(json!({}))).unwrap();
         assert!(files[0]["path"].as_str().unwrap().ends_with("main.py"));

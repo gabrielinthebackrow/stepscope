@@ -13,6 +13,8 @@ import type {
   HeapObject,
   InlineValue,
   OutputChunk,
+  ProblemGroup,
+  Problems,
   OutputPage,
   RunConfig,
   RunEvent,
@@ -146,6 +148,16 @@ export const TIMELINE_BUCKET: KeyTable<TimelineBucket> = {
   output: "required",
   call: "required",
   breakpoint: "optional",
+};
+export const PROBLEMS: KeyTable<Problems> = { groups: "required", total: "required", uncaught: "required" };
+export const PROBLEM_GROUP: KeyTable<ProblemGroup> = {
+  origin: "required",
+  first_step: "required",
+  last_step: "required",
+  type: "required",
+  message: "required",
+  caught: "required",
+  frames: "required",
 };
 export const CALLS_PAGE: KeyTable<CallsPage> = { calls: "required", total: "required" };
 export const OUTPUT_PAGE: KeyTable<OutputPage> = { chunks: "required", total: "required" };

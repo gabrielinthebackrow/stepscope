@@ -10,6 +10,8 @@ import type {
   ExceptionSummary,
   FindQuery,
   OutputPage,
+  ProblemGroup,
+  Problems,
   RunEvent,
   RunId,
   SourceLine,
@@ -121,6 +123,27 @@ export class FixtureTrace {
     });
   }
 
+  getProblems(offset: number, limit: number): Problems {
+    const byOrigin = new Map<number, ExceptionRow[]>();
+    for (const e of this.getExceptions()) byOrigin.set(e.origin, [...(byOrigin.get(e.origin) ?? []), e]);
+    const group = (rows: ExceptionRow[]): ProblemGroup => {
+      const last = rows[rows.length - 1] as ExceptionRow;
+      return {
+        origin: last.origin,
+        first_step: (rows[0] as ExceptionRow).step,
+        last_step: last.step,
+        type: last.type,
+        message: last.message,
+        caught: last.caught,
+        frames: rows.length,
+      };
+    };
+    const groups = [...byOrigin.values()].map(group);
+    const ended = this.n > 0 && this.fx.steps[this.n - 1]?.event === 4;
+    const uncaught = ended ? (groups.find((g) => g.last_step === this.n - 1) ?? null) : null;
+    return { groups: groups.slice(offset, offset + Math.min(limit, 10000)), total: groups.length, uncaught };
+  }
+
   getFiles(): TraceFile[] {
     return this.n === 0 ? [] : this.fx.files;
   }
@@ -198,6 +221,7 @@ export function createMockBackend(): Backend {
     get_calls: async ({ runId, parent, offset, limit }) => current(runId).getCalls(parent, offset, limit),
     get_exceptions: async ({ runId }) => current(runId).getExceptions(),
     get_exceptions_at: async ({ runId, steps }) => current(runId).getExceptionsAt(steps),
+    get_problems: async ({ runId, offset, limit }) => current(runId).getProblems(offset, limit),
     get_files: async ({ runId }) => current(runId).getFiles(),
     get_app_interpreter: async () => "/usr/bin/python3",
     write_text_file_atomic: () => Promise.reject("write_text_file_atomic is not available in the dev mock"),

@@ -563,6 +563,91 @@ wrapper()
 }
 
 #[tokio::test]
+async fn problems_are_grouped_by_origin_and_paged_without_tracebacks() {
+    let h = Harness::new();
+    // A caught KeyError, then an IndexError whose propagation has a ValueError (caught in a cleanup
+    // block) between its rows.
+    let source = "\
+def f():
+    try:
+        raise KeyError('k')
+    except KeyError:
+        pass
+def inner():
+    return [][1]
+def wrapper():
+    try:
+        inner()
+    finally:
+        try:
+            raise ValueError('cleanup')
+        except ValueError:
+            pass
+f()
+wrapper()
+";
+    let (run, _) = h.finished(source).await;
+    let n = run.readable();
+    let page = |offset, limit| {
+        serde_json::to_value(trace::get_problems(&run.db, n, offset, limit).unwrap()).unwrap()
+    };
+    let all = page(0, 100);
+    let groups = all["groups"].as_array().unwrap();
+    let kinds: Vec<_> = groups.iter().map(|g| g["type"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["KeyError", "IndexError", "ValueError"]);
+    let caught: Vec<_> = groups.iter().map(|g| g["caught"].as_bool().unwrap()).collect();
+    assert_eq!(caught, [true, false, true]);
+    assert_eq!(all["total"], 3);
+    assert!(groups.iter().all(|g| g.get("traceback").is_none()));
+
+    // The groups are the rows of `get_exceptions` grouped by origin: the first step, the last row
+    // (step, message, caught) and the number of rows.
+    let rows = serde_json::to_value(trace::get_exceptions(&run.db, n).unwrap()).unwrap();
+    let rows = rows.as_array().unwrap();
+    for g in groups {
+        let own: Vec<_> = rows.iter().filter(|r| r["origin"] == g["origin"]).collect();
+        let last = own.last().unwrap();
+        assert_eq!(g["first_step"], g["origin"]);
+        assert_eq!(own[0]["step"], g["origin"]);
+        assert_eq!(g["last_step"], last["step"]);
+        assert_eq!(g["message"], last["message"]);
+        assert_eq!(g["caught"], last["caught"]);
+        assert_eq!(g["frames"].as_u64(), Some(own.len() as u64));
+    }
+    assert!(groups[1]["frames"].as_u64().unwrap() >= 2);
+    assert!(groups[1]["last_step"].as_u64() == Some(n - 1));
+
+    // `uncaught` is the final group, whatever the page.
+    assert_eq!(all["uncaught"], groups[1]);
+    for (offset, limit) in [(0, 1), (1, 1), (2, 1), (1, 5), (3, 5)] {
+        let p = page(offset, limit);
+        let want: Vec<_> = groups.iter().skip(offset as usize).take(limit as usize).collect();
+        assert_eq!(p["groups"].as_array().unwrap().iter().collect::<Vec<_>>(), want);
+        assert_eq!((p["total"].as_u64(), &p["uncaught"]), (Some(3), &groups[1]));
+    }
+    assert!(trace::get_problems(&run.db, n, 0, 20_000).is_ok());
+
+    // Only the readable steps count: before the final step there is no uncaught group.
+    let live = serde_json::to_value(trace::get_problems(&run.db, n - 1, 0, 100).unwrap()).unwrap();
+    assert_eq!(live["uncaught"], Value::Null);
+    assert_eq!(live["groups"].as_array().unwrap().len(), 3);
+    // Nothing is readable at N = 0, and a missing database is not an error.
+    let none = json!({"groups": [], "total": 0, "uncaught": null});
+    let missing = std::path::Path::new("/nonexistent/run.sqlite");
+    assert_eq!(serde_json::to_value(trace::get_problems(missing, 0, 0, 10).unwrap()).unwrap(), none);
+    assert_eq!(serde_json::to_value(trace::get_problems(&run.db, 0, 0, 10).unwrap()).unwrap(), none);
+}
+
+#[tokio::test]
+async fn a_run_with_only_caught_exceptions_has_no_uncaught_problem() {
+    let h = Harness::new();
+    let (run, _) = h.finished("try:\n    [][1]\nexcept IndexError:\n    pass\n").await;
+    let n = run.readable();
+    let p = serde_json::to_value(trace::get_problems(&run.db, n, 0, 10).unwrap()).unwrap();
+    assert_eq!((p["total"].as_u64(), &p["uncaught"], p["groups"][0]["caught"].as_bool()), (Some(1), &Value::Null, Some(true)));
+}
+
+#[tokio::test]
 async fn exception_lookup_by_step_is_bounded_whatever_the_history() {
     let h = Harness::new();
     // Many caught exceptions with tracebacks, then an uncaught one (review sol3 point 9).

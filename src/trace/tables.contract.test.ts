@@ -4,7 +4,7 @@ import { fixtures } from "./fixtures";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  CALL_ROW, CALLS_PAGE, EXCEPTION_ROW, expectKeys, OUTPUT_CHUNK, OUTPUT_PAGE, RUN_EVENT, STEP_BATCH,
+  CALL_ROW, CALLS_PAGE, EXCEPTION_ROW, expectKeys, OUTPUT_CHUNK, OUTPUT_PAGE, PROBLEM_GROUP, PROBLEMS, RUN_EVENT, STEP_BATCH,
   TIMELINE, TIMELINE_BUCKET, TRACE_FILE,
 } from "./key-tables";
 import { FixtureTrace } from "./mock";
@@ -53,7 +53,7 @@ describe("calls", () => {
 describe("types produced by Rust", () => {
   test("every field is documented in ipc.md", () => {
     const doc = readFileSync(join(import.meta.dirname, "../../docs/ipc.md"), "utf8");
-    const tables = [STEP_BATCH, TIMELINE, TIMELINE_BUCKET, CALLS_PAGE, OUTPUT_PAGE];
+    const tables = [STEP_BATCH, TIMELINE, TIMELINE_BUCKET, CALLS_PAGE, OUTPUT_PAGE, PROBLEMS, PROBLEM_GROUP];
     for (const key of tables.flatMap((t) => Object.keys(t))) expect(doc, key).toContain("`" + key + "`");
   });
 });
@@ -145,5 +145,23 @@ describe("the mock timeline", () => {
     const live = new FixtureTrace(fx);
     live.n = n - 1;
     expect(live.getTimeline(n).buckets.every((b) => !b.uncaught)).toBe(true);
+  });
+});
+
+describe("the mock problems", () => {
+  test.each(named)("%s: groups follow the exception rows by origin", (_name, fx) => {
+    const trace = new FixtureTrace(fx);
+    const p = trace.getProblems(0, 10000);
+    const rows = trace.getExceptions();
+    expect(p.total).toBe(new Set(rows.map((r) => r.origin)).size);
+    expect(p.groups.reduce((sum, g) => sum + g.frames, 0)).toBe(rows.length);
+    for (const g of p.groups) {
+      expectKeys(g, PROBLEM_GROUP);
+      const own = rows.filter((r) => r.origin === g.origin);
+      expect(g).toMatchObject({ first_step: g.origin, last_step: own.at(-1)?.step, caught: own.at(-1)?.caught });
+    }
+    const ended = fx.steps.at(-1)?.event === 4;
+    expect(p.uncaught?.caught ?? null).toBe(ended ? false : null);
+    expect(trace.getProblems(1, 1).groups).toEqual(p.groups.slice(1, 2));
   });
 });

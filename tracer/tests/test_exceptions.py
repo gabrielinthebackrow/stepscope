@@ -1,6 +1,7 @@
 """Outcome (caught or not) of each raise occurrence in the exceptions table (F38)."""
 import os
 import signal
+import sqlite3
 import sys
 
 import pytest
@@ -677,3 +678,11 @@ def test_an_explicit_raise_of_the_caught_instance_in_a_helper_is_a_new_origin(tr
     t = r.trace()
     steps = [e["step"] for e in t.exceptions()]
     assert [e["caught"] for e in t.exceptions()] == [1] * len(steps) and len(set(steps)) == len(steps)
+
+
+def test_exceptions_are_indexed_by_step_and_by_origin(trace_run):
+    r = trace_run("x = 1\n")
+    db = sqlite3.connect(r.db)
+    names = db.execute("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='exceptions'")
+    indexes = {name: [c[2] for c in db.execute("PRAGMA index_info(%s)" % name)] for (name,) in names.fetchall()}
+    assert indexes == {"exceptions_step": ["step"], "exceptions_origin": ["origin"]}
