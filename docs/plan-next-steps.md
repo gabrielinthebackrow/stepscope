@@ -793,3 +793,36 @@ Candidates (outside the list):
 
 - `ObjectBox` memo comparator (`objects.tsx:368`) omits `onInspect`, and `inspect` (`Viz.tsx:115`) closes over `runId`. Safe today only because `controller.ts:430` clears `snap` and `run` together; add a comment or make `inspect` independent of `runId`.
 - The inspector (`absolute top-3 right-3 w-80 z-10`) can cover an "Attributes" button in a large heap until the user pans or closes it; not tested.
+
+## Step 4 lane 4 editor and navigation: status and candidates
+
+Closed: E3, E2, E5, E4, M1, M4, M5, M3. All points closed.
+
+Minor findings:
+
+- E3: `App.test.tsx:171-174` checks the breakpoints with `expect.arrayContaining`; `breakpoints: [{file_id:0,line:3},{file_id:0,line:4}]` would pin the list exactly (lines stay sorted). `known-issues.md:47` still lists "F8/Shift+F8 exact targets" under "Test gaps": drop it in the doc pass.
+- E2: the exception text goes into a Monaco `hoverMessage` (`Editor.tsx:219`), which renders markdown: `Point.__init__()` shows as `Point.<strong>init</strong>()`. Escape it or use a code span.
+- E2: while `get_exceptions_at` is pending, every event-3 step uses the dashed caught style (`Editor.tsx:173-179`), so an uncaught step flickers dashed then solid for one round trip (the Phase C "Marker and colour flicker" case, smaller). If the lookup fails on the uncaught origin, the dashed decoration stays over the origin's solid marker; skip it when the line already has the origin marker.
+- E2: test (c) puts the interleaved caught row at step 17, not 16 (step 16 is a return event, never underlined); the scenario is still covered.
+- E5: Shift skips the selection check (`Editor.tsx:304`), so a Shift+drag that selects text still jumps (Q17). Compare with the selection recorded at mouse-down. Double-click jumps once (first click is a plain click): record it in the NOTE or a test.
+- E5: no test pins the Shift+click exemption (the old shift test has an empty selection, so removing the exemption fails nothing). The tests use only the fake editor; nothing checks real Monaco's `getSelection()` after a click or drag. A browser-check case would cover both.
+- E5: `selectOnLineNumbers: !run` (`Editor.tsx:240`) stays off after a run with 0 steps (syntax error), when the editor is editable again. `!locksEditor(run)` keeps the editing behaviour.
+- E4: F8 with no breakpoints, and a line click on a tab that is not a trace file, return before `find_step` and show no notice (`controller.ts:651-661`); Q16 reads as wanting one ("No breakpoints set"). Untested.
+- E4: `notice` and `empty` are plain `string` built from template literals (`store.ts:75`, `controller.ts:630`); a union type would catch a key typo at compile time.
+- E4: the `role="status"` notice is mounted already holding its text (`Timeline.tsx:135-142`), so some screen readers will not announce it; keep an empty status container mounted.
+- M1/Q12: two parts of Q12 are built by no point: opening a folder keeps dirty tabs and closes the clean untitled sample (`openFolder`, `controller.ts:140-149`, only sets `project`), and the Run tooltip names the file. Assign them to M2.
+- M1: a project opened at a filesystem root (`/`, `E:\`) gives an empty trace: `isInside` accepts every path, but the tracer tests `path.startswith(root + os.sep)` (`tracer.py:366`), which is `"//"`. Verified: `--root /` gives 0 steps. Strip the trailing separator in `Tracer.__init__`.
+- M1: a pinned entry with no open tab quietly runs the active tab (`controller.ts:429`). Unreachable until M2 adds "Set as entry"; M2 must open or read the pinned file, or report it.
+- M4: the read-only banner and the `editWarning` text on a trace tab say "Discard trace and edit" (`Editor.tsx:28-51`), but discarding removes the tab, so it can never be edited. Reword or hide the offer on trace tabs.
+- M4: Run on a trace tab runs the entry tab of the trace; this is a new product choice written into TDD 6.1, not decided by Q12/Q13. Confirm with the user.
+- M4: trace tabs are named only by base name (`controller.ts:611`), so `pkg/a/util.py` and `pkg/b/util.py` are two identical "util.py (trace)" tabs; add the relative path or a `title`.
+- M4: `Editor.test.tsx` `expect(fake.options.readOnly).toBe(true)` also passes without the `|| tab?.trace` clause (`Editor.tsx:85`), because the run already locks the editor: the clause is untested.
+- M5: the breakpoints of a closed trace tab stay stored but are inactive until a step reopens the file (`breakpointLines()` walks open tabs); confirm that this is what "kept for the run" means. The `"trace-"` id prefix is a literal in two places (`controller.ts:103`, `:614`); a shared `traceTabId` / `isTraceTabId` helper would tie them. The get_timeline acceptance test is in `Timeline.test.tsx:91`, not `controller.test.tsx`.
+- M3: `prepareProject` branches without a test: a clean project tab whose file is gone is quietly recreated (via `prepareEntry`), and the `if (!tab) continue` path. Pin the missing-file choice with a test. The `!t.trace` filter (`controller.ts:445`) is redundant (trace tabs have `path: null`).
+
+Candidates (outside the list):
+
+- `Editor.tsx:176`: `hereUncaught` treats any finished run as final, including `stopped`, `limit`, `error` and `crashed`, where a cut-off propagation keeps `caught=0`; such a step gets the solid error marker with no origin marked (`finalStep` needs status `exception`). Require `run.done?.status === "exception"` for the solid style.
+- In project mode the program's working directory is the project root (`runner.rs:773`), not the entry's folder, so `open("data.txt")` next to `week3/ex1.py` fails after the folder is opened as a project. Possibly intended (VS Code does the same); record it as a decision or a known issue.
+- Gate: `npm run browser-check` fails only the N2 "cached step under 16 ms" budgets on the loaded VPS (the same ones on the baseline, 2 to 4 of them per run) and passes with `STEPSCOPE_N2_SCALE=3`; no point of this lane touches rendering.
+- Process: a stash of another lane was popped by mistake and re-stashed in this lane; the shared stash list holds one entry for lane 79adf032a1a3a2e7 (`controller.test.tsx`). Check whether it is already in that lane's commit before dropping it.
