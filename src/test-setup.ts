@@ -17,7 +17,10 @@ vi.mock("@tauri-apps/api/window", () => {
 vi.mock("@tauri-apps/plugin-fs", () => ({ readFile: vi.fn() }));
 // The settings and session files: the kv commands over memory, emptied before each test (see test-kv.ts).
 vi.mock("@tauri-apps/api/core", async () => (await import("@/test-kv")).coreMock);
-beforeEach(() => {
+beforeEach(async () => {
+  // A session record that an earlier test started (a rendered <App/> restores tabs) would write into this test's kv after 300 ms.
+  // The real module: a test may vi.doMock "@/session" without stopSession.
+  (await vi.importActual<typeof import("@/session")>("@/session")).stopSession();
   resetKv();
   vi.mocked(coreMock.invoke).mockClear();
 });
@@ -36,3 +39,6 @@ globalThis.ResizeObserver ??= class {
   unobserve(): void {}
   disconnect(): void {}
 };
+
+// jsdom has no matchMedia: Monaco's services read it when src/monaco.ts loads (a test can replace it).
+window.matchMedia ??= ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as never;

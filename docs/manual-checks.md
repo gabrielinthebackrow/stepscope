@@ -213,6 +213,11 @@ The update check below is by hand only.
 4. Press Shift+Tab, then PageDown until it stops moving. Expected: the prompt has the focus and scrolls to the last option, `30) option number 30`.
 5. Press Tab, type `7` and press Enter. Expected: the field has the focus again, the run finishes and the console shows `got 7`.
 
+### `syntax-error.spec.mjs`: a syntax error shows its message
+1. Open and run a program whose first line is `def f(:`, with `    pass` below it.
+2. Expected: the top bar ends at "Syntax error" (its tooltip is the SyntaxError line) and line 1 is underlined in red.
+3. Open the Console tab. Expected: one red line `SyntaxError: <message> (line 1, column <C>)`, as Python reports it; Problems has no row.
+
 ### `packages.spec.mjs`: install a package
 Needs a package you can install without the network, or a network; on a real machine use any small pure Python package.
 1. Open the Packages tab. Expected: the list of installed packages loads.

@@ -300,3 +300,8 @@ button {
   background: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
+
+/* The only action of the hover's status bar is "View Problem", which opens Monaco's English-only problem peek. */
+.monaco-editor .monaco-hover .hover-row.status-bar {
+  display: none;
+}

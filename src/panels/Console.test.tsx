@@ -748,3 +748,17 @@ describe("input field (F9, F36)", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 });
+
+describe("a run that ends with a syntax error", () => {
+  test("the Console writes the SyntaxError line in red and not the placeholder; without a line it is the message only", async () => {
+    const done = { t: "done", status: "syntax_error", steps: 0, line: 1, col: 7, message: "invalid syntax" } as const;
+    useApp.setState({ run: { id: 1, entryTab: "t1", source: "def f(:\n", status: "done", steps: 0, raw: "", files: [], inputs: [], done } });
+    render(<Console />);
+    const row = screen.getByTestId("syntax-error");
+    expect(row).toHaveTextContent("SyntaxError: invalid syntax (line 1, column 7)");
+    expect(row).toHaveClass("text-danger");
+    expect(screen.queryByText("The program output appears here.")).toBeNull();
+    act(() => useApp.setState((s) => ({ run: s.run && { ...s.run, done: { t: "done", status: "syntax_error", steps: 0, message: "bad" } } })));
+    expect(screen.getByTestId("syntax-error")).toHaveTextContent(/^SyntaxError: bad$/);
+  });
+});

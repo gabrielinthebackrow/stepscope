@@ -38,6 +38,8 @@
 //       when WebKit is not installed.
 //   23. ArrowDown on the closed interpreter selector, five times, opens no dialog and leaves the interpreter on the Stepscope
 //       environment: "Custom path..." and "Refresh" are not options it passes (IN1).
+//   24. Hovering the caught underline at step 8 of `exception`, and the uncaught marker at its last step, shows `IndexError: list index
+//       out of range` (S8-2: Monaco's hover is bundled).
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -1919,6 +1921,39 @@ try {
     console.log(`     ArrowDown x5 on the interpreter selector: ${r.dialogs} dialog(s), shows "${r.shown}" (${r.options} options)`);
     check(r.dialogs === 0, "ArrowDown x5 on the interpreter selector does not open the path dialog");
     check(r.shown?.startsWith("Stepscope"), `the selector still shows the Stepscope environment (${r.shown})`);
+    await page.close();
+  }
+  // 24. The exception messages are visible (S8-2): Monaco's hover contribution is bundled, so the dashed caught underline of step 8
+  // and the uncaught marker of the last step show the message on hover.
+  {
+    const page = await open(browser, served.url, "exception");
+    const hoverText = async (selector) => {
+      await page.mouse.move(0, 0);
+      const box = await page.locator(selector).first().boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
+      await page.waitForSelector(".monaco-hover:not(.hidden)", { timeout: 5000 }).catch(() => undefined);
+      return page.evaluate(() => [...document.querySelectorAll(".monaco-hover")].map((h) => h.innerText).join("|"));
+    };
+    await page.keyboard.press("Home");
+    for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowRight"); // step 8 as shown (index 7)
+    await page.waitForSelector(".exception-caught", { timeout: 5000 });
+    const caught = await hoverText(".exception-caught");
+    check(caught.includes("IndexError: list index out of range"), `step 8: hovering the caught underline shows the exception ("${caught}")`);
+    await page.keyboard.press("End");
+    await page.waitForSelector(".squiggly-error", { timeout: 5000 });
+    const uncaught = await hoverText(".squiggly-error");
+    check(uncaught.includes("IndexError: list index out of range"), `last step: hovering the uncaught marker shows its message ("${uncaught}")`);
+    // Monaco's marker navigation is not part of the app: F8 and Shift+F8 are next/previous breakpoint, and its peek is English only.
+    check(!uncaught.includes("View Problem"), `the marker hover has no "View Problem" link (it opens Monaco's peek) ("${uncaught}")`);
+    await page.mouse.move(0, 0);
+    await page.waitForFunction(() => document.querySelector(".monaco-hover:not(.hidden)") === null, null, { timeout: 5000 });
+    await page.locator(".view-line").first().click();
+    for (const key of ["F8", "Shift+F8", "Alt+F8", "Shift+Alt+F8"]) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(300);
+      const widgets = await page.locator(".marker-widget").count();
+      check(widgets === 0, `${key} in the focused editor opens no problem peek (${widgets} widget(s))`);
+    }
     await page.close();
   }
 } finally {
