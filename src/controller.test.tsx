@@ -1192,6 +1192,73 @@ describe("reloading a tab that has a trace (review 3)", () => {
   });
 });
 
+describe("a folder opened as a project (F3)", () => {
+  const tab = (path: string, id = "t1") => ({ id, path, name: path.split("/").pop() ?? path, text: "x = 1", dirty: false, rev: 0, disk: null });
+  const runCfg = async (): Promise<unknown> => {
+    await ctl.run();
+    return vi.mocked(startRun).mock.calls[0]?.[0];
+  };
+
+  test("Open folder asks for a directory, with recursive access, and keeps it as the project", async () => {
+    vi.mocked(open).mockResolvedValueOnce("/proj");
+    await ctl.openFolder();
+    expect(open).toHaveBeenCalledWith({ directory: true, multiple: false, recursive: true });
+    expect(useApp.getState().project).toEqual({ root: "/proj", entry: null });
+    vi.mocked(open).mockResolvedValueOnce(null); // cancelled: the project stays
+    await ctl.openFolder();
+    expect(useApp.getState().project).toEqual({ root: "/proj", entry: null });
+  });
+
+  test("the top bar has an Open folder button", async () => {
+    vi.mocked(open).mockResolvedValueOnce("/proj");
+    render(<TopBar />);
+    await act(async () => screen.getByRole("button", { name: "Open folder" }).click());
+    expect(useApp.getState().project?.root).toBe("/proj");
+  });
+
+  test("(a) the active tab inside the project runs in project mode, rooted at the project", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [tab("/proj/pkg/main.py")], activeId: "t1", project: { root: "/proj", entry: null } });
+    const cfg = await runCfg();
+    expect(cfg).toEqual({ ...(shared("run-config.json") as object), entry: "/proj/pkg/main.py", root: "/proj", single_file: false });
+  });
+
+  test("(a) a Windows path inside the project is inside too", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [tab("C:\\proj\\main.py")], activeId: "t1", project: { root: "C:\\proj", entry: null } });
+    expect(await runCfg()).toMatchObject({ entry: "C:\\proj\\main.py", root: "C:\\proj", single_file: false });
+  });
+
+  test("(b) a tab outside the project root runs as a single file, a sibling folder with the same prefix included", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [tab("/p/main.py")], activeId: "t1", project: { root: "/proj", entry: null } });
+    expect(await runCfg()).toMatchObject({ entry: "/p/main.py", root: "/p", single_file: true });
+    vi.mocked(startRun).mockClear();
+    useApp.setState({ tabs: [tab("/proj2/main.py")], activeId: "t1" });
+    expect(await runCfg()).toMatchObject({ entry: "/proj2/main.py", root: "/proj2", single_file: true });
+  });
+
+  test("(c) without a project, or outside it, the config is exactly the shared single-file example", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [tab("/p/main.py")], activeId: "t1" });
+    expect(await runCfg()).toEqual(shared("run-config.json"));
+    vi.mocked(startRun).mockClear();
+    useApp.setState({ project: { root: "/elsewhere", entry: null } });
+    expect(await runCfg()).toEqual(shared("run-config.json"));
+  });
+
+  test("the pinned entry is the file that runs, when it has a tab in the project", async () => {
+    backendFor("recursion");
+    useApp.setState({
+      tabs: [tab("/proj/util.py", "t1"), tab("/proj/main.py", "t2")],
+      activeId: "t1",
+      project: { root: "/proj", entry: "/proj/main.py" },
+    });
+    expect(await runCfg()).toMatchObject({ entry: "/proj/main.py", root: "/proj", single_file: false });
+    expect(useApp.getState().run?.entryTab).toBe("t2");
+  });
+});
+
 describe("a launch that has not answered yet (review frontend#2, integration#6)", () => {
   const tab = { id: "t1", path: "/p/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: "x" };
   async function pending(): Promise<{ b: ReturnType<typeof backendFor>; reply: (id: number) => void; launch: Promise<void> }> {

@@ -41,6 +41,11 @@ let tabCounter = 0;
 const newId = (): string => `tab-${++tabCounter}`;
 const baseName = (path: string): string => path.split(/[\\/]/).pop() ?? path;
 const dirName = (path: string): string => path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
+// NOTE: a plain prefix test: a case-insensitive file system with a differently cased root runs as a single file.
+const isInside = (root: string, path: string): boolean => {
+  const r = root.replace(/[\\/]+$/, "");
+  return path.startsWith(r) && /[\\/]/.test(path.charAt(r.length)) && path.length > r.length + 1;
+};
 
 // ---------------------------------------------------------------------------
 // Tabs and files (F2, F4)
@@ -126,6 +131,18 @@ export async function openFile(): Promise<void> {
     requireTauri();
     const path = await open({ multiple: false, filters: PY_FILTER });
     if (path) await load(path);
+  } catch (e) {
+    report(e);
+  }
+}
+
+/** Opens a folder as the project: the files in it run as a project, not as a single file (F3). */
+export async function openFolder(): Promise<void> {
+  try {
+    requireTauri();
+    // recursive: the dialog also grants read access to the whole tree, outside $HOME too.
+    const dir = await open({ directory: true, multiple: false, recursive: true });
+    if (typeof dir === "string") set({ project: { root: dir, entry: null } });
   } catch (e) {
     report(e);
   }
@@ -408,7 +425,9 @@ async function prepareEntry(tab: Tab, live: () => boolean): Promise<string | nul
 }
 
 export async function run(): Promise<void> {
-  const tab = activeTab(get());
+  // The entry is the file pinned in the project, if it has a tab, else the active tab (Q12).
+  const { tabs, project: pinned } = get();
+  const tab = (pinned?.entry ? tabs.find((t) => t.path === pinned.entry) : undefined) ?? activeTab(get());
   if (!tab) return;
   // The launch owns the tab from here: Stop and Esc work during the file preparation, and a newer Run replaces it.
   // A launch that is still pending is superseded: Rust must not spawn it either.
@@ -448,11 +467,14 @@ export async function run(): Promise<void> {
     // NOTE: interpreter discovery (F14) arrives with TDD step 5: until then the app environment runs everything.
     const interpreter = await command("get_app_interpreter", {});
     if (launch !== epoch || !live()) return closePrevious();
+    // A file inside the open project runs in project mode, rooted at the project; any other file runs alone.
+    const project = get().project;
+    const inProject = project !== null && isInside(project.root, entry);
     const cfg: RunConfig = {
       interpreter,
       entry,
-      root: dirName(entry),
-      single_file: true,
+      root: inProject ? project.root : dirName(entry),
+      single_file: !inProject,
       args: [],
       limit: 1_000_000,
       preview: PREVIEW,

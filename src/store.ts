@@ -41,11 +41,18 @@ export interface Selection {
   name: string;
 }
 
+/** A folder opened as a project (F3). `entry` is the pinned entry file, null until one is pinned: then the active tab runs. */
+export interface Project {
+  root: string;
+  entry: string | null;
+}
+
 export interface AppState {
   tabs: Tab[];
   activeId: string;
   /** Breakpoint lines per tab id. */
   breakpoints: Record<string, number[]>;
+  project: Project | null;
   recent: string[];
   run: RunInfo | null;
   /** Current step, null until the first step is readable. */
@@ -80,6 +87,7 @@ export const useApp = create<AppState>(() => ({
   tabs: [],
   activeId: "",
   breakpoints: {},
+  project: null,
   recent: [],
   run: null,
   cur: null,
