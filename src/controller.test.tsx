@@ -13,6 +13,7 @@ import { command, startRun } from "./trace/client";
 import { fixtures } from "./trace/fixtures";
 import { backendFor, holdReplies, resetApp, startFixtureRun } from "./test-support";
 import { sha256Hex } from "@/lib/sha256";
+import { sendEof, submitInput } from "./runIo";
 
 // Real hashing unless a test holds it.
 vi.mock("@/lib/sha256", async (orig) => ({ sha256Hex: vi.fn((await orig<typeof import("@/lib/sha256")>()).sha256Hex) }));
@@ -1324,6 +1325,112 @@ describe("a launch cancelled while its source is being hashed", () => {
     expect(closes(b)).toEqual([]); // start_run retires the old run in Rust; the stale launch closes nothing
     expect(startRun).toHaveBeenCalledTimes(1);
     expect(useApp.getState().starting).toBeNull();
+  });
+});
+
+describe("input requests of the run (F9, F36)", () => {
+  const sent = (b: { log: { cmd: string; args: Record<string, unknown> }[] }): Record<string, unknown>[] =>
+    b.log.filter((l) => l.cmd === "send_input").map((l) => l.args);
+  const queue = (): string[] | undefined => useApp.getState().run?.inputs;
+
+  test("an input_request is kept as a prompt in the queue of the run", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    b.emit({ t: "input_request", prompt: "Name? " });
+    expect(queue()).toEqual(["Name? "]);
+    expect(useApp.getState().run?.status).toBe("input");
+    b.emit({ t: "progress", steps: b.trace.n });
+    expect(useApp.getState().run?.status).toBe("input"); // a progress event does not answer the request
+    b.emit({ t: "input_request", prompt: "Age? " });
+    expect(queue()).toEqual(["Name? ", "Age? "]);
+  });
+
+  test("submitInput sends once, even when pressed twice, then takes the prompt off the queue", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    b.emit({ t: "input_request", prompt: "Name? " });
+    const reply = holdReplies((cmd) => cmd === "send_input");
+    const first = submitInput("Ada");
+    const second = submitInput("Ada");
+    expect(sent(b)).toEqual([{ runId: 1, value: "Ada" }]);
+    expect(queue()).toEqual(["Name? "]); // kept until Rust accepts the answer
+    reply.release();
+    await Promise.all([first, second]);
+    expect(sent(b)).toHaveLength(1);
+    expect(queue()).toEqual([]);
+    expect(useApp.getState().run?.status).toBe("running");
+  });
+
+  test("with two prompts pending, an answer leaves the next one and the status stays input", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    b.emit({ t: "input_request", prompt: "a? " });
+    b.emit({ t: "input_request", prompt: "b? " });
+    await submitInput("1");
+    expect(queue()).toEqual(["b? "]);
+    expect(useApp.getState().run?.status).toBe("input");
+  });
+
+  test("sendEof sends a null value", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    b.emit({ t: "input_request", prompt: "Name? " });
+    await sendEof();
+    expect(sent(b)).toEqual([{ runId: 1, value: null }]);
+    expect(queue()).toEqual([]);
+  });
+
+  test("nothing is sent when no request is pending", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    await submitInput("x");
+    await sendEof();
+    expect(sent(b)).toEqual([]);
+  });
+
+  test("a rejected send keeps the queue, reports the error and can be tried again", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    b.emit({ t: "input_request", prompt: "Name? " });
+    const reply = holdReplies((cmd) => cmd === "send_input");
+    const sending = submitInput("Ada");
+    reply.release(true);
+    await sending;
+    expect(queue()).toEqual(["Name? "]);
+    expect(useApp.getState().error).toBe("unknown run");
+    expect(useApp.getState().run?.status).toBe("input");
+    await submitInput("Ada");
+    expect(sent(b)).toHaveLength(2);
+    expect(queue()).toEqual([]);
+  });
+
+  test("done and Stop clear the queue", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    b.emit({ t: "input_request", prompt: "Name? " });
+    await ctl.stop();
+    expect(queue()).toEqual([]);
+    b.emit({ t: "input_request", prompt: "Again? " });
+    b.emit({ t: "done", status: "ok", steps: b.trace.n });
+    expect(queue()).toEqual([]);
+    expect(useApp.getState().run?.status).toBe("done");
+  });
+
+  test("a new run starts with an empty queue, and a late reply of the old run changes nothing", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    b.emit({ t: "input_request", prompt: "Name? " });
+    const reply = holdReplies((cmd) => cmd === "send_input");
+    const sending = submitInput("Ada");
+    vi.mocked(startRun).mockImplementationOnce(async (_cfg, onEvent) => {
+      b.emit = onEvent;
+      return 2;
+    });
+    await ctl.run();
+    expect(useApp.getState().run).toMatchObject({ id: 2, inputs: [] });
+    b.emit({ t: "input_request", prompt: "Age? " });
+    reply.release();
+    await sending;
+    expect(useApp.getState().run).toMatchObject({ id: 2, inputs: ["Age? "], status: "input" });
+    // and the same when the late reply is a rejection
+    const second = holdReplies((cmd) => cmd === "send_input");
+    const old = submitInput("x");
+    await ctl.run().catch(() => undefined);
+    second.release(true);
+    await old;
+    expect(useApp.getState().error).toBeNull();
   });
 });
 

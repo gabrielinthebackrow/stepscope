@@ -53,7 +53,7 @@ describe("reload from disk keeps the breakpoint glyphs and the store in agreemen
 
   test("read-only editor (a trace exists): setValue does not destroy the glyphs", async () => {
     const { glyphs } = await mount();
-    const run = { id: 1, entryTab: "t1", source: TEXT, status: "running", steps: 0, done: null, raw: "", files: [] } as RunInfo;
+    const run = { id: 1, entryTab: "t1", source: TEXT, status: "running", steps: 0, done: null, raw: "", files: [], inputs: [] } as RunInfo;
     await act(async () => useApp.setState({ run }));
     await reload(NEW);
     await vi.waitFor(() => expect(glyphs()).toEqual([3, 4]));
@@ -76,7 +76,7 @@ describe("a programmatic text update belongs to no tab (review frontend#1, criti
   beforeEach(async () => {
     for (const model of ((await loader.init()) as typeof Monaco).editor.getModels()) model.dispose();
   });
-  const running = { id: 1, entryTab: "t1", source: A, status: "running", steps: 0, done: null, raw: "", files: [], exceptions: [] } as RunInfo;
+  const running = { id: 1, entryTab: "t1", source: A, status: "running", steps: 0, done: null, raw: "", files: [], inputs: [], exceptions: [] } as RunInfo;
 
   async function mountSaved(): Promise<typeof Monaco> {
     useApp.setState({ tabs: [saved("t1", "/p/main.py", A)], activeId: "t1", run: running });

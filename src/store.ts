@@ -33,6 +33,8 @@ export interface RunInfo {
   /** Text from the tracer's stderr, not tied to a step. */
   raw: string;
   files: TraceFile[];
+  /** Prompts of the `input()` calls that wait for an answer, oldest first (runIo.ts). */
+  inputs: string[];
 }
 
 /** A variable picked by a click (F33). */
