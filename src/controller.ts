@@ -159,6 +159,32 @@ export async function openFolder(): Promise<void> {
   }
 }
 
+/** Absolute path of a file listed by the project: the relative path (with `/`) under `root`, in the separator of the root. */
+export function projectPath(root: string, rel: string): string {
+  const sep = root.includes("\\") && !root.includes("/") ? "\\" : "/";
+  return root.replace(/[\\/]+$/, "") + sep + rel.split("/").join(sep);
+}
+
+/** Reads the files of the open project for the sidebar (F3). The answer for a folder that is no longer the project is dropped. */
+export async function loadProjectFiles(root: string): Promise<void> {
+  try {
+    const { files, truncated } = await command("list_project_files", { root });
+    if (get().project?.root === root) set({ projectFiles: { root, files, truncated } });
+  } catch (e) {
+    if (get().project?.root === root) report(e);
+  }
+}
+
+/** Pins the file as the entry of the project (Q12). It gets a tab first, as Run takes the pinned file from the tabs. */
+export async function setEntry(rel: string): Promise<void> {
+  const root = get().project?.root;
+  if (root === undefined) return;
+  const path = projectPath(root, rel);
+  await openPath(path);
+  if (!get().tabs.some((t) => t.path === path)) return; // not readable: openPath reported it
+  set((s) => (s.project?.root === root ? { project: { ...s.project, entry: path } } : {}));
+}
+
 /** A recent file. Outside $HOME the access granted by the picker ends with the session: ask again, at its location. */
 export async function openRecent(path: string): Promise<void> {
   try {
@@ -455,7 +481,16 @@ async function prepareProject(entryId: string, entry: string, live: () => boolea
 }
 
 export async function run(): Promise<void> {
-  // The entry is the file pinned in the project, if it has a tab, else the active tab (Q12).
+  // The entry is the file pinned in the project, else the active tab (Q12). A pinned file whose tab was closed is opened again;
+  // if it cannot be read the run stops with the error, it does not run another file.
+  const entry = get().project?.entry;
+  if (entry && !get().tabs.some((t) => t.path === entry)) {
+    try {
+      await load(entry);
+    } catch (e) {
+      return report(e);
+    }
+  }
   const { tabs, project: pinned } = get();
   let tab = (pinned?.entry ? tabs.find((t) => t.path === pinned.entry) : undefined) ?? activeTab(get());
   // A trace tab is a view of the trace, not a file: Run on it runs the tab that the trace came from.

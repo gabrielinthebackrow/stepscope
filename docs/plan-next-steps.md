@@ -963,3 +963,20 @@ Minor findings:
 - `calls.ts:107-119`, `CallTree.tsx:79-87`: during a live run Reveal can do nothing silently. A cached page is not refetched, so a call newer than the last refresh (CALLS_THROTTLE 500 ms) is not in `entries`, and the effect clears `revealed` with no row selected and no message. `fetchPage` also drops a reply superseded by a newer request for the same page (`refresh()`, the gap loader), so `revealCall` can resolve `true` early with the same result. A second click works; finished runs are not affected.
 
 Candidates (outside the list): none.
+
+## Step 4 recovery lane 6 editor: status and candidates
+
+Closed: M2 (file tree sidebar, `src/components/FileTree.tsx`, plus `run()` reopening a pinned file whose tab was closed), M6 (criterion 4 end to end: `two_modules_that_import_each_other_run_as_a_project` in `src-tauri/tests/runner.rs`, fixture `fixtures/traces/mutual_imports.json`, App test). All points closed. M6 needed no product code: its UI half (M4) was already in the tree. `npm run browser-check` still fails its N2 timing checks, with or without these points.
+
+Minor findings:
+
+- The `.venv` assertion of the M2 test (`src/App.test.tsx`, `queryByText(/\.venv|x\.py/)`) cannot fail: the mocked `list_project_files` is already filtered and the frontend does not filter. The exclusion belongs to R6 (`src-tauri/src/project.rs`, `src-tauri/tests/project.rs`). Say so in a comment or drop the assertion.
+- Reopening the same folder does not reload the list. `FileTree.tsx:38-40` reloads only when the `root` string changes, and `openFolder` (`controller.ts:156`) sets a new `project` with the same root. `collapsed` (`FileTree.tsx:36`) also survives a change of project. Fix: key the effect on the `project` object or clear `projectFiles` in `openFolder`, and `key={root}` on `FileTree`.
+- A double click on a file can open two tabs of it. `load()` (`controller.ts:120-127`) looks for the tab before `await readSourceFile`; two clicks while the read is pending both add one (confirmed in a scratch test). The same race exists in `run()`'s `await load(entry)` on a quick second Run. Fix: look again after the read and activate the tab if it exists.
+- `src-tauri/tests/runner.rs:776-777` copies the a.py and b.py sources by hand from `scripts/gen_fixtures.py:141-160`; nothing checks that they stay the same, so the Rust and UI halves of criterion 4 can drift apart.
+- Comment in the M6 App test: "Inside b.py's pong" for `goTo(14)` is off, step 14 is the call event on the `def pong` line (line 4); the assertions are right.
+
+Candidates (outside the list):
+
+- Once a file is pinned there is no way back to Q12's "else the active tab": the flag marker replaces the Set-as-entry button (`FileTree.tsx:88-101`) and only opening a folder clears `project.entry`. If the pinned file is deleted or renamed outside the app, every Run reports the read error (`controller.ts:487-492`) and runs nothing. Decide on a "Clear entry" action, or clearing the pin when the read fails with file not found.
+- The file list is read only on a change of root (`FileTree.tsx:38-40`): a file made by Save As or outside the app never shows, and after a failed listing the sidebar stays empty with no retry. Possible fix: reload after a save inside the root, on `openFolder`, and with a refresh button.

@@ -6,10 +6,11 @@ import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "./i18n";
 import App from "./App";
 import { TopBar } from "./components/TopBar";
-import { editTab, run, stopPlay, toggleBreakpoint } from "./controller";
+import { closeTab, editTab, goTo, run, stopPlay, toggleBreakpoint } from "./controller";
 import { useApp, type Tab } from "./store";
-import { holdReplies, resetApp, startFixtureRun, type Backend } from "./test-support";
-import { startRun } from "./trace/client";
+import { fake } from "./test-monaco";
+import { backendFor, holdReplies, resetApp, startFixtureRun, type Backend } from "./test-support";
+import { command, startRun } from "./trace/client";
 
 vi.mock("@monaco-editor/react", async () => (await import("@/test-monaco")).monacoReactMock);
 
@@ -1011,5 +1012,172 @@ describe("bottom tab strip (N0)", () => {
     expect(tab("Console")).toHaveAttribute("aria-selected", "false");
     await act(async () => b.emit({ t: "input_request", prompt: "Name? " }));
     expect(tab("Console")).toHaveAttribute("aria-selected", "true");
+  });
+});
+
+describe("file tree sidebar (M2)", () => {
+  const LISTING = { files: ["main.py", "pkg/mod.py"], truncated: false };
+  const sidebar = (): HTMLElement => screen.getByRole("complementary", { name: "Project files" });
+  const files = (listing: unknown = LISTING): void => {
+    backendFor("recursion");
+    const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+    vi.mocked(command).mockImplementation(((cmd: string, args: Record<string, unknown>) =>
+      cmd === "list_project_files" ? Promise.resolve(listing) : impl(cmd, args)) as never);
+    vi.mocked(readSourceFile).mockResolvedValue("x = 1\n");
+  };
+  const open = (): void => useApp.setState({ project: { root: "/proj", entry: null } });
+
+  test("with no project there is no sidebar and nothing is listed", async () => {
+    files();
+    render(<App />);
+    await act(async () => undefined);
+    expect(screen.queryByRole("complementary", { name: "Project files" })).toBeNull();
+    expect(vi.mocked(command).mock.calls.some(([cmd]) => cmd === "list_project_files")).toBe(false);
+  });
+
+  test("a project lists its files as a tree that collapses; the .venv files the backend skips are not there", async () => {
+    files();
+    open();
+    render(<App />);
+    await within(sidebar()).findByRole("button", { name: "main.py" });
+    expect(vi.mocked(command).mock.calls.filter(([cmd]) => cmd === "list_project_files")).toEqual([["list_project_files", { root: "/proj" }]]);
+    expect(within(sidebar()).getByRole("button", { name: "mod.py" })).toBeInTheDocument();
+    expect(within(sidebar()).queryByText(/\.venv|x\.py/)).toBeNull();
+    const dir = within(sidebar()).getByRole("button", { name: "pkg" });
+    expect(dir).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(dir);
+    expect(dir).toHaveAttribute("aria-expanded", "false");
+    expect(within(sidebar()).queryByRole("button", { name: "mod.py" })).toBeNull();
+    fireEvent.click(dir);
+    expect(within(sidebar()).getByRole("button", { name: "mod.py" })).toBeInTheDocument();
+  });
+
+  test("a click opens the file as a tab, and a second click activates the tab instead of opening another", async () => {
+    files();
+    open();
+    render(<App />);
+    await act(async () => fireEvent.click(await within(sidebar()).findByRole("button", { name: "mod.py" })));
+    await vi.waitFor(() => expect(useApp.getState().tabs.map((t) => t.path)).toContain("/proj/pkg/mod.py"));
+    const mod = useApp.getState().tabs.find((t) => t.path === "/proj/pkg/mod.py");
+    expect(useApp.getState().activeId).toBe(mod?.id);
+    await act(async () => fireEvent.click(within(sidebar()).getByRole("button", { name: "main.py" })));
+    await vi.waitFor(() => expect(useApp.getState().tabs.map((t) => t.path)).toContain("/proj/main.py"));
+    await act(async () => fireEvent.click(within(sidebar()).getByRole("button", { name: "mod.py" })));
+    expect(useApp.getState().activeId).toBe(mod?.id);
+    expect(useApp.getState().tabs.filter((t) => t.path === "/proj/pkg/mod.py")).toHaveLength(1);
+  });
+
+  test("Set as entry pins the file with a marker, and Run uses it while another tab is active", async () => {
+    files();
+    open();
+    render(<App />);
+    await act(async () => fireEvent.click(await within(sidebar()).findByRole("button", { name: "main.py" })));
+    await vi.waitFor(() => expect(useApp.getState().tabs.map((t) => t.path)).toContain("/proj/main.py"));
+    await act(async () => fireEvent.click(within(sidebar()).getByRole("button", { name: "Set as entry: pkg/mod.py" })));
+    await vi.waitFor(() => expect(useApp.getState().project?.entry).toBe("/proj/pkg/mod.py"));
+    const marker = within(sidebar()).getByRole("img", { name: "Entry file" });
+    expect(marker.closest("li")).toHaveTextContent("mod.py");
+    expect(within(sidebar()).queryByRole("button", { name: "Set as entry: pkg/mod.py" })).toBeNull();
+    await act(async () => fireEvent.click(within(sidebar()).getByRole("button", { name: "main.py" })));
+    expect(useApp.getState().tabs.find((t) => t.id === useApp.getState().activeId)?.path).toBe("/proj/main.py");
+    await act(async () => run());
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/proj/pkg/mod.py", root: "/proj", single_file: false });
+  });
+
+  test("Run opens the pinned file again when its tab was closed, and runs it", async () => {
+    files();
+    open();
+    render(<App />);
+    await act(async () => fireEvent.click(await within(sidebar()).findByRole("button", { name: "main.py" })));
+    await act(async () => fireEvent.click(within(sidebar()).getByRole("button", { name: "Set as entry: pkg/mod.py" })));
+    await vi.waitFor(() => expect(useApp.getState().project?.entry).toBe("/proj/pkg/mod.py"));
+    const mod = useApp.getState().tabs.find((t) => t.path === "/proj/pkg/mod.py");
+    act(() => closeTab(mod?.id ?? ""));
+    expect(useApp.getState().tabs.some((t) => t.path === "/proj/pkg/mod.py")).toBe(false);
+    await act(async () => run());
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/proj/pkg/mod.py", root: "/proj", single_file: false });
+    expect(useApp.getState().tabs.some((t) => t.path === "/proj/pkg/mod.py")).toBe(true);
+  });
+
+  test("Run with a pinned file that cannot be read reports it and runs nothing", async () => {
+    files();
+    useApp.setState({ project: { root: "/proj", entry: "/proj/gone.py" } });
+    vi.mocked(readSourceFile).mockRejectedValue("No such file or directory (os error 2)");
+    render(<App />);
+    await act(async () => run());
+    expect(startRun).not.toHaveBeenCalled();
+    expect(await screen.findByRole("alert")).toHaveTextContent("No such file");
+  });
+
+  test("a truncated list shows a notice, a complete one does not", async () => {
+    files({ ...LISTING, truncated: true });
+    open();
+    render(<App />);
+    expect(await within(sidebar()).findByRole("status")).toHaveTextContent("Only the first 2 files are shown.");
+  });
+
+  test("a complete list shows no notice", async () => {
+    files();
+    open();
+    render(<App />);
+    await within(sidebar()).findByRole("button", { name: "main.py" });
+    expect(within(sidebar()).queryByRole("status")).toBeNull();
+  });
+
+  test("a failed listing goes to the error banner", async () => {
+    files();
+    const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+    vi.mocked(command).mockImplementation(((cmd: string, args: Record<string, unknown>) =>
+      cmd === "list_project_files" ? Promise.reject("not a folder") : impl(cmd, args)) as never);
+    open();
+    render(<App />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("not a folder");
+  });
+});
+
+describe("two modules that import each other (PRD criterion 4, M6)", () => {
+  // The trace is the real tracer's run of a.py and b.py (fixtures/traces/mutual_imports.json, scripts/gen_fixtures.py); the Rust
+  // side of the same program is `two_modules_that_import_each_other_run_as_a_project` in src-tauri/tests/runner.rs.
+  // Steps: 1 is a.py line 1, 2 is b.py line 1 (a.py's `import b` runs b.py), 11 is back in a.py line 4.
+  const current = (): number[] => fake.decorations.filter((d) => d.options.className === "line-current").map((d) => d.range.startLineNumber);
+  const activeTabInfo = () => useApp.getState().tabs.find((t) => t.id === useApp.getState().activeId);
+
+  beforeEach(() => fake.reset());
+
+  test("stepping from a.py into b.py shows b.py read-only with the arrow on its line, and back", async () => {
+    const b = await startFixtureRun("mutual_imports");
+    const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+    vi.mocked(command).mockImplementation(((cmd: string, args: Record<string, unknown>) =>
+      cmd === "list_project_files" ? Promise.resolve({ files: ["a.py", "b.py"], truncated: false }) : impl(cmd, args)) as never);
+    // Only a.py is open, in a project: b.py has no tab of its own.
+    const [a] = useApp.getState().tabs;
+    useApp.setState({ tabs: a ? [a] : [], activeId: "t1", project: { root: "/project", entry: null } });
+    render(<App />);
+    await vi.waitFor(() => expect(fake.mounts).toBeGreaterThan(0));
+    await act(() => goTo(1));
+    await vi.waitFor(() => expect(current()).toEqual([1]));
+    expect(fake.path).toBe("t1");
+    expect(b.trace.fx.files.map((f) => f.path)).toEqual(["/project/a.py", "/project/b.py"]);
+
+    // One step forward goes into b.py.
+    await act(async () => fireEvent.keyDown(document.body, { key: "ArrowRight" }));
+    await vi.waitFor(() => expect(useApp.getState().cur).toBe(2));
+    const view = activeTabInfo();
+    expect(view?.trace).toEqual({ file_id: 1 });
+    expect(view?.text).toBe(b.trace.fx.files[1]?.source);
+    await vi.waitFor(() => expect(fake.path).toBe(view?.id));
+    expect(fake.options.readOnly).toBe(true);
+    await vi.waitFor(() => expect(current()).toEqual([1]));
+    expect(screen.getByRole("tab", { name: /b\.py \(trace\)/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^a\.py/ })).toHaveAttribute("aria-selected", "false");
+
+    // Inside b.py's pong, then the call returns into a.py: the editor goes back to a.py's tab, with the arrow on its line.
+    await act(() => goTo(14));
+    await vi.waitFor(() => expect(current()).toEqual([4]));
+    expect(fake.path).toBe(view?.id);
+    await act(() => goTo(11));
+    await vi.waitFor(() => expect(fake.path).toBe("t1"));
+    await vi.waitFor(() => expect(current()).toEqual([4]));
+    expect(fake.options.readOnly).toBe(true); // the run still locks the editor
   });
 });

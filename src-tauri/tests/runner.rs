@@ -767,6 +767,65 @@ async fn run_options_reach_the_tracer() {
     assert!(has_global(&run, "join"));
 }
 
+/// PRD criterion 4: two modules that import each other run as a project, and the trace has both files and steps in both.
+/// The entry is a.py (run as `__main__`), so b.py's `import a` runs a.py once more as the module `a`.
+#[tokio::test]
+async fn two_modules_that_import_each_other_run_as_a_project() {
+    let h = Harness::new();
+    let a = "import b\n\n\ndef ping(n):\n    return n if n == 0 else b.pong(n - 1)\n\n\nif __name__ == \"__main__\":\n    print(b.pong(3))\n";
+    let b = "import a\n\n\ndef pong(n):\n    return n if n == 0 else a.ping(n - 1)\n";
+    std::fs::write(h.root().join("b.py"), b).unwrap();
+    let run = run_with(&h, "", &|c| {
+        let entry = h.root().join("a.py");
+        std::fs::write(&entry, a).unwrap();
+        c.entry = entry.to_string_lossy().into_owned();
+        assert!(!c.single_file);
+    })
+    .await;
+
+    // Two files, a.py first (the entry is file 0), with the source that ran.
+    let files = serde_json::to_value(trace::get_files(&run.db, run.readable()).unwrap()).unwrap();
+    let files = files.as_array().unwrap();
+    let names: Vec<&str> = files
+        .iter()
+        .map(|f| {
+            Path::new(f["path"].as_str().unwrap())
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(names, ["a.py", "b.py"]);
+    assert_eq!(files[0]["source"], a);
+    assert_eq!(files[1]["source"], b);
+
+    // Steps in both files: the walk goes from a.py into b.py and back (the call chain ping/pong crosses the files).
+    let n = run.readable();
+    let batch = serde_json::to_value(trace::get_steps(&run.db, n, 0, n).unwrap()).unwrap();
+    let in_file: Vec<i64> = batch["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["file_id"].as_i64().unwrap())
+        .collect();
+    assert!(in_file.contains(&0) && in_file.contains(&1));
+    assert!(
+        in_file.windows(2).any(|w| w == [0, 1]),
+        "a step in a.py is followed by one in b.py"
+    );
+    assert!(
+        in_file.windows(2).any(|w| w == [1, 0]),
+        "a step in b.py is followed by one in a.py"
+    );
+    let calls = call_names(&run);
+    assert!(
+        calls.contains(&"pong".to_string()),
+        "calls of the entry module: {calls:?}"
+    );
+    assert_eq!(output_text(&run), "0\n");
+}
+
 // ---- findings of the review of 8b9a8ab ----
 
 /// Starts a fake tracer (`body` after the preamble) and returns the harness, run id and events.

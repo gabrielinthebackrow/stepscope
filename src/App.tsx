@@ -6,6 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { BottomTabs } from "@/components/BottomTabs";
 import { CloseDialog } from "@/components/CloseDialog";
 import { ConflictDialog } from "@/components/ConflictDialog";
+import { FileTree } from "@/components/FileTree";
 import { GoToDialog } from "@/components/GoToDialog";
 import { LimitBanner } from "@/components/LimitBanner";
 import { QuitDialog } from "@/components/QuitDialog";
@@ -55,6 +56,7 @@ function Separators({ vertical }: { vertical?: boolean }) {
 export default function App() {
   const { t } = useTranslation();
   const error = useApp((s) => s.error);
+  const hasProject = useApp((s) => s.project !== null);
   // A conflict counts only if its tab exists: the dialog renders nothing otherwise, and the workspace would stay inert.
   const dialog = useApp((s) => s.closing !== null || s.goToOpen || s.tabs.some((t) => t.id === s.conflict) || s.quitting);
 
@@ -105,11 +107,19 @@ export default function App() {
         <Group orientation="vertical" className="min-h-0 flex-1">
           <Panel minSize="25%">
             <Group orientation="horizontal">
-              <Panel defaultSize="42%" minSize="20%">
+              {hasProject && (
+                <>
+                  <Panel id="panel-files" defaultSize="16%" minSize="8%" maxSize="30%">
+                    <FileTree />
+                  </Panel>
+                  <Separators />
+                </>
+              )}
+              <Panel id="panel-editor" defaultSize="42%" minSize="20%">
                 <EditorPane />
               </Panel>
               <Separators />
-              <Panel minSize="25%">
+              <Panel id="panel-viz" minSize="25%">
                 <Viz />
               </Panel>
             </Group>

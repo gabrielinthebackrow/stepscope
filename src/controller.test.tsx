@@ -1225,6 +1225,26 @@ describe("a folder opened as a project (F3)", () => {
     expect(useApp.getState().project).toEqual({ root: "/proj", entry: null });
   });
 
+  test("a project path takes the separator of the root", () => {
+    expect(ctl.projectPath("/proj", "pkg/mod.py")).toBe("/proj/pkg/mod.py");
+    expect(ctl.projectPath("/proj/", "main.py")).toBe("/proj/main.py");
+    expect(ctl.projectPath("C:\\proj", "pkg/mod.py")).toBe("C:\\proj\\pkg\\mod.py");
+  });
+
+  test("the listing of a folder that is no longer the project is dropped", async () => {
+    backendFor("recursion");
+    const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+    vi.mocked(command).mockImplementation(((cmd: string, args: Record<string, unknown>) =>
+      cmd === "list_project_files" ? Promise.resolve({ files: ["a.py"], truncated: false }) : impl(cmd, args)) as never);
+    useApp.setState({ project: { root: "/old", entry: null } });
+    const late = ctl.loadProjectFiles("/old");
+    useApp.setState({ project: { root: "/new", entry: null } });
+    await late;
+    expect(useApp.getState().projectFiles).toBeNull();
+    await ctl.loadProjectFiles("/new");
+    expect(useApp.getState().projectFiles).toEqual({ root: "/new", files: ["a.py"], truncated: false });
+  });
+
   test("the top bar has an Open folder button", async () => {
     vi.mocked(open).mockResolvedValueOnce("/proj");
     render(<TopBar />);
