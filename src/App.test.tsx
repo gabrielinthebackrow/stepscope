@@ -1332,3 +1332,57 @@ describe("two modules that import each other (PRD criterion 4, M6)", () => {
     expect(fake.options.readOnly).toBe(true); // the run still locks the editor
   });
 });
+
+describe("the badge while Run waits for the environment (CA1)", () => {
+  const main: Tab = { id: "t1", path: "/p/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: "x" };
+
+  /** Holds the answer of start_run until `release` is called. */
+  function holdStart(): { release: () => void } {
+    backendFor("recursion");
+    const impl = vi.mocked(startRun).getMockImplementation() as typeof startRun;
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    vi.mocked(startRun).mockImplementation(async (cfg, onEvent) => {
+      await gate;
+      return impl(cfg, onEvent);
+    });
+    return { release };
+  }
+
+  test.each([
+    ["en", "Preparing environment"],
+    ["it", "Preparazione dell'ambiente"],
+  ] as const)("start_run held: the badge reads the %s text, and it is gone once start_run answers", async (lang, text) => {
+    const { setLanguage } = await import("./i18n");
+    const held = holdStart();
+    vi.mocked(readSourceFile).mockResolvedValue("x");
+    useApp.setState({ tabs: [main], activeId: "t1" });
+    render(<TopBar />);
+    act(() => setLanguage(lang));
+    try {
+      expect(screen.queryByText(text)).toBeNull();
+      void run();
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      await act(async () => held.release());
+      await vi.waitFor(() => expect(useApp.getState().run).not.toBeNull());
+      expect(screen.queryByText(text)).toBeNull();
+    } finally {
+      act(() => setLanguage("en"));
+    }
+  });
+});
+
+describe("the Run tooltip names the file that will run (CA4a, Q12)", () => {
+  const tab = (id: string, name: string): Tab => ({ id, path: `/p/${name}`, name, text: "x", dirty: false, rev: 0, disk: "x" });
+  const title = (): string => screen.getByRole("button", { name: /Run/ }).getAttribute("title") ?? "";
+
+  test("the active tab, then the pinned entry, which wins and needs no open tab", () => {
+    useApp.setState({ tabs: [tab("t1", "a.py"), tab("t2", "b.py")], activeId: "t1" });
+    render(<TopBar />);
+    expect(title()).toBe("Run a.py (Ctrl+Enter)");
+    act(() => useApp.setState({ activeId: "t2" }));
+    expect(title()).toContain("b.py");
+    act(() => useApp.setState({ project: { root: "/p", entry: "/p/main.py" } }));
+    expect(title()).toBe("Run main.py (Ctrl+Enter)");
+  });
+});

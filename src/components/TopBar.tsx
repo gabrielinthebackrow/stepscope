@@ -57,7 +57,14 @@ export function TopBar() {
   const tab = useApp(activeTab);
   const run_ = useApp((s) => s.run);
   const starting = useApp((s) => s.starting !== null);
-  const status = run_?.status;
+  // Between Run and the answer of start_run there is no run yet: the first Run builds the environment (about 110 MB).
+  // The file Run will run, as controller.run() picks it: the pinned entry, else the active tab (a trace tab stands for the tab its trace came from).
+  const target = useApp((s) => {
+    const open = activeTab(s);
+    return s.project?.entry?.split(/[\\/]/).at(-1) ?? (open?.trace ? s.tabs.find((x) => x.id === s.run?.entryTab) : open)?.name;
+  });
+  const runTitle = `${target ? t("top.runFile", { name: target }) : t("top.run")} (Ctrl+Enter)`;
+  const status = run_?.status ?? (starting ? "preparing" : undefined);
   const done = run_?.done;
 
   return (
@@ -99,6 +106,10 @@ export function TopBar() {
             )}
           </div>
         ))}
+      </div>
+
+      {/* Outside the scrolling tab strip: the file commands keep their size and stay in view. */}
+      <div className="flex shrink-0 items-center gap-0.5">
         <button className="btn-icon" onClick={newTab} title={t("top.newFile")} aria-label={t("top.newFile")}>
           <Plus size={15} />
         </button>
@@ -133,7 +144,7 @@ export function TopBar() {
         </span>
       )}
       <InterpreterSelect />
-      <button className="btn btn-primary" onClick={() => void run()} title={`${t("top.run")} (Ctrl+Enter)`}>
+      <button className="btn btn-primary" onClick={() => void run()} title={runTitle}>
         <Play size={13} fill="currentColor" />
         {t("top.run")}
       </button>
