@@ -3666,3 +3666,13 @@ Minor findings:
 
 Out-of-list candidates:
 - Windows only, unverified: `before_exit_hook` (`src-tauri/src/update.rs`) blocks the tokio worker that runs the install task while a scoped thread runs `tauri::async_runtime::block_on(runner.shutdown())`. If `shutdown` or `retire` awaits a task parked in that worker's LIFO slot (other workers cannot steal it), the shutdown could stall before the installer starts. Wrapping the scope in `tokio::task::block_in_place` would free that worker's queue. Watch for it in the Step 8 Windows test; not reproduced here.
+
+## Fix lane D: CI matrix: status and candidates
+
+Closed: CI2 (run 47969274824 green on all 18 `python` legs and `python-libs`; `ci.yml` needed no change).
+
+All points closed.
+
+Minor findings: none.
+
+Candidates (outside the list): none.
