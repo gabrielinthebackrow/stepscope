@@ -14,6 +14,10 @@ const npx = process.platform === "win32" ? "npx.cmd" : "npx";
 const EXE = process.platform === "win32" ? "stepscope.exe" : "stepscope";
 const BUILD_LOCK = join(ROOT, "node_modules", ".e2e-build.lock");
 
+// Node runs no `exit` handler on a signal: turn Ctrl+C and kill into an exit, so that the scratch folder and the locks are removed.
+process.once("SIGINT", () => process.exit(130));
+process.once("SIGTERM", () => process.exit(143));
+
 /** Runs a command in the repo root and exits with its status when it fails. */
 function run(cmd, args) {
   const r = spawnSync(cmd, args, { cwd: ROOT, stdio: "inherit", shell: process.platform === "win32" });

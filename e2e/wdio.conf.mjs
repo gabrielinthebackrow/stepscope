@@ -2,10 +2,11 @@
 // WebKitWebDriver (Linux) or msedgedriver (Windows), which start the debug binary built by e2e/run.mjs.
 // The app keeps its data (Python venv, runs, WebKit storage) in a scratch folder, not in the user's. pip works offline there.
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { driverEnv } from "./env.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const EXE = process.platform === "win32" ? "stepscope.exe" : "stepscope";
@@ -22,6 +23,23 @@ let driver;
 function stopDriver() {
   driver?.kill();
   driver = undefined;
+}
+
+// What the app keeps that is paid once per run (the Python copy and the app environment): every other file stays out of the next spec.
+const KEEP = new Set(["runtime", "env"]);
+
+/** Empties the app's folders in the data and config folders of the scratch folder, except `runtime/` and `env/`: no spec sees the settings, the session or the WebKit storage the previous one left. */
+function resetAppData(scratch) {
+  for (const base of ["data", "config"]) {
+    const root = join(scratch, base);
+    if (!existsSync(root)) continue;
+    for (const app of readdirSync(root, { withFileTypes: true })) {
+      if (!app.isDirectory()) continue;
+      for (const entry of readdirSync(join(root, app.name))) {
+        if (!KEEP.has(entry)) rmSync(join(root, app.name, entry), { recursive: true, force: true });
+      }
+    }
+  }
 }
 
 export const config = {
@@ -43,7 +61,7 @@ export const config = {
     process.once("exit", stopDriver);
     driver = spawn(join(homedir(), ".cargo", "bin", "tauri-driver"), ["--port", String(PORT), "--native-port", String(NATIVE_PORT)], {
       stdio: ["ignore", process.stdout, process.stderr],
-      env: {
+      env: driverEnv({
         ...process.env,
         XDG_DATA_HOME: join(scratch, "data"),
         XDG_CACHE_HOME: join(scratch, "cache"),
@@ -51,7 +69,7 @@ export const config = {
         // pip never reaches a package index: packages.spec.mjs installs from the wheel it writes here.
         PIP_NO_INDEX: "1",
         PIP_FIND_LINKS: join(scratch, "wheels"),
-      },
+      }),
     });
     const failed = new Promise((_, reject) => driver.once("error", reject));
     const listening = (async () => {
@@ -66,6 +84,10 @@ export const config = {
       throw new Error("tauri-driver did not answer on its port");
     })();
     await Promise.race([listening, failed]);
+  },
+  // Each spec file is a session: the app is not running between two of them.
+  beforeSession: () => {
+    resetAppData(process.env.STEPSCOPE_E2E_SCRATCH);
   },
   onComplete: () => {
     stopDriver();

@@ -3289,3 +3289,18 @@ Minor findings:
 
 Candidates:
 - None.
+
+## Steps 6-7 lane 11 E2E harness and release scripts: status and candidates
+
+Closed: EH1 (E2E reset of app data per spec), EH2 (English locale for tauri-driver), EH3 (SIGINT/SIGTERM cleanup of `e2e/run.mjs`), RS1 (`scripts/check-version.mjs`), RS2 (pinned `PBS_RELEASE`). All points closed.
+
+Minor findings and candidates:
+- `e2e/isolation-b.spec.mjs` needs `isolation-a` first (it checks the `env/probe-kept` marker that a writes), so it fails if run alone. `npm run e2e` always runs a before b (sorted glob, `maxInstances: 1`). A one-line comment in b would help.
+- `e2e/run.mjs` (`run()`): Ctrl+C during a `spawnSync` step (build or wdio) exits with 1, not 130, because the child dies from the signal and `r.status` is null. Cleanup runs either way. A signal sent to the node pid alone (not the group) is handled only after the child ends.
+- `scripts/e2e-run.test.ts` signals the process group, as a terminal does; the point's wording said the node process.
+- `scripts/*.test.ts` and `scripts/*.mjs` are outside the tsconfig `include` and eslint, so `typecheck` and `lint` do not check them (as for the existing script tests).
+- `scripts/check-version.mjs` (`cargoLockVersion`): the regex matches LF only; a CRLF `Cargo.lock` (Windows checkout with `core.autocrlf=true`) gives "version not found". Use `\r?\n` if the check ever runs on Windows.
+- `scripts/check-version.test.ts`: the "tag without v" test also passes without the script (node exits 1 on a missing module); it could check the output ("does not start with"). The "file at 0.1.0" tests do not check that the other four files are not named.
+- `scripts/fetch-python.test.ts`: the "never contains latest-release" test reads the source text, not behavior; `main()` is not exercised (it needs the network).
+- `docs/known-issues.md` (`fetch-python.mjs` list, about lines 78-79): the new `PBS_RELEASE` item follows the item that ends the list and starts with "bundles" instead of "its ...". Cosmetic.
+- Not wired: `check-version.mjs` is not called from `release.yml` or `package.json` yet (the RL point).

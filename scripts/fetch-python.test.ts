@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, test } from "vitest";
-import { isInstalled, selectAsset, selectTriple, verifyChecksum } from "./fetch-python.mjs";
+import { assetUrlPrefix, isInstalled, PBS_RELEASE, selectAsset, selectTriple, verifyChecksum } from "./fetch-python.mjs";
 
 describe("selectTriple", () => {
   test("TAURI_ENV_TARGET_TRIPLE wins over the host platform", () => {
@@ -82,5 +82,18 @@ describe("isInstalled", () => {
     writeFileSync(marker, "a.tar.gz");
     expect(isInstalled("a.tar.gz", marker)).toBe(true);
     expect(isInstalled("b.tar.gz", marker)).toBe(false);
+  });
+});
+
+describe("the pinned release (RS2)", () => {
+  test("the URL prefix of the pinned release holds its tag and not latest-release", () => {
+    expect(PBS_RELEASE).toMatch(/^\d{8}$/);
+    const url = assetUrlPrefix(PBS_RELEASE);
+    expect(url).toContain(`/releases/download/${PBS_RELEASE}`);
+    expect(url).not.toContain("latest-release");
+  });
+
+  test("the script never asks which release is the latest", () => {
+    expect(readFileSync(join(import.meta.dirname, "fetch-python.mjs"), "utf8")).not.toContain("latest-release");
   });
 });

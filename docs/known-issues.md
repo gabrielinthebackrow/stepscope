@@ -76,6 +76,7 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
   - `scripts/fetch-python.mjs`:
     - its main guard fails silently when the script is started through a symlinked path;
     - its `TAURI_ENV_TARGET_TRIPLE` fallback is unused by the build.
+    - bundles the one python-build-standalone release in `PBS_RELEASE` (a tag such as `20261201`), not the latest. Bump it by hand when a newer CPython 3.13 or a fix is wanted: set the new tag, run the script (it fails if the release has no asset for a target) and re-run the gate.
   - `scripts/prepare-resources.mjs` has no test.
 - **Bundle targets.** `tauri.conf.json` uses `"targets": "all"`, which also builds an MSI. TDD 7 lists NSIS only, and the MSI check in check-bundle is unverified. Restrict the targets in the CI/release step (TDD 10 step 7).
 - **Tracer rebuild trigger.** `build.rs` lists the tracer `.py` files one by one in `rerun-if-changed`, so a new tracer module does not trigger a resource copy. Use the directory instead.
