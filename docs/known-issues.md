@@ -166,3 +166,7 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 - **Only the entry file is bound.** `entry_sha256` covers the file that Run saved or compared. In a project run the other open tabs of the project are saved or compared with the disk before Run (a changed file opens the conflict dialog), but the tracer still reads those files when they are imported, so a file changed in that window, or one that has no tab, is not verified.
 - **The traceback text reads the file again.** The source lines in an uncaught exception's traceback come from `linecache`, so a file saved during the run can show other lines there. The stored source, the steps and the output are from the verified bytes.
 - **The digest is computed with the WebView's `crypto.subtle`.** It needs a secure context (Tauri's own origin is one). A WebView without it makes Run fail with an error instead of running unchecked.
+
+## Session restore round
+
+- **Files outside `$HOME` are not reopened at start.** The fs scope reads `$HOME/**` plus the files the user picks in a dialog during the same launch (`src-tauri/capabilities/default.json`). A saved tab of a file outside `$HOME` was picked in an earlier launch, so it is skipped at every start and counted in the "could not be reopened" banner.

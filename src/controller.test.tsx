@@ -2,19 +2,22 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { load } from "@tauri-apps/plugin-store";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import * as ctl from "./controller";
-import "./i18n";
+import i18n from "./i18n";
+import { Packages } from "./panels/Packages";
 import { LimitBanner } from "./components/LimitBanner";
 import { TopBar } from "./components/TopBar";
 import { fileIdOf, locksEditor, useApp } from "./store";
-import { command, startRun } from "./trace/client";
+import { command, pipInstall, startRun } from "./trace/client";
 import { fixtures } from "./trace/fixtures";
 import { backendFor, holdReplies, resetApp, startFixtureRun, type Backend } from "./test-support";
 import { sha256Hex } from "@/lib/sha256";
 import { resumeRun, sendEof, submitInput } from "./runIo";
+import { stopSession } from "./session";
 
 // Real hashing unless a test holds it.
 vi.mock("@/lib/sha256", async (orig) => ({ sha256Hex: vi.fn((await orig<typeof import("@/lib/sha256")>()).sha256Hex) }));
@@ -97,6 +100,26 @@ describe("running", () => {
     useApp.setState({ limit: 0 });
     await ctl.run();
     expect(vi.mocked(startRun).mock.calls[1]?.[0]).toMatchObject({ limit: 0 });
+  });
+
+  test("Run sends the saved preview, primitives, show_stdlib and the arguments of the file it runs", async () => {
+    backendFor("recursion");
+    const tab = (id: string, path: string) => ({ id, path, name: path.split("/").pop() ?? path, text: "x = 1", dirty: false, rev: 0, disk: "x = 1" });
+    useApp.setState({ tabs: [tab("t1", "/p/main.py"), tab("t2", "/p/other.py")], activeId: "t1", preview: 5, primitives: "heap", showStdlib: true, args: { "/p/main.py": 'a "b c"' } });
+    vi.mocked(readSourceFile).mockResolvedValue("x = 1");
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ preview: 5, primitives: "heap", show_stdlib: true, args: ["a", "b c"] });
+    useApp.setState({ activeId: "t2" });
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[1]?.[0]).toMatchObject({ preview: 5, primitives: "heap", show_stdlib: true, args: [] });
+  });
+
+  test.each([-1, 1.5, Number.NaN])("a step limit of %s that reaches Run is replaced by 10,000", async (limit) => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x = 1", dirty: false, rev: 0, disk: "x = 1" }], activeId: "t1", limit });
+    vi.mocked(readSourceFile).mockResolvedValue("x = 1");
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ limit: 10_000 });
   });
 
   test("the run is bound to the text that was verified: its SHA-256 goes with the config", async () => {
@@ -217,6 +240,59 @@ describe("running", () => {
     expect(run?.done).toMatchObject({ status: "error", steps: 0 });
     expect(cur()).toBeNull();
     expect(await screen.findByText("Internal error")).toBeInTheDocument();
+  });
+
+  test("a coded rejection of start_run is shown in the UI language, a plain string as it is (LG4)", async () => {
+    backendFor("recursion");
+    const coded = JSON.stringify({ code: "interpreter_too_old", params: { path: "/x", version: "3.8", min: "3.9" }, message: "english text from Rust" });
+    vi.mocked(startRun).mockRejectedValue(coded);
+    useApp.setState({ tabs: [{ id: "t1", path: "/project/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: null }], activeId: "t1" });
+    try {
+      await i18n.changeLanguage("en");
+      await ctl.run();
+      expect(useApp.getState().error).toBe("/x is Python 3.8; Stepscope needs Python 3.9 or newer.");
+      await i18n.changeLanguage("it");
+      await ctl.run();
+      expect(useApp.getState().error).toBe("/x è Python 3.8; Stepscope richiede Python 3.9 o successivo.");
+      vi.mocked(startRun).mockRejectedValue("cfg.root must be absolute");
+      await ctl.run();
+      expect(useApp.getState().error).toBe("cfg.root must be absolute");
+    } finally {
+      await i18n.changeLanguage("en");
+    }
+  });
+
+  test("the error event of a run is translated too (LG4)", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    try {
+      await i18n.changeLanguage("it");
+      b.emit({ t: "error", message: JSON.stringify({ code: "run_active", params: {}, message: "A run is active." }) });
+      expect(useApp.getState().error).toBe("Un'esecuzione è attiva. Fermala e riprova.");
+    } finally {
+      await i18n.changeLanguage("en");
+    }
+  });
+
+  test("a rejected pip_install shows its coded error in the UI language in Packages (LG4)", async () => {
+    backendFor("recursion");
+    const coded = JSON.stringify({ code: "install_running", params: {}, message: "A package installation is running." });
+    vi.mocked(pipInstall).mockRejectedValue(coded);
+    try {
+      for (const [lang, text] of [
+        ["en", "A package installation is running. Wait for it to finish or cancel it."],
+        ["it", "Un'installazione di pacchetti è in corso. Attendi che finisca o annullala."],
+      ] as const) {
+        await i18n.changeLanguage(lang);
+        const { unmount } = render(<Packages />);
+        act(() => useApp.setState({ bottomTab: "packages" }));
+        fireEvent.change(screen.getByRole("textbox"), { target: { value: "numpy" } });
+        fireEvent.click(screen.getByRole("button", { name: i18n.t("packages.install") }));
+        expect(await screen.findByRole("alert")).toHaveTextContent(text);
+        unmount();
+      }
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 
   test("a rejected start_run reports the message and leaves no run behind", async () => {
@@ -443,6 +519,70 @@ describe("navigation", () => {
     expect(useApp.getState().notice).toBe("timeline.notice.nextLine");
     await ctl.goTo(9);
     expect(useApp.getState().notice).toBeNull();
+  });
+
+  test("F8 and Shift+F8 with no breakpoint set show noBreakpoints and send no query", async () => {
+    const b = await startFixtureRun("recursion");
+    const before = b.log.length;
+    await ctl.jumpBreakpoint("next");
+    expect(useApp.getState().notice).toBe("timeline.notice.noBreakpoints");
+    expect(b.log.length).toBe(before);
+    await ctl.goTo(3);
+    expect(useApp.getState().notice).toBeNull();
+    await ctl.jumpBreakpoint("prev");
+    expect(useApp.getState().notice).toBe("timeline.notice.noBreakpoints");
+  });
+
+  test("F8 before a Run or with breakpoints only outside the trace never says that none is set", async () => {
+    useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: null }], activeId: "t1" });
+    ctl.toggleBreakpoint("t1", 2);
+    await ctl.jumpBreakpoint("next"); // no run: nothing happens
+    expect(useApp.getState().notice).toBeNull();
+    ctl.toggleBreakpoint("t1", 2); // off again
+    await startFixtureRun("recursion");
+    ctl.toggleBreakpoint("other-tab", 7); // set, but in a tab that the trace does not know
+    expect(ctl.breakpointLines()).toEqual([]);
+    await ctl.jumpBreakpoint("next");
+    expect(useApp.getState().notice).toBe("timeline.notice.nextBreakpoint");
+    await ctl.jumpBreakpoint("prev");
+    expect(useApp.getState().notice).toBe("timeline.notice.prevBreakpoint");
+  });
+
+  test("step out at the module level of a live run keeps the true text: no caller can ever exist", async () => {
+    await startFixtureRun("recursion", { live: true });
+    const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+    vi.mocked(command).mockImplementation(((cmd: string, args: Record<string, unknown>) => (cmd === "find_step" ? Promise.resolve(null) : impl(cmd, args))) as never);
+    await ctl.goTo(0);
+    expect(useApp.getState().snap?.meta.depth).toBe(1);
+    await ctl.stepOut();
+    expect(useApp.getState().notice).toBe("timeline.notice.stepOut");
+  });
+
+  test("in a live run the targets that are not traced yet say so; a finished run keeps the true texts", async () => {
+    const findNothing = (): void => {
+      const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+      vi.mocked(command).mockImplementation(((cmd: string, args: Record<string, unknown>) => (cmd === "find_step" ? Promise.resolve(null) : impl(cmd, args))) as never);
+    };
+    await startFixtureRun("recursion", { live: true });
+    findNothing();
+    ctl.toggleBreakpoint("t1", 4);
+    await ctl.goTo(5); // inside a call
+    expect(useApp.getState().snap?.meta.depth).toBeGreaterThan(1);
+    await ctl.stepOut();
+    expect(useApp.getState().notice).toBe("timeline.notice.notYet");
+    await ctl.jumpBreakpoint("next");
+    expect(useApp.getState().notice).toBe("timeline.notice.notYet");
+    await ctl.jumpBreakpoint("prev"); // everything before the cursor is traced: the text is true
+    expect(useApp.getState().notice).toBe("timeline.notice.prevBreakpoint");
+
+    resetApp();
+    await startFixtureRun("recursion");
+    findNothing();
+    ctl.toggleBreakpoint("t1", 4);
+    await ctl.stepOut();
+    expect(useApp.getState().notice).toBe("timeline.notice.stepOut");
+    await ctl.jumpBreakpoint("next");
+    expect(useApp.getState().notice).toBe("timeline.notice.nextBreakpoint");
   });
 
   test("next and previous breakpoint use the breakpoints of the tabs that the trace knows", async () => {
@@ -2544,5 +2684,132 @@ describe("a pinned file renamed outside the app is neither recreated nor run (T3
     await ctl.run();
     expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/p/main.py" });
     expect(vi.mocked(writeTextFileAtomic).mock.calls.filter(([p]) => p === "/p/util.py")).toEqual([]);
+  });
+});
+
+describe("saved tabs reopen at start (F45, SR2)", () => {
+  const record = { version: 1, project: null, active: "/p/b.py", tabs: ["/p/a.py", "/p/gone.py", "/p/b.py"] };
+  const seed = async (value: unknown): Promise<void> => void (await load("session.json")).set("session", value);
+  const stored = async (): Promise<unknown> => (await load("session.json")).get("session");
+  const disk = (files: Record<string, string>): void => {
+    vi.mocked(readSourceFile).mockImplementation(async (p: string) => {
+      const text = files[p];
+      if (text === undefined) throw new Error(`failed to open file at path: ${p} with error: No such file or directory (os error 2)`);
+      return text;
+    });
+  };
+
+  afterEach(() => stopSession());
+
+  test("the recorded files reopen in order, the active one is selected, a missing one is counted once", async () => {
+    await seed(record);
+    disk({ "/p/a.py": "a = 1", "/p/b.py": "b = 2" });
+    useApp.setState({ recent: ["/p/old.py"] });
+    localStorage.setItem("stepscope.recent", JSON.stringify(["/p/old.py"]));
+    await ctl.initTabs();
+    const s = useApp.getState();
+    expect(s.tabs.map((t) => [t.path, t.text, t.dirty])).toEqual([
+      ["/p/a.py", "a = 1", false],
+      ["/p/b.py", "b = 2", false],
+    ]);
+    expect(s.tabs.find((t) => t.id === s.activeId)?.path).toBe("/p/b.py");
+    expect(s.recent).toEqual(["/p/old.py"]);
+    expect(localStorage.getItem("stepscope.recent")).toBe(JSON.stringify(["/p/old.py"]));
+    expect(s.error).toMatch(/^1 saved file /);
+    expect(startRun).not.toHaveBeenCalled();
+    expect(s.run).toBeNull();
+  });
+
+  test("when no recorded file opens the sample tab shows, and the banner counts them all", async () => {
+    await seed(record);
+    await ctl.initTabs();
+    const s = useApp.getState();
+    expect(s.tabs).toHaveLength(1);
+    expect(s.tabs[0]).toMatchObject({ path: null, name: "untitled.py" });
+    expect(s.error).toMatch(/^3 saved files /);
+  });
+
+  test("a file that opens shows no banner, and an unusable record is ignored", async () => {
+    disk({ "/p/a.py": "a = 1" });
+    await seed({ version: 1, project: null, active: "/p/a.py", tabs: ["/p/a.py"] });
+    await ctl.initTabs();
+    expect(useApp.getState().error).toBeNull();
+    expect(useApp.getState().tabs.map((t) => t.path)).toEqual(["/p/a.py"]);
+    resetApp();
+    await seed({ version: 2, tabs: "x" });
+    await ctl.initTabs();
+    expect(useApp.getState().tabs.map((t) => t.path)).toEqual([null]);
+    expect(useApp.getState().error).toBeNull();
+  });
+
+  test("restart round trip: the stored record is never replaced by the sample state", async () => {
+    vi.useFakeTimers();
+    disk({ "/p/a.py": "a = 1", "/p/b.py": "b = 2" });
+    const rec = { version: 1, project: null, active: "/p/a.py", tabs: ["/p/a.py", "/p/b.py"] };
+    await seed(rec);
+    await ctl.initTabs();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await stored()).toEqual(rec);
+    const first = useApp.getState().tabs.map((t) => t.path);
+    expect(first).toEqual(["/p/a.py", "/p/b.py"]);
+    stopSession();
+    resetApp(); // a new start
+    disk({ "/p/a.py": "a = 1", "/p/b.py": "b = 2" });
+    await ctl.initTabs();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(useApp.getState().tabs.map((t) => t.path)).toEqual(first);
+    expect(await stored()).toEqual(rec);
+  });
+
+  describe("the project folder and the pinned entry (SR3)", () => {
+    const withProject = { version: 1, project: { root: "/p", entry: "/p/main.py" }, active: "/p/main.py", tabs: ["/p/main.py"] };
+    const listing = (answer: () => Promise<unknown>): void => {
+      vi.mocked(command).mockImplementation(((cmd: string) => (cmd === "list_project_files" ? answer() : Promise.resolve(null))) as never);
+    };
+    const listed = (): number => vi.mocked(command).mock.calls.filter(([cmd]) => cmd === "list_project_files").length;
+
+    test("the recorded folder and entry are in the store, the folder was listed once", async () => {
+      await seed(withProject);
+      disk({ "/p/main.py": "x = 1" });
+      listing(async () => ({ files: ["main.py", "util.py"], truncated: false }));
+      await ctl.initTabs();
+      expect(useApp.getState().project).toEqual({ root: "/p", entry: "/p/main.py" });
+      expect(listed()).toBe(1);
+      expect(useApp.getState().error).toBeNull();
+    });
+
+    test("a folder that cannot be listed is no project, and the banner counts it", async () => {
+      await seed(withProject);
+      disk({ "/p/main.py": "x = 1" });
+      listing(() => Promise.reject("failed to read folder"));
+      await ctl.initTabs();
+      expect(useApp.getState().project).toBeNull();
+      expect(useApp.getState().error).toMatch(/^1 saved file /);
+      expect(useApp.getState().tabs.map((t) => t.path)).toEqual(["/p/main.py"]);
+    });
+
+    test("a folder and a file that are both gone count as two", async () => {
+      await seed(withProject);
+      listing(() => Promise.reject("failed to read folder"));
+      await ctl.initTabs();
+      expect(useApp.getState().error).toMatch(/^2 saved files /);
+    });
+
+    test("an entry that is no longer in the folder is unpinned, the project stays", async () => {
+      await seed(withProject);
+      disk({ "/p/main.py": "x = 1" });
+      listing(async () => ({ files: ["util.py"], truncated: false }));
+      await ctl.initTabs();
+      expect(useApp.getState().project).toEqual({ root: "/p", entry: null });
+      expect(useApp.getState().error).toBeNull();
+    });
+  });
+
+  test("without a record the sample tab shows and the record stays absent", async () => {
+    vi.useFakeTimers();
+    await ctl.initTabs();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(useApp.getState().tabs).toHaveLength(1);
+    expect(await stored()).toBeUndefined();
   });
 });

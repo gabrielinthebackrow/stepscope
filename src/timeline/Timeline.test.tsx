@@ -59,6 +59,19 @@ const emit = (b: Backend, steps: number): Promise<void> =>
     b.emit({ t: "progress", steps });
   });
 
+describe("the notice area (Q16)", () => {
+  test("the status node is there before any notice, empty, and holds the text once there is one", async () => {
+    render(<Timeline />);
+    const status = screen.getByRole("status");
+    expect(status).toBeEmpty();
+    act(() => useApp.setState({ notice: "timeline.notice.notYet" }));
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status).toHaveTextContent("Not traced yet");
+    act(() => useApp.setState({ notice: null }));
+    expect(status).toBeEmpty();
+  });
+});
+
 describe("timeline refresh", () => {
   test("ten progress events within 200 ms cause one get_timeline call with one bucket per pixel", async () => {
     render(<Timeline />);

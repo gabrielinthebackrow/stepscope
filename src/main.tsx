@@ -9,7 +9,6 @@ import { setEditorFontSize } from "./editor/font";
 import { setLanguage } from "./i18n";
 import "./monaco";
 import App from "./App";
-import { startSession } from "./session";
 import { useApp } from "./store";
 import { loadSettings } from "./settings/settings";
 import { applyTheme } from "./theme";
@@ -23,7 +22,6 @@ const saved = useApp.getState();
 setLanguage(saved.language);
 applyTheme(saved.theme);
 setEditorFontSize(saved.editorFontSize);
-startSession();
 createRoot(root).render(
   <StrictMode>
     <App />

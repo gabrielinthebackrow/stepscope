@@ -2,9 +2,12 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import i18n from "@/i18n";
-import { activeTab, isLive, plain, sameText, tabFileId, useApp, type AppState, type RunInfo, type Tab } from "@/store";
+import { activeTab, isLive, plain, sameText, tabFileId, useApp, type AppState, type Notice, type RunInfo, type Tab } from "@/store";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { sha256Hex } from "@/lib/sha256";
+import { translateError } from "@/errors";
+import { DEFAULTS, LIMIT_MAX, isInt, splitArgs } from "@/settings/settings";
+import { readSession, startSession } from "@/session";
 import { withInputRequest, withProgress } from "@/runIo";
 import { command, inTauri, isMock, startRun } from "@/trace/client";
 import type { Snapshot } from "@/trace/reconstruct";
@@ -26,11 +29,9 @@ print(fact(5))
 `;
 /** Steps per second at speed 1x. */
 export const BASE_RATE = 5;
-/** Container preview size of the run configuration (PRD F30 default). */
-const PREVIEW = 100;
 
 export function report(e: unknown): void {
-  set({ error: e instanceof Error ? e.message : String(e) });
+  set({ error: translateError(e) });
 }
 
 /** Reports the failure of a query of a run, unless that run is gone (discarded or replaced): Rust rejects its id. */
@@ -52,16 +53,50 @@ const isInside = (root: string, path: string): boolean => {
 // Tabs and files (F2, F4)
 // ---------------------------------------------------------------------------
 
-export async function initTabs(): Promise<void> {
+let starting: Promise<void> | null = null;
+
+/** The tabs at start: the saved ones of the last session under Tauri (F45), else the sample. Starts the session record when it is done. */
+export function initTabs(): Promise<void> {
+  // StrictMode runs the effect twice: both calls share one restore.
+  return (starting ??= restoreTabs().finally(() => {
+    starting = null;
+  }));
+}
+
+async function restoreTabs(): Promise<void> {
   if (get().tabs.length > 0) return;
-  let tab: Tab = { id: newId(), path: null, name: "untitled.py", text: SAMPLE, dirty: false, rev: 0, disk: null };
-  if (import.meta.env.DEV && isMock) {
-    const { loadDevFixture } = await import("@/trace/mock");
-    const file = (await loadDevFixture()).files[0];
-    if (file) tab = { ...tab, path: file.path, name: baseName(file.path), text: file.source, disk: file.source };
-  }
   const recent = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]") as string[];
-  set({ tabs: [tab], activeId: tab.id, recent });
+  set({ recent });
+  const session = inTauri ? await readSession().catch(() => null) : null;
+  let skipped = 0;
+  for (const path of session?.tabs ?? []) {
+    // The same read as an open, but the recent files stay as they are.
+    await load(path, undefined, false).catch(() => void skipped++);
+  }
+  // The folder is only listed here (no dialog): a folder that cannot be read is no project, and the pinned entry stays only if it is still in it.
+  if (session?.project) {
+    const { root, entry } = session.project;
+    try {
+      const { files } = await command("list_project_files", { root });
+      set({ project: { root, entry: entry !== null && files.some((f) => projectPath(root, f) === entry) ? entry : null } });
+    } catch {
+      skipped++;
+    }
+  }
+  const active = get().tabs.find((t) => t.path === session?.active) ?? get().tabs[0];
+  if (active) set({ activeId: active.id });
+  else {
+    let tab: Tab = { id: newId(), path: null, name: "untitled.py", text: SAMPLE, dirty: false, rev: 0, disk: null };
+    if (import.meta.env.DEV && isMock) {
+      const { loadDevFixture } = await import("@/trace/mock");
+      const file = (await loadDevFixture()).files[0];
+      if (file) tab = { ...tab, path: file.path, name: baseName(file.path), text: file.source, disk: file.source };
+    }
+    set({ tabs: [tab], activeId: tab.id });
+  }
+  if (skipped > 0) report(i18n.t("errors.sessionSkipped", { count: skipped }));
+  // The record starts only now: the empty state before the restore never replaces it.
+  startSession();
 }
 
 export function newTab(): void {
@@ -142,7 +177,7 @@ function remember(path: string): void {
   set({ recent });
 }
 
-async function load(path: string, live: () => boolean = () => true): Promise<void> {
+async function load(path: string, live: () => boolean = () => true, track = true): Promise<void> {
   const known = get().tabs.find((t) => t.path === path);
   if (known) return activateTab(known.id);
   const text = await readSourceFile(path);
@@ -153,7 +188,7 @@ async function load(path: string, live: () => boolean = () => true): Promise<voi
   const tab: Tab = { id: newId(), path, name: baseName(path), text, dirty: false, rev: 0, disk: text };
   set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
   closeTraceTwin(tab.id);
-  remember(path);
+  if (track) remember(path);
 }
 
 export async function openPath(path: string): Promise<void> {
@@ -500,7 +535,7 @@ function onEvent(id: RunId, e: RunEvent): void {
       set((s) => (s.run?.id === id ? { run: { ...s.run, raw: s.run.raw + e.text } } : s));
       break;
     case "error":
-      set({ error: e.message });
+      set({ error: translateError(e.message) });
       break;
   }
 }
@@ -632,11 +667,12 @@ export async function run(): Promise<void> {
       entry,
       root: inProject ? project.root : dirName(entry),
       single_file: !inProject,
-      args: [],
-      limit: get().limit,
-      preview: PREVIEW,
-      primitives: "inline",
-      show_stdlib: false,
+      args: splitArgs(get().args[entry] ?? ""),
+      // NOTE: the settings dialog keeps the limit valid; this is the defence behind it.
+      limit: isInt(get().limit, 0, LIMIT_MAX) ? get().limit : DEFAULTS.limit,
+      preview: get().preview,
+      primitives: get().primitives,
+      show_stdlib: get().showStdlib,
       exclude: [],
       entry_sha256: entrySha256,
     };
@@ -835,11 +871,17 @@ function clearNotice(): void {
   if (get().notice !== null) set({ notice: null });
 }
 
+/** The text for a search that found nothing: while the run is live, a target past the cursor may only be not traced yet. */
+function nothingFound(empty: Notice, ahead: boolean): Notice {
+  return ahead && isLive(get().run) ? "timeline.notice.notYet" : empty;
+}
+
 /**
  * A search for a step to go to. Like a seek it takes the navigation token first, so a newer intent wins over its late answer.
  * `empty` is the i18n key of the text shown when nothing is found (Q16); without it the jump stays silent.
+ * `ahead`: the target lies past the cursor, so while the run is live "nothing found" only means "not traced yet".
  */
-async function findAndGo(query: (from: number) => FindQuery, empty?: string): Promise<void> {
+async function findAndGo(query: (from: number) => FindQuery, empty?: Notice, ahead = false): Promise<void> {
   const { run: current, cur } = get();
   if (!current || cur === null) return;
   const token = ++navToken;
@@ -849,7 +891,7 @@ async function findAndGo(query: (from: number) => FindQuery, empty?: string): Pr
     const found = await command("find_step", { runId: current.id, query: query(cur) });
     if (token !== navToken || get().run?.id !== current.id) return;
     if (found !== null) await goTo(found);
-    else if (empty) set({ notice: empty });
+    else if (empty) set({ notice: nothingFound(empty, ahead) });
   } catch (e) {
     if (token === navToken) reportFor(current.id, e);
   } finally {
@@ -858,12 +900,20 @@ async function findAndGo(query: (from: number) => FindQuery, empty?: string): Pr
 }
 
 export const stepOver = (): Promise<void> => findAndGo((from) => ({ kind: "step_over", from }));
-export const stepOut = (): Promise<void> => findAndGo((from) => ({ kind: "step_out", from }), "timeline.notice.stepOut");
+// The module frame (depth 1) has no caller now or later: only a deeper frame may have one that is not traced yet.
+export const stepOut = (): Promise<void> => findAndGo((from) => ({ kind: "step_out", from }), "timeline.notice.stepOut", (get().snap?.meta.depth ?? 0) > 1);
 
 export function jumpBreakpoint(direction: "next" | "prev"): Promise<void> {
+  if (!get().run || get().cur === null) return Promise.resolve(); // nothing to jump in, as for the other searches
   const breakpoints = breakpointLines();
-  if (breakpoints.length === 0) return Promise.resolve();
-  return findAndGo((from) => ({ kind: "breakpoint", direction, breakpoints, from }), `timeline.notice.${direction}Breakpoint`);
+  const empty = `timeline.notice.${direction}Breakpoint` as const;
+  if (breakpoints.length === 0) {
+    // "None set" only when there is no line at all: breakpoints in tabs outside the trace are set, they can only not be hit.
+    const anySet = Object.values(get().breakpoints).some((lines) => lines.length > 0);
+    set({ notice: anySet ? nothingFound(empty, direction === "next") : "timeline.notice.noBreakpoints" });
+    return Promise.resolve();
+  }
+  return findAndGo((from) => ({ kind: "breakpoint", direction, breakpoints, from }), empty, direction === "next");
 }
 
 /** Click on a line of the editor: next or previous execution of that line (F21). */
