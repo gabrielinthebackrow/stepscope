@@ -1,11 +1,13 @@
 // Top bar: file tabs, open/save/recent, Run/Stop, settings placeholder (PRD 8.1).
-import { FileCode2, FolderOpen, FolderTree, History, Play, Plus, Save, Settings, Square, X } from "lucide-react";
+import { Download, FileCode2, FolderOpen, FolderTree, History, Play, Plus, Save, Settings, Square, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { activateTab, newTab, openFile, openFolder, openRecent, requestClose, run, saveTab, stop } from "@/controller";
 import { InterpreterSelect } from "@/components/InterpreterSelect";
+import { UpdateDialog } from "@/components/UpdateDialog";
 import { cn } from "@/lib/utils";
 import { activeTab, isLive, useApp } from "@/store";
+import { loadUpdateStatus, useUpdate } from "@/update";
 
 function RecentMenu() {
   const { t } = useTranslation();
@@ -50,6 +52,23 @@ function RecentMenu() {
   );
 }
 
+/** The badge of a known update; it opens the dialog that offers it. */
+function UpdateBadge() {
+  const { t } = useTranslation();
+  const info = useUpdate((s) => s.info);
+  const [open, setOpen] = useState(false);
+  if (!info) return null;
+  return (
+    <>
+      <button className="btn" onClick={() => setOpen(true)}>
+        <Download size={13} />
+        {t("update.badge")}
+      </button>
+      {open && <UpdateDialog info={info} onLater={() => setOpen(false)} />}
+    </>
+  );
+}
+
 export function TopBar() {
   const { t } = useTranslation();
   const tabs = useApp((s) => s.tabs);
@@ -66,6 +85,7 @@ export function TopBar() {
   const runTitle = `${target ? t("top.runFile", { name: target }) : t("top.run")} (Ctrl+Enter)`;
   const status = run_?.status ?? (starting ? "preparing" : undefined);
   const done = run_?.done;
+  useEffect(() => void loadUpdateStatus(), []);
 
   return (
     <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-surface px-2">
@@ -152,6 +172,7 @@ export function TopBar() {
         <Square size={12} fill="currentColor" />
         {t("top.stop")}
       </button>
+      <UpdateBadge />
       <button className="btn-icon" title={t("top.settings")} aria-label={t("top.settings")} onClick={() => useApp.setState({ settingsOpen: true })}>
         <Settings size={16} />
       </button>

@@ -266,5 +266,15 @@
     "interpreter": "Interpreter",
     "interpreterApp": "Stepscope environment",
     "interpreterHint": "Change it in the top bar."
+  },
+  "update": {
+    "badge": "Update available",
+    "title": "Version {{version}} is available",
+    "installing": "Installing the update...",
+    "install": "Install and restart",
+    "later": "Later",
+    "saveFirst": "Save your files first",
+    "manual": "This install cannot update itself. Download the new version from:",
+    "copy": "Copy"
   }
 }

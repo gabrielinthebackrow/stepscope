@@ -1,4 +1,5 @@
 //! The update check (F43): asks the manifest of the latest release whether a newer version exists.
+use std::ops::Deref;
 use std::sync::Mutex;
 
 use serde::Serialize;
@@ -87,8 +88,8 @@ pub fn update_failed(detail: &str) -> String {
 /// at a time): that rejects with `run_active` or `install_running` before anything is downloaded.
 /// The package is downloaded, checked against the public key and only then replaces the executable
 /// path the updater was built with (on Linux, the AppImage); a failure rejects with `update_failed`.
-//NOTE: a run started after the check and during the download is not prevented here; UP5 ends
-// any run before the restart.
+//NOTE: a run started after the check and during the download is not prevented here;
+// `finish_install` ends any run before the restart.
 pub async fn install_update(runner: &Runner, updater: &Updater) -> Res<()> {
     match runner.busy() {
         Some(Busy::Run) => {
@@ -116,4 +117,31 @@ pub async fn install_update(runner: &Runner, updater: &Updater) -> Res<()> {
         .download_and_install(|_, _| {}, || {})
         .await
         .map_err(|e| update_failed(&e.to_string()))
+}
+
+/// After a successful install: ends the run and the app's other work (`Runner::shutdown`), then
+/// calls `restart`. Production passes `app.request_restart()`, which emits the exit events.
+pub async fn finish_install(runner: &Runner, restart: impl FnOnce()) {
+    runner.shutdown().await;
+    restart();
+}
+
+/// The updater's `on_before_exit` hook: on Windows the plugin exits the process after starting the
+/// installer, so this ends the run first, then calls `cleanup` (`app.cleanup_before_exit()`). A
+/// custom hook replaces the plugin's default one, which calls only `cleanup`.
+pub fn before_exit_hook<'a, T>(
+    runner: T,
+    cleanup: impl Fn() + Send + Sync + 'a,
+) -> impl Fn() + Send + Sync + 'a
+where
+    T: Deref<Target = Runner> + Send + Sync + 'a,
+{
+    move || {
+        // On a thread of its own: the hook runs inside the installing task, and blocking on the
+        // runtime from one of its threads panics.
+        std::thread::scope(|scope| {
+            scope.spawn(|| tauri::async_runtime::block_on(runner.shutdown()));
+        });
+        cleanup();
+    }
 }

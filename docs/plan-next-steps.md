@@ -3633,3 +3633,21 @@ Minor findings and candidates:
 - `tracer/tests/test_stdio.py` `test_each_overlapping_input_request_carries_the_prompt_of_its_own_thread` takes about 10 s per Python version: at exit MainThread also reads `sys.stdin.buffer.closed` and waits in the 2-party barrier until `timeout=10`. Fix: wait only while fewer than two threads have arrived (`if len(seen) < 2:`) or skip `threading.main_thread()`.
 - `docs/known-issues.md` line 88 ("Threads share one `sys.stdin` buffer") is partly stale: `stdin.prompt` is now thread-local, and the rare test failure it blames on the shared buffer was the interleaved print plus the shared prompt. Keep only the deferred `Stdin._buf` sharing (the H6 note above asked for this update).
 - Evidence gap on FL1: the old code did not fail in 30 or 300 single-test runs under load, nor in 30 full-binary runs, nor with `sys.setswitchinterval(1e-6)`. The race showed once in 400 loaded runs; the barrier test (fails 3 of 3 before the fix) and the broken-routing check (fails 10 of 10) are the deterministic evidence.
+
+## Fix lane B: updater: status and candidates
+
+Closed: UP5, UP7, UP8, RL7.
+
+All points closed.
+
+Minor findings:
+- UP5 `src-tauri/tests/updater.rs` `the_before_exit_hook_ends_the_run_then_cleans_up_once`: it checks `run_ended` only after `hook()` returns, so a hook that calls `cleanup` before the shutdown still passes (confirmed by swapping the order). Assert `run_ended(&h, pid)` inside the cleanup closure, as `install_ends_the_run_before_restart` does for the restart closure.
+- UP7 `src/components/UpdateDialog.test.tsx` "a known update shows the badge, and the status is asked once": it does not test the once-only guard (`rerender` never re-runs the `[]` effect; deleting `if (useUpdate.getState().asked) return;` keeps all tests green). Call `loadUpdateStatus()` twice, or render `TopBar` in `<StrictMode>` (dev does, `src/main.tsx:26`), and expect one `get_update_status` call.
+- UP7 the page behind the update dialog is not inert: `App.tsx:64,100` computes `inert` from the store flags of the dialogs it knows, and this dialog is TopBar state (the point forbids touching `App.tsx`). The overlay blocks clicks, Tab is trapped and `aria-modal` turns the shortcuts off, but a screen reader can still reach the workspace. Note the exception in the comment of `src/components/Modal.tsx:2`, or add the open state to the `dialog` condition when `App.tsx` is free.
+- UP8 `src/components/UpdateDialog.test.tsx` (deb/rpm test): `vi.unstubAllGlobals()` is the last line of the test body, so a failed assertion leaves the stubbed `navigator` for later tests. Move it to an `afterEach` or a `try/finally`.
+- UP8 `src/components/UpdateDialog.tsx`: while a tab is dirty the `autoFocus` Install button is disabled, so nothing in the dialog has focus on open (Escape and Tab to Later still work). Small a11y gap.
+- RL7 `.github/workflows/release.yml` deletes the draft with `gh release delete --yes`, not `--cleanup-tag` as the point says: a draft has no git tag, so `--cleanup-tag` failed with HTTP 422 after the delete (run 47948734355). The step checks that the draft and the tag are gone, so the point's intent holds.
+- RL7 / UP5 on a dry run where a build leg fails, `latest-json` is skipped (`needs.build.result == 'success'`), so its delete step is skipped and the dry-run draft stays until deleted by hand. A separate cleanup job with `if: always() && github.ref_type != 'tag'` would close it if wanted.
+
+Out-of-list candidates:
+- Windows only, unverified: `before_exit_hook` (`src-tauri/src/update.rs`) blocks the tokio worker that runs the install task while a scoped thread runs `tauri::async_runtime::block_on(runner.shutdown())`. If `shutdown` or `retire` awaits a task parked in that worker's LIFO slot (other workers cannot steal it), the shutdown could stall before the installer starts. Wrapping the scope in `tokio::task::block_in_place` would free that worker's queue. Watch for it in the Step 8 Windows test; not reproduced here.
