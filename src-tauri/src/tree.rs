@@ -5,12 +5,13 @@ pub const TAG_VAR: &str = "STEPSCOPE_RUN";
 
 /// A started process and everything it starts. Unix: the process group (the child is spawned
 /// as its leader), plus on Linux every process that carries the run's tag or descends from
-/// one, so `start_new_session` children are reached too. Windows: a Job Object that kills its
+/// one, and on macOS every descendant of the child found by parent pid, so
+/// `start_new_session` children are reached too. Windows: a Job Object that kills its
 /// processes when closed.
 ///
-/// Limit: on Unix other than Linux a descendant that left the process group is not stopped.
-/// On Linux one that left the group, scrubbed its environment and lost its parent is not
-/// stopped either.
+/// Limit: on Unix other than Linux and macOS a descendant that left the process group is not
+/// stopped. On macOS one whose parent exited before the kill is not stopped either. On Linux
+/// one that left the group, scrubbed its environment and lost its parent is not stopped.
 pub struct Tree(imp::Handle);
 
 impl Tree {
@@ -36,6 +37,9 @@ mod imp {
         pgid: i32,
         #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
         tag: String,
+        /// Start time of the child, to tell it from a later process that reuses its pid.
+        #[cfg(target_os = "macos")]
+        start: Option<u64>,
     }
 
     pub fn new(child: &tokio::process::Child, tag: &str) -> Result<Handle, String> {
@@ -43,12 +47,16 @@ mod imp {
         Ok(Handle {
             pgid: pid as i32,
             tag: tag.into(),
+            #[cfg(target_os = "macos")]
+            start: info(pid as i32).map(|(_, start)| start),
         })
     }
 
     pub fn kill(h: &Handle) {
         #[cfg(target_os = "linux")]
         kill_marked(h);
+        #[cfg(target_os = "macos")]
+        kill_descendants(h);
         // NOTE: once the whole group is gone its id could be reused by an unrelated group,
         // which needs a full pid wrap-around during one session.
         unsafe {
@@ -118,6 +126,98 @@ mod imp {
         }
         for pid in stopped {
             unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    }
+
+    /// Parent pid and start time (microseconds) of a process.
+    #[cfg(target_os = "macos")]
+    fn info(pid: i32) -> Option<(i32, u64)> {
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        let mut bsd: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let got = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                (&mut bsd as *mut libc::proc_bsdinfo).cast(),
+                size,
+            )
+        };
+        (got == size).then(|| {
+            let start = bsd.pbi_start_tvsec * 1_000_000 + bsd.pbi_start_tvusec;
+            (bsd.pbi_ppid as i32, start)
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn children(pid: i32) -> Vec<i32> {
+        let mut capacity = 64;
+        loop {
+            let mut pids = vec![0i32; capacity];
+            let bytes = (capacity * std::mem::size_of::<i32>()) as libc::c_int;
+            // Returns the number of pids, or -1.
+            let n = unsafe { libc::proc_listchildpids(pid, pids.as_mut_ptr().cast(), bytes) };
+            let n = usize::try_from(n).unwrap_or(0).min(capacity);
+            if n < capacity || capacity >= 1 << 16 {
+                pids.truncate(n);
+                pids.retain(|p| *p > 0);
+                return pids;
+            }
+            capacity *= 2;
+        }
+    }
+
+    /// The child and its descendants by parent pid, each with its start time. Only the
+    /// verified child seeds the walk, and each pid must still name the child of the process it
+    /// was listed under, so a reused pid cannot lead to strangers.
+    #[cfg(target_os = "macos")]
+    fn members(h: &Handle) -> std::collections::HashMap<i32, u64> {
+        let mut found = std::collections::HashMap::new();
+        let Some(start) = h.start.filter(|s| info(h.pgid).is_some_and(|i| i.1 == *s)) else {
+            return found;
+        };
+        found.insert(h.pgid, start);
+        let mut todo = vec![h.pgid];
+        while let Some(parent) = todo.pop() {
+            for pid in children(parent) {
+                match info(pid) {
+                    Some((ppid, start)) if ppid == parent && !found.contains_key(&pid) => {
+                        found.insert(pid, start);
+                        todo.push(pid);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        found
+    }
+
+    /// Stops the members until no new one shows up (a stopped process cannot fork), then kills
+    /// each one that still has the start time it had when found. Bounded: a fork bomb cannot
+    /// keep it scanning forever. The process group is killed afterwards by `kill`.
+    #[cfg(target_os = "macos")]
+    fn kill_descendants(h: &Handle) {
+        let same = |pid: i32, start: u64| info(pid).is_some_and(|i| i.1 == start);
+        let mut stopped = std::collections::HashMap::new();
+        for _ in 0..8 {
+            let fresh: Vec<(i32, u64)> = members(h)
+                .into_iter()
+                .filter(|(pid, _)| !stopped.contains_key(pid))
+                .collect();
+            if fresh.is_empty() {
+                break;
+            }
+            for (pid, start) in fresh {
+                if same(pid, start) {
+                    unsafe { libc::kill(pid, libc::SIGSTOP) };
+                    stopped.insert(pid, start);
+                }
+            }
+        }
+        for (pid, start) in stopped {
+            if same(pid, start) {
+                unsafe { libc::kill(pid, libc::SIGKILL) };
+            }
         }
     }
 

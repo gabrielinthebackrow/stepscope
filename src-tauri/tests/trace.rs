@@ -1426,7 +1426,15 @@ async fn assert_tracebacks_match_golden(source: &str, name: &str, segmented: boo
     let (run, _) = h.finished(source).await;
     let n = run.readable();
     let root = h.root().to_string_lossy().into_owned();
-    let norm = |t: &str| t.replace(&root, "<root>");
+    // Python prints the paths of the tracebacks with the separator of the system.
+    let norm = |t: &str| {
+        let t = t.replace(&root, "<root>");
+        if cfg!(windows) {
+            t.replace('\\', "/")
+        } else {
+            t
+        }
+    };
     if segmented {
         // The tracer stores segments itself now: the rewrite only changes rows it left whole.
         rewrite_as_segments(&run.db);

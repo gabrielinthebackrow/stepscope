@@ -1,8 +1,9 @@
 //! Saving without ever leaving a half-written file in place of the old one: the text goes to a
 //! synced temporary file in the same folder, which then replaces the file in one rename. A failure
 //! at any point leaves the old file as it was. (The fs plugin truncates the destination first.)
-//! In a folder we cannot write to, a file we can write is rewritten in place, with the old bytes
-//! put back if that fails; a crash in the middle of that write is the one case that can lose text.
+//! In a folder we cannot write to, or one that refuses the rename (a sticky folder, a file of
+//! another user), a file we can write is rewritten in place, with the old bytes put back if that
+//! fails; a crash in the middle of that write is the one case that can lose text.
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -51,6 +52,25 @@ pub fn write_atomic_with_create(
     create: impl FnOnce(&Path) -> io::Result<File>,
     fill: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> io::Result<()> {
+    write_atomic_with_seams(path, create, |from, to| fs::rename(from, to), fill)
+}
+
+/// `rename` puts the temporary file in place; a test makes it fail with PermissionDenied, as a
+/// sticky folder does for a file of another user.
+pub fn write_atomic_with_rename(
+    path: &Path,
+    rename: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    fill: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
+    write_atomic_with_seams(path, create_temp, rename, fill)
+}
+
+fn write_atomic_with_seams(
+    path: &Path,
+    create: impl FnOnce(&Path) -> io::Result<File>,
+    rename: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    fill: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
     if !path.is_absolute() {
         return Err(invalid("the path is not absolute"));
     }
@@ -94,14 +114,26 @@ pub fn write_atomic_with_create(
     })();
     drop(file);
     //NOTE: the folder itself is not synced: after a power loss the old file may come back, never a partial one.
-    let result = written.and_then(|()| fs::rename(&temp, &target));
-    if result.is_err() {
+    if let Err(err) = written {
+        drop(fs::remove_file(&temp));
+        return Err(err);
+    }
+    let result = rename(&temp, &target);
+    // A sticky folder (a shared /tmp) refuses the rename over a file of another user, which we
+    // may still write: the text already in the temporary file is written in place instead.
+    if let Err(err) = &result {
+        if existing.is_some() && err.kind() == io::ErrorKind::PermissionDenied {
+            if let Ok(bytes) = fs::read(&temp) {
+                drop(fs::remove_file(&temp));
+                return write_in_place(&target, |file| file.write_all(&bytes));
+            }
+        }
         drop(fs::remove_file(&temp));
     }
     result
 }
 
-/// For a folder we cannot create files in: no temporary file is possible, so the old bytes are kept
+/// For a folder we cannot create files in, or replace this file in: no atomic save is possible, so the old bytes are kept
 /// in memory and put back when the write fails.
 fn write_in_place(target: &Path, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
     let old = fs::read(target)?;

@@ -5,6 +5,7 @@ use std::path::Path;
 
 use stepscope_lib::atomic_write::{
     save_failed, write_atomic, write_atomic_with, write_atomic_with_create,
+    write_atomic_with_rename,
 };
 
 const ORIGINAL: &str = "print('original')\n";
@@ -159,6 +160,63 @@ fn another_temporary_file_error_is_not_a_reason_to_write_in_place() {
     assert_eq!(fs::read_to_string(&path).unwrap(), ORIGINAL);
 }
 
+#[test]
+fn a_rename_denied_over_a_writable_file_writes_in_place_and_leaves_no_temporary() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = saved(dir.path());
+    write_atomic_with_rename(
+        &path,
+        |_, _| Err(io::ErrorKind::PermissionDenied.into()),
+        |file| file.write_all(b"y = 1\n"),
+    )
+    .unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "y = 1\n");
+    assert_eq!(names(dir.path()), ["main.py"]);
+}
+
+#[test]
+fn a_permission_error_while_filling_is_not_a_reason_to_write_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = saved(dir.path());
+    let err = write_atomic_with(&path, |file| {
+        file.write_all(b"print('half of the new")?;
+        Err(io::ErrorKind::PermissionDenied.into())
+    })
+    .unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(fs::read_to_string(&path).unwrap(), ORIGINAL);
+    assert_eq!(names(dir.path()), ["main.py"]);
+}
+
+#[test]
+fn another_rename_error_is_not_a_reason_to_write_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = saved(dir.path());
+    let err = write_atomic_with_rename(
+        &path,
+        |_, _| Err(io::Error::other("cross-device")),
+        |file| file.write_all(b"y = 1\n"),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("cross-device"), "{err}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), ORIGINAL);
+    assert_eq!(names(dir.path()), ["main.py"]);
+}
+
+#[test]
+fn a_rename_denied_for_a_new_file_is_an_error_and_leaves_no_temporary() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("new.py");
+    let err = write_atomic_with_rename(
+        &path,
+        |_, _| Err(io::ErrorKind::PermissionDenied.into()),
+        |file| file.write_all(b"y = 1\n"),
+    )
+    .unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    assert!(names(dir.path()).is_empty());
+}
+
 #[cfg(unix)]
 mod unix_access {
     use super::*;
@@ -239,9 +297,61 @@ mod unix_access {
         assert_eq!(names(dir.path()), ["main.py"]);
     }
 
+    /// A child started while another test holds a file open for writing inherits that descriptor
+    /// until it execs, and then running that file fails with ETXTBSY: tests that start programs
+    /// take this lock around the file they write and the start.
+    static SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    const AS_NOBODY: &str = "STEPSCOPE_SAVE_AS_NOBODY";
+
+    // A real sticky folder: the file belongs to root and anyone can write it, so the rename of
+    // another user fails with EPERM. Needs root, to make the file and to become uid 65534: the
+    // test runs itself again, and that second process drops to uid 65534 and saves.
+    #[test]
+    fn another_users_writable_file_in_a_sticky_folder_is_saved_in_place() {
+        if let Some(path) = std::env::var_os(AS_NOBODY) {
+            // SAFETY: plain setters in a process that has not started any thread of its own.
+            let dropped = unsafe {
+                libc::setgroups(0, std::ptr::null()) == 0
+                    && libc::setgid(65534) == 0
+                    && libc::setuid(65534) == 0
+            };
+            assert!(dropped, "cannot become uid 65534");
+            write_atomic(Path::new(&path), "y = 1\n").unwrap();
+            return;
+        }
+        if !is_root() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        chmod(dir.path(), 0o1777);
+        let path = saved(dir.path());
+        chmod(&path, 0o666);
+        let spawning = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "unix_access::another_users_writable_file_in_a_sticky_folder_is_saved_in_place",
+            ])
+            .env(AS_NOBODY, &path)
+            .output()
+            .unwrap();
+        drop(spawning);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "the save as uid 65534 failed: {stdout}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "y = 1\n");
+        assert_eq!(names(dir.path()), ["main.py"]);
+    }
+
     /// Kills the child on drop so that the tempdir can be removed.
+    #[cfg(target_os = "linux")]
     struct Running(std::process::Child);
 
+    #[cfg(target_os = "linux")]
     impl Drop for Running {
         fn drop(&mut self) {
             drop(self.0.kill());
@@ -254,12 +364,14 @@ mod unix_access {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_file_that_cannot_be_opened_for_writing_is_refused_whatever_its_mode_bits() {
+        let spawning = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         // Named `sleep`: a multicall coreutils binary picks its program from its own name.
         let path = dir.path().join("sleep");
         fs::copy("/bin/sleep", &path).unwrap();
         chmod(&path, 0o755);
         let mut child = Running(std::process::Command::new(&path).arg("60").spawn().unwrap());
+        drop(spawning);
         assert!(
             child.0.try_wait().unwrap().is_none(),
             "the program is not running"

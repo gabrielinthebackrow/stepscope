@@ -1166,6 +1166,10 @@ async fn close_waits_for_a_read_whose_caller_was_cancelled() {
     }
 }
 
+// Not on Windows: tokio reads the child's pipes on the blocking pool there, so with one blocking
+// thread no event ever arrives. The app runs on a pool of many threads; the race it checks is in
+// code that does not depend on the system.
+#[cfg(not(windows))]
 #[test]
 fn stop_emits_no_done_once_close_retired_the_run() {
     // One blocking thread: the final step-count read of Stop waits behind a barrier.
@@ -1266,6 +1270,7 @@ async fn a_start_rejected_by_shutdown_does_not_recreate_the_cache_folder() {
 
 /// Starts a sleeping Python that is not in the process group (`start_new_session`), or that
 /// is an orphan of a launcher that already exited. Both write their pid.
+#[cfg(target_os = "linux")]
 fn detached_program(root: &Path) -> String {
     format!(
         "import subprocess, sys, time\n\
@@ -1278,6 +1283,7 @@ fn detached_program(root: &Path) -> String {
     )
 }
 
+#[cfg(target_os = "linux")]
 async fn detached_pids(root: &Path) -> Vec<u32> {
     for _ in 0..600 {
         let text = std::fs::read_to_string(root.join("pids")).unwrap_or_default();
@@ -1907,4 +1913,46 @@ async fn a_stop_in_the_exit_handler_leaves_no_uncaught_bucket() {
     run.stop().await;
     assert_eq!(status_of(&events.done().await), "stopped");
     assert_eq!(timeline_marks(&run).await, (false, true));
+}
+
+/// N6: a child the program started in its own session is gone within 1 s of Stop or Close.
+#[cfg(target_os = "macos")]
+async fn detached_child_is_gone_within_a_second(via_close: bool) {
+    let h = Harness::new();
+    let source = format!(
+        "import subprocess, sys, time\n\
+         sleeper = 'import os, time; open({0:?}, \"w\").write(str(os.getpid())); time.sleep(300)'\n\
+         subprocess.Popen([sys.executable, '-c', sleeper], start_new_session=True)\n\
+         while True:\n    time.sleep(0.01)\n",
+        h.root().join("pid").to_string_lossy()
+    );
+    let (id, mut events) = h.run_source(&source).await;
+    let pid: u32 = wait_for_file(&h.root().join("pid")).await.parse().unwrap();
+    events.until(is_progress).await;
+    if via_close {
+        h.runner.close(id).await.unwrap();
+    } else {
+        h.runner.get(id).unwrap().stop().await;
+        assert_eq!(status_of(&events.done().await), "stopped");
+    }
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while !gone(pid) {
+        assert!(
+            Instant::now() < deadline,
+            "the detached child {pid} is still alive 1 s after the run ended"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn stop_kills_a_detached_child_within_a_second() {
+    detached_child_is_gone_within_a_second(false).await;
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn close_kills_a_detached_child_within_a_second() {
+    detached_child_is_gone_within_a_second(true).await;
 }
