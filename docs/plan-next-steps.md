@@ -980,3 +980,13 @@ Candidates (outside the list):
 
 - Once a file is pinned there is no way back to Q12's "else the active tab": the flag marker replaces the Set-as-entry button (`FileTree.tsx:88-101`) and only opening a folder clears `project.entry`. If the pinned file is deleted or renamed outside the app, every Run reports the read error (`controller.ts:487-492`) and runs nothing. Decide on a "Clear entry" action, or clearing the pin when the read fails with file not found.
 - The file list is read only on a change of root (`FileTree.tsx:38-40`): a file made by Save As or outside the app never shows, and after a failed listing the sidebar stays empty with no retry. Possible fix: reload after a save inside the root, on `openFolder`, and with a refresh button.
+
+## Step 4 recovery lane 8 E2E input: status and candidates
+
+Closed: X4 (`e2e/input.spec.mjs`: `input()` answered from the console input field, `Name? Ada` and `Hi Ada` in the console). All points closed.
+
+Minor findings:
+
+- The developer's report of a red gate was wrong. The N2 numbers it quotes (p95 42 ms, medians 16.6 and 45.9 ms against 16 ms) come from `browser-check` run without `STEPSCOPE_N2_SCALE=3`, the approved VPS setting (see above). With the scale exported, `npm run browser-check` passes (28.3, 16.6 and 36.6 ms against 48 ms). No budget needs loosening, and the diff only touches `e2e/*`.
+
+Candidates (outside the list): none.

@@ -44,7 +44,8 @@ describe("main flow", () => {
     await browser.refresh();
     await $('[aria-label="Recent files"]').click();
     await $('[role="menuitem"]').click();
-    assert.equal(await $('header [role="tab"][aria-selected="true"]').getText(), "sample.py");
+    // The file is read asynchronously: the tab appears a moment after the click.
+    await waitFor(async () => (await $('header [role="tab"][aria-selected="true"]').getText()) === "sample.py", "sample.py did not open");
     await $("button=Run").click();
     await atStep(1);
     await waitFor(async () => (await $("header").getText()).includes("Finished"), "the run did not finish");
