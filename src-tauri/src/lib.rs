@@ -286,6 +286,7 @@ async fn install_update<R: Runtime>(app: AppHandle<R>, runner: State<'_, Runner>
 /// `resources` is the `resources` folder of the bundle.
 fn setup<R: Runtime>(app: &AppHandle<R>, runs_dir: PathBuf, resources: PathBuf, data_dir: PathBuf) {
     runner::cleanup_stale(&runs_dir);
+    runner::cleanup_stale(&data_dir.join("pip-tmp"));
     app.manage(Runner::new(
         runs_dir,
         resources.join("tracer").join("run.py"),
@@ -1078,6 +1079,10 @@ mod tests {
             std::fs::create_dir_all(runs.join(pid.to_string())).unwrap();
             std::fs::write(runs.join(pid.to_string()).join("1.sqlite"), b"x").unwrap();
         }
+        let pip_tmp = dir.path().join("pip-tmp");
+        for pid in [dead_pid, live.id()] {
+            std::fs::create_dir_all(pip_tmp.join(pid.to_string()).join("0")).unwrap();
+        }
 
         let app = mock_builder().build(mock_context(noop_assets())).unwrap();
         setup(
@@ -1089,6 +1094,9 @@ mod tests {
         // TDD 5.3: leftovers of dead sessions go, live ones stay.
         assert!(!runs.join(dead_pid.to_string()).exists());
         assert!(runs.join(live.id().to_string()).exists());
+        // The pip folders of dead processes go too: a crash or a locked file leaves them.
+        assert!(!pip_tmp.join(dead_pid.to_string()).exists());
+        assert!(pip_tmp.join(live.id().to_string()).exists());
         live.kill().unwrap();
         live.wait().unwrap();
         // TDD 5.2: the app environment appears without any start_run.

@@ -7,45 +7,11 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{status_of, Harness};
+use common::{lines_into, offline_index, status_of, Harness};
 use stepscope_lib::packages::{PipEvent, PipResult, PipStatus};
 use stepscope_lib::trace;
 use stepscope_lib::tree::process_alive;
 use tokio::sync::mpsc::unbounded_channel;
-
-const BUILD_WHEEL: &str = r#"
-import sys, zipfile
-files = {
-    'stepscope_probe.py': 'VALUE = 42\n',
-    'stepscope_probe-1.0.dist-info/METADATA': 'Metadata-Version: 2.1\nName: stepscope-probe\nVersion: 1.0\n',
-    'stepscope_probe-1.0.dist-info/WHEEL': 'Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n',
-}
-record = ''.join(f'{name},,\n' for name in files) + 'stepscope_probe-1.0.dist-info/RECORD,,\n'
-files['stepscope_probe-1.0.dist-info/RECORD'] = record
-with zipfile.ZipFile(sys.argv[1], 'w') as z:
-    for name, text in files.items():
-        z.writestr(name, text)
-"#;
-
-/// A folder with `stepscope_probe-1.0-py3-none-any.whl`, and the pip variables that make pip use only it.
-fn offline_index(dir: &Path) -> Vec<(String, String)> {
-    let links = dir.join("links");
-    std::fs::create_dir(&links).unwrap();
-    let built = Command::new(common::python())
-        .args(["-c", BUILD_WHEEL])
-        .arg(links.join("stepscope_probe-1.0-py3-none-any.whl"))
-        .env_remove("PYTHONHOME")
-        .env_remove("PYTHONPATH")
-        .status()
-        .unwrap();
-    assert!(built.success());
-    let var = |k: &str, v: &Path| (k.to_string(), v.to_string_lossy().into_owned());
-    vec![
-        ("PIP_NO_INDEX".into(), "1".into()),
-        var("PIP_FIND_LINKS", &links),
-        var("PIP_CACHE_DIR", &dir.join("pip-cache")),
-    ]
-}
 
 /// A source package whose build backend writes the temporary folder it runs in to the file named
 /// by SLOW_BUILD_MARK and then sleeps (a `setup.py` that sleeps, without needing setuptools).
@@ -123,19 +89,8 @@ fn output_text(run: &stepscope_lib::runner::Run) -> String {
         .collect()
 }
 
-fn lines_into(lines: &Arc<Mutex<Vec<String>>>) -> impl Fn(PipEvent) + Send + Sync + 'static {
-    let lines = lines.clone();
-    move |PipEvent::Line { text }| lines.lock().unwrap().push(text)
-}
-
-/// `an_install_cannot_be_redirected_outside_the_environment` sets `PIP_USER` and others in the
-/// environment of the test process, which makes `pip list` list nothing: the tests that run
-/// `pip list` take this lock too.
-static PIP_ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
 #[tokio::test]
 async fn pip_list_names_pip_in_the_app_environment() {
-    let _env = PIP_ENV.lock().await;
     let h = Harness::new();
     // The first call creates the environment, as `start_run` does.
     let list = h.runner.pip_list().await.unwrap();
@@ -152,95 +107,7 @@ async fn pip_list_names_pip_in_the_app_environment() {
 }
 
 #[tokio::test]
-async fn pip_never_imports_modules_from_the_launch_folder() {
-    let launch = common::LaunchFolder::new();
-    let h = Harness::new();
-    *h.runner.pip_env.lock().unwrap() = offline_index(h.dir.path());
-
-    // The environment is made, pip lists real packages, and an install that cannot succeed fails.
-    let list = h.runner.pip_list().await.unwrap();
-    assert!(list.iter().any(|p| p.name == "pip"), "{list:?}");
-    assert!(!list.iter().any(|p| p.name == "fake-pip"), "{list:?}");
-    let lines = Arc::new(Mutex::new(vec![]));
-    let result = h
-        .runner
-        .pip_install("not-there", lines_into(&lines))
-        .await
-        .unwrap();
-    let text = lines.lock().unwrap().join("\n");
-    assert_eq!(result.status, PipStatus::Failed, "{text}");
-    assert!(!launch.pip_ran(), "the pip.py of the launch folder ran");
-}
-
-/// Sets an environment variable of the test process (the app inherits its environment) and
-/// removes it when dropped.
-struct EnvVar(&'static str);
-
-impl EnvVar {
-    fn set(name: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
-        std::env::set_var(name, value);
-        EnvVar(name)
-    }
-}
-
-impl Drop for EnvVar {
-    fn drop(&mut self) {
-        std::env::remove_var(self.0);
-    }
-}
-
-#[tokio::test]
-async fn an_install_cannot_be_redirected_outside_the_environment() {
-    let _env = PIP_ENV.lock().await;
-    let h = Harness::new();
-    *h.runner.pip_env.lock().unwrap() = offline_index(h.dir.path());
-    let target = h.dir.path().join("target");
-    std::fs::create_dir(&target).unwrap();
-    let conf = h.dir.path().join("pip.conf");
-    std::fs::write(&conf, format!("[install]\ntarget = {}\n", target.display())).unwrap();
-    let cases = [
-        ("PIP_TARGET", target.as_os_str()),
-        ("PIP_PREFIX", target.as_os_str()),
-        ("PIP_ROOT", target.as_os_str()),
-        ("PIP_USER", "1".as_ref()),
-        ("PIP_CONFIG_FILE", conf.as_os_str()),
-    ];
-    let python = |args: &[&str]| {
-        let out = Command::new(h.runner.app_python().as_os_str())
-            .args(args)
-            .current_dir(h.dir.path())
-            .output()
-            .unwrap();
-        (
-            out.status.success(),
-            String::from_utf8_lossy(&out.stderr).into_owned(),
-        )
-    };
-    for (name, value) in cases {
-        let _var = EnvVar::set(name, value);
-        let lines = Arc::new(Mutex::new(vec![]));
-        let result = h
-            .runner
-            .pip_install("stepscope-probe", lines_into(&lines))
-            .await
-            .unwrap();
-        let text = lines.lock().unwrap().join("\n");
-        assert_eq!(result.status, PipStatus::Ok, "{name}: {text}");
-        let (imported, stderr) = python(&["-c", "import stepscope_probe"]);
-        assert!(
-            imported,
-            "{name}: the package is not in the environment: {stderr}"
-        );
-        let left: Vec<_> = std::fs::read_dir(&target).unwrap().collect();
-        assert!(left.is_empty(), "{name}: {left:?}");
-        let (removed, stderr) = python(&["-m", "pip", "uninstall", "-y", "stepscope-probe"]);
-        assert!(removed, "{name}: {stderr}");
-    }
-}
-
-#[tokio::test]
 async fn installs_a_package_and_a_run_imports_it_and_a_missing_one_fails() {
-    let _env = PIP_ENV.lock().await;
     let h = Harness::new();
     *h.runner.pip_env.lock().unwrap() = offline_index(h.dir.path());
 
@@ -383,16 +250,8 @@ async fn hang_pip(h: &Harness) -> Hung {
         pid.to_string_lossy()
     );
     std::fs::write(Path::new(site.trim()).join("sitecustomize.py"), code).unwrap();
-    // The child inherits the environment of the test process, and a caller's `PIP_NO_INDEX=1` or
-    // `PIP_EXTRA_INDEX_URL` would end pip before the cancel: every inherited `PIP_*` setting is
-    // emptied (pip reads an empty value as unset; `PIP_CONFIG_FILE` stays, it keeps the null device
-    // that `install_command` sets), and the loopback index is the only one left.
-    let mut env: Vec<(String, String)> = std::env::vars_os()
-        .filter_map(|(name, _)| name.into_string().ok())
-        .filter(|name| name.starts_with("PIP_") && name != "PIP_CONFIG_FILE")
-        .map(|name| (name, String::new()))
-        .collect();
-    env.push(("PIP_INDEX_URL".into(), url));
+    // The shared setup removed the inherited `PIP_*` settings: the loopback index is the only one.
+    let env = vec![("PIP_INDEX_URL".to_string(), url)];
     *h.runner.pip_env.lock().unwrap() = env;
     Hung {
         _listener: listener,
@@ -618,4 +477,68 @@ async fn an_install_right_after_done_waits_for_the_process_to_exit() {
     let result = h.runner.pip_install("not-there", |_| {}).await.unwrap();
     assert_eq!(result.status, PipStatus::Failed, "{result:?}");
     assert!(marker.exists(), "the install did not wait for the exit");
+}
+
+/// The app venv under another name: `env/bin/python3`, as PATH discovery can list it (a Windows
+/// venv has only `Scripts\python.exe`, so the tests that use it are for Unix).
+#[cfg(unix)]
+fn app_venv_alias(h: &Harness) -> String {
+    let alias = h.runner.app_python().with_file_name("python3");
+    assert!(alias.exists(), "{alias:?}");
+    alias.to_string_lossy().into_owned()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_run_through_another_path_of_the_app_venv_is_a_run_with_the_app_venv() {
+    let h = Harness::new();
+    h.runner.ensure_env().await.unwrap();
+    // The run is in another app instance, so only the use lock on the data folder can refuse.
+    let b = second_instance(&h);
+    let mut cfg = endless(&h, false);
+    cfg.interpreter = app_venv_alias(&h);
+    let id = b.start(cfg, |_| {}).await.unwrap();
+
+    let refused = h.runner.pip_install("x", |_| {}).await.unwrap_err();
+    assert_eq!(code_of(&refused), "run_active", "{refused}");
+
+    b.close(id).await.unwrap();
+    *h.runner.pip_env.lock().unwrap() = vec![("PIP_NO_INDEX".into(), "1".into())];
+    let done = once_released("run_active", || h.runner.pip_install("not-there", |_| {})).await;
+    assert_eq!(done.status, PipStatus::Failed, "{done:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn no_run_through_another_path_of_the_app_venv_during_an_install() {
+    let h = Harness::new();
+    let hung = hang_pip(&h).await;
+    let install = h.runner.pip_install("slow-one", |_| {});
+    let during = async {
+        pip_pid(&hung).await;
+        let mut cfg = endless(&h, false);
+        cfg.interpreter = app_venv_alias(&h);
+        let b = second_instance(&h);
+        let refused = b.start(cfg, |_| {}).await.unwrap_err();
+        assert_eq!(code_of(&refused), "install_running", "{refused}");
+        // A venv of the user is another environment: it runs during the install.
+        let user = h.dir.path().join("user-venv");
+        let made = Command::new(common::python())
+            .args(["-m", "venv", "--without-pip"])
+            .arg(&user)
+            .env_remove("PYTHONHOME")
+            .env_remove("PYTHONPATH")
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let mut cfg = endless(&h, false);
+        cfg.interpreter = stepscope_lib::pyenv::venv_python(&user)
+            .to_string_lossy()
+            .into_owned();
+        let id = b.start(cfg, |_| {}).await.unwrap();
+        b.close(id).await.unwrap();
+        h.runner.pip_cancel();
+    };
+    let (result, ()) = tokio::join!(install, during);
+    assert_eq!(result.unwrap().status, PipStatus::Cancelled);
 }

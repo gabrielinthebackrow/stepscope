@@ -225,7 +225,15 @@
     "run_active": "Un'esecuzione è attiva. Fermala e riprova.",
     "install_running": "Un'installazione di pacchetti è in corso. Attendi che finisca o annullala.",
     "update_failed": "L'aggiornamento non è riuscito: {{detail}}",
-    "env_failed": "Impossibile preparare l'ambiente Python ({{step}}): {{detail}}"
+    "env_failed": "Impossibile preparare l'ambiente Python ($t(codes.env_steps.{{step}})): {{detail}}",
+    "env_steps": {
+      "probe": "verifica del Python incluso",
+      "data": "cartella dei dati",
+      "copy": "copia del Python",
+      "venv": "creazione dell'ambiente",
+      "ensurepip": "installazione di pip",
+      "lock": "blocco dell'ambiente"
+    }
   },
   "shortcuts": {
     "run": "Esegui",

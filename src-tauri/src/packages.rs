@@ -130,11 +130,14 @@ pub struct PipPackage {
 /// Runs `<python> -I -m pip list --format=json --disable-pip-version-check` in `cwd` (the app
 /// data folder, so no module of the launch folder is imported) with the environment of the app
 /// interpreter and a 30 s limit (the process is killed when it is over). A failure is the last
-/// error line of pip.
+/// error line of pip. `PIP_USER` and `PIP_PATH` are removed: they narrow the listing to the user
+/// site or to a folder.
 pub async fn pip_list(python: &Path, cwd: &Path) -> Res<Vec<PipPackage>> {
     let mut cmd = Command::new(python);
     pyenv::clean_python_env(&mut cmd);
-    cmd.current_dir(cwd)
+    cmd.env_remove("PIP_USER")
+        .env_remove("PIP_PATH")
+        .current_dir(cwd)
         .args([
             "-I",
             "-m",
@@ -188,7 +191,14 @@ pub struct PipResult {
 
 /// Install-destination settings pip reads from the environment: any of them would send the
 /// package outside the app environment.
-const DESTINATION_VARS: [&str; 4] = ["PIP_TARGET", "PIP_PREFIX", "PIP_ROOT", "PIP_USER"];
+/// `PIP_PYTHON` (pip 22.3 and later) sends the install to another interpreter.
+const DESTINATION_VARS: [&str; 5] = [
+    "PIP_TARGET",
+    "PIP_PREFIX",
+    "PIP_ROOT",
+    "PIP_USER",
+    "PIP_PYTHON",
+];
 
 /// `pip install` of `items` (already checked by `parse_spec`, so they come after `--`) in `cwd`
 /// (the app data folder, so no module of the launch folder is imported) and in its own process

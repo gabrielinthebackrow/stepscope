@@ -520,7 +520,7 @@ export interface Commands {
   pip_install: { args: { spec: string; onEvent: Channel<PipEvent> }; result: PipResult };
   /** Kills the running `pip_install`, which then resolves `cancelled`. Does nothing when none runs. */
   pip_cancel: { args: Record<never, never>; result: null };
-  /** The `.py` files under the absolute folder `root`, as sorted relative paths with `/`. Skips `.venv`, `venv`, `env`, `site-packages`, `__pycache__`, `.git` and `node_modules`; at most 5000 (`truncated`). */
+  /** The `.py` files under the absolute folder `root`, as sorted relative paths with `/`. Skips folders whose name starts with `.` (`.venv`, `.git`, `.cache`, ...) and `venv`, `env`, `site-packages`, `dist-packages`, `__pycache__` and `node_modules`; at most 5000 (`truncated`). */
   list_project_files: { args: { root: string }; result: ProjectFiles };
   /** Replaces the file at the absolute `path` with `text` whole or not at all: a failed save leaves the old file. */
   write_text_file_atomic: { args: { path: string; text: string }; result: null };

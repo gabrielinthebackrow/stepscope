@@ -61,3 +61,20 @@ test("text that looks like JSON but is not a coded error is returned as it is", 
 test("an Error that carries the coded text is translated too", () => {
   expect(translateError(new Error(tooOld))).toBe(translateError(tooOld));
 });
+
+test("an env_failed error names its step in the UI language, for every step", async () => {
+  for (const step of ["probe", "data", "copy", "venv", "ensurepip", "lock"]) {
+    const error = coded("env_failed", { step, detail: "disk on fire" });
+    await i18n.changeLanguage("en");
+    const english = translateError(error);
+    expect(english).toContain("disk on fire");
+    expect(english).not.toContain("env_steps");
+    expect(english).not.toContain(`(${step})`);
+    await i18n.changeLanguage("it");
+    const italian = translateError(error);
+    expect(italian).toContain("disk on fire");
+    expect(italian).not.toContain("env_steps");
+    expect(italian).not.toContain(`(${step})`);
+    expect(italian).not.toBe(english);
+  }
+});

@@ -153,17 +153,21 @@ async fn environment_without_pip_gets_pip_and_keeps_packages() {
 
 #[tokio::test]
 async fn repairing_an_environment_without_pip_ignores_the_launch_folder() {
-    let launch = common::LaunchFolder::new();
     let dir = tempfile::tempdir().unwrap();
-    let env = dir.path().join("env");
     let bundled = pyenv::bundled_python(&common::resources());
-    let made = Command::new(&bundled)
-        .args(["-m", "venv", "--without-pip"])
-        .arg(&env)
-        .status()
-        .unwrap();
-    assert!(made.success());
+    // A ready environment, then what a damaged one looks like: no pip and no ready marker, so
+    // `ensure` finds `-m pip` failing and has to reach `ensurepip`.
+    let python = pyenv::ensure(&bundled, dir.path()).await.unwrap();
+    let site = purelib(&python);
+    for entry in std::fs::read_dir(&site).unwrap().flatten() {
+        if entry.file_name().to_string_lossy().starts_with("pip") {
+            let path = entry.path();
+            std::fs::remove_dir_all(&path).unwrap();
+        }
+    }
+    std::fs::remove_file(dir.path().join("env").join(".stepscope-ready")).unwrap();
 
+    let launch = common::LaunchFolder::new().await;
     let python = pyenv::ensure(&bundled, dir.path()).await.unwrap();
     // Run in the data folder, not in the launch folder that holds the fake pip.py.
     let pip = Command::new(&python)
@@ -496,4 +500,55 @@ async fn a_failed_venv_is_the_coded_error_env_failed_with_the_step() {
     assert_eq!(error["params"]["step"], "venv");
     let detail = error["params"]["detail"].as_str().unwrap();
     assert!(detail.contains("venv exploded"), "detail: {detail}");
+}
+
+fn env_failed_step(error: &str) -> String {
+    let error: serde_json::Value = serde_json::from_str(error)
+        .unwrap_or_else(|_| panic!("the error is not coded JSON: {error}"));
+    assert_eq!(error["code"], "env_failed");
+    assert!(error["params"]["detail"].is_string());
+    error["params"]["step"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn a_bundled_python_that_cannot_start_is_env_failed_with_the_step_probe() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("no-such-python");
+    let (_keep, stop) = tokio::sync::watch::channel(false);
+
+    let error = pyenv::ensure_until(&missing, &dir.path().join("data"), stop)
+        .await
+        .unwrap_err();
+
+    assert_eq!(env_failed_step(&error), "probe");
+}
+
+#[tokio::test]
+async fn a_data_folder_that_cannot_be_made_is_env_failed_with_the_step_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a-file");
+    std::fs::write(&file, "").unwrap();
+    let (_keep, stop) = tokio::sync::watch::channel(false);
+
+    // A path under a regular file: the folder cannot be created, whatever the permissions.
+    let error = pyenv::ensure_until(
+        &pyenv::bundled_python(&common::resources()),
+        &file.join("data"),
+        stop,
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(env_failed_step(&error), "data");
+}
+
+#[test]
+fn use_env_in_a_data_folder_that_cannot_be_made_is_env_failed_with_the_step_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a-file");
+    std::fs::write(&file, "").unwrap();
+
+    let error = pyenv::use_env(&file.join("data"), false).unwrap_err();
+
+    assert_eq!(env_failed_step(&error), "data");
 }

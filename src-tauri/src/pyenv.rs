@@ -117,7 +117,7 @@ fn python_command(python: &Path, args: &[&str], cwd: &Path, tag: &str) -> Comman
 static NEXT_TAG: AtomicU64 = AtomicU64::new(1);
 
 /// The coded error `env_failed` of the first-Run environment preparation: `step` is one of
-/// `copy`, `venv`, `ensurepip` and `lock`, `detail` the OS or Python text.
+/// `probe`, `data`, `copy`, `venv`, `ensurepip` and `lock`, `detail` the OS or Python text.
 fn env_failed(step: &str, what: &str, detail: &str) -> String {
     crate::interpreters::coded(
         "env_failed",
@@ -127,7 +127,7 @@ fn env_failed(step: &str, what: &str, detail: &str) -> String {
 }
 
 /// Runs `python args`; an error carries `what` and the stderr of the process when it fails: the
-/// coded `env_failed` of `step`, or plain text when `step` is `None` (the probe).
+/// coded `env_failed` of `step`.
 /// Starting an interpreter that was just copied can fail with "text file busy": another thread
 /// forked while the copy held the file open for writing, and the child keeps that descriptor
 /// until it runs its own program. It goes away in milliseconds, so the start is tried again.
@@ -137,13 +137,10 @@ async fn run_checked(
     python: &Path,
     args: &[&str],
     cwd: &Path,
-    (what, step): (&str, Option<&str>),
+    (what, step): (&str, &str),
     stop: &Stop,
 ) -> Res<std::process::Output> {
-    let fail = |detail: String| match step {
-        Some(step) => env_failed(step, what, &detail),
-        None => format!("cannot {what}: {detail}"),
-    };
+    let fail = |detail: String| env_failed(step, what, &detail);
     let tag = format!(
         "bootstrap-{}-{}",
         std::process::id(),
@@ -247,13 +244,17 @@ async fn runtime_dir(bundled: &Path, data: &Path, stop: &Stop) -> Res<PathBuf> {
         bundled,
         &version,
         data,
-        ("probe the bundled Python", None),
+        ("probe the bundled Python", "probe"),
         stop,
     )
     .await?;
     let version = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     if version.is_empty() {
-        return Err("the bundled Python printed no version".into());
+        return Err(env_failed(
+            "probe",
+            "probe the bundled Python",
+            "it printed no version",
+        ));
     }
     Ok(data.join("runtime").join(version))
 }
@@ -327,9 +328,16 @@ pub(crate) fn install_running() -> String {
 /// the env, and an install excludes runs and other installs, also in another app instance. A
 /// conflict is the coded error `install_running` (an install holds it) or `run_active`.
 pub fn use_env(data: &Path, exclusive: bool) -> Res<std::fs::File> {
-    let failed = |e: std::io::Error| format!("cannot lock the app environment: {e}");
-    std::fs::create_dir_all(data).map_err(failed)?;
-    let file = std::fs::File::create(data.join("env.use")).map_err(failed)?;
+    let in_data = |e: std::io::Error| {
+        env_failed(
+            "data",
+            &format!("create {}", data.display()),
+            &e.to_string(),
+        )
+    };
+    let failed = |e: std::io::Error| env_failed("lock", "lock the app environment", &e.to_string());
+    std::fs::create_dir_all(data).map_err(in_data)?;
+    let file = std::fs::File::create(data.join("env.use")).map_err(in_data)?;
     match if exclusive {
         file.try_lock()
     } else {
@@ -369,7 +377,13 @@ pub async fn ensure_until(bundled: &Path, data: &Path, stop: Stop) -> Res<PathBu
         return Err(CLOSING.into());
     }
     // The folder every Python of the app runs in; a first launch has not made it yet.
-    std::fs::create_dir_all(data).map_err(|e| format!("cannot create {}: {e}", data.display()))?;
+    std::fs::create_dir_all(data).map_err(|e| {
+        env_failed(
+            "data",
+            &format!("create {}", data.display()),
+            &e.to_string(),
+        )
+    })?;
     let runtime = runtime_dir(bundled, data, &stop).await?;
     let stable = bundled_python(&runtime);
     let env = env_dir(data);
@@ -411,20 +425,26 @@ pub async fn ensure_until(bundled: &Path, data: &Path, stop: Stop) -> Res<PathBu
         }
         let env_arg = env.to_string_lossy();
         args.push(&env_arg);
-        let what = ("create the app environment", Some("venv"));
+        let what = ("create the app environment", "venv");
         run_checked(&stable, &args, data, what, &stop).await?;
     }
     let pip = ["-m", "pip", "--version"];
-    let run_pip = ("run pip", Some("ensurepip"));
+    let run_pip = ("run pip", "ensurepip");
     if run_checked(&python, &pip, data, run_pip, &stop)
         .await
         .is_err()
     {
         let ensurepip = ["-m", "ensurepip", "--upgrade", "--default-pip"];
-        let what = ("install pip", Some("ensurepip"));
+        let what = ("install pip", "ensurepip");
         run_checked(&python, &ensurepip, data, what, &stop).await?;
         run_checked(&python, &pip, data, run_pip, &stop).await?;
     }
-    std::fs::write(&marker, "").map_err(|e| format!("cannot write {}: {e}", marker.display()))?;
+    std::fs::write(&marker, "").map_err(|e| {
+        env_failed(
+            "data",
+            &format!("write {}", marker.display()),
+            &e.to_string(),
+        )
+    })?;
     Ok(python)
 }

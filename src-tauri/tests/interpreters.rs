@@ -2,7 +2,7 @@
 #![cfg(unix)]
 mod common;
 
-use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -10,10 +10,22 @@ use std::time::{Duration, Instant};
 use stepscope_lib::interpreters::{discover, require, Discovery, Source};
 use stepscope_lib::pyenv;
 
+/// Writes an executable script. A child `sh` writes the file: if this process wrote it, another
+/// test thread that forks meanwhile would hold the file open for writing until its exec, and
+/// running the script then fails with "Text file busy".
 fn script(path: &Path, body: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let made = Command::new("sh")
+        .args([
+            "-c",
+            r#"printf '#!/bin/sh\n%s\n' "$1" > "$2" && chmod 755 "$2""#,
+            "sh",
+        ])
+        .arg(body)
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(made.success());
 }
 
 fn venv(dir: &Path) {
@@ -241,4 +253,22 @@ async fn probes_run_from_the_project_root_without_importing_its_modules() {
     cfg.interpreter = shim.to_string_lossy().into_owned();
     let (_, mut events) = h.start(cfg).await;
     assert_eq!(common::status_of(&events.done().await), "ok");
+}
+
+#[tokio::test]
+async fn the_app_venv_is_listed_once_when_its_bin_is_on_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = dir.path().join("data").join("env");
+    venv(&env);
+    let app_python = pyenv::venv_python(&env);
+    let found = Discovery {
+        // `env/bin/python3` and `env/bin/python` are both candidates, with the prefix of the venv.
+        path_var: env.join("bin").into(),
+        root: None,
+        conda: dir.path().join("no-conda").into(),
+        py: None,
+    };
+    let list = discover(&app_python, &common::python(), &found).await;
+    let paths: Vec<_> = list.iter().map(|i| (i.source, i.path.as_str())).collect();
+    assert_eq!(paths, [(Source::App, app_python.to_str().unwrap())]);
 }
