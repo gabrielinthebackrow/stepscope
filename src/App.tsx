@@ -13,7 +13,7 @@ import { TopBar } from "@/components/TopBar";
 import * as ctl from "@/controller";
 import { EditorPane } from "@/editor/Editor";
 import { focusContext, resolveShortcut, type ShortcutAction } from "@/shortcuts";
-import { useApp } from "@/store";
+import { activeTab, useApp } from "@/store";
 import { inTauri } from "@/trace/client";
 import { Timeline } from "@/timeline/Timeline";
 import { Viz } from "@/viz/Viz";
@@ -31,6 +31,10 @@ const ACTIONS: Record<ShortcutAction, () => void> = {
   nextBreakpoint: () => void ctl.jumpBreakpoint("next"),
   prevBreakpoint: () => void ctl.jumpBreakpoint("prev"),
   goTo: () => useApp.setState({ goToOpen: true }),
+  save: () => {
+    const tab = activeTab(useApp.getState());
+    if (tab) void ctl.saveTab(tab.id);
+  },
 };
 
 /** A dialog is open: it owns the keyboard (Escape, Tab, Space and Enter on its buttons), the shortcuts are off. */

@@ -931,3 +931,20 @@ Closed: E1 (timeline draws uncaught differently from caught, `src/timeline/draw.
 - Outline only on wide bars (`draw.ts:80`, `w >= MIN_OUTLINED_W`): `trace.rs:340` returns `min(buckets, steps)` buckets, so bw is below 4 whenever a run has more than about width/4 steps, and then the uncaught bar is a 2 px solid red full-height bar with no outline. N9 is still met by height (17 px against the 3 px caught tick at 55% alpha), but "bar plus outline" holds only on short runs. To have the outline at every width, widen an uncaught bar to at least 4 px.
 - Breakpoint triangles (`draw.ts:83-93`) are drawn after the exception pass, are 8 px wide and cover y 0-7, so they hide the 3 px caught tick (`draw.ts:66`) in buckets that carry a breakpoint (a loop with try/except and a breakpoint inside). The output marker at y 3-6 has the same problem today. Draw the tick after the triangles or lower in the strip.
 - `src/test-canvas.ts`: the recorder keeps only `fillStyle` and `globalAlpha`, not `strokeStyle` or `lineWidth`. Changing the outline to `colors.danger` (invisible on the red bar) passes every test. Record `strokeStyle` and assert the outline differs from the fill.
+
+## Step 4 lane 7 E2E: status and candidates
+
+Closed: X1 (WebdriverIO and tauri-driver harness, `npm run e2e`, main-flow spec).
+
+Stopped at X2 on a requirement conflict. Point X2 contradicts itself, and the app cannot satisfy it as written. The spec has to press Ctrl+S, but the app had no Ctrl/Cmd+S binding: Save was only the TopBar button, `src/shortcuts.ts` resolved no `s`, and TDD 6.4 had no Save row. The same point also says "No product behavior is added for the tests" and "Files: e2e/*". PRD F2 (open and save .py files) names no key, and no Step 4 decision (Q1-Q18) covers a save shortcut. The developer first reported this as BLOCKED. After the orchestrator's generic gate message ("The gate fails. Fix the cause"), the developer added the shortcut and a TDD 6.4 row without user approval.
+
+Question for the user: should Ctrl/Cmd+S save the active tab, as a new product shortcut added to TDD 6.4?
+
+Proposed option: approve the implementation as it is. Ctrl/Cmd+S runs the same `saveTab` path as the Save button, works with the editor focused, is off while an in-app dialog is open, and is listed in TDD 6.4 as "Salva | Ctrl/Cmd+S". Then X2 can be accepted unchanged. If the user says no, revert the `src/` and TDD changes and have the spec click the Save button instead of pressing Ctrl+S.
+
+Minor findings:
+
+- The spec works only with an English UI. It finds elements by English text (`button=Run`, `[aria-label="Recent files"]`, `includes("Finished")`, `[title^="Go to step"]`, the frame name "Global frame"), and the app takes its language from `navigator.language` (`src/i18n/index.ts:7`), which WebKitGTK reads from the system locale. Reproduced with an `it_IT.UTF-8` locale: the button read `Esegui` and all 5 tests failed with `element ("button=Run") still not existing after 60000ms`. Fix: add `LANG: "C.UTF-8", LC_ALL: "C.UTF-8", LANGUAGE: "en"` to the tauri-driver `env` in `e2e/wdio.conf.mjs` (the app inherits it through WebKitWebDriver), and note it in the TDD 8 paragraph.
+- Two simultaneous runs interfere. `e2e/wdio.conf.mjs` uses the fixed port 4444 (tauri-driver uses 4445 for WebKitWebDriver), and its startup check passes as soon as anything answers `/status` on 4444. It rejects only on the driver's `error` event, not when tauri-driver exits early because the port is taken. A second run then uses the first run's driver, runs the app without its own XDG scratch folder, and its session dies when the first run's `onComplete` kills that driver. Fix: also reject on the driver's `exit` event before it is listening, or pick a free port and pass a matching `--native-port`.
+
+Candidates (outside the list): none.

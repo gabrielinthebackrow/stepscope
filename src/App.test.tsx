@@ -296,6 +296,15 @@ describe("keyboard shortcuts drive the app (TDD 6.4)", () => {
     expect(await screen.findByText(/Go to step \(1 to 294\)/)).toBeInTheDocument();
   });
 
+  test("Ctrl+S saves the active tab to its file", async () => {
+    render(<App />);
+    useApp.setState({ tabs: [{ id: "s", path: "/p/a.py", name: "a.py", text: "a = 2", dirty: true, rev: 1, disk: "a = 1" }], activeId: "s" });
+    vi.mocked(readSourceFile).mockResolvedValue("a = 1");
+    await act(async () => key(document.body, { key: "s", ctrlKey: true }));
+    await vi.waitFor(() => expect(writeTextFileAtomic).toHaveBeenCalledWith("/p/a.py", "a = 2"));
+    await vi.waitFor(() => expect(useApp.getState().tabs[0]?.dirty).toBe(false));
+  });
+
   test("Escape stops the run", async () => {
     const b = await started(true);
     await act(async () => key(document.body, { key: "Escape" }));

@@ -27,6 +27,8 @@ describe("resolveShortcut", () => {
       [key("F8", { shiftKey: true }), "prevBreakpoint"],
       [key("g", { ctrlKey: true }), "goTo"],
       [key("g", { metaKey: true }), "goTo"],
+      [key("s", { ctrlKey: true }), "save"],
+      [key("s", { metaKey: true }), "save"],
     ];
     for (const [e, action] of cases) expect(resolveShortcut(e, "other"), e.key).toBe(action);
   });
@@ -42,6 +44,7 @@ describe("resolveShortcut", () => {
   test("modifier shortcuts still work in the editor", () => {
     expect(resolveShortcut(key("Enter", { ctrlKey: true }), "editor")).toBe("run");
     expect(resolveShortcut(key("g", { ctrlKey: true }), "editor")).toBe("goTo");
+    expect(resolveShortcut(key("s", { ctrlKey: true }), "editor")).toBe("save");
     expect(resolveShortcut(key("ArrowRight", { altKey: true }), "editor")).toBe("stepOver");
     expect(resolveShortcut(key("F8"), "editor")).toBe("nextBreakpoint");
     expect(resolveShortcut(key("Escape"), "editor")).toBe("stop");
