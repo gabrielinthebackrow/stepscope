@@ -796,6 +796,20 @@ describe("bottom tab strip (N0)", () => {
     expect(tab("Problems")).toHaveAttribute("aria-selected", "true");
   });
 
+  test("the arrows, Home and End on a focused tab do not move the timeline", async () => {
+    await startFixtureRun("recursion");
+    render(<App />);
+    await act(async () => fireEvent.keyDown(document.body, { key: "ArrowRight" }));
+    await vi.waitFor(() => expect(useApp.getState().cur).toBe(1));
+    tab("Console").focus();
+    for (const key of ["ArrowRight", "ArrowLeft", "End", "Home"]) {
+      await act(async () => fireEvent.keyDown(document.activeElement as Element, { key }));
+      await act(async () => undefined);
+    }
+    expect(useApp.getState().cur).toBe(1);
+    expect(useApp.getState().bottomTab).toBe("console"); // right, left, End to Problems, Home back to Console
+  });
+
   test("an input_request selects Console again", async () => {
     const b = await startFixtureRun("recursion", { live: true });
     render(<App />);

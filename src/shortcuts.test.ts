@@ -81,6 +81,11 @@ describe("focusContext", () => {
     expect(focusContext(find)).toBe("input");
     expect(focusContext(document.createElement("input"))).toBe("input");
     expect(focusContext(document.createElement("button"))).toBe("button");
+    const tab = document.createElement("button");
+    tab.setAttribute("role", "tab");
+    expect(focusContext(tab)).toBe("tab");
+    for (const k of ["ArrowRight", "ArrowLeft", "Home", "End"]) expect(resolveShortcut(key(k), "tab")).toBeNull();
+    expect(resolveShortcut(key("Escape"), "tab")).toBe("stop");
     expect(focusContext(document.createElement("div"))).toBe("other");
     expect(focusContext(null)).toBe("other");
   });
