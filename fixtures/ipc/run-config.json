@@ -4,7 +4,7 @@
   "root": "/p",
   "single_file": true,
   "args": [],
-  "limit": 1000000,
+  "limit": 10000,
   "preview": 100,
   "primitives": "inline",
   "show_stdlib": false,

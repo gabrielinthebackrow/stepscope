@@ -456,7 +456,7 @@ export async function run(): Promise<void> {
       root: dirName(entry),
       single_file: true,
       args: [],
-      limit: 1_000_000,
+      limit: get().limit,
       preview: PREVIEW,
       primitives: "inline",
       show_stdlib: false,

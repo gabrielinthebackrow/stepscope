@@ -73,6 +73,17 @@ describe("running", () => {
     expect(vi.mocked(startRun).mock.calls[0]?.[0]).toEqual(shared("run-config.json"));
   });
 
+  test("the step limit of the run comes from the state: 10,000 by default, 0 for none", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x = 1", dirty: false, rev: 0, disk: "x = 1" }], activeId: "t1" });
+    vi.mocked(readSourceFile).mockResolvedValue("x = 1");
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ limit: 10_000 });
+    useApp.setState({ limit: 0 });
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[1]?.[0]).toMatchObject({ limit: 0 });
+  });
+
   test("the run is bound to the text that was verified: its SHA-256 goes with the config", async () => {
     backendFor("recursion");
     const text = "print('caff\u00e8')\n";
