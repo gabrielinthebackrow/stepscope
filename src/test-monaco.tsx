@@ -56,6 +56,8 @@ export const fake = {
     return this.collections.flat();
   },
   down(line: number, type: number, shiftKey = false): void {
+    // Monaco selects the whole line on a line-number press, unless selectOnLineNumbers is off.
+    if (type === TARGET.GUTTER_LINE_NUMBERS && this.options.selectOnLineNumbers !== false) this.selectionEmpty = false;
     this.mouseDown?.({ target: { type, position: { lineNumber: line } }, event: { shiftKey } });
   },
   up(line: number, type: number, shiftKey = false): void {

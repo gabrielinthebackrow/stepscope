@@ -236,6 +236,8 @@ export function EditorPane() {
           options={{
             readOnly,
             renderValidationDecorations: "on",
+            // With a run, a line-number click is a jump (F21): Monaco must not select the line on it, or the jump sees a selection.
+            selectOnLineNumbers: !run,
             glyphMargin: true,
             minimap: { enabled: false },
             fontFamily: '"JetBrains Mono", monospace',
@@ -280,7 +282,7 @@ export function EditorPane() {
             });
             editor.onDidAttemptReadOnlyEdit(() => useApp.setState({ editWarning: true }));
             // A line click jumps on mouse-up, and only if it left no selection: a drag to select or copy text does not (Q17).
-            let pressed: number | null = null;
+            let pressed: { line: number; onNumber: boolean } | null = null;
             editor.onMouseDown((e) => {
               const line = e.target.position?.lineNumber;
               const state = useApp.getState();
@@ -293,16 +295,17 @@ export function EditorPane() {
                 state.run &&
                 (e.target.type === T.GUTTER_LINE_NUMBERS || e.target.type === T.CONTENT_TEXT || e.target.type === T.CONTENT_EMPTY)
               ) {
-                pressed = line;
+                pressed = { line, onNumber: e.target.type === T.GUTTER_LINE_NUMBERS };
               }
             });
             editor.onMouseUp((e) => {
-              const line = pressed;
+              const down = pressed;
               pressed = null;
-              if (line === null || !useApp.getState().run) return;
+              if (down === null || !useApp.getState().run) return;
               // NOTE: Monaco extends the selection on Shift+click, so Shift (the "previous" jump) is not a selection by intent.
-              if (!e.event.shiftKey && !editor.getSelection()?.isEmpty()) return;
-              void jumpToLine(line, e.event.shiftKey ? "prev" : "next");
+              // A line-number press selects nothing and cannot drag (selectOnLineNumbers is off): an older selection is not its.
+              if (!e.event.shiftKey && !down.onNumber && !editor.getSelection()?.isEmpty()) return;
+              void jumpToLine(down.line, e.event.shiftKey ? "prev" : "next");
             });
             setM({ editor, monaco });
           }}

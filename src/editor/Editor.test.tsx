@@ -198,6 +198,27 @@ describe("jump to a line (F21)", () => {
     await vi.waitFor(() => expect(b.log.filter((l) => l.cmd === "find_step").length).toBe(before + 1));
   });
 
+  test("a click on a line number jumps: Monaco's line selection is off while a run exists, and a stale selection does not stop it (Q17)", async () => {
+    const b = await startFixtureRun("recursion");
+    await mount();
+    expect(fake.options.selectOnLineNumbers).toBe(false);
+    await act(() => goTo(8));
+    const finds = (): number => b.log.filter((l) => l.cmd === "find_step").length;
+    const before = finds();
+    await act(async () => fake.click(2, TARGET.GUTTER_LINE_NUMBERS));
+    await vi.waitFor(() => expect(finds()).toBe(before + 1));
+    expect(b.log.findLast((l) => l.cmd === "find_step")?.args.query).toMatchObject({ kind: "line", direction: "next", line: 2 });
+    fake.selectionEmpty = false; // text selected earlier and left in place: a line-number press does not touch it
+    await act(async () => fake.click(4, TARGET.GUTTER_LINE_NUMBERS));
+    await vi.waitFor(() => expect(finds()).toBe(before + 2));
+  });
+
+  test("without a run a click on a line number still selects the line", async () => {
+    useApp.setState({ tabs, activeId: "t1" });
+    await mount();
+    expect(fake.options.selectOnLineNumbers).not.toBe(false);
+  });
+
   test("a release without a press of its own (the press was a gutter click) does not jump", async () => {
     const b = await startFixtureRun("recursion");
     await mount();
