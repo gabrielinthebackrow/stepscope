@@ -18,8 +18,11 @@
   --color-changed: var(--changed);
 }
 
-/* Neutral surfaces, one accent, red only for exceptions, amber for changed values. */
-:root {
+/* Neutral surfaces, one accent, red only for exceptions, amber for changed values.
+   No data-theme ("system"): light, and dark under the media query. data-theme="light" or "dark" pins the set
+   (src/theme.ts). The dark tokens appear twice: CSS has no way to share them between a media query and a selector. */
+:root,
+:root[data-theme="light"] {
   color-scheme: light;
   --background: oklch(0.975 0.003 260);
   --foreground: oklch(0.22 0.012 260);
@@ -38,7 +41,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme]) {
     color-scheme: dark;
     --background: oklch(0.17 0.006 260);
     --foreground: oklch(0.94 0.005 260);
@@ -55,6 +58,24 @@
     --grid-dot: oklch(0.34 0.008 260);
     --shadow: 0 1px 2px oklch(0 0 0 / 0.3);
   }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: oklch(0.17 0.006 260);
+  --foreground: oklch(0.94 0.005 260);
+  --surface: oklch(0.21 0.007 260);
+  --surface-2: oklch(0.255 0.008 260);
+  --border: oklch(0.31 0.009 260);
+  --muted: oklch(0.72 0.012 260);
+  --accent: oklch(0.7 0.15 262);
+  --accent-soft: oklch(0.7 0.15 262 / 0.16);
+  --accent-fg: oklch(0.16 0.01 262);
+  --danger: oklch(0.7 0.18 25);
+  --danger-soft: oklch(0.7 0.18 25 / 0.16);
+  --changed: oklch(0.78 0.15 80);
+  --grid-dot: oklch(0.34 0.008 260);
+  --shadow: 0 1px 2px oklch(0 0 0 / 0.3);
 }
 
 html,
@@ -260,7 +281,7 @@ button {
 .glyph-prev::before {
   content: "";
   border-style: solid;
-  border-width: 5px 0 5px 8px;
+  border-width: calc(var(--editor-line-height, 20px) / 4) 0 calc(var(--editor-line-height, 20px) / 4) calc(var(--editor-line-height, 20px) / 2.5);
   border-color: transparent transparent transparent var(--accent);
 }
 .glyph-prev::before {
@@ -273,8 +294,8 @@ button {
 }
 .glyph-breakpoint::before {
   content: "";
-  width: 9px;
-  height: 9px;
+  width: calc(var(--editor-line-height, 20px) * 0.45);
+  height: calc(var(--editor-line-height, 20px) * 0.45);
   border-radius: 50%;
   background: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);

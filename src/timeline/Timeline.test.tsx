@@ -8,6 +8,7 @@ import { holdReplies, resetApp, startFixtureRun, type Backend } from "@/test-sup
 import { startRun } from "@/trace/client";
 import { recorder, type Op } from "@/test-canvas";
 import { useApp } from "@/store";
+import { applyTheme } from "@/theme";
 import { Timeline } from "./Timeline";
 
 const WIDTH = 400;
@@ -387,6 +388,20 @@ describe("what the canvas shows (F17, F18)", () => {
   const last = (): Op[] => ops.slice(ops.map((o) => o.op).lastIndexOf("clearRect"));
   const rects = (fill: string, pick: (o: Op) => boolean = () => true): number[][] =>
     last().filter((o) => o.op === "fillRect" && o.fill === fill && pick(o)).map((o) => o.args);
+
+  test("applyTheme triggers one redraw", async () => {
+    render(<Timeline />);
+    await startFixtureRun("exception");
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    const draws = (): number => ops.filter((o) => o.op === "clearRect").length;
+    const before = draws();
+    act(() => applyTheme("dark"));
+    expect(draws()).toBe(before + 1);
+    act(() => applyTheme("system"));
+    expect(draws()).toBe(before + 2);
+    document.documentElement.removeAttribute("data-theme");
+    document.documentElement.style.removeProperty("color-scheme");
+  });
 
   test("the markers, the breakpoints and the cursor come from the timeline, the hits and the current step", async () => {
     render(<Timeline />);

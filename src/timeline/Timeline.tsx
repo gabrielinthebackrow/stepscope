@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { breakpointLines, first, goTo, last, reportFor, setSpeed, stepBy, stepOut, stepOver, togglePlay } from "@/controller";
 import { useApp } from "@/store";
+import { formatCount } from "@/i18n/format";
+import { onThemeChange } from "@/theme";
 import { command } from "@/trace/client";
 import type { SourceLine } from "@/trace/types";
 import { draw, HEIGHT, readColors, stepAt } from "./draw";
@@ -61,7 +63,7 @@ function timelineRefresher(): { ask: (width: number) => void; stop: () => void }
 }
 
 export function Timeline() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const run = useApp((s) => s.run);
   const notice = useApp((s) => s.notice);
   const cur = useApp((s) => s.cur);
@@ -79,7 +81,6 @@ export function Timeline() {
   const steps = run?.steps ?? 0;
   const done = run?.status === "done";
   const exceptionDone = run?.done?.status === "exception";
-  const fmt = (n: number): string => n.toLocaleString(i18n.language);
 
   useEffect(() => {
     const el = box.current;
@@ -90,10 +91,7 @@ export function Timeline() {
   }, []);
 
   useEffect(() => {
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const on = (): void => setScheme((n) => n + 1);
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
+    return onThemeChange(() => setScheme((n) => n + 1));
   }, []);
 
   const [refresher] = useState(timelineRefresher);
@@ -132,7 +130,7 @@ export function Timeline() {
   const atEnd = cur !== null && cur >= steps - 1;
   // The counter is monospaced: reserve the width of its longest label ("total / total", at least the old 7 rem), so that the
   // canvas, which takes the rest of the row, keeps its scale while the digits of the current step grow.
-  const reserved = Math.max(`${fmt(steps)} / ${fmt(steps)}`.length, 13);
+  const reserved = Math.max(`${formatCount(steps)} / ${formatCount(steps)}`.length, 13);
 
   return (
     <div className="relative flex items-center gap-3 border-t border-border bg-surface px-3 py-2">
@@ -210,7 +208,7 @@ export function Timeline() {
         onClick={() => useApp.setState({ goToOpen: true })}
         title={t("timeline.goTo")}
       >
-        <span className="text-foreground">{cur === null ? "-" : fmt(cur + 1)}</span> / {fmt(steps)}
+        <span className="text-foreground">{cur === null ? "-" : formatCount(cur + 1)}</span> / {formatCount(steps)}
       </button>
     </div>
   );

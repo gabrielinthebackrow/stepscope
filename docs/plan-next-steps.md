@@ -3275,6 +3275,23 @@ Candidates (outside the list):
 - There is no React error boundary in `src/`: one render error in a visualizer card unmounted the editor and the timeline (the T1 symptom). A boundary around the visualizer panel would keep them alive for any future render bug.
 - DOC2 asks for a changelog "in Keep a Changelog style", whose usual heading is `## [1.0.0] - YYYY-MM-DD`. `scripts/release-notes.mjs` matches only when the first word of the heading equals the version, so a bracketed heading would make RL1 exit 1 (loudly). Write the heading without brackets, or let the script also accept `[x.y.z]`.
 
+## Steps 6-7 lane 5 theme, language and editor font: status and candidates
+
+Closed: TH2, TH3, LG1, LG2. All points closed.
+
+Minor findings:
+- TH2: `src/timeline/Timeline.test.tsx`, test "applyTheme triggers one redraw" (around line 392): the cleanup of `data-theme` and `color-scheme` runs at the end of the test body. If an assertion fails first, the dark theme stays on `document.documentElement` for the later tests of the file and one failure looks like several. Move it to `afterEach`, as `src/editor/theme.test.ts` does.
+- TH3: `src/editor/Editor.tsx:93-96`: `@monaco-editor/react` already calls `editor.updateOptions(options)` when the `options` prop object changes, so in real Monaco a size change is applied twice (library and effect), and once more at mount. Harmless; the point asks for `updateOptions`, and the fake editor in the test does not copy the library behavior.
+- TH3: `setEditorFontSize(n)` (`src/editor/font.ts`) accepts 0, negative, NaN and fractions, and passes them to Monaco and to `--editor-line-height`. Nothing calls it yet (AP2 adds the control). A finite positive integer check would stop a bad value from a settings file; the PRD/TDD set no bounds.
+- TH3: in `Editor.test.tsx` the last assertion (`fake.options` has `fontSize: 18`) passes through the React options re-render, not through `updateOptions`; the `fake.updates.at(-1)` assertion before it is the one that covers the spec.
+- LG1: `src/i18n/index.ts` `resolve()`: only the type guards the value. A corrupted or old stored value (for example "fr") reaches `setLanguage`: i18next falls back to English but `<html lang>` becomes "fr". Turn unknown values into "system" in `resolve` or in the settings loader (lane 14).
+- LG1: the test is `src/i18n/language.test.tsx`, not `.ts` as the point names, because it renders `TopBar`. Accepted. Checked in jsdom only; nothing in the app calls `setLanguage` yet.
+- LG2: the Timeline counter (`src/timeline/Timeline.tsx`, current step and `reserved` width) now shows "1.000" in Italian (before "1000") through `formatCount`, but only `LimitBanner` and the GoTo label have a test. An assertion on the counter in `Timeline.test.tsx` would cover the third place. `useGrouping: "always"` is needed (Node ICU leaves Italian 1000 bare); an engine that coerces the string to `true` would show "1000" in Italian, without a crash. WebKitGTK 2.52.6 handles it.
+
+Candidates (outside the list):
+- TH3: the glyph rendering in real Monaco at a size other than 13 was not checked (jsdom and `browser-check` do not show it). Check the arrow and breakpoint glyphs at a larger size when AP2 lands. The breakpoint dot ring (`box-shadow: 0 0 0 2px`) stays at a fixed 2 px; cosmetic.
+- LG1: strings translated once and stored keep the old language after a run-time switch, for example `src/controller.ts:698` (`i18n.t("top.traceTab", ...)` when the trace tab is created). Q6 says the language "applies at once", so this may matter when the selector arrives (lane 14); compute such labels at render time.
+
 ## Steps 6-7 lane 6 tracer storage: status and candidates
 
 Closed: H1, H2, H3, H4, LT1. All points closed.

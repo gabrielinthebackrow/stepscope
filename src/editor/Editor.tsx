@@ -6,10 +6,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { discardTrace, editTab, jumpToLine, moveBreakpoints, reportFor, toggleBreakpoint } from "@/controller";
 import { activeTab, locksEditor, tabFileId, useApp } from "@/store";
+import { onThemeChange } from "@/theme";
 import { command } from "@/trace/client";
 import type { ExceptionSummary } from "@/trace/types";
 import { cn } from "@/lib/utils";
 import { breakpointDecorations, replacedAll } from "./breakpoints";
+import { lineHeightFor, useEditorFont } from "./font";
 import { applyMonacoTheme } from "./theme";
 
 interface Mounted {
@@ -85,13 +87,18 @@ export function EditorPane() {
   // A pending launch owns its entry tab: an edit now would not be the text that the run attaches with.
   const readOnly = locksEditor(run) || (starting !== null && starting === tab?.id) || tab?.trace !== undefined;
 
-  // Follow the system theme.
+  // The font size is changeable at run time (F41); the glyph decorations scale with the line height (index.css).
+  const fontSize = useEditorFont((s) => s.editorFontSize);
+  const lineHeight = lineHeightFor(fontSize);
+  useEffect(() => {
+    m?.editor.updateOptions({ fontSize, lineHeight });
+    document.documentElement.style.setProperty("--editor-line-height", `${lineHeight}px`);
+  }, [m, fontSize, lineHeight]);
+
+  // Follow the chosen theme and the system theme.
   useEffect(() => {
     if (!m) return;
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const on = (): void => applyMonacoTheme(m.monaco);
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
+    return onThemeChange(() => applyMonacoTheme(m.monaco));
   }, [m]);
 
   // Current and previous line (F23).
@@ -265,8 +272,8 @@ export function EditorPane() {
             glyphMargin: true,
             minimap: { enabled: false },
             fontFamily: '"JetBrains Mono", monospace',
-            fontSize: 13,
-            lineHeight: 20,
+            fontSize,
+            lineHeight,
             scrollBeyondLastLine: false,
             lineNumbersMinChars: 3,
             renderLineHighlight: "none",

@@ -23,6 +23,8 @@ const LANE = { Left: 1, Center: 2, Right: 3 };
 export const fake = {
   mounts: 0,
   options: {} as Record<string, unknown>,
+  /** The options of every `editor.updateOptions` call. */
+  updates: [] as Record<string, unknown>[],
   path: "",
   language: "",
   /** The live decorations: every collection that was created and not cleared. */
@@ -40,6 +42,7 @@ export const fake = {
   reset(): void {
     this.mounts = 0;
     this.options = {};
+    this.updates = [];
     this.language = "";
     this.collections = [];
     this.markers = [];
@@ -105,6 +108,9 @@ const monaco = {
 };
 
 const editor = {
+  updateOptions: (o: Record<string, unknown>) => {
+    fake.updates.push(o);
+  },
   getModel: () => model,
   revealLineInCenterIfOutsideViewport: () => undefined,
   onDidAttemptReadOnlyEdit: (cb: () => void) => {
