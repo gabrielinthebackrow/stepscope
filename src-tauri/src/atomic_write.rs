@@ -23,6 +23,20 @@ pub fn write_atomic_with(
     path: &Path,
     fill: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> io::Result<()> {
+    write_atomic_with_create(path, create_temp, fill)
+}
+
+fn create_temp(temp: &Path) -> io::Result<File> {
+    OpenOptions::new().write(true).create_new(true).open(temp)
+}
+
+/// `create` makes the temporary file; a test makes it fail with PermissionDenied, which reaches the
+/// in-place fallback without a read-only folder (root writes anywhere, so a folder cannot do it).
+pub fn write_atomic_with_create(
+    path: &Path,
+    create: impl FnOnce(&Path) -> io::Result<File>,
+    fill: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
     if !path.is_absolute() {
         return Err(invalid("the path is not absolute"));
     }
@@ -44,7 +58,7 @@ pub fn write_atomic_with(
         OpenOptions::new().write(true).open(&target)?;
     }
 
-    let mut file = match OpenOptions::new().write(true).create_new(true).open(&temp) {
+    let mut file = match create(&temp) {
         Ok(file) => file,
         Err(err)
             if existing.is_some()

@@ -3,7 +3,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
-use stepscope_lib::atomic_write::{write_atomic, write_atomic_with};
+use stepscope_lib::atomic_write::{write_atomic, write_atomic_with, write_atomic_with_create};
 
 const ORIGINAL: &str = "print('original')\n";
 
@@ -101,6 +101,52 @@ fn a_symlink_is_written_through_and_stays_a_link() {
     assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
     assert_eq!(fs::read_to_string(&real).unwrap(), "y = 1\n");
     assert_eq!(names(dir.path()), ["link.py", "main.py"]);
+}
+
+fn denied(_: &Path) -> io::Result<fs::File> {
+    Err(io::Error::from(io::ErrorKind::PermissionDenied))
+}
+
+// These do not depend on the permissions of the folder, so they run as root too.
+#[test]
+fn when_no_temporary_file_can_be_made_the_file_is_written_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = saved(dir.path());
+    write_atomic_with_create(&path, denied, |file| file.write_all(b"y = 1\n")).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "y = 1\n");
+    assert_eq!(names(dir.path()), ["main.py"]);
+}
+
+#[test]
+fn an_in_place_write_that_fails_halfway_puts_the_old_bytes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = saved(dir.path());
+    let err = write_atomic_with_create(&path, denied, |file| {
+        file.write_all(b"print('half of the new")?;
+        Err(io::Error::other("disk full"))
+    })
+    .unwrap_err();
+    assert!(err.to_string().contains("disk full"), "{err}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), ORIGINAL);
+    assert_eq!(names(dir.path()), ["main.py"]);
+}
+
+#[test]
+fn a_new_file_is_not_written_in_place_when_no_temporary_file_can_be_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("new.py");
+    let err = write_atomic_with_create(&path, denied, |file| file.write_all(b"y = 1\n")).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    assert!(names(dir.path()).is_empty());
+}
+
+#[test]
+fn another_temporary_file_error_is_not_a_reason_to_write_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = saved(dir.path());
+    let err = write_atomic_with_create(&path, |_| Err(io::Error::other("no inodes")), |_| Ok(())).unwrap_err();
+    assert!(err.to_string().contains("no inodes"), "{err}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), ORIGINAL);
 }
 
 #[cfg(unix)]
