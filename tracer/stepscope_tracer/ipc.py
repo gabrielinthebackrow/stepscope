@@ -131,6 +131,10 @@ class Stdin(io.TextIOBase):
     def reconfigure(self, **kwargs):
         pass
 
+    @property
+    def closed(self):
+        return self.buffer.closed  # as a native text stream: closing only the buffer closes it
+
     def close(self):
         super().close()
         self.buffer.close()

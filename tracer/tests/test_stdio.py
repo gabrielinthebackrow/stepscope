@@ -393,3 +393,33 @@ def test_a_reply_read_with_stdin_readline_is_echoed(trace_run):
     """, replies=["Ada"])
     assert r.done["status"] == "ok", r.stderr
     assert printed(r) == "Ada\n'Ada\\n'\n"
+
+
+def test_closing_only_the_buffer_closes_stdin_as_natively(trace_run):
+    r = trace_run("""
+        import sys
+        print(sys.stdin.closed, sys.stdin.buffer.closed)
+        sys.stdin.buffer.close()
+        print(sys.stdin.closed, sys.stdin.buffer.closed)
+        try:
+            sys.stdin.readline()
+        except ValueError as e:
+            print("ValueError", e)
+    """, replies=["Ada"])
+    assert r.done["status"] == "ok", r.stderr
+    assert not input_requests(r)
+    assert printed(r) == "False False\nTrue True\nValueError I/O operation on closed file.\n"
+
+
+def test_zero_size_reads_return_empty_when_the_buffer_holds_text(trace_run):
+    r = trace_run("""
+        import sys
+        print(sys.stdin.read(1))
+        print(repr(sys.stdin.readline(0)), repr(sys.stdin.read(0)))
+        print(sys.stdin.buffer.readline(0), sys.stdin.buffer.read(0), sys.stdin.buffer.read1(0),
+              sys.stdin.buffer.readinto(bytearray()))
+        print(repr(sys.stdin.readline()))
+    """, replies=["abc"])
+    assert r.done["status"] == "ok", r.stderr
+    assert len(input_requests(r)) == 1  # the zero-size reads did not ask, and the buffer had the rest
+    assert printed(r) == "abc\na\n'' ''\nb'' b'' b'' 0\n'bc\\n'\n"
