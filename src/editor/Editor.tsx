@@ -5,7 +5,7 @@ import { Lock } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { discardTrace, editTab, jumpToLine, moveBreakpoints, reportFor, toggleBreakpoint } from "@/controller";
-import { activeTab, fileIdOf, locksEditor, useApp } from "@/store";
+import { activeTab, locksEditor, tabFileId, useApp } from "@/store";
 import { command } from "@/trace/client";
 import type { ExceptionSummary } from "@/trace/types";
 import { cn } from "@/lib/utils";
@@ -60,7 +60,8 @@ export function EditorPane() {
   const breakpoints = useApp((s) => s.breakpoints[tab?.id ?? ""]);
   const [m, setM] = useState<Mounted | null>(null);
   const [found, setFound] = useState<{ key: string; problem: Problem } | null>(null);
-  const [here, setHere] = useState<{ key: string; text: string | null } | null>(null);
+  const [here, setHere] = useState<{ key: string; row: ExceptionSummary | null } | null>(null);
+  const caughtDecorations = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
   const decorations = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
   const bpDecorations = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
   /** Tab whose breakpoints `bpDecorations` shows: after a tab switch it lags until the effect rebuilds them. */
@@ -79,9 +80,9 @@ export function EditorPane() {
     knownIds.current = ids;
   }, [m, tabIds]);
 
-  const fileId = fileIdOf(run, tab?.path ?? null);
+  const fileId = tabFileId(run, tab);
   // A pending launch owns its entry tab: an edit now would not be the text that the run attaches with.
-  const readOnly = locksEditor(run) || (starting !== null && starting === tab?.id);
+  const readOnly = locksEditor(run) || (starting !== null && starting === tab?.id) || tab?.trace !== undefined;
 
   // Follow the system theme.
   useEffect(() => {
@@ -150,16 +151,18 @@ export function EditorPane() {
     };
   }, [runId, finalStep, uncaughtKey]);
 
-  // Exception squiggle and syntax error.
+  // Exception underline of the current step and syntax error.
   const exceptionHere = snap && (snap.meta.event === 3) ? snap.meta : null;
   const hereStep = exceptionHere?.idx ?? null;
-  const hereKey = `${runId}:${hereStep}`;
+  // `done` is part of the key: a row read while the run was live may still say caught=false (caught_updates come later), so it is read again.
+  const runDone = run?.status === "done";
+  const hereKey = `${runId}:${hereStep}:${runDone}`;
   useEffect(() => {
     if (runId === undefined || hereStep === null) return;
     let stale = false;
     command("get_exceptions_at", { runId, steps: [hereStep] })
       .then(([row]) => {
-        if (!stale) setHere({ key: hereKey, text: row ? `${row.type}: ${row.message}` : null });
+        if (!stale) setHere({ key: hereKey, row: row ?? null });
       })
       .catch((e) => reportFor(runId, e));
     return () => {
@@ -167,6 +170,13 @@ export function EditorPane() {
     };
   }, [runId, hereStep, hereKey]);
   const done = run?.done;
+  // The row of the current step, once it has answered. Until then (or if the lookup fails) the step is underlined without a text.
+  const row = here?.key === hereKey ? here.row : null;
+  const hereText = row ? `${row.type}: ${row.message}` : null;
+  // Only a step that is known to be uncaught, in a finished run, is the solid error. A caught step, one whose
+  // answer is missing, and a caught=false step of a live run (provisional until `done`) get the caught style.
+  const hereUncaught = row !== null && !row.caught && runDone;
+  const hereCaught = exceptionHere !== null && !hereUncaught ? exceptionHere : null;
   // The syntax error belongs to the text that was run: editing the tab clears it.
   const isEntry = run?.entryTab === tab?.id && run?.source === tab?.text;
   useEffect(() => {
@@ -174,7 +184,7 @@ export function EditorPane() {
     if (!m || !model) return;
     const problems: Problem[] = [];
     if (uncaught) problems.push(uncaught);
-    if (exceptionHere && here?.key === hereKey) problems.push({ file_id: exceptionHere.file_id, line: exceptionHere.line, text: here.text });
+    if (exceptionHere && hereUncaught) problems.push({ file_id: exceptionHere.file_id, line: exceptionHere.line, text: hereText });
     const markers: Monaco.editor.IMarkerData[] = problems
       .filter((p, i) => p.file_id === fileId && p.line <= model.getLineCount() && problems.findIndex((q) => q.line === p.line) === i)
       .map((p) => ({
@@ -196,7 +206,23 @@ export function EditorPane() {
       });
     }
     m.monaco.editor.setModelMarkers(model, "stepscope", markers);
-  }, [m, uncaught, exceptionHere, here, hereKey, done, isEntry, fileId, tab?.id, t]);
+  }, [m, uncaught, exceptionHere, hereUncaught, hereText, done, isEntry, fileId, tab?.id, t]);
+
+  // A caught exception of the current step: a thin dashed underline (Q10), apart from the error marker of the uncaught origin.
+  const caughtLine = hereCaught && hereCaught.file_id === fileId ? hereCaught.line : null;
+  useEffect(() => {
+    const model = m?.editor.getModel();
+    if (!m || !model) return;
+    caughtDecorations.current?.clear();
+    const list: Monaco.editor.IModelDeltaDecoration[] = [];
+    if (caughtLine !== null && caughtLine <= model.getLineCount()) {
+      list.push({
+        range: new m.monaco.Range(caughtLine, model.getLineFirstNonWhitespaceColumn(caughtLine) || 1, caughtLine, model.getLineMaxColumn(caughtLine)),
+        options: { inlineClassName: "exception-caught", hoverMessage: { value: hereText ?? t("editor.exception") } },
+      });
+    }
+    caughtDecorations.current = m.editor.createDecorationsCollection(list);
+  }, [m, caughtLine, hereText, tab?.id, t]);
 
   if (!tab) return null;
   return (
@@ -210,6 +236,8 @@ export function EditorPane() {
           options={{
             readOnly,
             renderValidationDecorations: "on",
+            // With a run, a line-number click is a jump (F21): Monaco must not select the line on it, or the jump sees a selection.
+            selectOnLineNumbers: !run,
             glyphMargin: true,
             minimap: { enabled: false },
             fontFamily: '"JetBrains Mono", monospace',
@@ -253,9 +281,12 @@ export function EditorPane() {
               if (lines) moveBreakpoints(id, lines);
             });
             editor.onDidAttemptReadOnlyEdit(() => useApp.setState({ editWarning: true }));
+            // A line click jumps on mouse-up, and only if it left no selection: a drag to select or copy text does not (Q17).
+            let pressed: { line: number; onNumber: boolean } | null = null;
             editor.onMouseDown((e) => {
               const line = e.target.position?.lineNumber;
               const state = useApp.getState();
+              pressed = null;
               if (!line) return;
               const T = monaco.editor.MouseTargetType;
               if (e.target.type === T.GUTTER_GLYPH_MARGIN) {
@@ -264,8 +295,17 @@ export function EditorPane() {
                 state.run &&
                 (e.target.type === T.GUTTER_LINE_NUMBERS || e.target.type === T.CONTENT_TEXT || e.target.type === T.CONTENT_EMPTY)
               ) {
-                void jumpToLine(line, e.event.shiftKey ? "prev" : "next");
+                pressed = { line, onNumber: e.target.type === T.GUTTER_LINE_NUMBERS };
               }
+            });
+            editor.onMouseUp((e) => {
+              const down = pressed;
+              pressed = null;
+              if (down === null || !useApp.getState().run) return;
+              // NOTE: Monaco extends the selection on Shift+click, so Shift (the "previous" jump) is not a selection by intent.
+              // A line-number press selects nothing and cannot drag (selectOnLineNumbers is off): an older selection is not its.
+              if (!e.event.shiftKey && !down.onNumber && !editor.getSelection()?.isEmpty()) return;
+              void jumpToLine(down.line, e.event.shiftKey ? "prev" : "next");
             });
             setM({ editor, monaco });
           }}

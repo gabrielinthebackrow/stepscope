@@ -3,6 +3,7 @@ import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import i18n from "@/i18n";
 import { discardTrace, goTo } from "@/controller";
 import { holdReplies, resetApp, startFixtureRun } from "@/test-support";
+import { command } from "@/trace/client";
 import { fake, TARGET } from "@/test-monaco";
 import { useApp, type RunInfo } from "@/store";
 import { EditorPane } from "./Editor";
@@ -30,6 +31,10 @@ async function mount(): Promise<void> {
 
 const lines = (cls: string): number[] =>
   fake.decorations.filter((d) => d.options.className === cls).map((d) => d.range.startLineNumber);
+
+const inline = (cls: string): number[] =>
+  fake.decorations.filter((d) => d.options.inlineClassName === cls).map((d) => d.range.startLineNumber);
+const markerLines = (): number[] => fake.markers.map((m) => m.startLineNumber).sort();
 
 describe("python highlighting (F1)", () => {
   test("the pane gives Monaco the python language and a glyph margin for breakpoints and arrows", async () => {
@@ -162,11 +167,92 @@ describe("jump to a line (F21)", () => {
     expect(b.log.filter((l) => l.cmd === "find_step").length).toBe(before + 2);
   });
 
+  test("the jump happens on mouse-up, not on mouse-down (Q17)", async () => {
+    const b = await startFixtureRun("recursion");
+    await mount();
+    await act(() => goTo(8));
+    const finds = (): number => b.log.filter((l) => l.cmd === "find_step").length;
+    const before = finds();
+    await act(async () => fake.down(2, TARGET.CONTENT_TEXT));
+    await act(async () => undefined);
+    expect(finds()).toBe(before);
+    await act(async () => fake.up(2, TARGET.CONTENT_TEXT));
+    await vi.waitFor(() => expect(finds()).toBe(before + 1));
+    expect(b.log.findLast((l) => l.cmd === "find_step")?.args.query).toMatchObject({ kind: "line", direction: "next", line: 2 });
+  });
+
+  test("a press and release that leave a selection (a drag to copy) does not jump (Q17)", async () => {
+    const b = await startFixtureRun("recursion");
+    await mount();
+    await act(() => goTo(8));
+    const before = b.log.filter((l) => l.cmd === "find_step").length;
+    fake.selectionEmpty = false;
+    await act(async () => fake.down(2, TARGET.CONTENT_TEXT));
+    await act(async () => fake.up(2, TARGET.CONTENT_TEXT));
+    await act(async () => undefined);
+    expect(b.log.filter((l) => l.cmd === "find_step").length).toBe(before);
+    expect(useApp.getState().cur).toBe(8);
+    // the next plain click jumps again
+    fake.selectionEmpty = true;
+    await act(async () => fake.click(2, TARGET.CONTENT_TEXT));
+    await vi.waitFor(() => expect(b.log.filter((l) => l.cmd === "find_step").length).toBe(before + 1));
+  });
+
+  test("a click on a line number jumps: Monaco's line selection is off while a run exists, and a stale selection does not stop it (Q17)", async () => {
+    const b = await startFixtureRun("recursion");
+    await mount();
+    expect(fake.options.selectOnLineNumbers).toBe(false);
+    await act(() => goTo(8));
+    const finds = (): number => b.log.filter((l) => l.cmd === "find_step").length;
+    const before = finds();
+    await act(async () => fake.click(2, TARGET.GUTTER_LINE_NUMBERS));
+    await vi.waitFor(() => expect(finds()).toBe(before + 1));
+    expect(b.log.findLast((l) => l.cmd === "find_step")?.args.query).toMatchObject({ kind: "line", direction: "next", line: 2 });
+    fake.selectionEmpty = false; // text selected earlier and left in place: a line-number press does not touch it
+    await act(async () => fake.click(4, TARGET.GUTTER_LINE_NUMBERS));
+    await vi.waitFor(() => expect(finds()).toBe(before + 2));
+  });
+
+  test("without a run a click on a line number still selects the line", async () => {
+    useApp.setState({ tabs, activeId: "t1" });
+    await mount();
+    expect(fake.options.selectOnLineNumbers).not.toBe(false);
+  });
+
+  test("a release without a press of its own (the press was a gutter click) does not jump", async () => {
+    const b = await startFixtureRun("recursion");
+    await mount();
+    await act(() => goTo(8));
+    const before = b.log.filter((l) => l.cmd === "find_step").length;
+    await act(async () => fake.click(2, TARGET.GUTTER_GLYPH_MARGIN));
+    await act(async () => fake.up(2, TARGET.CONTENT_TEXT));
+    await act(async () => undefined);
+    expect(b.log.filter((l) => l.cmd === "find_step").length).toBe(before);
+  });
+
   test("a click does nothing without a run", async () => {
     useApp.setState({ tabs, activeId: "t1" });
     await mount();
     await act(async () => fake.click(1, TARGET.CONTENT_TEXT));
     expect(useApp.getState().cur).toBeNull();
+  });
+});
+
+describe("the traced source of a file without a tab (M4)", () => {
+  test("stepping into util.py shows its source read-only, with the current line on the right line", async () => {
+    await startFixtureRun("project");
+    const main = useApp.getState().tabs[0];
+    useApp.setState({ tabs: main ? [main] : [], activeId: "t1" }); // only main.py is open
+    await mount();
+    await act(() => goTo(7)); // util.py, line 2
+    const trace = useApp.getState().tabs.find((t) => t.trace);
+    expect(trace).toBeDefined();
+    await vi.waitFor(() => expect(fake.path).toBe(trace?.id));
+    expect(fake.options.readOnly).toBe(true);
+    await vi.waitFor(() => expect(lines("line-current")).toEqual([2]));
+    await act(() => discardTrace());
+    expect(useApp.getState().tabs.some((t) => t.trace)).toBe(false);
+    await vi.waitFor(() => expect(fake.path).toBe("t1"));
   });
 });
 
@@ -214,14 +300,93 @@ describe("exceptions (F38)", () => {
     ]);
   });
 
-  test("the current step of an exception event is marked too, and only while it is current", async () => {
+  test("a caught step is underlined in the caught style, not as the uncaught marker, and only while it is current", async () => {
     await startFixtureRun("exception");
     await mount();
-    await vi.waitFor(() => expect(fake.markers.map((m) => m.startLineNumber)).toEqual([2]));
+    await vi.waitFor(() => expect(markerLines()).toEqual([2]));
+    expect(inline("exception-caught")).toEqual([]);
     await act(() => goTo(9)); // the caught exception passing through the caller at line 6
-    await vi.waitFor(() => expect(fake.markers.map((m) => m.startLineNumber).sort()).toEqual([2, 6]));
+    await vi.waitFor(() => expect(inline("exception-caught")).toEqual([6]));
+    expect(markerLines()).toEqual([2]); // the uncaught origin keeps its error marker, the caught step has none
+    expect(fake.markers[0]).toMatchObject({ severity: 8, message: "IndexError: list index out of range" });
+    await vi.waitFor(() =>
+      expect(fake.decorations.find((d) => d.options.inlineClassName === "exception-caught")?.options.hoverMessage?.value).toBe("IndexError: list index out of range"),
+    );
     await act(() => goTo(6));
-    await vi.waitFor(() => expect(fake.markers.map((m) => m.startLineNumber)).toEqual([2]));
+    await vi.waitFor(() => expect(inline("exception-caught")).toEqual([]));
+    expect(markerLines()).toEqual([2]);
+  });
+
+  test("an uncaught step of a finished run is an error marker, not a caught underline", async () => {
+    await startFixtureRun("exception");
+    await mount();
+    await act(() => goTo(17)); // the uncaught exception passing through the caller at line 9
+    await vi.waitFor(() => expect(markerLines()).toEqual([2, 9]));
+    expect(inline("exception-caught")).toEqual([]);
+  });
+
+  test("a caught=false step is provisional (caught style) while the run is live, and an error marker once it is done", async () => {
+    const b = await startFixtureRun("exception", { live: true });
+    await mount();
+    await act(() => goTo(15)); // the origin of the uncaught IndexError, line 2
+    await vi.waitFor(() => expect(inline("exception-caught")).toEqual([2]));
+    expect(fake.markers).toEqual([]);
+    await act(async () => b.emit({ t: "done", status: "exception", steps: b.trace.n }));
+    await vi.waitFor(() => expect(markerLines()).toEqual([2]));
+    expect(inline("exception-caught")).toEqual([]);
+  });
+
+  test("a step read as caught=false while the run is live is read again at done: the tracer has marked it caught since", async () => {
+    const b = await startFixtureRun("exception", { live: true });
+    const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+    let finished = false;
+    vi.mocked(command).mockImplementation(((cmd: string, args: Record<string, unknown>) => {
+      const steps = args.steps as number[] | undefined;
+      // caught_updates arrive in a later batch: the row of step 9 reads caught=false until the run is over
+      if (cmd === "get_exceptions_at" && steps?.[0] === 9) {
+        return Promise.resolve([{ step: 9, type: "IndexError", message: "list index out of range", caught: finished, origin: 7 }]);
+      }
+      return impl(cmd, args);
+    }) as never);
+    await mount();
+    await act(() => goTo(9));
+    await vi.waitFor(() => expect(inline("exception-caught")).toEqual([6]));
+    expect(fake.markers).toEqual([]);
+    finished = true;
+    await act(async () => b.emit({ t: "done", status: "exception", steps: b.trace.n }));
+    await vi.waitFor(() => expect(markerLines()).toEqual([2])); // the uncaught origin only
+    await vi.waitFor(() => expect(inline("exception-caught")).toEqual([6]));
+    expect(markerLines()).toEqual([2]);
+  });
+
+  test("the underline of the current step is drawn at once while get_exceptions_at is pending, and stays when it fails", async () => {
+    await startFixtureRun("exception");
+    await mount();
+    await vi.waitFor(() => expect(markerLines()).toEqual([2]));
+    const h = holdReplies((c, a) => c === "get_exceptions_at" && (a.steps as number[])[0] === 9);
+    await act(() => goTo(9));
+    await vi.waitFor(() => expect(h.held).toHaveLength(1));
+    expect(inline("exception-caught")).toEqual([6]);
+    expect(fake.decorations.find((d) => d.options.inlineClassName === "exception-caught")?.options.hoverMessage?.value).toBe("Exception");
+    await act(async () => h.release(true));
+    await vi.waitFor(() => expect(useApp.getState().error).toBe("unknown run"));
+    expect(inline("exception-caught")).toEqual([6]);
+  });
+
+  test("a caught row interleaved in the uncaught propagation keeps the origin marker and the caught step is a caught underline", async () => {
+    await startFixtureRun("exception");
+    const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+    const row = (step: number, caught: boolean, origin: number) => ({ step, type: "IndexError", message: "list index out of range", caught, origin });
+    vi.mocked(command).mockImplementation(((cmd: string, args: Record<string, unknown>) => {
+      const steps = args.steps as number[] | undefined;
+      if (cmd === "get_exceptions_at" && steps?.[0] === 19) return Promise.resolve([row(19, false, 15)]);
+      if (cmd === "get_exceptions_at" && steps?.[0] === 17) return Promise.resolve([row(17, true, 17)]); // a caught exception between the rows of the uncaught one
+      return impl(cmd, args);
+    }) as never);
+    await mount();
+    await act(() => goTo(17));
+    await vi.waitFor(() => expect(inline("exception-caught")).toEqual([9]));
+    expect(fake.markers).toEqual([expect.objectContaining({ severity: 8, startLineNumber: 2, message: "IndexError: list index out of range" })]);
   });
 
   test("the final uncaught step marks the origin only, not the caller it unwound to", async () => {

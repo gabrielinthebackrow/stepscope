@@ -2,7 +2,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import i18n from "@/i18n";
-import { activeTab, fileIdOf, isLive, useApp, type RunInfo, type Tab } from "@/store";
+import { activeTab, isLive, tabFileId, useApp, type AppState, type RunInfo, type Tab } from "@/store";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { sha256Hex } from "@/lib/sha256";
 import { command, inTauri, isMock, startRun } from "@/trace/client";
@@ -41,6 +41,11 @@ let tabCounter = 0;
 const newId = (): string => `tab-${++tabCounter}`;
 const baseName = (path: string): string => path.split(/[\\/]/).pop() ?? path;
 const dirName = (path: string): string => path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
+// NOTE: a plain prefix test: a case-insensitive file system with a differently cased root runs as a single file.
+const isInside = (root: string, path: string): boolean => {
+  const r = root.replace(/[\\/]+$/, "");
+  return path.startsWith(r) && /[\\/]/.test(path.charAt(r.length)) && path.length > r.length + 1;
+};
 
 // ---------------------------------------------------------------------------
 // Tabs and files (F2, F4)
@@ -68,12 +73,13 @@ export function activateTab(id: string): void {
 }
 
 export function closeTab(id: string): void {
+  // The last tab of its own (not a view of the trace) stays.
+  if (get().tabs.every((t) => t.id === id || t.trace)) return;
+  // The trace belongs to the tab that was run: closing the tab kills the run and deletes the trace (TDD 5.3), and its trace tabs with it.
+  dropLaunchOf(id);
   const { tabs, activeId } = get();
   const rest = tabs.filter((t) => t.id !== id);
-  if (rest.length === 0) return;
   const index = tabs.findIndex((t) => t.id === id);
-  // The trace belongs to the tab that was run: closing the tab kills the run and deletes the trace (TDD 5.3).
-  dropLaunchOf(id);
   set({
     tabs: rest,
     activeId: activeId === id ? (rest[Math.max(0, index - 1)]?.id ?? "") : activeId,
@@ -89,6 +95,16 @@ export function requestClose(id: string): void {
 
 export function editTab(id: string, text: string): void {
   set((s) => ({ tabs: s.tabs.map((t) => (t.id === id && t.text !== text ? { ...t, text, dirty: true, rev: t.rev + 1 } : t)) }));
+}
+
+/** The tabs without the trace tabs, and the active one moved to the entry tab if it was a trace tab: for the moment the trace goes. */
+function withoutTraceTabs(s: AppState): Partial<AppState> {
+  // Their breakpoints belong to the trace too, also those of a trace tab that was closed meanwhile (the ids are reused by the next run).
+  const ids = Object.keys(s.breakpoints).filter((id) => id.startsWith("trace-"));
+  if (ids.length === 0 && !s.tabs.some((t) => t.trace)) return {};
+  const tabs = s.tabs.filter((t) => !t.trace);
+  const activeId = tabs.some((t) => t.id === s.activeId) ? s.activeId : (tabs.find((t) => t.id === s.run?.entryTab) ?? tabs[0])?.id ?? "";
+  return { tabs, activeId, breakpoints: Object.fromEntries(Object.entries(s.breakpoints).filter(([id]) => !ids.includes(id))) };
 }
 
 function requireTauri(): void {
@@ -126,6 +142,18 @@ export async function openFile(): Promise<void> {
     requireTauri();
     const path = await open({ multiple: false, filters: PY_FILTER });
     if (path) await load(path);
+  } catch (e) {
+    report(e);
+  }
+}
+
+/** Opens a folder as the project: the files in it run as a project, not as a single file (F3). */
+export async function openFolder(): Promise<void> {
+  try {
+    requireTauri();
+    // recursive: the dialog also grants read access to the whole tree, outside $HOME too.
+    const dir = await open({ directory: true, multiple: false, recursive: true });
+    if (typeof dir === "string") set({ project: { root: dir, entry: null } });
   } catch (e) {
     report(e);
   }
@@ -181,7 +209,7 @@ async function write(id: string, forceDialog: boolean, overwrite: boolean, live:
   try {
     requireTauri();
     const tab = get().tabs.find((t) => t.id === id);
-    if (!tab) return null;
+    if (!tab || tab.trace) return null; // a view of the trace is never written
     const { rev, text } = tab;
     let path = forceDialog ? null : tab.path;
     path ??= await save({ defaultPath: tab.name, filters: PY_FILTER });
@@ -310,7 +338,7 @@ export function moveBreakpoints(tabId: string, lines: number[]): void {
 export function breakpointLines(): SourceLine[] {
   const { tabs, breakpoints, run } = get();
   return tabs.flatMap((t) => {
-    const file_id = fileIdOf(run, t.path);
+    const file_id = tabFileId(run, t);
     return file_id === undefined ? [] : (breakpoints[t.id] ?? []).map((line) => ({ file_id, line }));
   });
 }
@@ -407,8 +435,29 @@ async function prepareEntry(tab: Tab, live: () => boolean): Promise<string | nul
   return live() ? holdForConflict(tab.id) : null;
 }
 
+/**
+ * In project mode the tracer reads the other modules from disk: every other open tab of the project is saved if dirty, or
+ * compared with its file if clean, like the entry. False if the user must decide on one first (the conflict dialog is open).
+ */
+async function prepareProject(entryId: string, entry: string, live: () => boolean): Promise<boolean> {
+  const root = get().project?.root;
+  if (root === undefined || !isInside(root, entry)) return true;
+  const ids = get().tabs.filter((t) => t.id !== entryId && !t.trace && t.path !== null && isInside(root, t.path)).map((t) => t.id);
+  for (const id of ids) {
+    // The tab as it is now: an earlier file took time, and the tab may have been closed meanwhile.
+    const tab = get().tabs.find((t) => t.id === id);
+    if (!tab) continue;
+    if ((await prepareEntry(tab, live)) === null || !live()) return false;
+  }
+  return true;
+}
+
 export async function run(): Promise<void> {
-  const tab = activeTab(get());
+  // The entry is the file pinned in the project, if it has a tab, else the active tab (Q12).
+  const { tabs, project: pinned } = get();
+  let tab = (pinned?.entry ? tabs.find((t) => t.path === pinned.entry) : undefined) ?? activeTab(get());
+  // A trace tab is a view of the trace, not a file: Run on it runs the tab that the trace came from.
+  if (tab?.trace) tab = tabs.find((t) => t.id === get().run?.entryTab);
   if (!tab) return;
   // The launch owns the tab from here: Stop and Esc work during the file preparation, and a newer Run replaces it.
   // A launch that is still pending is superseded: Rust must not spawn it either.
@@ -430,6 +479,7 @@ export async function run(): Promise<void> {
     if (!isMock) {
       const saved = await prepareEntry(tab, live);
       if (!saved || !live()) return;
+      if (!(await prepareProject(tab.id, saved, live))) return;
       // NOTE: an edit typed while the save was pending leaves the tab dirty: nothing runs, the user presses Run again.
       const now = get().tabs.find((t) => t.id === tab.id);
       if (!now || now.dirty) return;
@@ -444,15 +494,18 @@ export async function run(): Promise<void> {
     navToken++;
     // The UI drops the previous run now, but Rust retires it only when start_run accepts the new one.
     previous = get().run?.id;
-    set({ run: null, cur: null, snap: null, prev: null, timeline: null, layout: new Map(), selected: null, editWarning: false, error: null, starting: tab.id });
+    set({ ...withoutTraceTabs(get()), run: null, cur: null, snap: null, prev: null, timeline: null, layout: new Map(), selected: null, editWarning: false, notice: null, error: null, starting: tab.id });
     // NOTE: interpreter discovery (F14) arrives with TDD step 5: until then the app environment runs everything.
     const interpreter = await command("get_app_interpreter", {});
     if (launch !== epoch || !live()) return closePrevious();
+    // A file inside the open project runs in project mode, rooted at the project; any other file runs alone.
+    const project = get().project;
+    const inProject = project !== null && isInside(project.root, entry);
     const cfg: RunConfig = {
       interpreter,
       entry,
-      root: dirName(entry),
-      single_file: true,
+      root: inProject ? project.root : dirName(entry),
+      single_file: !inProject,
       args: [],
       limit: 1_000_000,
       preview: PREVIEW,
@@ -529,7 +582,7 @@ export async function discardTrace(): Promise<void> {
   epoch++;
   states = null;
   navToken++;
-  set({ run: null, cur: null, snap: null, prev: null, timeline: null, layout: new Map(), selected: null, editWarning: false, starting: null });
+  set({ ...withoutTraceTabs(get()), run: null, cur: null, snap: null, prev: null, timeline: null, layout: new Map(), selected: null, editWarning: false, notice: null, starting: null });
   if (!current) return;
   try {
     await command("close_run", { runId: current.id });
@@ -554,8 +607,39 @@ let drained: Promise<void> = Promise.resolve();
 
 function show(target: number, snap: Snapshot, prev: Snapshot | null): void {
   set((s) => ({ cur: target, snap, prev, seq: s.seq + 1 }));
-  const tab = get().tabs.find((t) => t.path !== null && fileIdOf(get().run, t.path) === snap.meta.file_id);
-  if (tab && tab.id !== get().activeId) set({ activeId: tab.id });
+  const id = tabShowing(snap.meta.file_id);
+  if (id && id !== get().activeId) set({ activeId: id });
+}
+
+/** The same program text: the line ending style and a leading BOM (which the tab text drops, the traced source keeps) do not count. */
+const plain = (text: string): string => text.replace(/^\ufeff/, "").replace(/\r\n?/g, "\n");
+const sameText = (a: string, b: string): boolean => plain(a) === plain(b);
+
+/**
+ * The tab that shows the source of a trace file: the tab of its path if it holds the text that was traced, else a trace tab
+ * built from `TraceFile.source`, opened once. A file that the run has not listed yet has none.
+ */
+function tabShowing(fileId: number): string | undefined {
+  const { run, tabs } = get();
+  const file = run?.files.find((f) => f.id === fileId);
+  if (!file) return undefined;
+  const own = tabs.find((t) => !t.trace && t.path === file.path && sameText(t.text, file.source));
+  if (own) return own.id;
+  const view = tabs.find((t) => t.trace?.file_id === fileId);
+  if (view) return view.id;
+  const tab: Tab = {
+    // One id per file of the trace: the breakpoints of a closed trace tab are there again when a step enters the file once more.
+    id: `trace-${fileId}`,
+    path: null,
+    name: i18n.t("top.traceTab", { name: baseName(file.path) }),
+    text: file.source,
+    dirty: false,
+    rev: 0,
+    disk: null,
+    trace: { file_id: fileId },
+  };
+  set((s) => ({ tabs: [...s.tabs, tab] }));
+  return tab.id;
 }
 
 /** Loads the pending seeks one at a time, skipping every one that a newer intent replaced. */
@@ -597,6 +681,7 @@ export function goTo(n: number, owner: SeekOwner = "user"): Promise<void> {
   const target = Math.min(Math.max(Math.trunc(n), 0), current.steps - 1);
   const dir = target >= (cur ?? 0) ? 1 : -1;
   const token = ++navToken;
+  clearNotice();
   const hit = states.peek(target, dir);
   if (hit) {
     pendingSeek = null;
@@ -618,16 +703,25 @@ export const last = (): Promise<void> => goTo((get().run?.steps ?? 1) - 1);
 /** Searches (step over, line jumps...) that have not answered yet. */
 let finds = 0;
 
-/** A search for a step to go to. Like a seek it takes the navigation token first, so a newer intent wins over its late answer. */
-async function findAndGo(query: (from: number) => FindQuery): Promise<void> {
+function clearNotice(): void {
+  if (get().notice !== null) set({ notice: null });
+}
+
+/**
+ * A search for a step to go to. Like a seek it takes the navigation token first, so a newer intent wins over its late answer.
+ * `empty` is the i18n key of the text shown when nothing is found (Q16); without it the jump stays silent.
+ */
+async function findAndGo(query: (from: number) => FindQuery, empty?: string): Promise<void> {
   const { run: current, cur } = get();
   if (!current || cur === null) return;
   const token = ++navToken;
+  clearNotice();
   finds++;
   try {
     const found = await command("find_step", { runId: current.id, query: query(cur) });
     if (token !== navToken || get().run?.id !== current.id) return;
     if (found !== null) await goTo(found);
+    else if (empty) set({ notice: empty });
   } catch (e) {
     if (token === navToken) reportFor(current.id, e);
   } finally {
@@ -636,19 +730,19 @@ async function findAndGo(query: (from: number) => FindQuery): Promise<void> {
 }
 
 export const stepOver = (): Promise<void> => findAndGo((from) => ({ kind: "step_over", from }));
-export const stepOut = (): Promise<void> => findAndGo((from) => ({ kind: "step_out", from }));
+export const stepOut = (): Promise<void> => findAndGo((from) => ({ kind: "step_out", from }), "timeline.notice.stepOut");
 
 export function jumpBreakpoint(direction: "next" | "prev"): Promise<void> {
   const breakpoints = breakpointLines();
   if (breakpoints.length === 0) return Promise.resolve();
-  return findAndGo((from) => ({ kind: "breakpoint", direction, breakpoints, from }));
+  return findAndGo((from) => ({ kind: "breakpoint", direction, breakpoints, from }), `timeline.notice.${direction}Breakpoint`);
 }
 
 /** Click on a line of the editor: next or previous execution of that line (F21). */
 export function jumpToLine(line: number, direction: "next" | "prev"): Promise<void> {
-  const file_id = fileIdOf(get().run, activeTab(get())?.path ?? null);
+  const file_id = tabFileId(get().run, activeTab(get()));
   if (file_id === undefined) return Promise.resolve();
-  return findAndGo((from) => ({ kind: "line", direction, file_id, line, from }));
+  return findAndGo((from) => ({ kind: "line", direction, file_id, line, from }), `timeline.notice.${direction}Line`);
 }
 
 // ---------------------------------------------------------------------------

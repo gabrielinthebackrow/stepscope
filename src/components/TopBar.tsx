@@ -1,8 +1,8 @@
 // Top bar: file tabs, open/save/recent, Run/Stop, settings placeholder (PRD 8.1).
-import { FileCode2, FolderOpen, History, Play, Plus, Save, Settings, Square, X } from "lucide-react";
+import { FileCode2, FolderOpen, FolderTree, History, Play, Plus, Save, Settings, Square, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { activateTab, newTab, openFile, openRecent, requestClose, run, saveTab, stop } from "@/controller";
+import { activateTab, newTab, openFile, openFolder, openRecent, requestClose, run, saveTab, stop } from "@/controller";
 import { cn } from "@/lib/utils";
 import { activeTab, isLive, useApp } from "@/store";
 
@@ -81,9 +81,9 @@ export function TopBar() {
             onClick={() => activateTab(tb.id)}
           >
             <FileCode2 size={13} className={tb.id === activeId ? "text-accent" : ""} />
-            <span>{tb.name}</span>
+            <span className={cn(tb.trace && "italic")}>{tb.name}</span>
             {tb.dirty && <span className="size-1.5 rounded-full bg-muted" title={t("top.unsaved")} />}
-            {tabs.length > 1 && (
+            {(tb.trace || tabs.some((x) => x.id !== tb.id && !x.trace)) && (
               <button
                 className="rounded p-0.5 opacity-0 hover:bg-surface-2 group-hover:opacity-100 focus-visible:opacity-100"
                 onClick={(e) => {
@@ -104,9 +104,12 @@ export function TopBar() {
         <button className="btn-icon" onClick={() => void openFile()} title={t("top.open")} aria-label={t("top.open")}>
           <FolderOpen size={15} />
         </button>
+        <button className="btn-icon" onClick={() => void openFolder()} title={t("top.openFolder")} aria-label={t("top.openFolder")}>
+          <FolderTree size={15} />
+        </button>
         <button
           className="btn-icon"
-          disabled={!tab}
+          disabled={!tab || tab.trace !== undefined}
           onClick={() => tab && void saveTab(tab.id)}
           title={t("top.save")}
           aria-label={t("top.save")}

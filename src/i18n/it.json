@@ -10,6 +10,8 @@
     "settings": "Impostazioni",
     "settingsSoon": "Impostazioni (in arrivo)",
     "open": "Apri file",
+    "openFolder": "Apri cartella",
+    "traceTab": "{{name}} (traccia)",
     "save": "Salva",
     "newFile": "Nuovo file",
     "recent": "File recenti",
@@ -88,7 +90,14 @@
     "speed": "Velocita' di riproduzione",
     "scrubber": "Timeline",
     "goTo": "Vai al passo (Ctrl+G)",
-    "goToStep": "Vai al passo (da 1 a {{max}})"
+    "goToStep": "Vai al passo (da 1 a {{max}})",
+    "notice": {
+      "nextBreakpoint": "Nessun breakpoint successivo raggiunto",
+      "prevBreakpoint": "Nessun breakpoint precedente raggiunto",
+      "nextLine": "Nessuna esecuzione successiva di questa riga",
+      "prevLine": "Nessuna esecuzione precedente di questa riga",
+      "stepOut": "Nessun chiamante a cui uscire"
+    }
   },
   "console": {
     "title": "Console",

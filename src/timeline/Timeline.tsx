@@ -61,6 +61,7 @@ function timelineRefresher(): { ask: (width: number) => void; stop: () => void }
 export function Timeline() {
   const { t, i18n } = useTranslation();
   const run = useApp((s) => s.run);
+  const notice = useApp((s) => s.notice);
   const cur = useApp((s) => s.cur);
   const timeline = useApp((s) => s.timeline);
   const playing = useApp((s) => s.playing);
@@ -130,7 +131,15 @@ export function Timeline() {
   const reserved = Math.max(`${fmt(steps)} / ${fmt(steps)}`.length, 13);
 
   return (
-    <div className="flex items-center gap-3 border-t border-border bg-surface px-3 py-2">
+    <div className="relative flex items-center gap-3 border-t border-border bg-surface px-3 py-2">
+      {notice !== null && (
+        <div
+          role="status"
+          className="pointer-events-none absolute right-3 bottom-full z-10 mb-1 rounded-md border border-border bg-surface-2 px-2 py-1 text-[12px] text-foreground shadow-sm"
+        >
+          {t(notice)}
+        </div>
+      )}
       <div className="flex items-center">
         <button className="btn-icon" disabled={!live} onClick={() => void first()} title={t("timeline.first")} aria-label={t("timeline.first")}>
           <SkipBack size={15} />
