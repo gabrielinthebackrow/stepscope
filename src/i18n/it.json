@@ -104,6 +104,13 @@
     "saveAs": "Salva con nome...",
     "cancel": "Annulla"
   },
+  "problems": {
+    "empty": "Nessuna eccezione in questa esecuzione.",
+    "caught": "catturata",
+    "uncaught": "non catturata",
+    "copy": "Copia il traceback",
+    "noTraceback": "Nessun traceback per questa eccezione."
+  },
   "quitDialog": {
     "title": "Modifiche non salvate",
     "message": "Modifiche non salvate in: {{names}}. Salvarle prima di chiudere la finestra?",

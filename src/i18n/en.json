@@ -104,6 +104,13 @@
     "saveAs": "Save as...",
     "cancel": "Cancel"
   },
+  "problems": {
+    "empty": "No exceptions in this run.",
+    "caught": "caught",
+    "uncaught": "uncaught",
+    "copy": "Copy traceback",
+    "noTraceback": "No traceback for this exception."
+  },
   "quitDialog": {
     "title": "Unsaved changes",
     "message": "Unsaved changes in: {{names}}. Save them before closing the window?",
