@@ -30,6 +30,37 @@ function backend(status: () => unknown, install: () => unknown = () => null) {
 const badge = (): HTMLElement => screen.getByRole("button", { name: "Update available" });
 const dialog = (): HTMLElement => screen.getByRole("dialog", { name: "Version 1.0.1 is available" });
 
+test("the notes show without Markdown marks: no heading marks, no backticks, a bullet for each list item (Q30)", async () => {
+  const user = userEvent.setup();
+  backend(() => ({ ...INFO, notes: "### Added\n\n- Use `x`\n- Second" }));
+  render(<TopBar />);
+  await user.click(await screen.findByRole("button", { name: "Update available" }));
+  const notes = within(dialog()).getByText(/Added/);
+  expect(notes.textContent).toBe("Added\n\n\u2022 Use x\n\u2022 Second");
+  expect(notes.textContent).not.toMatch(/#|`|- /);
+});
+
+test("Tab reaches the notes region, then Later and Install, and wraps inside the dialog (both ways)", async () => {
+  const user = userEvent.setup();
+  backend(() => ({ ...INFO, notes: "Long notes" }));
+  render(<TopBar />);
+  await user.click(await screen.findByRole("button", { name: "Update available" }));
+  const notes = within(dialog()).getByRole("region", { name: "Release notes" });
+  const later = within(dialog()).getByRole("button", { name: "Later" });
+  const install = within(dialog()).getByRole("button", { name: "Install and restart" });
+  expect(install).toHaveFocus();
+  await user.tab();
+  expect(notes).toHaveFocus();
+  await user.tab();
+  expect(later).toHaveFocus();
+  await user.tab();
+  expect(install).toHaveFocus();
+  await user.tab();
+  expect(notes).toHaveFocus();
+  await user.tab({ shift: true });
+  expect(install).toHaveFocus();
+});
+
 test("a known update shows the badge, and the status is asked once", async () => {
   const calls = backend(() => INFO);
   const { rerender } = render(<TopBar />);
@@ -111,6 +142,23 @@ test("a tab with unsaved changes disables Install and shows the hint; saving ena
   act(() => useApp.setState({ tabs: [tab(false)] }));
   expect(within(dialog()).getByRole("button", { name: "Install and restart" })).toBeEnabled();
   expect(within(dialog()).queryByText("Save your files first")).toBeNull();
+});
+
+test("with a tab with unsaved changes the focus goes to Later when the dialog opens", async () => {
+  const user = userEvent.setup();
+  backend(() => INFO);
+  useApp.setState({ tabs: [tab(true)], activeId: "t1" });
+  render(<TopBar />);
+  await user.click(await screen.findByRole("button", { name: "Update available" }));
+  expect(within(dialog()).getByRole("button", { name: "Later" })).toHaveFocus();
+});
+
+test("without unsaved changes the focus goes to Install and restart", async () => {
+  const user = userEvent.setup();
+  backend(() => INFO);
+  render(<TopBar />);
+  await user.click(await screen.findByRole("button", { name: "Update available" }));
+  expect(within(dialog()).getByRole("button", { name: "Install and restart" })).toHaveFocus();
 });
 
 test("a deb or rpm install shows the release address and Copy instead of Install", async () => {

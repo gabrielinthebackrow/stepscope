@@ -10,6 +10,9 @@ import type { UpdateInfo } from "@/trace/types";
 /** Where deb and rpm users get the new package (the same repository as the updater endpoint in tauri.conf.json). */
 const RELEASE_PAGE = "https://github.com/gabrielinthebackrow/stepscope/releases/latest";
 
+/** The notes as plain text (Q30): heading marks and backticks removed, `- ` turned into a bullet. GitHub keeps the Markdown. */
+const plainNotes = (md: string): string => md.replace(/^#{1,6}[ \t]+/gm, "").replace(/`/g, "").replace(/^([ \t]*)- /gm, "$1\u2022 ");
+
 export function UpdateDialog({ info, onLater }: { info: UpdateInfo; onLater: () => void }) {
   const { t } = useTranslation();
   const [installing, setInstalling] = useState(false);
@@ -39,7 +42,11 @@ export function UpdateDialog({ info, onLater }: { info: UpdateInfo; onLater: () 
   return (
     <Modal onCancel={installing ? () => undefined : onLater} role="dialog" labelledBy="update-title" className="popover w-96 p-4">
       <h2 id="update-title" className="mb-1 text-[13px] font-semibold">{t("update.title", { version: info.version })}</h2>
-      {info.notes && <p className="mb-3 max-h-48 overflow-y-auto whitespace-pre-wrap text-[12px] text-muted">{info.notes}</p>}
+      {info.notes && (
+        <div role="region" aria-label={t("update.notes")} tabIndex={0} className="mb-3 max-h-48 overflow-y-auto whitespace-pre-wrap text-[12px] text-muted">
+          {plainNotes(info.notes)}
+        </div>
+      )}
       {!info.installable && (
         <p className="mb-3 text-[12px]">
           {t("update.manual")} <span className="font-mono [overflow-wrap:anywhere]">{RELEASE_PAGE}</span>
@@ -49,9 +56,9 @@ export function UpdateDialog({ info, onLater }: { info: UpdateInfo; onLater: () 
       {installing && <p className="mb-3 text-[12px]">{t("update.installing")}</p>}
       {error && <p role="alert" className="mb-3 text-[12px] text-danger [overflow-wrap:anywhere]">{error}</p>}
       <div className="flex justify-end gap-2">
-        <button className="btn" disabled={installing} onClick={onLater}>{t("update.later")}</button>
+        <button className="btn" autoFocus={info.installable && unsaved} disabled={installing} onClick={onLater}>{t("update.later")}</button>
         {info.installable ? (
-          <button className="btn btn-primary" autoFocus disabled={installing || unsaved} onClick={() => void install()}>{t("update.install")}</button>
+          <button className="btn btn-primary" autoFocus={!unsaved} disabled={installing || unsaved} onClick={() => void install()}>{t("update.install")}</button>
         ) : (
           <button className="btn btn-primary" autoFocus onClick={() => void copy()}>{t("update.copy")}</button>
         )}

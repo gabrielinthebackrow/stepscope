@@ -2,6 +2,7 @@
 // inactive, so the Console keeps its page cache and scroll position.
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { CallTree } from "@/panels/CallTree";
 import { Console } from "@/panels/Console";
 import { Packages } from "@/panels/Packages";
@@ -14,6 +15,7 @@ const LABEL: Record<BottomTab, string> = { console: "console.title", callTree: "
 export function BottomTabs() {
   const { t } = useTranslation();
   const active = useApp((s) => s.bottomTab);
+  const cur = useApp((s) => s.cur);
   const problemCount = useApp((s) => s.problemCount);
   const buttons = useRef<Record<BottomTab, HTMLButtonElement | null>>({ console: null, callTree: null, problems: null, packages: null });
 
@@ -32,7 +34,7 @@ export function BottomTabs() {
 
   const panel = (id: BottomTab, children: ReactNode) => (
     <div key={id} role="tabpanel" id={`bottom-panel-${id}`} aria-labelledby={`bottom-tab-${id}`} hidden={active !== id} className="h-full">
-      {children}
+      <ErrorBoundary resetKey={cur}>{children}</ErrorBoundary>
     </div>
   );
 

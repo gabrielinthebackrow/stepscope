@@ -91,6 +91,8 @@ export interface AppState extends Settings {
   speed: number;
   selected: Selection | null;
   goToOpen: boolean;
+  /** The update dialog (TopBar) is open: the workspace is inert, as for the other dialogs. */
+  updateOpen: boolean;
   /** Selected tab of the bottom panel. */
   bottomTab: BottomTab;
   /** Uncaught exceptions of a finished run, for the badge of the Problems tab (set by the panel). */
@@ -133,6 +135,7 @@ export const useApp = create<AppState>(() => ({
   speed: 1,
   selected: null,
   goToOpen: false,
+  updateOpen: false,
   bottomTab: "console",
   problemCount: 0,
   closing: null,

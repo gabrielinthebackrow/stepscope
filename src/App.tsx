@@ -6,6 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { BottomTabs } from "@/components/BottomTabs";
 import { CloseDialog } from "@/components/CloseDialog";
 import { ConflictDialog } from "@/components/ConflictDialog";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { FileTree } from "@/components/FileTree";
 import { GoToDialog } from "@/components/GoToDialog";
 import { InterpreterDialog } from "@/components/InterpreterDialog";
@@ -59,9 +60,10 @@ export default function App() {
   const { t } = useTranslation();
   const error = useApp((s) => s.error);
   const hasProject = useApp((s) => s.project !== null);
+  const cur = useApp((s) => s.cur);
   const root = useApp((s) => s.project?.root); // a new project starts the sidebar over (its folders are open again)
   // A conflict counts only if its tab exists: the dialog renders nothing otherwise, and the workspace would stay inert.
-  const dialog = useApp((s) => s.closing !== null || s.goToOpen || s.interpreterOpen || s.settingsOpen || s.tabs.some((t) => t.id === s.conflict) || s.quitting);
+  const dialog = useApp((s) => s.closing !== null || s.goToOpen || s.updateOpen || s.interpreterOpen || s.settingsOpen || s.tabs.some((t) => t.id === s.conflict) || s.quitting);
 
   // Closing the window with unsaved tabs asks first.
   useEffect(() => {
@@ -102,7 +104,7 @@ export default function App() {
         {error && (
           <div className="flex items-start gap-2 border-b border-border bg-surface-2 px-3 py-1.5 text-[12px]" role="alert">
             {/* The reason is read whole: a long path wraps (even inside a word), and past a few lines (max-h-20) the text scrolls. */}
-            <span className="max-h-20 min-w-0 flex-1 overflow-y-auto [overflow-wrap:anywhere]">{error}</span>
+            <span tabIndex={0} className="max-h-20 min-w-0 flex-1 overflow-y-auto [overflow-wrap:anywhere]">{error}</span>
             <button className="btn-icon size-5" onClick={() => useApp.setState({ error: null })} aria-label={t("top.dismiss")}>
               <X size={12} />
             </button>
@@ -124,7 +126,9 @@ export default function App() {
               </Panel>
               <Separators />
               <Panel id="panel-viz" minSize="25%">
-                <Viz />
+                <ErrorBoundary resetKey={cur}>
+                  <Viz />
+                </ErrorBoundary>
               </Panel>
             </Group>
           </Panel>

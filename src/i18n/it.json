@@ -27,6 +27,10 @@
     "close": "Chiudi scheda",
     "dismiss": "Chiudi"
   },
+  "errorBoundary": {
+    "message": "Impossibile mostrare questo pannello.",
+    "retry": "Riprova"
+  },
   "closeDialog": {
     "title": "Modifiche non salvate",
     "message": "{{name}} ha modifiche non salvate. Salvarle prima di chiudere?",
@@ -275,6 +279,7 @@
     "installing": "Installazione dell'aggiornamento in corso...",
     "install": "Installa e riavvia",
     "later": "Più tardi",
+    "notes": "Note di rilascio",
     "saveFirst": "Salva prima i tuoi file",
     "manual": "Questa installazione non si aggiorna da sola. Scarica la nuova versione da:",
     "copy": "Copia"
