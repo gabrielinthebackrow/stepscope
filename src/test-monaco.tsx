@@ -30,6 +30,9 @@ export const fake = {
   markers: [] as Marker[],
   lineCount: 100,
   mouseDown: null as ((e: MouseEvent) => void) | null,
+  mouseUp: null as ((e: MouseEvent) => void) | null,
+  /** Whether the editor selection is empty when the mouse is released (a drag that selects text leaves it false). */
+  selectionEmpty: true,
   readOnlyEdit: null as (() => void) | null,
   contentChanged: null as ((e: { changes: { rangeOffset: number; rangeLength: number; text: string }[] }) => void) | null,
   /** Length of the text in the model, for the whole-replacement check. */
@@ -42,6 +45,8 @@ export const fake = {
     this.markers = [];
     this.lineCount = 100;
     this.mouseDown = null;
+    this.mouseUp = null;
+    this.selectionEmpty = true;
     this.readOnlyEdit = null;
     this.contentChanged = null;
     this.valueLength = 0;
@@ -50,8 +55,16 @@ export const fake = {
   get decorations(): Decoration[] {
     return this.collections.flat();
   },
-  click(line: number, type: number, shiftKey = false): void {
+  down(line: number, type: number, shiftKey = false): void {
     this.mouseDown?.({ target: { type, position: { lineNumber: line } }, event: { shiftKey } });
+  },
+  up(line: number, type: number, shiftKey = false): void {
+    this.mouseUp?.({ target: { type, position: { lineNumber: line } }, event: { shiftKey } });
+  },
+  /** A plain click: press and release with no selection. */
+  click(line: number, type: number, shiftKey = false): void {
+    this.down(line, type, shiftKey);
+    this.up(line, type, shiftKey);
   },
 };
 
@@ -101,6 +114,10 @@ const editor = {
   onMouseDown: (cb: (e: MouseEvent) => void) => {
     fake.mouseDown = cb;
   },
+  onMouseUp: (cb: (e: MouseEvent) => void) => {
+    fake.mouseUp = cb;
+  },
+  getSelection: () => ({ isEmpty: () => fake.selectionEmpty }),
   createDecorationsCollection: (list: Decoration[]) => {
     fake.collections.push(list);
     return {

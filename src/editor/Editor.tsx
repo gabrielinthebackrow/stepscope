@@ -279,9 +279,12 @@ export function EditorPane() {
               if (lines) moveBreakpoints(id, lines);
             });
             editor.onDidAttemptReadOnlyEdit(() => useApp.setState({ editWarning: true }));
+            // A line click jumps on mouse-up, and only if it left no selection: a drag to select or copy text does not (Q17).
+            let pressed: number | null = null;
             editor.onMouseDown((e) => {
               const line = e.target.position?.lineNumber;
               const state = useApp.getState();
+              pressed = null;
               if (!line) return;
               const T = monaco.editor.MouseTargetType;
               if (e.target.type === T.GUTTER_GLYPH_MARGIN) {
@@ -290,8 +293,16 @@ export function EditorPane() {
                 state.run &&
                 (e.target.type === T.GUTTER_LINE_NUMBERS || e.target.type === T.CONTENT_TEXT || e.target.type === T.CONTENT_EMPTY)
               ) {
-                void jumpToLine(line, e.event.shiftKey ? "prev" : "next");
+                pressed = line;
               }
+            });
+            editor.onMouseUp((e) => {
+              const line = pressed;
+              pressed = null;
+              if (line === null || !useApp.getState().run) return;
+              // NOTE: Monaco extends the selection on Shift+click, so Shift (the "previous" jump) is not a selection by intent.
+              if (!e.event.shiftKey && !editor.getSelection()?.isEmpty()) return;
+              void jumpToLine(line, e.event.shiftKey ? "prev" : "next");
             });
             setM({ editor, monaco });
           }}

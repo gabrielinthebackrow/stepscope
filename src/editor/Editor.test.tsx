@@ -167,6 +167,48 @@ describe("jump to a line (F21)", () => {
     expect(b.log.filter((l) => l.cmd === "find_step").length).toBe(before + 2);
   });
 
+  test("the jump happens on mouse-up, not on mouse-down (Q17)", async () => {
+    const b = await startFixtureRun("recursion");
+    await mount();
+    await act(() => goTo(8));
+    const finds = (): number => b.log.filter((l) => l.cmd === "find_step").length;
+    const before = finds();
+    await act(async () => fake.down(2, TARGET.CONTENT_TEXT));
+    await act(async () => undefined);
+    expect(finds()).toBe(before);
+    await act(async () => fake.up(2, TARGET.CONTENT_TEXT));
+    await vi.waitFor(() => expect(finds()).toBe(before + 1));
+    expect(b.log.findLast((l) => l.cmd === "find_step")?.args.query).toMatchObject({ kind: "line", direction: "next", line: 2 });
+  });
+
+  test("a press and release that leave a selection (a drag to copy) does not jump (Q17)", async () => {
+    const b = await startFixtureRun("recursion");
+    await mount();
+    await act(() => goTo(8));
+    const before = b.log.filter((l) => l.cmd === "find_step").length;
+    fake.selectionEmpty = false;
+    await act(async () => fake.down(2, TARGET.CONTENT_TEXT));
+    await act(async () => fake.up(2, TARGET.CONTENT_TEXT));
+    await act(async () => undefined);
+    expect(b.log.filter((l) => l.cmd === "find_step").length).toBe(before);
+    expect(useApp.getState().cur).toBe(8);
+    // the next plain click jumps again
+    fake.selectionEmpty = true;
+    await act(async () => fake.click(2, TARGET.CONTENT_TEXT));
+    await vi.waitFor(() => expect(b.log.filter((l) => l.cmd === "find_step").length).toBe(before + 1));
+  });
+
+  test("a release without a press of its own (the press was a gutter click) does not jump", async () => {
+    const b = await startFixtureRun("recursion");
+    await mount();
+    await act(() => goTo(8));
+    const before = b.log.filter((l) => l.cmd === "find_step").length;
+    await act(async () => fake.click(2, TARGET.GUTTER_GLYPH_MARGIN));
+    await act(async () => fake.up(2, TARGET.CONTENT_TEXT));
+    await act(async () => undefined);
+    expect(b.log.filter((l) => l.cmd === "find_step").length).toBe(before);
+  });
+
   test("a click does nothing without a run", async () => {
     useApp.setState({ tabs, activeId: "t1" });
     await mount();
