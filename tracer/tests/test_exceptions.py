@@ -865,3 +865,169 @@ def test_a_deep_unwind_stores_each_traceback_segment_once(trace_run):
     assert assembled[-2] == expected
     assert len(rows) >= depth
     assert sum(len(text) for text in stored) <= 3 * max(len(text) for text in assembled)
+
+
+def test_a_throw_into_a_delegating_generator_that_catches_it_does_not_crash_the_tracer(trace_run):
+    r = trace_run("""
+        def inner():
+            try:
+                x = yield 1
+                yield x
+            except KeyError:
+                return 9
+        def outer():
+            r = yield from inner()
+            yield r
+        g = outer(); next(g); g.send(4)
+        print(g.throw(KeyError))
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert [o[2] for o in r.trace().output()] == ["9\n"]
+
+
+COUNTDOWN = """
+    class Countdown:
+        def __init__(self, n):
+            self.n = n
+        def __iter__(self):
+            return self
+        def __next__(self):
+            if self.n == 0:
+                raise StopIteration
+            self.n -= 1
+            return self.n
+"""
+
+
+def test_a_for_over_a_class_iterator_leaves_no_exception_rows(trace_run):
+    r = trace_run(COUNTDOWN + """
+    for x in Countdown(3):
+        pass
+    for x in Countdown(2):
+        pass
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert r.trace().exceptions() == []
+
+
+def test_a_for_over_a_class_iterator_that_wraps_next_leaves_no_exception_rows(trace_run):
+    r = trace_run("""
+    class Wrap:
+        def __init__(self, items):
+            self.it = iter(items)
+        def __iter__(self):
+            return self
+        def __next__(self):
+            return next(self.it)
+    for x in Wrap([1, 2]):
+        pass
+    print([x for x in Wrap([3])])
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert r.trace().exceptions() == []
+
+
+def test_a_stop_iteration_caught_by_the_students_own_try_is_still_recorded(trace_run):
+    r = trace_run(COUNTDOWN + """
+    it = Countdown(1)
+    for x in it:
+        pass
+    try:
+        next(it)
+    except StopIteration:
+        pass
+    try:
+        next(iter([]))
+    except StopIteration:
+        pass
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    # the raise in __next__ and its arrival in the module, then the one of the empty list iterator
+    assert outcomes(r.trace()) == {"StopIteration": [1, 1, 1]}
+
+
+def test_an_async_for_over_an_async_iterator_that_awaits_leaves_no_exception_rows(trace_run):
+    r = trace_run("""
+    import asyncio
+    class Count:
+        def __init__(self, n):
+            self.n = n
+        def __aiter__(self):
+            return self
+        async def __anext__(self):
+            await asyncio.sleep(0)
+            if self.n == 0:
+                raise StopAsyncIteration
+            self.n -= 1
+            return self.n
+    async def main():
+        async for x in Count(3):
+            pass
+        async for x in Count(2):
+            pass
+    asyncio.run(main())
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert r.trace().exceptions() == []
+
+
+def test_a_for_over_a_class_iterator_whose_next_has_a_comprehension_leaves_no_exception_rows(trace_run):
+    r = trace_run("""
+    class Pairs:
+        def __init__(self, items):
+            self.items = list(items)
+        def __iter__(self):
+            return self
+        def __next__(self):
+            if not self.items:
+                raise StopIteration
+            return [i * 2 for i in [self.items.pop()]]
+    for x in Pairs([1, 2]):
+        pass
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert r.trace().exceptions() == []
+
+
+def test_a_class_iterator_with_its_own_try_is_still_recorded(trace_run):
+    # A handler in __next__ may catch the StopIteration: it is recorded as before, not guessed away.
+    r = trace_run("""
+    class Wrap:
+        def __init__(self, items):
+            self.it = iter(items)
+        def __iter__(self):
+            return self
+        def __next__(self):
+            try:
+                return next(self.it)
+            except StopIteration:
+                raise
+    for x in Wrap([1]):
+        pass
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert {e["type"] for e in r.trace().exceptions()} == {"StopIteration"}
+
+
+def test_an_async_for_over_a_class_async_iterator_leaves_no_exception_rows(trace_run):
+    r = trace_run("""
+    import asyncio
+    class Count:
+        def __init__(self, n):
+            self.n = n
+        def __aiter__(self):
+            return self
+        async def __anext__(self):
+            if self.n == 0:
+                raise StopAsyncIteration
+            self.n -= 1
+            return self.n
+    async def main():
+        async for x in Count(3):
+            pass
+        async for x in Count(2):
+            pass
+    asyncio.run(main())
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert r.trace().exceptions() == []

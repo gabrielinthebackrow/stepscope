@@ -69,7 +69,9 @@ RAISE_OPS = _ops("RAISE_VARARGS", "RERAISE")
 # on 3.11, END_SEND on 3.12 and later. The StopIteration of the delegate's return is an event there.
 DELEGATION_OPS = _ops("YIELD_FROM", "SEND", "END_SEND")
 FOR_ITER = dis.opmap["FOR_ITER"]
+CACHE = dis.opmap.get("CACHE", -1)
 GET_ANEXT = dis.opmap["GET_ANEXT"]  # the instruction two before the SEND of an async for
+HANDLER_OPS = _ops("SETUP_FINALLY", "SETUP_WITH", "SETUP_ASYNC_WITH")  # 3.9 and 3.10: later versions have a table
 SUSPEND_OPS = RETURN_OPS | _ops("YIELD_VALUE", "YIELD_FROM", "SEND", "RESUME", "LOAD_CONST")
 GENERATOR_FLAGS = (inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR
                    | inspect.CO_ITERABLE_COROUTINE)
@@ -92,17 +94,48 @@ DEFAULT_EXCLUDES = (".venv", "venv", "env", "site-packages", "dist-packages", "_
 
 
 def ends_iteration(t, tb, frame):
-    """Whether the exception is the end of a yield from, an await, a for over a generator or an async for over
-    an async generator, raised by the interpreter: not a problem. A StopIteration raised by program code has a
-    traceback; so does the StopAsyncIteration of an async __anext__."""
+    """Whether the exception is the end of a yield from, an await, a for or an async for, raised by the
+    interpreter or by the __next__ or __anext__ it called: not a problem. A for consumes the StopIteration
+    that arrives at its FOR_ITER. A StopIteration raised by program code elsewhere has a traceback; so does
+    the StopAsyncIteration of an async __anext__."""
     at = frame.f_lasti
     if at < 0:
         return False
     code = frame.f_code.co_code
-    if t is StopIteration and tb is None:
-        return code[at] in DELEGATION_OPS or code[at] == FOR_ITER
-    return t is StopAsyncIteration and tb is not None and tb.tb_next is None \
+    if t is StopIteration:
+        return code[at] == FOR_ITER or (tb is None and code[at] in DELEGATION_OPS)
+    while at and code[at] == CACHE:  # 3.12 and later: f_lasti may be on the cache entry that follows the SEND
+        at -= 2
+    return t is StopAsyncIteration and tb is not None \
         and code[at] in DELEGATION_OPS and at >= 4 and code[at - 4] == GET_ANEXT
+
+
+def has_handler(frame):
+    """Whether the running frame may catch what is raised at its current instruction: a try or with block
+    around it. 3.9 and 3.10 have no table of the blocks: any in the function counts. From 3.12 the wrapper
+    around a generator or coroutine body (its entries all lead to the last handler) is not one."""
+    code = frame.f_code
+    if not hasattr(code, "co_exceptiontable"):
+        return any(op in HANDLER_OPS for op in code.co_code[::2])
+    if not code.co_exceptiontable:
+        return False
+    parse = getattr(dis, "_parse_exception_table", None)
+    if parse is None:
+        return True
+    entries = parse(code)
+    wrapper = max(e.target for e in entries) if sys.version_info >= (3, 12) and code.co_flags & GENERATOR_FLAGS else -1
+    at = frame.f_lasti
+    return any(e.start <= at < e.end and e.target != wrapper for e in entries)
+
+
+def ends_loop(t, tb, frame):
+    """Whether the exception raised in this frame (the __next__ or __anext__ of a class) is the end of the for
+    or async for that called it: raised here, in a function that has no handler to catch it, so the loop
+    gets it. Not a generator, whose StopIteration becomes a RuntimeError."""
+    caller = frame.f_back
+    return tb is not None and tb.tb_next is None and caller is not None \
+        and not frame.f_code.co_flags & (inspect.CO_GENERATOR | inspect.CO_ASYNC_GENERATOR) \
+        and ends_iteration(t, tb, caller) and not has_handler(frame)
 
 
 def real(path):
@@ -284,7 +317,7 @@ class Entry:
     again has a new one, a bare raise does not); pending: Held exceptions raised before it.
     """
     __slots__ = ("frame", "fid", "file_id", "name", "module", "rows", "exc", "handled", "raised",
-                 "tb", "pending", "depth", "namespace")
+                 "tb", "pending", "depth", "namespace", "ends_loop")
 
     def __init__(self, frame, fid, file_id, depth):
         self.frame = frame
@@ -300,6 +333,7 @@ class Entry:
         self.tb = 0
         self.pending = []
         self.namespace = None
+        self.ends_loop = False  # the frame leaves with the StopIteration that ends a for (no row, no return value)
 
     def variables(self):
         """The dict of the variables of the frame. Where reading f_locals is not safe (see
@@ -529,8 +563,12 @@ class Tracer:
 
     def local_trace(self, frame, event, arg):
         try:
+            if not self.stack:  # not one of ours (3.11: a frame resumed by a throw into a delegating generator)
+                return self.local_trace
             if self.stack[-1].frame is not frame:
                 self._sync(frame)
+                if self.stack[-1].frame is not frame:
+                    return self.local_trace
             if event == "line":
                 entry = self.stack[-1]
                 entry.raised = False
@@ -638,7 +676,7 @@ class Tracer:
 
     def _on_return(self, frame, arg):
         entry = self.stack[-1]
-        ret, text = arg, brief(arg)
+        ret, text = (NO_RET, None) if entry.ends_loop else (arg, brief(arg))
         if entry.rows and not self._returns_normally(frame):
             # A finally or with block ran and an exception leaves the frame: no return value. Which of
             # the exceptions raised here it is, is known when it arrives somewhere (_on_exception): one
@@ -688,6 +726,9 @@ class Tracer:
         t, exc, tb = arg
         entry = self.stack[-1]
         if ends_iteration(t, tb, entry.frame):
+            return
+        if ends_loop(t, tb, entry.frame):
+            entry.ends_loop = True
             return
         if t is RecursionError:
             scrub_limit_error(tb)
