@@ -110,6 +110,79 @@ def test_numpy_arrays(trace_run):
     assert np.__version__  # the library is only imported by the user program
 
 
+def test_numpy_arrays_with_an_empty_axis_keep_their_view(trace_run):
+    pytest.importorskip("numpy")
+    r = trace_run("""
+        import numpy as np
+        lead = np.empty((0, 2, 3))
+        mid = np.empty((3, 0, 2))
+        flat = np.empty((0, 5))
+        end = 0
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    s = t.state(t.count() - 1)
+    assert deref(s, var(s, "lead")) == {"k": "ndarray", "shape": [0, 2, 3], "dtype": "float64",
+                                        "preview": [], "sliceable": True}
+    assert deref(s, var(s, "mid")) == {"k": "ndarray", "shape": [3, 0, 2], "dtype": "float64",
+                                       "preview": [], "sections": [[], []], "sliceable": True}
+    assert deref(s, var(s, "flat")) == {"k": "ndarray", "shape": [0, 5], "dtype": "float64",
+                                        "preview": [], "sliceable": False}
+
+
+def test_numpy_arrays_of_3_or_more_dimensions_store_their_sections(trace_run):
+    pytest.importorskip("numpy")
+    r = trace_run("""
+        import numpy as np
+        cube = np.arange(24).reshape(2, 3, 4)
+        four = np.arange(48).reshape(2, 2, 3, 4)
+        flat = np.zeros((10, 50, 20))
+        wide = np.zeros((10, 60, 30))
+        thin = np.zeros((3000, 1, 1))
+        single = np.zeros((1, 3, 4))
+        grid = np.zeros((3, 4))
+        end = 0
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    s = t.state(t.count() - 1)
+    cube = deref(s, var(s, "cube"))
+    assert cube["preview"] == [[0, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10, 11]]
+    assert cube["sections"] == [[[12, 13, 14, 15], [16, 17, 18, 19], [20, 21, 22, 23]]]
+    four = deref(s, var(s, "four"))
+    # C order over the leading axes: [0, 1], [1, 0], [1, 1]
+    assert [sec[0][0] for sec in four["sections"]] == [12, 24, 36]
+    assert four["preview"][0][0] == 0
+    # 2000 cells fit in SECTION_CELLS = 2048, 3000 do not
+    assert len(deref(s, var(s, "flat"))["sections"]) == 1
+    wide = deref(s, var(s, "wide"))
+    assert len(wide["sections"]) == 1 and len(wide["sections"][0]) == 50 and len(wide["sections"][0][0]) == 20
+    thin = deref(s, var(s, "thin"))
+    assert len(thin["sections"]) == 2047  # the preview is the 2048th cell
+    assert "sections" not in deref(s, var(s, "single"))
+    assert "sections" not in deref(s, var(s, "grid"))
+
+
+def test_numpy_array_section_changes_show_up_in_the_delta_of_the_array_only(trace_run):
+    pytest.importorskip("numpy")
+    r = trace_run("""
+        import numpy as np
+        a = np.zeros((2, 2, 2))
+        a[1, 0, 0] = 7
+        end = 0
+    """)
+    t = r.trace()
+    before, after = r.state_at_line(3), r.state_at_line(4)
+    oid = str(var(before, "a")["r"])
+    assert deref(before, var(before, "a"))["sections"][0] == [[0.0, 0.0], [0.0, 0.0]]
+    assert deref(after, var(after, "a"))["sections"][0] == [[7.0, 0.0], [0.0, 0.0]]
+    delta = t.data(r.step_at_line(4))
+    assert list(delta["hset"]) == [oid]
+    record = delta["hset"][oid]
+    assert record["preview"] == [[0.0, 0.0], [0.0, 0.0]]
+    assert record["sections"][0] == [[7.0, 0.0], [0.0, 0.0]]
+
+
 def test_numpy_arrays_are_previewed_without_the_print_formatter_of_the_program(trace_run):
     pytest.importorskip("numpy")
     r = trace_run("""
@@ -173,6 +246,92 @@ def test_pandas_dataframe_and_series(trace_run):
     assert len(wide["columns"]) == 20
     ts = deref(st, var(st, "ts"))
     assert ts["columns"] == ["when"] and ts["index"] == ["2020-01-01 00:00:00", "2020-01-02 00:00:00"]
+
+
+def test_numpy_ints_beyond_2_pow_53_arrive_as_exact_text(trace_run):
+    pytest.importorskip("numpy")
+    r = trace_run("""
+        import numpy as np
+        big = np.array([9007199254740993, 1])
+        top = np.array([2**64 - 1], dtype=np.uint64)
+        edge = np.array([2**53, -2**53, -2**53 - 1])
+        cube = np.array([[[2**60]], [[2**61]]])
+        end = 0
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    s = t.state(t.count() - 1)
+    assert deref(s, var(s, "big"))["preview"] == ["9007199254740993", 1]
+    assert deref(s, var(s, "top"))["preview"] == ["18446744073709551615"]
+    assert deref(s, var(s, "edge"))["preview"] == [2 ** 53, -2 ** 53, str(-2 ** 53 - 1)]
+    cube = deref(s, var(s, "cube"))
+    assert cube["preview"] == [[str(2 ** 60)]] and cube["sections"] == [[[str(2 ** 61)]]]
+
+
+def test_numpy_datetime_and_timedelta_arrays_show_text_not_integers(trace_run):
+    pytest.importorskip("numpy")
+    r = trace_run("""
+        import numpy as np
+        ns = np.array(["2020-01-01T00:00:00.000000001", "NaT"], dtype="datetime64[ns]")
+        sec = np.array([1_000_000_000], dtype="timedelta64[ns]")
+        day = np.array(["2020-01-01"], dtype="datetime64[D]")
+        grid = np.array([["2020-01-01", "2020-01-02"]], dtype="datetime64[D]")
+        cube = np.array([[[1]], [[2]]], dtype="timedelta64[s]")
+        one = np.array("2020-01-01T00:00:05", dtype="datetime64[s]")
+        end = 0
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    s = t.state(t.count() - 1)
+    assert deref(s, var(s, "ns"))["preview"] == ["2020-01-01T00:00:00.000000001", "NaT"]
+    assert deref(s, var(s, "sec"))["preview"] == ["1000000000 nanoseconds"]
+    assert deref(s, var(s, "day"))["preview"] == ["2020-01-01"]
+    assert deref(s, var(s, "grid"))["preview"] == [["2020-01-01", "2020-01-02"]]
+    cube = deref(s, var(s, "cube"))
+    assert cube["preview"] == [["1 seconds"]] and cube["sections"] == [[["2 seconds"]]]
+    assert deref(s, var(s, "one"))["preview"] == "2020-01-01T00:00:05"
+
+
+def test_pandas_ints_beyond_2_pow_53_arrive_as_exact_text(trace_run):
+    pytest.importorskip("pandas")
+    r = trace_run("""
+        import pandas as pd
+        sr = pd.Series([2**53 + 1])
+        ix = pd.Series([1, 2], index=[2**53 + 1, 2**53])
+        df = pd.DataFrame({"x": [2**53 + 1, 5]})
+        end = 0
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    s = t.state(t.count() - 1)
+    assert deref(s, var(s, "sr"))["rows"] == [["9007199254740993"]]
+    ix = deref(s, var(s, "ix"))
+    assert ix["index"] == ["9007199254740993", 2 ** 53] and ix["rows"] == [[1], [2]]
+    df = deref(s, var(s, "df"))
+    assert df["rows"] == [["9007199254740993"], [5]]
+
+
+def test_dataframe_cells_keep_the_type_of_their_column(trace_run):
+    pytest.importorskip("pandas")
+    r = trace_run("""
+        import pandas as pd
+        mixed = pd.DataFrame({"a": [2**53 + 1, 2], "b": [0.5, 1.5]})
+        na = pd.DataFrame({"n": pd.array([1, None], dtype="Int64")})
+        sr = pd.Series(pd.array([1, None], dtype="Int64"))
+        dup = pd.DataFrame([[1, 0.5]], columns=["x", "x"])
+        empty = pd.DataFrame(index=[0, 1])
+        end = 0
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    s = t.state(t.count() - 1)
+    mixed = deref(s, var(s, "mixed"))
+    assert mixed["rows"] == [["9007199254740993", 0.5], [2, 1.5]]
+    assert mixed["dtypes"] == ["int64", "float64"] and mixed["columns"] == ["a", "b"] and mixed["index"] == [0, 1]
+    assert deref(s, var(s, "na"))["rows"] == [[1], ["<NA>"]]
+    assert deref(s, var(s, "sr"))["rows"] == [[1], ["<NA>"]]
+    assert deref(s, var(s, "dup"))["rows"] == [[1, 0.5]]
+    assert deref(s, var(s, "empty"))["rows"] == [[], []]
 
 
 HOSTILE = """

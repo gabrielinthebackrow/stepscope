@@ -115,15 +115,24 @@ export interface BytesObject {
  * `t` and `len` extras), or `f` for a non-finite float (`{k: "float", f: "nan"}` has no `v`).
  */
 export type PrimitiveObject = { k: "int" | "float" | "str" } & (InlineValue | FloatValue);
-/** Cell of an ndarray, dataframe or series preview. Non-finite floats arrive as strings. */
+/**
+ * Cell of an ndarray, dataframe or series preview. Non-finite floats arrive as strings, and so do ints
+ * beyond 2^53 (their decimal digits): `JSON.parse` would round them as numbers.
+ */
 export type Cell = null | boolean | number | string | Cell[];
 export interface NdarrayObject {
   k: "ndarray";
   shape: number[];
   dtype: string;
-  /** 0-d: a scalar cell. 1-d: up to 50 cells. n-d: leading 2-D section, up to 50x20. */
+  /** 0-d: a scalar cell. 1-d: up to 50 cells. n-d: leading 2-D section (index 0 of every leading axis), up to 50x20. */
   preview: Cell;
-  /** True when ndim > 2: other sections are not included in the payload. */
+  /**
+   * Only when ndim > 2 and there are more sections: the sections after the preview (index 1 on, C order
+   * over the leading axes), each up to 50x20. The cells of the array, preview included, stay within
+   * 2048, so the later sections of a large array are left out.
+   */
+  sections?: Cell[];
+  /** True when ndim > 2: the preview is one 2-D section of the array. */
   sliceable: boolean;
 }
 export interface DataframeObject {

@@ -4,6 +4,7 @@ Every function here may raise: the encoder turns any exception into a type-only
 opaque object.
 """
 import datetime
+import itertools
 import math
 import os
 import reprlib
@@ -16,6 +17,7 @@ from types import MethodType, ModuleType, WrapperDescriptorType
 MAX_SAFE_INT = 2 ** 53
 PREVIEW_ROWS = 50
 PREVIEW_COLS = 20
+SECTION_CELLS = 2048  # cells stored for one array of 3 or more dimensions, the preview included
 REPR_LIMIT = 200
 
 _repr = reprlib.Repr()
@@ -143,7 +145,9 @@ def _library_type(t):
 def scalar(x):
     """JSON-safe cell of a numpy or pandas preview. Never calls str on unknown objects."""
     t = type(x)
-    if x is None or t is bool or t is int or t is str:
+    if t is int:  # beyond 2^53 the JSON number is rounded by the webview's JSON.parse
+        return x if -MAX_SAFE_INT <= x <= MAX_SAFE_INT else str(x)
+    if x is None or t is bool or t is str:
         return x
     if t is float:
         return x if math.isfinite(x) else repr(x)
@@ -151,6 +155,8 @@ def scalar(x):
         return [scalar(i) for i in x]
     if issubclass(t, _REPR_TYPES) and _library_type(t) and tz_safe(x):
         return str(x)
+    if name_of(t) == "NAType" and _library_type(t):  # pd.NA
+        return "<NA>"
     return "<%s>" % name_of(t)
 
 
@@ -217,30 +223,50 @@ def opaque(o, t, preview, safe_repr):
     return d
 
 
+def element_texts(a):
+    """Nested lists of str(element): tolist() turns datetime64 and timedelta64 into integers."""
+    if a.ndim == 0:
+        return str(a[()])
+    return [str(x) for x in a] if a.ndim == 1 else [element_texts(r) for r in a]
+
+
 def ndarray(o):
     shape = [int(n) for n in o.shape]
     ndim = len(shape)
+    sections = []
+    tolist = element_texts if o.dtype.kind in "Mm" else lambda a: a.tolist()
     if ndim == 0:
-        preview = scalar(o.tolist())
+        preview = scalar(tolist(o))
     elif ndim == 1:
-        preview = o[:PREVIEW_ROWS].tolist()
+        preview = tolist(o[:PREVIEW_ROWS])
+    elif 0 in shape[:-2]:
+        preview = []  # no leading section to index
     else:
-        # The leading 2D section; sliceable tells that other sections are not included.
-        index = (0,) * (ndim - 2) + (slice(0, PREVIEW_ROWS), slice(0, PREVIEW_COLS))
-        preview = o[index].tolist()
-    return {"k": "ndarray", "shape": shape, "dtype": str(o.dtype),
-            "preview": scalar(preview), "sliceable": ndim > 2}
+        # 2D sections in C order over the leading axes: the first is the preview, the next ones fit the
+        # cell budget (all sections have the same size; an empty one counts as a cell).
+        crop = (slice(0, PREVIEW_ROWS), slice(0, PREVIEW_COLS))
+        cells = max(1, min(shape[-2], PREVIEW_ROWS) * min(shape[-1], PREVIEW_COLS))
+        at = itertools.islice(itertools.product(*(range(n) for n in shape[:-2])), SECTION_CELLS // cells)
+        sections = [tolist(o[i + crop]) for i in at]
+        preview = sections.pop(0)
+    d = {"k": "ndarray", "shape": shape, "dtype": str(o.dtype),
+         "preview": scalar(preview), "sliceable": ndim > 2}
+    if sections:
+        d["sections"] = scalar(sections)
+    return d
 
 
 def dataframe(o):
     rows = o.iloc[:PREVIEW_ROWS, :PREVIEW_COLS]
+    # Column by column: values.tolist() would cast a mixed frame to one common dtype.
+    columns = [rows.iloc[:, i].tolist() for i in range(len(rows.columns))]
     return {
         "k": "dataframe",
         "shape": [int(n) for n in o.shape],
         "columns": [str(scalar(c)) for c in rows.columns],
         "dtypes": [str(d) for d in rows.dtypes],
         "index": scalar(rows.index.tolist()),
-        "rows": scalar(rows.values.tolist()),
+        "rows": scalar([[c[i] for c in columns] for i in range(len(rows))]),
     }
 
 

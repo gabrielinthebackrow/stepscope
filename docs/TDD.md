@@ -132,13 +132,13 @@ Tipi di HeapObject (`k`):
 | `generator` | `name`, stato (creato, sospeso, terminato) |
 | `range`, `bytes` | rappresentazione compatta |
 | `str`, `int`, `float` | solo in modalita' `--primitives heap` (F32) |
-| `ndarray` | `shape`, `dtype`, `preview` (fino a 50x20 celle), `sliceable` |
+| `ndarray` | `shape`, `dtype`, `preview` (fino a 50x20 celle), `sliceable`; oltre 2 dimensioni anche `sections` (le sezioni 2D successive alla prima, 50x20 ciascuna, fino a 2048 celle in tutto) |
 | `dataframe`, `series` | `shape`, `columns`, `dtypes`, `index`, `rows` (anteprima) |
 | `opaque` | `type`, `repr` abbreviato, attributi pubblici di primo livello |
 
 Regole di codifica:
 - **Contenitori**: si codificano i primi `--preview` elementi (predefinito 100) piu' `len` (F30).
-- **Primitivi in linea**: gli int oltre 2^53 e le stringhe oltre 1.000 caratteri sono troncati, con la lunghezza reale indicata.
+- **Primitivi in linea**: gli int oltre 2^53 e le stringhe oltre 1.000 caratteri sono troncati, con la lunghezza reale indicata. Nelle anteprime di `ndarray`, `dataframe` e `series` (celle, `sections`, `rows`, `index`) gli int oltre 2^53 arrivano come stringa di cifre decimali esatte, perche' `JSON.parse` li arrotonderebbe.
 - **Nessun codice utente durante la codifica**: si leggono solo `__dict__` e gli slot tramite descrittore. Niente `getattr` sulle property e niente `repr` sulle istanze di classi utente. Un `__repr__` definito dall'utente potrebbe avere effetti collaterali o generare passi.
 - **Oggetti di libreria**: per numpy e pandas si riconosce il tipo con `type(o).__module__` e il nome del tipo, senza importare le librerie. Le chiamate (`shape`, `ravel()[:n].tolist()`, `iloc[:r, :c]`) sono protette da try: in caso di errore l'oggetto diventa `opaque` con il solo tipo.
 - **Oggetti senza vista dedicata** (torch, sklearn, `SimpleNamespace`, sottoclassi di `UserList`...): diventano `opaque` con il solo tipo e gli attributi pubblici. Il `repr` (limitato a 200 caratteri con `reprlib`) si mostra solo per i tipi esatti verificati di libreria: `Path`, `Fraction`, `Decimal`, `date`, `datetime`, `time`, `timedelta`, `timezone`, `UUID`, `complex`, `bytearray`, `array.array` e gli scalari numerici di numpy come `np.int64` (un `datetime` con `tzinfo` diverso da `timezone` o `ZoneInfo` mostra solo il tipo). Il `repr` generico di una libreria potrebbe leggere attributi o chiamare hook configurati dal programma (un formatter di numpy, una property di una sottoclasse di `UserList`), a qualsiasi profondita'.

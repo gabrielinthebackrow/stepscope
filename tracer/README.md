@@ -63,7 +63,8 @@ Schema as in TDD 4.7. Additional conventions:
   `function` (`name`, `qualname`, `params`, `line`), `generator` (`name`, `state`: created,
   suspended, running, finished), `range` (`repr`), `bytes` (`len`, `repr`), `int`/`float`/`str`
   (heap mode, same fields as the inline Value), `ndarray` (`shape`, `dtype`, `preview` up to 50x20,
-  the leading 2D section when `sliceable`, i.e. more than 2 dimensions), `dataframe`/`series`
+  the leading 2D section when `sliceable`, i.e. more than 2 dimensions; then `sections`: the following 2D
+  sections in C order over the leading axes, each up to 50x20, while the cells of the array stay within 2048), `dataframe`/`series`
   (`shape`, `columns`, `dtypes`, `index`, `rows` up to 50x20), `opaque` (`type`, `attrs`, and `repr` up to 200
   characters only for verified exact library types such as `Fraction` or `datetime`). Subclasses of builtin containers (`deque` is a `list`) add `cls` and `attrs`.
 - `exceptions.caught` is 1 when the exception was caught in or above the frame of that row.

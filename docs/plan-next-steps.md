@@ -1757,6 +1757,16 @@ Candidates (outside the list):
 - E5: `onMouseDown`/`onMouseUp` (`Editor.tsx:286-308`) ignore the mouse button, so a right or middle click on code with no selection jumps. Check `e.event.leftButton`.
 - E1: the uncaught bar is hidden when the cursor is on the last step: the last bucket shows 1 px (`draw.ts:76-78`) and the cursor line and knob (`draw.ts:95-100`) cover it. Clamp the bar inside the canvas and draw the cursor so it does not cover a strip mark.
 
+## Step 5 lane 2 tracer viewers: status and candidates
+
+Closed: V1 (empty leading axis keeps its view), V2 (`sections` of 3-D+ arrays), V3 (ints beyond 2^53 as exact text), V4 (DataFrame cells keep their column type, `pd.NA`), V5 (datetime64/timedelta64 as text). All points closed.
+
+- Slow tracing for 3-D arrays with many small sections: `viewers.py:237` indexes numpy once per section (up to 2048) and the encoder rebuilds every ndarray at each step. 2000-iteration loops, 3.13: `(1000, 2, 2)` 0.21 s -> 2.29 s; `(480, 640, 3)` 0.29 s -> 1.52 s; `(3000, 1, 1)` about 2.4 s -> 40 s. `viewers.ndarray` alone: 2.4 ms vs 0.17 ms. One advanced-index call (`idx = np.unravel_index(np.arange(k), shape[:-2]); o[idx + crop].tolist()`) gives the same result. Do it, or note it in known-issues for step 8 (N5).
+- A visible DataFrame costs about twice as much to encode per step: `viewers.dataframe` (`viewers.py:251-261`) builds one Series per previewed column (1000x30 float: about 143 us -> 291 us; 3x3: 77 -> 90 us). It comes with the column-by-column approach; no cache for dataframes in `encoder.py`. Step 8 measures.
+- Sparse DataFrame columns regressed (niche): `SparseArray.tolist()` returns numpy scalars, so `pd.DataFrame({"s": pd.arrays.SparseArray([0, 1])})` gives rows `[[0], ["<int64>"]]` (before: `[[0], [1]]`). Fix by converting numpy scalar cells in `scalar` or by densifying sparse columns.
+- A big int inside a list cell shows in quotes (`pd.Series([[2**60]])`, object arrays holding lists): `CellView`/`cellText` show `["1152921504606846976"]`. Digits are exact; cosmetic, in line with Q15 (list text).
+- An int too big for `str` (object array holding `10**5000`, over the 4300-digit limit of Python 3.11+) makes `scalar` raise `ValueError`, and the array becomes a type-only `opaque` card. Not an ordinary student case.
+
 ## Step 5 lane 3 run state, project and interpreter choice: status and candidates
 
 Closed: S1 (a pause stays until its own Continue is accepted), S4 (trace markers and jumps only on the revision that ran), S15 (Esc cancels Run while it reopens the pinned file), F1 (one tab when a file is opened twice), F2 (a pinned entry that is gone is unpinned), F3 (opening the same folder reloads the list), U1 (Run uses the chosen interpreter), U2 (interpreter selector with a custom path). All points closed. The gate was run with `STEPSCOPE_N2_SCALE=3`: the N2 timing checks of `browser-check` fail on a loaded host with or without these changes.
