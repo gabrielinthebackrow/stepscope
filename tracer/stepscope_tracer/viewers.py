@@ -4,8 +4,8 @@ Every function here may raise: the encoder turns any exception into a type-only
 opaque object.
 """
 import datetime
-import itertools
 import math
+import numbers
 import os
 import reprlib
 import sys
@@ -149,6 +149,9 @@ def scalar(x):
         return x if -MAX_SAFE_INT <= x <= MAX_SAFE_INT else str(x)
     if x is None or t is bool or t is str:
         return x
+    # np.uint64 in an object cell; timedelta64 is an integer subclass too, but int() drops its unit or raises
+    if module_name(t) == "numpy" and name_of(t) != "timedelta64" and issubclass(t, numbers.Integral):
+        return scalar(int(x))
     if t is float:
         return x if math.isfinite(x) else repr(x)
     if t is list or t is tuple:  # not subclasses: iterating those runs user code
@@ -230,6 +233,18 @@ def element_texts(a):
     return [str(x) for x in a] if a.ndim == 1 else [element_texts(r) for r in a]
 
 
+def leading_indices(shape, limit):
+    """The first `limit` indices over `shape` in C order, generated one at a time."""
+    at = [0] * len(shape)
+    for _ in range(min(limit, math.prod(shape))):
+        yield tuple(at)
+        for axis in reversed(range(len(at))):
+            at[axis] += 1
+            if at[axis] < shape[axis]:
+                break
+            at[axis] = 0
+
+
 def ndarray(o):
     shape = [int(n) for n in o.shape]
     ndim = len(shape)
@@ -246,8 +261,7 @@ def ndarray(o):
         # cell budget (all sections have the same size; an empty one counts as a cell).
         crop = (slice(0, PREVIEW_ROWS), slice(0, PREVIEW_COLS))
         cells = max(1, min(shape[-2], PREVIEW_ROWS) * min(shape[-1], PREVIEW_COLS))
-        at = itertools.islice(itertools.product(*(range(n) for n in shape[:-2])), SECTION_CELLS // cells)
-        sections = [tolist(o[i + crop]) for i in at]
+        sections = [tolist(o[i + crop]) for i in leading_indices(shape[:-2], SECTION_CELLS // cells)]
         preview = sections.pop(0)
     d = {"k": "ndarray", "shape": shape, "dtype": str(o.dtype),
          "preview": scalar(preview), "sliceable": ndim > 2}

@@ -1,9 +1,15 @@
 """Library objects: numpy and pandas views (job with the libraries), opaque fallback."""
+import os
+import sys
 import time
+import tracemalloc
 
 import pytest
 
-from reconstruct import deref, var
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from reconstruct import deref, var  # noqa: E402
+from stepscope_tracer import viewers  # noqa: E402
 
 
 def test_opaque_objects_for_library_types(trace_run):
@@ -164,6 +170,30 @@ def test_numpy_arrays_of_3_or_more_dimensions_store_their_sections(trace_run):
     assert "sections" not in deref(s, var(s, "grid"))
 
 
+def test_numpy_section_enumeration_is_bounded_by_the_stored_sections():
+    np = pytest.importorskip("numpy")
+
+    def encode(lead):
+        # Broadcast view: 3 values of data; the section at [i0, i1] holds the value i1.
+        view = np.broadcast_to(np.arange(3).reshape(1, 3, 1, 1), (lead, 3, 2, 2))
+        tracemalloc.start()
+        try:
+            d = viewers.ndarray(view)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        return d, peak
+
+    small, small_peak = encode(10_000)
+    large, large_peak = encode(1_000_000)
+    # 2048 cells // 4 per section = 512 sections: the preview and 511 stored, in C order over the leading axes.
+    expected = [[[k % 3] * 2] * 2 for k in range(1, 512)]
+    assert small["preview"] == [[0, 0], [0, 0]]
+    assert small["sections"] == expected
+    assert large["sections"] == expected and large["preview"] == small["preview"]
+    assert abs(large_peak - small_peak) < 1_000_000
+
+
 def test_numpy_array_section_changes_show_up_in_the_delta_of_the_array_only(trace_run):
     pytest.importorskip("numpy")
     r = trace_run("""
@@ -310,6 +340,35 @@ def test_pandas_ints_beyond_2_pow_53_arrive_as_exact_text(trace_run):
     assert ix["index"] == ["9007199254740993", 2 ** 53] and ix["rows"] == [[1], [2]]
     df = deref(s, var(s, "df"))
     assert df["rows"] == [["9007199254740993"], [5]]
+
+
+def test_numpy_ints_inside_object_cells_keep_all_their_digits(trace_run):
+    pytest.importorskip("numpy")
+    pytest.importorskip("pandas")
+    r = trace_run("""
+        import numpy as np
+        import pandas as pd
+        big = np.uint64(9223372036854775809)
+        arr = np.array([big, "a"], dtype=object)
+        df = pd.DataFrame({"x": pd.Series([big, "a"], dtype=object)})
+        sr = pd.Series([big, "a"], dtype=object)
+        ix = pd.Series([1, 2], index=pd.Index([big, "a"], dtype=object))
+        td = np.timedelta64(3, "D")
+        tarr = np.array([td, "a"])
+        tdf = pd.DataFrame({"x": [td, "a"]})
+        end = 0
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    s = t.state(t.count() - 1)
+    text = "9223372036854775809"
+    # timedelta64 is a numpy integer subclass, but int() drops its unit (or raises): it stays a type card
+    assert deref(s, var(s, "tarr"))["preview"] == ["<timedelta64>", "a"]
+    assert deref(s, var(s, "tdf"))["rows"] == [["<timedelta64>"], ["a"]]
+    assert deref(s, var(s, "arr"))["preview"] == [text, "a"]
+    assert deref(s, var(s, "df"))["rows"] == [[text], ["a"]]
+    assert deref(s, var(s, "sr"))["rows"] == [[text], ["a"]]
+    assert deref(s, var(s, "ix"))["index"] == [text, "a"]
 
 
 def test_dataframe_cells_keep_the_type_of_their_column(trace_run):
