@@ -37,18 +37,30 @@ export function extent(slots: Iterable<Slot>): { width: number; height: number }
 /** Every slot each oid has had in this trace, oldest first. The caller owns one per run. */
 export type Memory = Map<Oid, Slot[]>;
 
+/** When each remembered slot was first remembered (a counter), so that of two objects that remember a place the newer wins. */
+const stamps = new WeakMap<Slot, number>();
+let clock = 0;
+
 /** Stride of a row in the key of a cell: wider than any chain of instances. */
 const CELL_ROW = 65536;
 
 /** Rows of a lane of variables: a new variable that would end below this starts a new lane to the right instead. */
 export const LANE_ROWS = 36;
 
-/** Room kept for a sequence to grow into: at least this many px, and half again its width beyond that. */
+/** The window, in cells around the old corner, in which a card that cannot grow looks for the free slot nearest to it. */
+const NEAR_UP = 12;
+const NEAR_DOWN = 24;
+const NEAR_LEFT = 8;
+const NEAR_RIGHT = 16;
+
+/** Room kept for a list or a set to grow into: at least this many px, and half again its width beyond that. */
 const GROWTH_MIN_W = 5 * UNIT_W;
 
 /**
- * Cells a card asks for. A sequence also asks for room to grow to the right (what it reaches is placed after that):
- * an `append` then does not run into the object beside it. A sequence wider than a row of items wraps downwards.
+ * Cells a card asks for. A list or a set also asks for room to grow to the right (what it reaches is placed after that):
+ * an `append` then does not run into the object beside it. An empty list, set or dict asks for the rows of one with an
+ * item, so its first item moves nothing. A tuple or a frozenset cannot grow and asks for its content only. A sequence
+ * wider than a row of items wraps downwards.
  */
 function span(obj: HeapObject): { w: number; h: number } {
   let known = spans.get(obj);
@@ -61,10 +73,17 @@ function span(obj: HeapObject): { w: number; h: number } {
 /** Cells of an object, kept while the object (the same value in the trace's states) lives: most steps change few objects. */
 const spans = new WeakMap<HeapObject, { w: number; h: number }>();
 
+/** An empty list, set or dict as if it held one item (its first item must not move it). */
+function asIfOne(obj: HeapObject): HeapObject {
+  if (obj.k === "dict" && obj.entries.length === 0) return { ...obj, entries: [[{ v: 0 }, { v: 0 }]], len: 1 };
+  if ((obj.k === "list" || obj.k === "set") && obj.items.length === 0) return { ...obj, items: [{ v: 0 }], len: 1 };
+  return obj;
+}
+
 function measure(obj: HeapObject): { w: number; h: number } {
-  const px = estimate(obj);
-  const flows = obj.k === "list" || obj.k === "tuple" || obj.k === "set" || obj.k === "frozenset";
-  const w = flows ? Math.min(BOX_MAX_W, px.w <= GROWTH_MIN_W ? GROWTH_MIN_W : px.w * 1.5) : px.w;
+  const px = estimate(asIfOne(obj));
+  const grows = obj.k === "list" || obj.k === "set";
+  const w = grows ? Math.min(BOX_MAX_W, px.w <= GROWTH_MIN_W ? GROWTH_MIN_W : px.w * 1.5) : px.w;
   return { w: Math.min(COLS, Math.ceil((w + GAP_X) / UNIT_W)), h: Math.ceil((px.h + GAP_Y) / UNIT_H) };
 }
 
@@ -104,7 +123,7 @@ export function rootRefs(state: State): Oid[] {
 }
 
 /**
- * Slots of every object of `state.heap`. Remembered objects keep their corner (and grow in place if they can). A new
+ * Slots of every object of `state.heap`. Remembered objects keep their corner (and grow in place if they can, else move to the free slot nearest it). A new
  * object that a variable refers to opens a new row, in column 0 (as in Python Tutor): variables stack downwards, until a lane of LANE_ROWS rows is full and
  * the next one starts a lane to the right. What a sequence or a dict reaches goes to the first free place after it,
  * to its right and then on the rows below. What an instance or a class reaches goes in the column right of it, at the
@@ -147,28 +166,99 @@ export function layout(state: State, memory: Memory): Map<Oid, Slot> {
   const present = Object.keys(state.heap)
     .map(Number)
     .sort((a, b) => a - b);
-  // A card uses its first remembered slot that is free and big enough. Older objects win a place that two present
-  // objects remember. One with no such slot reserves its last free one, to grow from.
+  // A card uses its first remembered slot that is free and big enough. Two present objects that remember overlapping places
+  // contest them slot by slot: the one whose stamp on its slot is newer wins, the lower oid on a tie. The stamp is when the object first
+  // remembered the slot, never when it last used it (that would draw a step by the order of the visits, F34): an object that took a
+  // place while another was away keeps it when the other comes back, and one that went back to its old place after another took
+  // it loses it to that other (docs/known-issues.md). A card waits while another that has not been placed has a free fitting slot over
+  // its choice with a newer stamp; with a cycle the newest choice goes first. Where nothing overlaps, every card gets its
+  // first free fitting slot. Every such card is placed first, so what a card finds free does not depend on the other
+  // cards' undersized homes. Then one with no such slot reserves its last free one, to grow from.
   const growing = new Map<Oid, Slot>();
+  const unfit: Oid[] = [];
+  const fits = new Map<Oid, Slot[]>();
   for (const oid of present) {
     const want = size(oid);
-    const homes = (memory.get(oid) ?? []).filter(free);
-    const fit = homes.find((s) => s.w >= want.w && s.h >= want.h);
-    const last = homes.at(-1);
-    if (fit) put(oid, fit);
-    else if (last) {
+    fits.set(
+      oid,
+      (memory.get(oid) ?? []).filter((s) => s.w >= want.w && s.h >= want.h),
+    );
+  }
+  // cell -> the fitting remembered slots of present objects over it. Built only when two cards choose overlapping places (N2: a list
+  // that grew remembers a slot per growth, and stepping back must not index them all when nothing is contested).
+  let claims: Map<number, [Oid, Slot][]> | null = null;
+  const claimsIndex = (): Map<number, [Oid, Slot][]> => {
+    if (claims) return claims;
+    claims = new Map();
+    for (const [oid, homes] of fits) {
+      for (const s of homes) {
+        for (let r = s.row; r < s.row + s.h; r++) {
+          for (let c = s.col; c < s.col + s.w; c++) {
+            const over = claims.get(r * CELL_ROW + c);
+            if (over) over.push([oid, s]);
+            else claims.set(r * CELL_ROW + c, [[oid, s]]);
+          }
+        }
+      }
+    }
+    return claims;
+  };
+  /** No two of the chosen places share a cell: each card gets its choice, in any order. */
+  const apart = (chosen: [Oid, Slot][]): boolean => {
+    const byRow = chosen.map(([, s]) => s).sort((a, b) => a.row - b.row);
+    for (const [i, a] of byRow.entries()) {
+      for (let j = i + 1; j < byRow.length; j++) {
+        const b = byRow[j];
+        if (!b || b.row >= a.row + a.h) break;
+        if (a.col < b.col + b.w && b.col < a.col + a.w) return false;
+      }
+    }
+    return true;
+  };
+  const stampOf = (s: Slot): number => stamps.get(s) ?? 0;
+  /** `a` wins over `b` on a contested place. */
+  const wins = (a: [Oid, Slot], b: [Oid, Slot]): boolean => stampOf(a[1]) > stampOf(b[1]) || (stampOf(a[1]) === stampOf(b[1]) && a[0] < b[0]);
+  const beaten = (oid: Oid, at: Slot): boolean => {
+    for (let r = at.row; r < at.row + at.h; r++) {
+      for (let c = at.col; c < at.col + at.w; c++) {
+        for (const claim of claimsIndex().get(r * CELL_ROW + c) ?? []) {
+          if (claim[0] !== oid && !placed.has(claim[0]) && free(claim[1]) && wins(claim, [oid, at])) return true;
+        }
+      }
+    }
+    return false;
+  };
+  for (let waiting = present; waiting.length > 0; ) {
+    const chosen: [Oid, Slot][] = [];
+    for (const oid of waiting) {
+      const fit = (fits.get(oid) ?? []).find(free);
+      if (fit) chosen.push([oid, fit]);
+      else unfit.push(oid);
+    }
+    let ready = apart(chosen) ? chosen : chosen.filter(([oid, fit]) => !beaten(oid, fit));
+    if (ready.length === 0 && chosen.length > 0) ready = [chosen.reduce((a, b) => (wins(b, a) ? b : a))];
+    for (const [oid, fit] of ready) put(oid, fit);
+    waiting = chosen.filter(([oid]) => !placed.has(oid)).map(([oid]) => oid);
+  }
+  for (const oid of unfit) {
+    const last = (memory.get(oid) ?? []).filter(free).at(-1);
+    if (last) {
       take(last, true);
       growing.set(oid, last);
     }
   }
   // It asks for more room and takes it only where it is free: it never pushes a neighbour away. If it cannot grow in
-  // place it is placed again like a new one, in a new slot (its old slot stays reserved).
+  // place it is a blocked grower: its old slot stays reserved and it gets a new slot (below).
+  const blocked: [Oid, Slot][] = [];
   for (const [oid, last] of growing) {
     const want = size(oid);
     const grown = { ...last, w: Math.max(last.w, want.w), h: Math.max(last.h, want.h) };
     take(last, false);
     if (free(grown)) put(oid, grown);
-    else take(last, true);
+    else {
+      take(last, true);
+      blocked.push([oid, last]);
+    }
   }
   // The other slots of a present object that no other object holds stay reserved while it exists (the biggest first,
   // also over the slot it uses now): a card that is away (it did not fit where it was) finds its home free again, and
@@ -181,6 +271,24 @@ export function layout(state: State, memory: Memory): Map<Oid, Slot> {
     if (at) take(at, false);
     for (const m of [...homes].sort((a, b) => b.w * b.h - a.w * a.h)) if (free(m)) take(m, true);
     if (at) take(at, true);
+  }
+  // A blocked grower takes the free slot nearest its old corner (within NEAR_ROWS x NEAR_COLS, ties in reading order); with
+  // none it is placed like a new object, below. The slots reserved above are not free: it never takes a home.
+  for (const [oid, last] of blocked) {
+    const { w, h } = size(oid);
+    let best: Slot | null = null;
+    let bestD = Infinity;
+    for (let row = Math.max(0, last.row - NEAR_UP); row <= last.row + NEAR_DOWN; row++) {
+      for (let col = Math.max(0, last.col - NEAR_LEFT); col <= Math.min(last.col + NEAR_RIGHT, Math.max(last.col, COLS - w)); col++) {
+        const d = Math.hypot((col - last.col) * UNIT_W, (row - last.row) * UNIT_H);
+        const s = { row, col, w, h };
+        if (d < bestD && free(s)) {
+          best = s;
+          bestD = d;
+        }
+      }
+    }
+    if (best) put(oid, best);
   }
 
   const visited = new Set<Oid>();
@@ -214,8 +322,9 @@ export function layout(state: State, memory: Memory): Map<Oid, Slot> {
     if (!state.heap[String(root)]) continue;
     if (!placed.has(root)) {
       const { w, h } = size(root);
-      // The lanes are the columns that roots already stand in: the first lane with room takes it, else a new lane opens.
-      const lanes = [...new Set([0, ...[...placed.entries()].filter(([o]) => roots.has(o)).map(([, p]) => p.col)])].sort((a, b) => a - b);
+      // The lanes are the columns that roots were first placed in (not where a card that moved went): the first lane with
+      // room takes it, else a new lane opens.
+      const lanes = [...new Set([0, ...[...placed.entries()].filter(([o]) => roots.has(o)).map(([o, p]) => memory.get(o)?.[0]?.col ?? p.col)])].sort((a, b) => a - b);
       let at: Slot | null = null;
       for (const lane of lanes) {
         if (lane + w > COLS) continue;
@@ -244,7 +353,10 @@ export function layout(state: State, memory: Memory): Map<Oid, Slot> {
 
   for (const [oid, slot] of placed) {
     const seen = memory.get(oid) ?? [];
-    if (!seen.some((m) => m.row === slot.row && m.col === slot.col && m.w === slot.w && m.h === slot.h)) seen.push(slot);
+    if (!seen.some((m) => m.row === slot.row && m.col === slot.col && m.w === slot.w && m.h === slot.h)) {
+      seen.push(slot);
+      stamps.set(slot, ++clock);
+    }
     memory.set(oid, seen);
   }
   return placed;
