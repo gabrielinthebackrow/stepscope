@@ -46,6 +46,12 @@ function valuesOf(state: State): Value[] {
       case "opaque":
         out.push(...attrValues(o.attrs));
         break;
+      case "function":
+        out.push(...attrValues(o.defaults), ...attrValues(o.cells));
+        break;
+      case "cell":
+        if (o.value) out.push(o.value);
+        break;
       default:
     }
   }
@@ -132,6 +138,49 @@ describe("state types match the fixtures", () => {
         expect("f" in a || "len" in a).toBe(false);
         if (a.t === "obj") expect(a.v).toMatch(/^<.+>$/);
       }
+    }
+  });
+
+  test("the defaults of a function are values named by its parameters, in parameter order", () => {
+    const withDefaults = allObjects.filter((o) => o.k === "function" && o.defaults !== undefined);
+    expect(withDefaults.length).toBeGreaterThan(0);
+    for (const f of withDefaults) {
+      if (f.k !== "function") continue;
+      const names = f.params.map((p) => p.replace(/^\*+/, ""));
+      const keys = Object.keys(f.defaults ?? {});
+      expect(keys.length).toBeGreaterThan(0);
+      expect(keys.every((k) => names.includes(k))).toBe(true);
+      expect(keys.map((k) => names.indexOf(k))).toEqual(keys.map((k) => names.indexOf(k)).sort((a, b) => a - b));
+    }
+  });
+
+  test("the cells of a function are references to cell objects of the same state, named by free variables", () => {
+    const states = allStates.filter((s) => Object.values(s.heap).some((o) => o.k === "function" && o.cells));
+    expect(states.length).toBeGreaterThan(0);
+    for (const s of states) {
+      for (const o of Object.values(s.heap)) {
+        if (o.k !== "function" || !o.cells) continue;
+        expect(Object.keys(o.cells).length).toBeGreaterThan(0);
+        for (const [name, v] of Object.entries(o.cells)) {
+          expect(name).not.toBe("__class__");
+          expect("r" in v && s.heap[String(v.r)]?.k).toBe("cell");
+        }
+      }
+    }
+  });
+
+  test("a cell holds one value, and none while its variable is not bound", () => {
+    const cells = allObjects.filter((o) => o.k === "cell");
+    expect(cells.some((c) => c.value !== undefined)).toBe(true);
+    for (const c of cells) expect(Object.keys(c).sort()).toEqual(c.value ? ["k", "value"] : ["k"]);
+  });
+
+  test("a frame lists the variables it shares with a closure, all of them in its vars", () => {
+    const marked = allStates.flatMap((s) => s.frames).filter((f) => f.remembered !== undefined);
+    expect(marked.length).toBeGreaterThan(0);
+    for (const f of marked) {
+      expect(f.remembered?.length).toBeGreaterThan(0);
+      for (const name of f.remembered ?? []) expect(Object.keys(f.vars)).toContain(name);
     }
   });
 

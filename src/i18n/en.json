@@ -92,6 +92,11 @@
     "instance": "instance",
     "class": "class",
     "function": "function",
+    "defaults": "default arguments",
+    "rememberedVariables": "remembered variables",
+    "cell": "cell",
+    "remembered": "remembered",
+    "unbound": "unbound",
     "generator": "generator",
     "genState": {
       "created": "created",

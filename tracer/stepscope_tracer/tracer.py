@@ -14,6 +14,7 @@ import sysconfig
 import threading
 import traceback
 import zlib
+from types import CellType
 
 try:
     import ctypes
@@ -933,6 +934,8 @@ class Tracer:
         entry = self.stack[-1]
         if entry.flight is not None and self._returns_normally(frame):  # a return in a finally: it was swallowed
             entry.flight = None
+        if type(arg) is CellType and not frame.f_code.co_flags & inspect.CO_OPTIMIZED:
+            arg = None  # the cell `__class__` of its methods is not a value: the body ends as any class body
         ret, text = (NO_RET, None) if entry.ends_loop else (arg, brief(arg))
         if entry.rows and not self._returns_normally(frame):
             # A finally or with block ran and an exception leaves the frame: no return value. Which of
@@ -1199,7 +1202,7 @@ class Tracer:
                 frames.append(self._scope(frame, e.file_id))
             variables, comp = e.scopes()
             frames.append((e.fid, e.name, e.file_id, frame.f_lineno or frame.f_code.co_firstlineno,
-                           variables, e.module, comp))
+                           variables, e.module, comp, frame.f_code))
         keyframe = idx % KEYFRAME_EVERY == 0
         data = self.enc.snapshot(frames, ret, keyframe, flights)
         top = stack[-1]

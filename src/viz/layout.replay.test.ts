@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import { fixtures } from "@/trace/fixtures";
 import { FixtureTrace } from "@/trace/mock";
 import { reconstruct, type Snapshot } from "@/trace/reconstruct";
+import type { HeapObject, Value } from "@/trace/types";
 import { layout, slotXY, type Memory, type Slot } from "./layout";
 
 function snapshots(name: string): Snapshot[] {
@@ -22,12 +23,24 @@ function replay(name: string): Map<number, Slot>[] {
   return snapshots(name).map(({ state }) => layout(state, memory));
 }
 
+/** Whether `v` is the inline value `text`. */
+const same = (v: Value | undefined, text: string): boolean => v !== undefined && "v" in v && v.v === text;
+
+/** The oid at `step` of the object `is` accepts: found by what the object is, not by its oid (oids move when the tracer allocates objects, C3). */
+function oidAt(name: string, step: number, is: (o: HeapObject) => boolean): number {
+  const heap = snapshots(name)[step]?.state.heap ?? {};
+  const found = Object.keys(heap).filter((o) => is(heap[o] as HeapObject));
+  expect(found).toHaveLength(1);
+  return Number(found[0]);
+}
+
 describe("P1: replay of real traces", () => {
-  for (const [name, oid, step, max] of [
-    ["descrittori_meta", 5, 24, 240],
-    ["banca", 11, 78, 250],
+  for (const [name, what, is, step, max] of [
+    ["descrittori_meta", "the instance of Positivo", (o: HeapObject) => o.k === "instance" && o.cls === "Positivo", 24, 240],
+    ["banca", "the account of Luca", (o: HeapObject) => o.k === "instance" && o.cls === "Conto" && same(o.attrs.titolare, "Luca"), 78, 250],
   ] as const) {
-    test(`${name}: oid ${oid} moves at most ${max} px at step ${step - 1} -> ${step} (was ${name === "banca" ? 1086 : 871} px)`, () => {
+    test(`${name}: ${what} moves at most ${max} px at step ${step - 1} -> ${step} (was ${name === "banca" ? 1086 : 871} px)`, () => {
+      const oid = oidAt(name, step, is);
       const slots = replay(name);
       const [before, after] = [slots[step - 1]?.get(oid), slots[step]?.get(oid)];
       expect(before).toBeDefined();
@@ -68,7 +81,8 @@ describe("P2: replay of real traces, the first item of an empty container", () =
   };
 
   test("descrittori_meta: oid 2 stays put at step 25 -> 26 (classi_create)", () => {
-    expect(moved("descrittori_meta", 26)).not.toContain(2);
+    const oid = oidAt("descrittori_meta", 26, (o) => o.k === "list" && o.len === 1); // classi_create = ['Conto'] at step 26
+    expect(moved("descrittori_meta", 26)).not.toContain(oid);
   });
 
   test("matrici: no card moves at step 16 -> 17 (was 140 px)", () => {
@@ -108,8 +122,12 @@ describe("P4: replay of real traces, continuity wins", () => {
     expect(moved).toEqual([]);
   });
 
-  test("chiusure: moltiplicatori (oid 7) never moves", () => {
-    const at = replay("chiusure").flatMap((slots) => slots.get(7) ?? []);
+  test("chiusure: moltiplicatori never moves", () => {
+    // Found by name, not by oid: the oids of this trace move whenever the tracer allocates objects (cells, C3).
+    const last = snapshots("chiusure").at(-1)?.state.heap ?? {};
+    const oid = Number(Object.keys(last).find((o) => last[o]?.k === "function" && last[o].name === "moltiplicatori"));
+    expect(oid).toBeGreaterThan(0);
+    const at = replay("chiusure").flatMap((slots) => slots.get(oid) ?? []);
     expect(at.length).toBeGreaterThan(40); // the case is real: it is there at many steps
     for (const s of at) expect(s).toEqual(at[0]);
   });

@@ -10,11 +10,13 @@ import { ValueView } from "./values";
 const COMP_PREFIX = "comp:";
 
 function VarRow({ frame, name, value }: { frame: Frame; name: string; value: Value }) {
+  const { t } = useTranslation();
   const { changes, selected, select } = useContext(VizContext);
   const isSel = selected?.fid === frame.fid && selected.name === name;
   return (
     <div className="viz-var" data-var data-selected={isSel} onClick={() => select(isSel ? null : { fid: frame.fid, name })}>
       <span className="text-muted">{name.startsWith(COMP_PREFIX) ? name.slice(COMP_PREFIX.length) : name}</span>
+      {frame.remembered?.includes(name) && <span className="viz-chip mr-auto">{t("viz.remembered")}</span>}
       <ValueView value={value} changed={changes.vars.has(varKey(frame.fid, name))} sel={`${frame.fid}:${name}`} />
     </div>
   );

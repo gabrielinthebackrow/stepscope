@@ -48,6 +48,11 @@
 //       are listed under a separator, a function's own x stays 100 while the loop variable x is a row of its own.
 //   29. The exception in flight is a red row on the card of the frame it is in, until it is handled or the frame ends (bc-frames.mjs, C4).
 //   30. The step where a generator yields is labelled Yield, not Returns (bc-frames.mjs, C6).
+//   31. The card of a function shows its defaults as `param = value` rows under "default arguments", a reference default is an arrow to
+//       its card, and that card stays in the heap between the calls (bc-defaults.mjs, C2).
+//   32. A closure's remembered variables are rows of its card, a cell that functions share is one card their rows point to, and a frame
+//       tags the variables it shares with a closure (bc-cells.mjs, C3).
+//   33. The card of a user exception instance shows args and the cause or context as arrows to their cards (bc-exceptions.mjs, C7).
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -57,6 +62,9 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, webkit } from "playwright-core";
+import { checkCells } from "./bc-cells.mjs";
+import { checkDefaults } from "./bc-defaults.mjs";
+import { checkExceptions } from "./bc-exceptions.mjs";
 import { checkException, checkFrames, checkYield } from "./bc-frames.mjs";
 import { checkLayout } from "./bc-layout.mjs";
 import { checkPan } from "./bc-pan.mjs";
@@ -1827,6 +1835,9 @@ try {
   await checkFrames(lane);
   await checkException(lane);
   await checkYield(lane);
+  await checkDefaults(lane);
+  await checkCells(lane);
+  await checkExceptions(lane);
 } finally {
   await browser?.close();
   server?.close();

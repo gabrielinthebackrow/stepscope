@@ -268,6 +268,211 @@ def test_instances_classes_functions(trace_run):
     assert lam["name"] == "<lambda>" and lam["line"] == 10 and lam["params"] == ["x", "y"]
 
 
+def test_function_defaults_are_encoded_in_parameter_order(trace_run):
+    r = trace_run("""
+        shared = [1]
+        def f(a, b=shared, c=2, *args, k="kw", m=None, **kw):
+            return a
+        g = lambda i=7: i
+        h = lambda x: x
+        end = 0
+    """)
+    s = r.state_at_line(6)
+    shared = var(s, "shared")
+    f = deref(s, var(s, "f"))
+    assert f["params"] == ["a", "b", "c", "*args", "k", "m", "**kw"]
+    assert list(f["defaults"]) == ["b", "c", "k", "m"]
+    assert f["defaults"]["b"] == shared and f["defaults"]["c"] == {"v": 2}
+    assert f["defaults"]["k"] == {"v": "kw"} and f["defaults"]["m"] == {"v": None}
+    assert deref(s, var(s, "g"))["defaults"] == {"i": {"v": 7}}
+    assert "defaults" not in deref(s, var(s, "h"))  # none: the key is left out
+
+
+def test_a_default_object_stays_in_the_heap_between_calls(trace_run):
+    r = trace_run("""
+        def add(x, target=[]):
+            target.append(x)
+            return len(target)
+        add(1)
+        between = 0
+        add(2)
+        end = 0
+    """)
+    t = r.trace()
+    for line, n in ((5, 1), (7, 2)):
+        s = r.state_at_line(line)
+        default = deref(s, deref(s, var(s, "add"))["defaults"]["target"])
+        assert [i["v"] for i in default["items"]] == list(range(1, n + 1))
+    # the oid of the default is the same at every step in which the function is alive
+    states = [t.state(i) for i in range(t.count())]
+    oids = {deref(s, var(s, "add", 0))["defaults"]["target"]["r"] for s in states if "add" in s["frames"][0]["vars"]}
+    assert len(oids) == 1
+    inside = r.state_at_line(2)  # in the call, no variable of the frame holds it but the parameter
+    assert any(o["k"] == "list" for o in inside["heap"].values())
+    gap = r.state_at_line(5)
+    assert any(o["k"] == "list" for o in gap["heap"].values())  # no variable holds it: the function does
+
+
+def test_function_cards_follow_an_assignment_to_the_defaults(trace_run):
+    r = trace_run("""
+        def f(a=1, *, k=2):
+            return a
+        before = 0
+        f.__defaults__ = (5,)
+        f.__kwdefaults__ = {"k": [9]}
+        after = 0
+        f.__defaults__ = None
+        end = 0
+    """)
+    s = r.state_at_line(3)
+    assert deref(s, var(s, "f"))["defaults"] == {"a": {"v": 1}, "k": {"v": 2}}
+    s = r.state_at_line(6)
+    d = deref(s, var(s, "f"))["defaults"]
+    assert d["a"] == {"v": 5} and deref(s, d["k"])["items"] == [{"v": 9}]
+    s = r.state_at_line(8)
+    assert list(deref(s, var(s, "f"))["defaults"]) == ["k"]
+
+
+def cells_of(s, func):
+    """{name: cell object} of a function object of the state."""
+    return {n: deref(s, r) for n, r in func.get("cells", {}).items()}
+
+
+def test_closure_cells_are_heap_objects_named_by_the_free_variable(trace_run):
+    r = trace_run("""
+        def counter(value):
+            def inc(step):
+                nonlocal value
+                value += step
+                return value
+            return inc
+        c1 = counter(10)
+        c2 = counter(100)
+        c1(7)
+        c2(10)
+        end = 0
+    """)
+    s = r.state_at_line(11)
+    f1, f2 = deref(s, var(s, "c1")), deref(s, var(s, "c2"))
+    assert list(f1["cells"]) == ["value"] and list(f2["cells"]) == ["value"]
+    assert f1["cells"]["value"] != f2["cells"]["value"]  # two calls, two cells
+    assert cells_of(s, f1)["value"] == {"k": "cell", "value": {"v": 17}}
+    assert cells_of(s, f2)["value"] == {"k": "cell", "value": {"v": 110}}
+
+
+def test_a_cell_stays_in_the_heap_after_its_defining_function_returned(trace_run):
+    r = trace_run("""
+        def make():
+            kept = [1]
+            def get():
+                return kept
+            return get
+        g = make()
+        end = 0
+    """)
+    s = r.state_at_line(7)
+    g = deref(s, var(s, "g"))
+    cell = cells_of(s, g)["kept"]
+    assert deref(s, cell["value"])["items"] == [{"v": 1}]
+
+
+def test_functions_over_the_same_variable_reference_the_same_cell(trace_run):
+    r = trace_run("""
+        def make():
+            total = 0
+            def add(n):
+                nonlocal total
+                total += n
+            def read():
+                return total
+            return add, read
+        add, read = make()
+        add(5)
+        late = [lambda: i for i in range(3)]
+        end = 0
+    """)
+    s = r.state_at_line(12)
+    a, b = deref(s, var(s, "add")), deref(s, var(s, "read"))
+    assert a["cells"]["total"] == b["cells"]["total"]
+    assert cells_of(s, a)["total"]["value"] == {"v": 5}  # the cell follows the nonlocal assignment
+    funcs = [o for o in s["heap"].values() if o["k"] == "function" and o["name"] == "<lambda>"]
+    assert len(funcs) == 3
+    assert len({f["cells"]["i"]["r"] for f in funcs}) == 1  # late binding: one cell for the three
+    assert {f["cells"]["i"]["r"] for f in funcs} <= {int(k) for k in s["heap"]}
+    assert cells_of(s, funcs[0])["i"]["value"] == {"v": 2}
+
+
+def test_an_empty_cell_has_no_value_and_the_class_cell_is_hidden(trace_run):
+    r = trace_run("""
+        def outer():
+            def inner():
+                return later
+            before = 0
+            later = 1
+            return inner
+        f = outer()
+        class A:
+            def m(self):
+                return 1
+        class B(A):
+            def m(self):
+                return super().m()
+        end = 0
+    """)
+    s = r.state_at_line(14)
+    f = deref(s, var(s, "f"))
+    assert cells_of(s, f)["later"] == {"k": "cell", "value": {"v": 1}}
+    m = deref(s, deref(s, var(s, "B"))["attrs"]["m"])
+    assert "cells" not in m  # __class__ is an implementation detail
+    before = r.state_at_line(5)  # `later` is not bound yet
+    assert "later" not in before["frames"][-1]["vars"]
+    assert [o for o in before["heap"].values() if o["k"] == "cell"] == [{"k": "cell"}]
+
+
+def test_the_class_cell_is_neither_a_return_value_nor_an_object(trace_run):
+    r = trace_run("""
+        class A:
+            def m(self):
+                return 1
+        class B(A):
+            def m(self):
+                return super().m()
+        end = B().m()
+    """)
+    t = r.trace()
+    for i in range(t.count()):
+        s = t.state(i)
+        assert all(o["k"] != "cell" for o in s["heap"].values())
+        # the class body of B ends as the one of A does (no cell as a value), not as a frame that raised
+        assert all(f.get("ret") == {"v": None} for f in s["frames"] if f["name"] in ("A", "B") and "ret" in f)
+    returns = {c["func"]: c["ret"] for c in t.calls() if c["func"] in ("A", "B")}
+    assert returns == {"A": "None", "B": "None"}
+    ends = {f["name"] for i in range(t.count()) for f in t.state(i)["frames"] if f["name"] in ("A", "B") and "ret" in f}
+    assert ends == {"A", "B"}
+
+
+def test_frames_mark_the_free_and_cell_variables(trace_run):
+    r = trace_run("""
+        def counter(value):
+            local = 0
+            def inc(step):
+                nonlocal value
+                value += step
+                return value
+            return inc
+        c = counter(1)
+        c(2)
+        end = 0
+    """)
+    t = r.trace()
+    outer = t.state(r.step_at_line(7))["frames"][-1]
+    # a cell variable (a parameter that is captured)
+    assert outer["name"] == "counter" and outer["remembered"] == ["value"]
+    inner = t.state(r.step_at_line(5))["frames"][-1]
+    assert inner["name"] == "inc" and inner["remembered"] == ["value"]  # a free variable, not the parameter
+    assert "remembered" not in t.state(r.step_at_line(9))["frames"][0]
+
+
 def test_containers_and_preview_limit(trace_run):
     r = trace_run("""
         big = list(range(500))
@@ -1668,3 +1873,153 @@ def test_comprehension_variables_come_in_the_order_of_the_code_whatever_the_hash
                                   ("f", ["x", "y"])):
             assert (frame_name, names) in orders, orders
         assert not [o for o in orders if o[1] in (["y", "x"], ["j", "i"], ["q", "p"])], orders
+
+
+def exc_view(s, name):
+    """The attrs of the exception instance held by the variable `name`, with the references followed one level."""
+    o = deref(s, var(s, name))
+    assert o["k"] == "instance"
+    return o["attrs"]
+
+
+def test_a_user_exception_shows_args_and_its_cause(trace_run):
+    r = trace_run("""
+        class ErroreConfig(Exception):
+            def __init__(self, chiave):
+                super().__init__("manca " + chiave)
+                self.chiave = chiave
+        def leggi(cfg, k):
+            try:
+                return cfg[k]
+            except KeyError as e:
+                raise ErroreConfig(k) from e
+        try:
+            leggi({"a": 1}, "b")
+        except ErroreConfig as err:
+            causa = err.__cause__
+            seen = 1
+    """)
+    s = r.state_at_line(14)
+    attrs = exc_view(s, "err")
+    assert list(attrs) == ["args", "chiave", "__cause__"]  # raise ... from e hides the context, as Python prints
+    assert deref(s, attrs["args"]) == {"k": "tuple", "items": [{"v": "manca b"}], "len": 1}
+    assert attrs["chiave"] == {"v": "b"}
+    cause = deref(s, attrs["__cause__"])
+    assert cause["k"] == "opaque" and cause["repr"] == "KeyError('b')"
+    assert attrs["__cause__"] == var(s, "causa")  # the same object
+
+
+def test_a_user_exception_shows_the_context_only_when_python_prints_it(trace_run):
+    r = trace_run("""
+        class E(Exception):
+            pass
+        try:
+            try:
+                1 / 0
+            except ZeroDivisionError:
+                raise E("durante")
+        except E as dopo:
+            a = 1
+        try:
+            try:
+                1 / 0
+            except ZeroDivisionError:
+                raise E("muto") from None
+        except E as muto:
+            b = 1
+        try:
+            raise E()
+        except E as solo:
+            c = 1
+    """)
+    s = r.state_at_line(9)
+    attrs = exc_view(s, "dopo")
+    assert list(attrs) == ["args", "__context__"]  # implicit chaining: the context is printed
+    assert deref(s, attrs["__context__"])["repr"] == "ZeroDivisionError('division by zero')"
+    s = r.state_at_line(16)
+    assert list(exc_view(s, "muto")) == ["args"]  # from None: neither
+    s = r.state_at_line(20)
+    solo = exc_view(s, "solo")
+    assert list(solo) == ["args"] and deref(s, solo["args"])["items"] == []
+
+
+def test_a_user_exception_is_read_without_running_user_code(trace_run):
+    r = trace_run("""
+        log = []
+        class E(Exception):
+            def __getattribute__(self, name):
+                log.append(name)
+                return object.__getattribute__(self, name)
+            @property
+            def args_view(self):
+                log.append("property")
+                return 1
+        try:
+            try:
+                1 / 0
+            except ZeroDivisionError as z:
+                raise E("x") from z
+        except E as e:
+            n = len(log)
+            after = len(log)
+            end = 0
+    """)
+    s = r.state_at_line(18)
+    assert var(s, "n") == {"v": 0} and var(s, "after") == {"v": 0}  # the encoding of `e` at every step ran nothing
+    assert list(exc_view(s, "e")) == ["args", "__cause__"]
+
+
+def test_a_user_exception_shows_args_and_cause_that_are_assigned_later(trace_run):
+    r = trace_run("""
+        class E(Exception):
+            pass
+        e = E("a")
+        e.args = ("b", 2)
+        e.__cause__ = KeyError("k")
+        e.__cause__ = None
+        end = 0
+    """)
+    before, after = r.state_at_line(4), r.state_at_line(5)
+    items = [deref(s, exc_view(s, "e")["args"])["items"] for s in (before, after)]
+    assert items == [[{"v": "a"}], [{"v": "b"}, {"v": 2}]]
+    s = r.state_at_line(6)
+    assert list(exc_view(s, "e")) == ["args", "__cause__"]
+    assert deref(s, exc_view(s, "e")["__cause__"])["repr"] == "KeyError('k')"
+    assert list(exc_view(r.state_at_line(7), "e")) == ["args"]  # __cause__ is None again
+
+
+def test_a_library_exception_is_still_an_opaque_object(trace_run):
+    r = trace_run("""
+        try:
+            {}["x"]
+        except KeyError as k:
+            seen = 1
+    """)
+    k = deref(r.state_at_line(4), var(r.state_at_line(4), "k"))
+    assert k["k"] == "opaque" and k["repr"] == "KeyError('x')"
+
+
+def test_the_class_cell_is_not_in_the_namespace_dict_and_the_class_body_returns_none(trace_run):
+    r = trace_run("""
+        class Meta(type):
+            def __new__(mcs, name, bases, namespace):
+                keys = list(namespace)
+                size = len(namespace)
+                return super().__new__(mcs, name, bases, namespace)
+        class A(metaclass=Meta):
+            x = 1
+            def m(self):
+                return super().m()
+        end = 0
+    """)
+    t = r.trace()
+    s = r.state_at_line(5)
+    ns = deref(s, s["frames"][-1]["vars"]["namespace"])
+    keys = [k["v"] for k, _ in ns["entries"]]
+    assert not {"__classcell__", "__classdictcell__"} & set(keys) and keys.count("x") == 1
+    assert ns["len"] == len(ns["entries"])  # no entry is past the preview: `len` does not count the hidden cell
+    for i in range(t.count()):
+        assert all(o["k"] != "cell" for o in t.state(i)["heap"].values())
+    body = [c for c in t.calls() if c["func"] == "A"]
+    # not `null`: the call tree reads that as a call that raised. It ends like the body of a class that has no super()
+    assert [c["ret"] for c in body] == ["None"]

@@ -59,9 +59,10 @@ PENDING = [
     # C3: closure cells (20: the implicit __class__ cell of super(), which C3 hides).
     Entry("01 02 06 07 09 20", "content", r".*<cells>.*", "presence", r"\Aabsent\n",
           "C3: the function encoding has no __closure__ cells", "C3"),
-    # C7: exception instances and the __classcell__.
+    # C7 is merged; what is left is on the oracle side (C8b): its normalizer shows no args, __cause__ and __context__
+    # for a user exception, and shows the __classcell__ that a class body returns (Stepscope shows None, TDD 4.4).
     Entry("29", "content", ".*", "type", r"\AErroreConfig\(.*\n__main__\.ErroreConfig ",
-          "C7: an instance of a user exception shows no args, __cause__ and __context__", "C7"),
-    Entry("20 29", "content", "return value", r"extra\.repr", r"\A<cell>\n<cell: empty>\Z",
-          "C7: the __classcell__ returned by a class body that uses super() is shown as a card", "C7"),
+          "C8b: the oracle shows an instance of a user exception without args, __cause__ and __context__", "C8b"),
+    Entry("20 29", "ret", "return value", "kind", r"\ANone\ncell <cell: empty>\Z",
+          "C8b: the oracle shows the __classcell__ that a class body returns; C7 hides it", "C8b"),
 ]

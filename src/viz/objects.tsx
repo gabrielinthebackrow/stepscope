@@ -16,8 +16,8 @@ import type {
   Value,
 } from "@/trace/types";
 import { VizContext, type VizCtx } from "./context";
-import { attrChanged, entryChanged, itemChanged, same } from "./diff";
-import { BOX_FRAME, BOX_MAX_W, cellText, gridExtent, isNumericDtype, ndarrayCut, ndarrayNotes, ndarrayRows, ndarrayWidths, pairColumns, scalarValue, sectionLabel, tableExtent } from "./size";
+import { attrChanged, entryChanged, itemChanged, same, valueChanged } from "./diff";
+import { BOX_FRAME, BOX_MAX_W, cellText, gridExtent, isNumericDtype, namedRows, ndarrayCut, ndarrayNotes, ndarrayRows, ndarrayWidths, pairColumns, scalarValue, sectionLabel, tableExtent } from "./size";
 import { CellView, ValueView } from "./values";
 
 function Head({ label, chips = [] }: { label: ReactNode; chips?: (string | number)[] }) {
@@ -63,6 +63,25 @@ function Attrs({ attrs, prev }: { attrs: Record<string, Value>; prev?: Record<st
         </tr>
       ))}
     </PairsTable>
+  );
+}
+
+/** A section of a function card, PT-like: one `name = value` row each (the default arguments, the remembered variables); a reference is an arrow to its object. */
+function NamedRows({ title, values, prev }: { title: string; values?: Record<string, Value>; prev?: Record<string, Value> }) {
+  const rows = namedRows(values);
+  if (rows.length === 0) return null;
+  return (
+    <div className="viz-body pt-0">
+      <div className="px-2.5 pb-0.5 font-sans text-[11px] text-muted">{title}</div>
+      <PairsTable rows={rows}>
+        {Object.entries(values ?? {}).map(([name, v], i) => (
+          <tr key={name}>
+            <td className="text-muted break-words">{rows[i]?.[0]}</td>
+            <td><ValueView value={v} changed={attrChanged(prev, name, v)} /></td>
+          </tr>
+        ))}
+      </PairsTable>
+    </div>
   );
 }
 
@@ -309,6 +328,15 @@ function Body({ obj, prev, inspected, onInspect, section, onSection }: { obj: He
           <div className="viz-body px-2.5">
             {obj.name}({obj.params.join(", ")})
           </div>
+          <NamedRows title={t("viz.defaults")} values={obj.defaults} prev={(same as typeof obj | undefined)?.defaults} />
+          <NamedRows title={t("viz.rememberedVariables")} values={obj.cells} prev={(same as typeof obj | undefined)?.cells} />
+        </>
+      );
+    case "cell":
+      return (
+        <>
+          <Head label={t("viz.cell")} />
+          <div className="viz-body px-2.5">{obj.value ? <ValueView value={obj.value} changed={valueChanged((same as typeof obj | undefined)?.value, obj.value)} /> : <span className="viz-none">{t("viz.unbound")}</span>}</div>
         </>
       );
     case "generator":

@@ -12,7 +12,7 @@ import sys
 from collections import OrderedDict, deque
 from itertools import chain, islice
 from operator import is_
-from types import CodeType, FrameType, FunctionType, GeneratorType, MemberDescriptorType, ModuleType
+from types import CellType, CodeType, FrameType, FunctionType, GeneratorType, MemberDescriptorType, ModuleType
 from types import BuiltinFunctionType
 
 from . import viewers
@@ -78,6 +78,9 @@ def too_long(o, limit):
     return any(issubclass(t, base) and base.__len__(o) > limit for base in CONTAINERS)
 
 
+CLASS_CELLS = ("__classcell__", "__classdictcell__")
+
+
 def is_dunder(name):
     return name.startswith("__") and name.endswith("__")
 
@@ -123,12 +126,13 @@ class Encoder:
         self.frozen = set()    # ids of the library types of FROZEN_LIBRARY seen (they live as long as the run)
         self.reprable = set()  # same, with REPR_LIBRARY: the types whose repr is shown
         self.builtin_kinds = {id(t): self._kind(t) for t in (  # these live forever: a plain dict is faster
-            list, tuple, dict, set, frozenset, deque, int, float, str, bytes, range, FunctionType, GeneratorType)}
+            list, tuple, dict, set, frozenset, deque, int, float, str, bytes, range, FunctionType, CellType,
+            GeneratorType)}
         self.slots = viewers.TypeMap()         # type -> slot names (a descriptor would keep its type alive)
         self.user_types = viewers.TypeMap()    # class -> bool
         self.builders = {
             "prim": self._prim_obj, "bytes": self._bytes, "range": self._range,
-            "function": self._function, "generator": self._generator, "class": self._class,
+            "function": self._function, "cell": self._cell, "generator": self._generator, "class": self._class,
             "instance": self._instance, "opaque": self._opaque,
             "ndarray": lambda o, t, k: viewers.ndarray(o),
             "dataframe": lambda o, t, k: viewers.dataframe(o),
@@ -239,6 +243,8 @@ class Encoder:
             return "range"
         if t is FunctionType:
             return "function"
+        if t is CellType:
+            return "cell"
         if t is GeneratorType:
             return "generator"
         for name, base in BASES.items():
@@ -270,10 +276,19 @@ class Encoder:
             return dict.__len__(o), tuple(chain.from_iterable(islice(dict.items(o), n)))
         if t is set or t is deque:
             return BASES[kind].__len__(o), tuple(islice(BASES[kind].__iter__(o), n))
-        if kind == "function":  # the name and the code can be assigned
-            return 0, (o.__name__, o.__qualname__, o.__code__)
+        if kind == "function":  # the name, the code and the defaults can be assigned
+            d = o.__defaults__ or ()
+            return len(d), (o.__name__, o.__qualname__, o.__code__, *d,
+                            *chain.from_iterable((o.__kwdefaults__ or {}).items()))
+        if kind == "cell":  # the cell objects are the identities of the closure; the contents change
+            try:
+                return 0, (o.cell_contents,)
+            except ValueError:
+                return 0, (UNSET,)
         if kind == "instance":
             parts = [t]  # __class__ can be assigned
+            if issubclass(t, BaseException):  # what the card shows besides the attributes: args, cause, context
+                parts.extend(viewers.exception_links(o))
             for name, desc in self._slot_descriptors(t):
                 parts.append(name)
                 try:
@@ -342,8 +357,34 @@ class Encoder:
             n += 1
         if co.co_flags & 8:  # **kwargs
             params.append("**" + co.co_varnames[n])
-        return {"k": "function", "name": o.__name__, "qualname": o.__qualname__,
-                "params": params, "line": co.co_firstlineno}
+        d = {"k": "function", "name": o.__name__, "qualname": o.__qualname__,
+             "params": params, "line": co.co_firstlineno}
+        defaults = self._defaults(o, co)
+        if defaults:
+            d["defaults"] = defaults
+        # name -> the cell object; the cell `__class__` that super() needs is an implementation detail
+        cells = {name: self.value(cell) for name, cell in zip(co.co_freevars, o.__closure__ or ())
+                 if name != "__class__"}
+        if cells:
+            d["cells"] = cells
+        return d
+
+    def _cell(self, o, t, kind):
+        try:
+            return {"k": "cell", "value": self.value(o.cell_contents)}
+        except ValueError:  # empty: the variable is not bound yet
+            return {"k": "cell"}
+
+    def _defaults(self, o, co):
+        """{parameter: value} of the defaults, in parameter order: positional, then keyword-only."""
+        pos = co.co_varnames[:co.co_argcount]
+        given = o.__defaults__ or ()
+        found = dict(zip(pos[max(0, len(pos) - len(given)):], given[max(0, len(given) - len(pos)):]))
+        kw = o.__kwdefaults__ or {}
+        for name in co.co_varnames[co.co_argcount:co.co_argcount + co.co_kwonlyargcount]:
+            if name in kw:
+                found[name] = kw[name]
+        return {name: self.value(v) for name, v in found.items()}
 
     def _generator(self, o, t, kind):
         # Before 3.13 (and on 3.14) a generator still counts as running at its yield step.
@@ -359,8 +400,10 @@ class Encoder:
         n = self.preview
         if kind == "dict":
             entries = self._odict_entries(o) if issubclass(t, OrderedDict) else list(islice(base.items(o), n))
-            d = {"k": "dict", "entries": [[self.value(k), self.value(v)] for k, v in entries],
-                 "len": base.__len__(o)}
+            # the namespace of a class body has the cell of `__class__` (super()) and, on 3.14, of the namespace
+            shown = [e for e in entries if not (type(e[0]) is str and e[0] in CLASS_CELLS and type(e[1]) is CellType)]
+            d = {"k": "dict", "entries": [[self.value(k), self.value(v)] for k, v in shown],
+                 "len": base.__len__(o) - (len(entries) - len(shown))}
         else:
             if kind in ("list", "tuple"):
                 items = base.__getitem__(o, slice(0, n))
@@ -420,7 +463,15 @@ class Encoder:
         return attrs
 
     def _instance(self, o, t, kind):
-        return {"k": "instance", "cls": viewers.name_of(t), "attrs": self._attrs(o, t)}
+        attrs = self._attrs(o, t)
+        if issubclass(t, BaseException):  # args, then the cause or the context that Python prints
+            args, cause, context = viewers.exception_links(o)
+            attrs = {"args": self.value(args), **attrs}
+            if cause is not None:
+                attrs["__cause__"] = self.value(cause)
+            if context is not None:
+                attrs["__context__"] = self.value(context)
+        return {"k": "instance", "cls": viewers.name_of(t), "attrs": attrs}
 
     def _class(self, o, t, kind):
         attrs = {}
@@ -683,8 +734,9 @@ class Encoder:
     def snapshot(self, frames, ret, keyframe, flights=None):
         """Encode one step.
 
-        frames: [(fid, name, file_id, line, locals, is_module, comp)] from global to current; comp: the variables
-        of an inlined comprehension running in the frame (PEP 709) or None, listed in vars as COMP_PREFIX + name.
+        frames: [(fid, name, file_id, line, locals, is_module, comp, code)] from global to current; comp: the variables
+        of an inlined comprehension running in the frame (PEP 709) or None, listed in vars as COMP_PREFIX + name;
+        code: the code object of the frame, or None (it may be left out).
         ret: return value of the last frame, or NO_RET.
         flights: {fid: text} of the exceptions in flight in the frames.
         Returns the JSON text of the keyframe or delta payload.
@@ -694,11 +746,16 @@ class Encoder:
         self.kids = []
         frame_json = []
         last = len(frames) - 1
-        for i, (fid, name, file_id, line, local_vars, is_module, comp) in enumerate(frames):
+        for i, (fid, name, file_id, line, local_vars, is_module, comp, *code) in enumerate(frames):
             variables = self._shown(local_vars, is_module)
             if comp:  # after the frame's own, under keys that no variable has
                 variables.update((COMP_PREFIX + k, v) for k, v in self._shown(comp, is_module).items())
             frame = {"fid": fid, "name": name, "file_id": file_id, "line": line, "vars": variables}
+            co = code[0] if code else None
+            if co is not None and (co.co_cellvars or co.co_freevars):  # shared with a closure: not a plain local
+                kept = [k for k in variables if k in co.co_cellvars or k in co.co_freevars]
+                if kept:
+                    frame["remembered"] = kept
             if i == last and ret is not NO_RET:
                 frame["ret"] = self.value(ret)
                 if self.yielding:

@@ -53,6 +53,7 @@ export const FRAME: KeyTable<Frame> = {
   ret: "optional",
   yielded: "optional",
   exc: "optional",
+  remembered: "optional",
 };
 
 export const DELTA: KeyTable<DeltaData> = {
@@ -77,7 +78,8 @@ export const HEAP_KEYS: {
   dict: { entries: "required", len: "required", cls: "optional", attrs: "optional" },
   instance: { cls: "required", attrs: "required" },
   class: { name: "required", bases: "required", attrs: "required" },
-  function: { name: "required", qualname: "required", params: "required", line: "required" },
+  function: { name: "required", qualname: "required", params: "required", line: "required", defaults: "optional", cells: "optional" },
+  cell: { value: "optional" },
   generator: { name: "required", state: "required" },
   range: { repr: "required" },
   bytes: { len: "required", repr: "required" },

@@ -21,13 +21,14 @@ export const BOX_FRAME = 2 + 12; // border and body padding, horizontal
 const HEAD_H = 24;
 const BODY_PAD_Y = 2 + 10; // border, then the body padding
 const NOTE_W = 300; // a `viz-more` note under a table ("Showing 50 of 60 rows, ...") and its translations
+const DEFAULTS_W = 150; // the label of a section of a function ("remembered variables") and its translations
 const ROW_PAD = 9; // `td` padding and border
 
 /** Characters a value takes (a reference dot, 14 px, counts as 1.4) and whether its text is clamped to 4 lines. */
 function text(v: Value): { chars: number; clamp: boolean } {
   if ("r" in v) return { chars: 1.4, clamp: false };
   if ("f" in v) return { chars: v.f.length, clamp: false };
-  if (v.t === "obj") return { chars: String(v.v).length, clamp: false };
+  if (v.t === "obj") return { chars: v.v === "" ? 14 : String(v.v).length, clamp: false }; // "" is an unbound variable (the translated text, "non assegnata", is 13 characters)
   if (v.t === "int") return { chars: v.v === "" ? 30 : String(v.v).length, clamp: false };
   if (v.v === null || typeof v.v === "boolean") return { chars: 5, clamp: false };
   if (typeof v.v === "number") return { chars: numberText(v.v, v.t).length, clamp: false };
@@ -158,6 +159,11 @@ function sequence(obj: Extract<HeapObject, { k: "list" | "tuple" | "set" | "froz
   };
 }
 
+/** The rows of a section of a function card ("default arguments", "remembered variables"): `name =` and its value (shared by the estimate and the table). */
+export function namedRows(values: Record<string, Value> | undefined): [string, Value][] {
+  return Object.entries(values ?? {}).map(([name, v]) => [`${name} =`, v]);
+}
+
 function oneLine(label: string, chips: string[], body: string): Px {
   const inner = BOX_MAX_W - BOX_FRAME - 8;
   const lines = Math.max(1, Math.ceil((body.length * MONO) / inner));
@@ -252,8 +258,21 @@ export function estimate(obj: HeapObject): Px {
       const own = obj.k === "class" ? LINE + 4 : 0;
       return { w: Math.min(BOX_MAX_W, Math.max(head, t.w) + BOX_FRAME), h: BODY_PAD_Y + HEAD_H + own + t.h };
     }
-    case "function":
-      return oneLine("function", [`line ${obj.line}`], `${obj.name}(${obj.params.join(", ")})`);
+    case "function": {
+      const head = oneLine("function", [`line ${obj.line}`], `${obj.name}(${obj.params.join(", ")})`);
+      let { w, h } = head;
+      for (const values of [obj.defaults, obj.cells]) {
+        const rows = pairs(namedRows(values), inner);
+        if (rows.h === 0) continue;
+        w = Math.min(BOX_MAX_W, Math.max(w, rows.w + BOX_FRAME, DEFAULTS_W));
+        h += LINE + rows.h;
+      }
+      return { w, h };
+    }
+    case "cell": {
+      const v = obj.value ? valueBox(obj.value, inner) : { w: 14 * MONO, h: LINE };
+      return { w: Math.min(BOX_MAX_W, Math.max(headWidth("cell", []), v.w + 20) + 2), h: BODY_PAD_Y + HEAD_H + v.h };
+    }
     case "generator":
       return oneLine("generator", [obj.state], obj.name);
     case "range":

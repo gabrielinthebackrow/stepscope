@@ -92,6 +92,11 @@
     "instance": "istanza",
     "class": "classe",
     "function": "funzione",
+    "defaults": "valori predefiniti",
+    "rememberedVariables": "variabili ricordate",
+    "cell": "cella",
+    "remembered": "ricordata",
+    "unbound": "non assegnata",
     "generator": "generatore",
     "genState": {
       "created": "creato",

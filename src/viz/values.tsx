@@ -14,7 +14,7 @@ function RefDot({ oid, sel }: { oid: number; sel?: string }) {
 
 function InlineView({ v }: { v: InlineValue }) {
   const { t } = useTranslation();
-  if (v.t === "obj") return <span className="viz-none">{String(v.v)}</span>;
+  if (v.t === "obj") return <span className="viz-none">{v.v === "" ? t("viz.unbound") : String(v.v)}</span>; // "" is an unbound variable (see showCells)
   if (v.t === "int") {
     // An empty string: the int has more digits than the interpreter converts.
     if (v.v === "") return <span className="viz-none">{t("viz.hugeInt", { len: v.len })}</span>;
