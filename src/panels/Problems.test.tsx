@@ -8,11 +8,7 @@ import { BottomTabs } from "@/components/BottomTabs";
 import type { ProblemGroup } from "@/trace/types";
 import { Problems } from "./Problems";
 
-beforeEach(() => {
-  resetApp();
-  // the tab tests render BottomTabs, with the call tree that measures its width (one test unstubs the globals it sets)
-  vi.stubGlobal("ResizeObserver", class { observe(): void {} unobserve(): void {} disconnect(): void {} });
-});
+beforeEach(resetApp);
 
 // jsdom has no layout: give every scroll area a 240px viewport (10 rows of 24px).
 const saved = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight");

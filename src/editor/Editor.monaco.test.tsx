@@ -2,7 +2,7 @@
 import { act, render } from "@testing-library/react";
 import { loader } from "@monaco-editor/react";
 import type * as Monaco from "monaco-editor";
-import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import "@/i18n";
 import "@/monaco";
 import { fixtures } from "@/trace/fixtures";
@@ -11,11 +11,8 @@ import { resetApp, startFixtureRun } from "@/test-support";
 import { useApp, type RunInfo } from "@/store";
 import { activateTab, discardTrace, goTo, newTab, requestQuit, run } from "@/controller";
 import { EditorPane } from "./Editor";
+import { setEditorFontSize } from "./font";
 
-beforeAll(() => {
-  vi.stubGlobal("ResizeObserver", class { observe(): void {} unobserve(): void {} disconnect(): void {} });
-  window.matchMedia ??= ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as never;
-});
 beforeEach(resetApp);
 
 const TEXT = "a = 1\nb = 2\nc = 3\nd = 4\ne = 5\nf = 6\n";
@@ -305,5 +302,19 @@ describe("a read-only tab switch keeps the model, its Undo and its text (review 
     await act(async () => run());
     expect(util()).toMatchObject({ text: MIXED, dirty: false });
     expect(vi.mocked(writeTextFileAtomic)).not.toHaveBeenCalled();
+  });
+});
+
+describe("editor font size (F41)", () => {
+  afterEach(() => act(() => setEditorFontSize(13)));
+
+  test("a change of size reaches the real editor, with the line height 1.54 times it", async () => {
+    await mount();
+    const monaco: typeof Monaco = await loader.init();
+    const editor = monaco.editor.getEditors()[0] as Monaco.editor.ICodeEditor;
+    await act(async () => setEditorFontSize(18));
+    await vi.waitFor(() => expect(editor.getOption(monaco.editor.EditorOption.fontSize)).toBe(18));
+    expect(editor.getOption(monaco.editor.EditorOption.lineHeight)).toBe(28);
+    expect(document.documentElement.style.getPropertyValue("--editor-line-height")).toBe("28px");
   });
 });

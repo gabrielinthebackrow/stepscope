@@ -165,6 +165,33 @@ export class FixtureTrace {
   }
 }
 
+/** The read-only commands, answered from a fixture trace: one table for the dev mock and the test backend (test-support.ts). */
+export const QUERIES: { [C in QueryCommand]: (trace: FixtureTrace, a: Commands[C]["args"]) => Commands[C]["result"] } = {
+  get_steps: (t, a) => t.getSteps(a.from, a.to),
+  get_output: (t, a) => t.getOutput(a.upto, a.offset, a.limit),
+  get_timeline: (t, a) => t.getTimeline(a.buckets, a.breakpoints),
+  find_step: (t, a) => t.findStep(a.query),
+  get_calls: (t, a) => t.getCalls(a.parent, a.offset, a.limit),
+  locate_call: (t, a) => t.locateCall(a.callId),
+  get_exceptions: (t) => t.getExceptions(),
+  get_exceptions_at: (t, a) => t.getExceptionsAt(a.steps),
+  get_problems: (t, a) => t.getProblems(a.offset, a.limit),
+  get_traceback: (t, a) => t.getTraceback(a.origin),
+  get_files: (t) => t.getFiles(),
+};
+type QueryCommand =
+  | "get_steps"
+  | "get_output"
+  | "get_timeline"
+  | "find_step"
+  | "get_calls"
+  | "locate_call"
+  | "get_exceptions"
+  | "get_exceptions_at"
+  | "get_problems"
+  | "get_traceback"
+  | "get_files";
+
 const loaders = import.meta.glob<RawFixture>("../../fixtures/traces/*.json", { import: "default" });
 
 /** Fixture chosen with `?fixture=<name>` in the dev URL (default: recursion). */
@@ -198,7 +225,7 @@ export function createMockBackend(): Backend {
     else run.emit({ t: "done", status: "stopped", steps: run.trace.n });
   };
 
-  const handlers: { [C in keyof Commands]: (a: Commands[C]["args"]) => Promise<Commands[C]["result"]> } = {
+  const handlers: { [C in Exclude<keyof Commands, QueryCommand>]: (a: Commands[C]["args"]) => Promise<Commands[C]["result"]> } = {
     async start_run({ onEvent }) {
       if (run) finish("stopped");
       const trace = new FixtureTrace(await loadDevFixture());
@@ -230,17 +257,6 @@ export function createMockBackend(): Backend {
     },
     send_input: () => Promise.reject("send_input is not available in the dev mock"),
     continue_run: () => Promise.reject("continue_run is not available in the dev mock"),
-    get_steps: async ({ runId, from, to }) => current(runId).getSteps(from, to),
-    get_output: async ({ runId, upto, offset, limit }) => current(runId).getOutput(upto, offset, limit),
-    get_timeline: async ({ runId, buckets, breakpoints }) => current(runId).getTimeline(buckets, breakpoints),
-    find_step: async ({ runId, query }) => current(runId).findStep(query),
-    get_calls: async ({ runId, parent, offset, limit }) => current(runId).getCalls(parent, offset, limit),
-    locate_call: async ({ runId, callId }) => current(runId).locateCall(callId),
-    get_exceptions: async ({ runId }) => current(runId).getExceptions(),
-    get_exceptions_at: async ({ runId, steps }) => current(runId).getExceptionsAt(steps),
-    get_problems: async ({ runId, offset, limit }) => current(runId).getProblems(offset, limit),
-    get_traceback: async ({ runId, origin }) => current(runId).getTraceback(origin),
-    get_files: async ({ runId }) => current(runId).getFiles(),
     get_app_interpreter: async () => "/usr/bin/python3",
     list_interpreters: async () => [{ path: "/usr/bin/python3", version: [3, 13, 0], source: "app" }],
     pip_list: async () => ["pip", "numpy", "pandas", "python-dateutil", "pytz", "six", "tzdata"].map((name) => ({ name, version: "1.0" })),
@@ -262,6 +278,7 @@ export function createMockBackend(): Backend {
   const calls: Record<string, number> = ((window as { __calls?: Record<string, number> }).__calls ??= {});
   return (cmd, args) => {
     calls[cmd] = (calls[cmd] ?? 0) + 1;
-    return handlers[cmd](args as never) as never;
+    if (cmd in QUERIES) return (async () => QUERIES[cmd as QueryCommand](current((args as { runId: RunId }).runId), args as never))() as never;
+    return handlers[cmd as keyof typeof handlers](args as never) as never;
   };
 }

@@ -1,5 +1,5 @@
 /** Optional second bound of an `LruCache`: a total weight. */
-export interface WeightLimit<K, V> {
+interface WeightLimit<K, V> {
   weight: (value: V) => number;
   max: number;
   /** Entries for which this is true are never evicted for weight (the cache may then exceed `max`). */

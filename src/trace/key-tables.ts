@@ -106,7 +106,7 @@ export const HEAP_KEYS: {
   opaque: { type: "required", repr: "optional", attrs: "optional" },
 };
 
-export const STEP_META: KeyTable<StepMeta> = {
+const STEP_META: KeyTable<StepMeta> = {
   idx: "required",
   event: "required",
   file_id: "required",

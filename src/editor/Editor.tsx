@@ -34,6 +34,8 @@ function fenced(text: string): string {
   return `${fence}text\n${text}\n${fence}`;
 }
 
+const exceptionText = (r: ExceptionSummary | null | undefined): string | null => (r ? `${r.type}: ${r.message}` : null);
+
 function ReadOnlyBanner() {
   const { t } = useTranslation();
   const warn = useApp((s) => s.editWarning);
@@ -94,13 +96,12 @@ export function EditorPane() {
   // A pending launch owns its entry tab: an edit now would not be the text that the run attaches with.
   const readOnly = locksEditor(run) || (starting !== null && starting === tab?.id) || tab?.trace !== undefined;
 
-  // The font size is changeable at run time (F41); the glyph decorations scale with the line height (index.css).
+  // The font size is changeable at run time (F41): Monaco gets it through the options prop. The glyph decorations scale with the line height (index.css).
   const fontSize = useEditorFont((s) => s.editorFontSize);
   const lineHeight = lineHeightFor(fontSize);
   useEffect(() => {
-    m?.editor.updateOptions({ fontSize, lineHeight });
     document.documentElement.style.setProperty("--editor-line-height", `${lineHeight}px`);
-  }, [m, fontSize, lineHeight]);
+  }, [lineHeight]);
 
   // Follow the chosen theme and the system theme.
   useEffect(() => {
@@ -170,7 +171,6 @@ export function EditorPane() {
   useEffect(() => {
     if (runId === undefined || finalStep === null) return;
     let stale = false;
-    const text = (r: ExceptionSummary | undefined): string | null => (r ? `${r.type}: ${r.message}` : null);
     void (async () => {
       const [last] = await command("get_exceptions_at", { runId, steps: [finalStep] });
       if (!last || last.caught) return;
@@ -179,7 +179,7 @@ export function EditorPane() {
         command("get_exceptions_at", { runId, steps: [last.origin] }),
       ]);
       const meta = b.steps.at(-1);
-      if (!stale && meta) setFound({ key: uncaughtKey, problem: { file_id: meta.file_id, line: meta.line, text: text(row) } });
+      if (!stale && meta) setFound({ key: uncaughtKey, problem: { file_id: meta.file_id, line: meta.line, text: exceptionText(row) } });
     })().catch((e) => reportFor(runId, e));
     return () => {
       stale = true;
@@ -207,7 +207,7 @@ export function EditorPane() {
   const done = run?.done;
   // The row of the current step, once it has answered. Until then (or if the lookup fails) the step is underlined without a text.
   const row = here?.key === hereKey ? here.row : null;
-  const hereText = row ? `${row.type}: ${row.message}` : null;
+  const hereText = exceptionText(row);
   // Only a step that is known to be uncaught, in a finished run, is the solid error. A caught step, one whose
   // answer is missing, and a caught=false step of a live run (provisional until `done`) get the caught style.
   const hereUncaught = row !== null && !row.caught && runDone;
@@ -274,7 +274,7 @@ export function EditorPane() {
           options={{
             readOnly,
             renderValidationDecorations: "on",
-            // With a run, a line-number click is a jump (F21): Monaco must not select the line on it, or the jump sees a selection.
+            // With a run that locks the editor, a line-number click is a jump (F21): Monaco must not select the line on it, or the jump sees a selection.
             selectOnLineNumbers: !locksEditor(run),
             glyphMargin: true,
             minimap: { enabled: false },
@@ -359,7 +359,7 @@ export function EditorPane() {
               pressed = null;
               if (down === null || !useApp.getState().run) return;
               // Monaco extends the selection on Shift+click, so with Shift only a selection that changed since the press is a drag.
-              // A line-number press selects nothing and cannot drag (selectOnLineNumbers is off): an older selection is not its.
+              // A line-number press selects nothing and cannot drag (selectOnLineNumbers is off while a run locks the editor): an older selection is not its.
               const now = editor.getSelection();
               if (e.event.shiftKey) {
                 if (down.selection && now && !down.selection.equalsSelection(now)) return;

@@ -4831,6 +4831,26 @@ Minor findings:
 
 Candidates: none.
 
+## Cleanup L3: frontend app: status and candidates
+
+Closed: C3-1, C3-2, C3-3, C3-4, C3-5, C3-6, C3-7. All points closed.
+
+- C3-1 candidate, `src/interpreters.ts:19-25`: a private `dirName` repeats the root-aware logic of `src/lib/path.ts`. A later point could import it from `@/lib/path` so the two cannot drift apart (outside this lane's file list).
+- C3-1, TopBar run target: an empty-string `project.entry` used to give no target (title "Run"); now it falls through to `runnableTab`. An empty pinned entry cannot occur in practice.
+- C3-2, `Problems.tsx` copy handler: it now reports a missing clipboard one microtask later (`void copyText(text).catch(report)`). Same text and store field, not visible to a user.
+- C3-2, test placement: the D3 `test.each` sits in `src/controller.test.tsx` inside "a folder opened as a project (F3)" (~line 1444), but it is about `readRecent`. Cosmetic.
+- C3-3 candidate, `src/settings/defaults.ts`: `DEFAULTS` is mutable and the store's initial `args` is the same object. Nothing mutates it today; type it `Readonly<Settings>` or freeze it to guarantee that.
+- C3-3, existing import cycles (not from this point): `trace/client.ts > trace/mock.ts` and `controller.ts > runIo.ts`.
+- C3-4, `controller.ts` `restoreTabs` (~line 85): `texts[i] as string` is a cast. Building the tabs inside the parallel callbacks would break the id order; a typed alternative is `.then((text) => ({ path, text }), () => null)` plus a type-guard filter.
+- C3-4, `discardTrace` (~line 796): `stopPlay()` now runs after the synchronous part of `cancelLaunch()` (the plan's order). The two do not touch each other's state; only the order of two intermediate store updates differs.
+- C3-4, the claim that the S5 test fails with the guard disabled ("expected 2 to be 1") was not re-checked by the tests reviewer.
+- C3-5, `src/trace/mock.ts`: `QUERIES` is the single table for the 11 query commands, but the hand-written `QueryCommand` union must stay in sync with it. `tsc` catches a mismatch.
+- C3-6, `src/App.boundary.test.tsx:100`: the test name says "only the boundaries reset" but it only checks that the TopBar and Problems render counts stay equal. The Viz reset is covered by "the fallback resets on the next step"; no test covers a bottom-panel fallback resetting on the next step (a verification gap, the code is equivalent).
+- C3-6 measured (280 cached steps, Chromium, recursion, Packages tab opened once): App, TopBar, InterpreterSelect, LimitBanner, GoToDialog, BottomTabs, Problems and Packages went from 280 renders to 0; CallTree from 280 to 104. Step p50 1.9-2.1 to 1.5-1.6 ms, p95 3.3-3.8 to 2.6-2.9 ms.
+- C3-7 (U12), stacking: the update dialog now sits in App's dialog list before CloseDialog, ConflictDialog and QuitDialog. Every Modal is `fixed z-50`, so one of those opening while the update dialog is open now draws above it (before, it was hidden under the update backdrop while already holding the keyboard). It matches the other App dialogs and is the better order.
+
+Candidates: only those marked "candidate" above.
+
 ## Cleanup L4: visualizer, timeline, browser-check: status and candidates
 
 Closed: C4-1, C4-2, C4-3, C4-4, C4-5. All points closed.

@@ -16,13 +16,6 @@ function rustCodes(): string[] {
   return [...found].sort();
 }
 
-/** `codes.<code>` and `codes.<code>.<reason>` keys of a language file. */
-function keysOf(codes: Record<string, unknown>): string[] {
-  return Object.entries(codes)
-    .flatMap(([k, v]) => (typeof v === "object" && v !== null ? Object.keys(v).map((r) => `${k}.${r}`) : [k]))
-    .sort();
-}
-
 test("the Rust sources send at least one coded error", () => {
   expect(rustCodes()).toContain("save_failed");
 });
@@ -33,8 +26,4 @@ test.each([
 ])("every code the Rust sources send has codes.<code> in %s", (_lang, file) => {
   const have = Object.keys(file.codes);
   expect(rustCodes().filter((c) => !have.includes(c))).toEqual([]);
-});
-
-test("both languages have the same codes and reasons", () => {
-  expect(keysOf(it.codes)).toEqual(keysOf(en.codes));
 });

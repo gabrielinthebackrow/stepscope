@@ -19,15 +19,6 @@ vi.mock("@monaco-editor/react", async () => (await import("@/test-monaco")).mona
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn(async () => "1.0.0") }));
 
 beforeAll(() => {
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    },
-  );
-  window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })) as never;
   HTMLElement.prototype.setPointerCapture = vi.fn();
 });
 

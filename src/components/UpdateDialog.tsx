@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Modal } from "@/components/Modal";
 import { translateError } from "@/errors";
+import { copyText } from "@/lib/clipboard";
 import { useApp } from "@/store";
 import { command } from "@/trace/client";
 import type { UpdateInfo } from "@/trace/types";
@@ -13,6 +14,13 @@ const RELEASE_PAGE = "https://github.com/gabrielinthebackrow/stepscope/releases/
 
 /** The notes as plain text (Q30): heading marks and backticks removed, `- ` turned into a bullet. GitHub keeps the Markdown. */
 const plainNotes = (md: string): string => md.replace(/^#{1,6}[ \t]+/gm, "").replace(/`/g, "").replace(/^([ \t]*)- /gm, "$1\u2022 ");
+
+/** The dialog of the known update, shown while the badge's `updateOpen` flag is set (rendered by App, outside the inert workspace). */
+export function UpdateDialogHost() {
+  const info = useUpdate((s) => s.info);
+  const open = useApp((s) => s.updateOpen);
+  return open && info ? <UpdateDialog info={info} onLater={() => useApp.setState({ updateOpen: false })} /> : null;
+}
 
 export function UpdateDialog({ info, onLater }: { info: UpdateInfo; onLater: () => void }) {
   const { t } = useTranslation();
@@ -39,7 +47,7 @@ export function UpdateDialog({ info, onLater }: { info: UpdateInfo; onLater: () 
 
   async function copy(): Promise<void> {
     try {
-      await navigator.clipboard.writeText(RELEASE_PAGE);
+      await copyText(RELEASE_PAGE);
     } catch (e) {
       setError(translateError(e));
     }

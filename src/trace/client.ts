@@ -27,17 +27,19 @@ export async function command<C extends keyof Commands>(
   return invoke<Commands[C]["result"]>(cmd, args);
 }
 
+function channelFor<T>(onEvent: (e: T) => void): Channel<T> {
+  // The mock only needs an object with `onmessage`.
+  const channel = inTauri ? new Channel<T>() : ({} as Channel<T>);
+  channel.onmessage = onEvent;
+  return channel;
+}
+
 /** Starts a run. `onEvent` receives every `RunEvent` of this run. */
 export function startRun(cfg: RunConfig, onEvent: (e: RunEvent) => void): Promise<RunId> {
-  // The mock only needs an object with `onmessage`.
-  const channel = inTauri ? new Channel<RunEvent>() : ({} as Channel<RunEvent>);
-  channel.onmessage = onEvent;
-  return command("start_run", { cfg, onEvent: channel });
+  return command("start_run", { cfg, onEvent: channelFor(onEvent) });
 }
 
 /** Installs `spec` into the app environment. `onEvent` receives every line of pip's output. */
 export function pipInstall(spec: string, onEvent: (e: PipEvent) => void): Promise<PipResult> {
-  const channel = inTauri ? new Channel<PipEvent>() : ({} as Channel<PipEvent>);
-  channel.onmessage = onEvent;
-  return command("pip_install", { spec, onEvent: channel });
+  return command("pip_install", { spec, onEvent: channelFor(onEvent) });
 }

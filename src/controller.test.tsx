@@ -11,7 +11,7 @@ import i18n from "./i18n";
 import { Packages } from "./panels/Packages";
 import { LimitBanner } from "./components/LimitBanner";
 import { TopBar } from "./components/TopBar";
-import { fileIdOf, locksEditor, useApp } from "./store";
+import { locksEditor, useApp } from "./store";
 import { command, pipInstall, startRun } from "./trace/client";
 import { fixtures } from "./trace/fixtures";
 import { backendFor, holdReplies, resetApp, startFixtureRun, type Backend } from "./test-support";
@@ -49,6 +49,16 @@ describe("running", () => {
     expect(vi.mocked(writeTextFileAtomic).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(startRun).mock.invocationCallOrder[0] ?? 0);
     expect(b.log.map((l) => l.cmd)).toContain("get_app_interpreter");
     expect(useApp.getState().tabs[0]?.dirty).toBe(false);
+  });
+
+  test.each([
+    ["/x.py", "/"],
+    ["C:\\x.py", "C:\\"],
+  ])("a file directly under a filesystem or drive root (%s) runs with that root as cfg.root (D2)", async (path, root) => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [{ id: "t1", path, name: "x.py", text: "x = 1", dirty: false, rev: 0, disk: "x = 1" }], activeId: "t1" });
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: path, root, single_file: true });
   });
 
   test("Run uses the chosen interpreter when there is one, else the app environment (U1)", async () => {
@@ -198,6 +208,25 @@ describe("running", () => {
     expect(count("get_exceptions")).toBe(0);
     expect(useApp.getState().run?.steps).toBe(12);
     expect(useApp.getState().run?.status).toBe("running");
+  });
+
+  test("a progress replaces the run once when the file list did not grow (S5)", async () => {
+    const b = await startFixtureRun("exception", { live: true, readable: 5 });
+    const count = (): number => b.log.filter((l) => l.cmd === "get_files").length;
+    let runs = 0;
+    let last = useApp.getState().run;
+    const off = useApp.subscribe((s) => {
+      if (s.run !== last) runs++;
+      last = s.run;
+    });
+    onTestFinished(off);
+    const before = count();
+    b.trace.n = 12;
+    b.emit({ t: "progress", steps: 12 });
+    await vi.waitFor(() => expect(count()).toBeGreaterThan(before));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(runs).toBe(1); // withProgress only: the same files were listed again
+    expect(useApp.getState().run?.steps).toBe(12);
   });
 
   test("live refresh replies stay small however long the exception history is (sol3 point 9)", async () => {
@@ -1431,6 +1460,15 @@ describe("a folder opened as a project (F3)", () => {
     expect(useApp.getState().project).toEqual({ root: "/proj", entry: null });
   });
 
+  test.each([["{"], ["{}"], ['["/p/a.py", 3, null]']])("a corrupt recent list (%s) is tolerated: the sample tab shows and only the strings are kept (D3)", async (stored) => {
+    localStorage.setItem("stepscope.recent", stored);
+    await ctl.initTabs();
+    const s = useApp.getState();
+    expect(s.tabs).toHaveLength(1);
+    expect(s.tabs[0]).toMatchObject({ path: null, name: "untitled.py" });
+    expect(s.recent).toEqual(stored.startsWith("[") ? ["/p/a.py"] : []);
+  });
+
   test("opening a folder closes the untouched untitled sample, and keeps an edited one or a saved file (CA4b, Q12)", async () => {
     const folder = async (): Promise<void> => {
       vi.mocked(open).mockResolvedValueOnce("/proj");
@@ -2597,7 +2635,6 @@ describe("Save As leaves no trace of the old path (review frontend#7)", () => {
     vi.mocked(readSourceFile).mockResolvedValue("# inserted\nx = 1\n");
     await ctl.openPath(original);
     expect(useApp.getState().run).toBeNull();
-    expect(fileIdOf(useApp.getState().run, original)).toBeUndefined();
   });
 
   test("a failed Save As keeps the trace and the old path", async () => {
@@ -2852,8 +2889,6 @@ describe("saved tabs reopen at start (F45, SR2)", () => {
       return text;
     });
   };
-
-  afterEach(() => stopSession());
 
   test("the recorded files reopen in order, the active one is selected, a missing one is counted once", async () => {
     await seed(record);

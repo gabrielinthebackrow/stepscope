@@ -7,8 +7,8 @@ import { run } from "@/controller";
 import { useApp } from "@/store";
 import { command, startRun } from "@/trace/client";
 import { fixtures } from "@/trace/fixtures";
-import { FixtureTrace } from "@/trace/mock";
-import type { Commands, RunEvent } from "@/trace/types";
+import { FixtureTrace, QUERIES } from "@/trace/mock";
+import type { RunEvent } from "@/trace/types";
 
 export interface Backend {
   trace: FixtureTrace;
@@ -32,18 +32,9 @@ export function backendFor(name: string, readable?: number): Backend {
   if (readable !== undefined) trace.n = readable;
   const log: Backend["log"] = [];
   const backend: Backend = { trace, log, emit: () => undefined };
+  const queries = Object.fromEntries(Object.entries(QUERIES).map(([cmd, query]) => [cmd, (a: never) => query(trace, a)]));
   const handlers = {
-    get_steps: (a: Commands["get_steps"]["args"]) => trace.getSteps(a.from, a.to),
-    get_output: (a: Commands["get_output"]["args"]) => trace.getOutput(a.upto, a.offset, a.limit),
-    get_timeline: (a: Commands["get_timeline"]["args"]) => trace.getTimeline(a.buckets, a.breakpoints),
-    find_step: (a: Commands["find_step"]["args"]) => trace.findStep(a.query),
-    get_calls: (a: Commands["get_calls"]["args"]) => trace.getCalls(a.parent, a.offset, a.limit),
-    locate_call: (a: Commands["locate_call"]["args"]) => trace.locateCall(a.callId),
-    get_exceptions: () => trace.getExceptions(),
-    get_exceptions_at: (a: Commands["get_exceptions_at"]["args"]) => trace.getExceptionsAt(a.steps),
-    get_problems: (a: Commands["get_problems"]["args"]) => trace.getProblems(a.offset, a.limit),
-    get_traceback: (a: Commands["get_traceback"]["args"]) => trace.getTraceback(a.origin),
-    get_files: () => trace.getFiles(),
+    ...queries,
     get_app_interpreter: () => "/app/python",
     list_interpreters: () => [{ path: "/app/python", version: [3, 13, 0], source: "app" }],
     pip_list: () => [{ name: "pip", version: "26.0" }],

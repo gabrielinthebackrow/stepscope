@@ -5,20 +5,19 @@ import { getVersion } from "@tauri-apps/api/app";
 import { Modal } from "@/components/Modal";
 import { setEditorFontSize } from "@/editor/font";
 import { setLanguage } from "@/i18n";
+import { baseName } from "@/lib/path";
 import { DEFAULTS, LIMIT_MAX, PREVIEW_MAX, closed, isInt, saveSettings, type Settings } from "@/settings/settings";
 import { SHORTCUTS } from "@/shortcuts";
 import { applyTheme } from "@/theme";
-import { activeTab, useApp, type AppState } from "@/store";
+import { runnableTab, useApp, type AppState } from "@/store";
 
 /** A count typed as digits only: "-3", "1.5" and "" are NaN. */
 const count = (text: string): number => (/^\d+$/.test(text.trim()) ? Number(text) : NaN);
 /** The path of the file that Run would run: the pinned entry, else the active tab (a trace tab stands for the tab its trace came from). */
 function entryPath(s: AppState): string | null {
-  const tab = activeTab(s);
-  return s.project?.entry ?? (tab?.trace ? s.tabs.find((t) => t.id === s.run?.entryTab) : tab)?.path ?? null;
+  return s.project?.entry ?? runnableTab(s)?.path ?? null;
 }
 
-const baseName = (path: string): string => path.split(/[\\/]/).at(-1) ?? path;
 const field = "h-8 w-28 rounded-md border border-border bg-background px-2 font-mono text-[12px] disabled:opacity-50";
 
 function Form() {
@@ -53,10 +52,11 @@ function Form() {
   const previewOk = isInt(count(preview), 1, PREVIEW_MAX);
   const argsOk = closed(argLine);
   const fontOk = isInt(count(fontSize), 10, 24);
+  const canSave = !pending && limitOk && previewOk && argsOk && fontOk;
   const close = (): void => useApp.setState({ settingsOpen: false });
   const submit = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
-    if (pending || !limitOk || !previewOk || !argsOk || !fontOk) return;
+    if (!canSave) return;
     // Only what differs from the settings the dialog opened with: another window may have saved the rest since its load (SD3).
     const all: Omit<Settings, "args" | "interpreter" | "customInterpreter"> = {
       limit: noLimit ? 0 : count(limit),
@@ -171,7 +171,7 @@ function Form() {
         {failed && <p className="mb-2 text-[11px] text-danger" role="alert">{t("settings.saveFailed")}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={close}>{t("settings.cancel")}</button>
-          <button type="submit" className="btn btn-primary" disabled={pending || !limitOk || !previewOk || !argsOk || !fontOk}>{t("settings.save")}</button>
+          <button type="submit" className="btn btn-primary" disabled={!canSave}>{t("settings.save")}</button>
         </div>
         {version !== null && <p className="mt-3 text-[11px] text-muted">{t("app.version", { version })}</p>}
       </form>
