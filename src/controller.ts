@@ -591,7 +591,9 @@ function show(target: number, snap: Snapshot, prev: Snapshot | null): void {
   if (id && id !== get().activeId) set({ activeId: id });
 }
 
-const sameText = (a: string, b: string): boolean => a.replace(/\r\n?/g, "\n") === b.replace(/\r\n?/g, "\n");
+/** The same program text: the line ending style and a leading BOM (which the tab text drops, the traced source keeps) do not count. */
+const plain = (text: string): string => text.replace(/^\ufeff/, "").replace(/\r\n?/g, "\n");
+const sameText = (a: string, b: string): boolean => plain(a) === plain(b);
 
 /**
  * The tab that shows the source of a trace file: the tab of its path if it holds the text that was traced, else a trace tab

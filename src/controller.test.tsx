@@ -1301,6 +1301,18 @@ describe("the traced source of a file that has no tab (F3, M4)", () => {
     expect(traceTabs()).toHaveLength(0);
   });
 
+  test("a UTF-8 BOM in the traced source (the tab text has none) does not make a file look different, entry or module", async () => {
+    await started([{ id: "t2", path: "/project/util.py", name: "util.py", text: UTIL, dirty: false, rev: 0, disk: UTIL }]);
+    useApp.setState((s) => (s.run ? { run: { ...s.run, files: s.run.files.map((f) => ({ ...f, source: "\ufeff" + f.source })) } } : s));
+    await act(() => ctl.goTo(9)); // main.py, the entry
+    expect(useApp.getState().activeId).toBe("t1");
+    await act(() => ctl.goTo(7)); // util.py, a module
+    expect(useApp.getState().activeId).toBe("t2");
+    await act(() => ctl.goTo(10));
+    expect(useApp.getState().activeId).toBe("t1");
+    expect(traceTabs()).toHaveLength(0);
+  });
+
   test("the trace tabs go when the trace is discarded or a new run starts, and the entry tab comes back", async () => {
     await started();
     await act(() => ctl.goTo(7));
