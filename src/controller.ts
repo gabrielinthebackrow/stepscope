@@ -2,7 +2,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import i18n from "@/i18n";
-import { activeTab, fileIdOf, isLive, useApp, type AppState, type RunInfo, type Tab } from "@/store";
+import { activeTab, isLive, tabFileId, useApp, type AppState, type RunInfo, type Tab } from "@/store";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { sha256Hex } from "@/lib/sha256";
 import { command, inTauri, isMock, startRun } from "@/trace/client";
@@ -99,10 +99,12 @@ export function editTab(id: string, text: string): void {
 
 /** The tabs without the trace tabs, and the active one moved to the entry tab if it was a trace tab: for the moment the trace goes. */
 function withoutTraceTabs(s: AppState): Partial<AppState> {
-  if (!s.tabs.some((t) => t.trace)) return {};
+  // Their breakpoints belong to the trace too, also those of a trace tab that was closed meanwhile (the ids are reused by the next run).
+  const ids = Object.keys(s.breakpoints).filter((id) => id.startsWith("trace-"));
+  if (ids.length === 0 && !s.tabs.some((t) => t.trace)) return {};
   const tabs = s.tabs.filter((t) => !t.trace);
   const activeId = tabs.some((t) => t.id === s.activeId) ? s.activeId : (tabs.find((t) => t.id === s.run?.entryTab) ?? tabs[0])?.id ?? "";
-  return { tabs, activeId };
+  return { tabs, activeId, breakpoints: Object.fromEntries(Object.entries(s.breakpoints).filter(([id]) => !ids.includes(id))) };
 }
 
 function requireTauri(): void {
@@ -336,7 +338,7 @@ export function moveBreakpoints(tabId: string, lines: number[]): void {
 export function breakpointLines(): SourceLine[] {
   const { tabs, breakpoints, run } = get();
   return tabs.flatMap((t) => {
-    const file_id = fileIdOf(run, t.path);
+    const file_id = tabFileId(run, t);
     return file_id === undefined ? [] : (breakpoints[t.id] ?? []).map((line) => ({ file_id, line }));
   });
 }
@@ -608,7 +610,8 @@ function tabShowing(fileId: number): string | undefined {
   const view = tabs.find((t) => t.trace?.file_id === fileId);
   if (view) return view.id;
   const tab: Tab = {
-    id: newId(),
+    // One id per file of the trace: the breakpoints of a closed trace tab are there again when a step enters the file once more.
+    id: `trace-${fileId}`,
     path: null,
     name: i18n.t("top.traceTab", { name: baseName(file.path) }),
     text: file.source,
@@ -719,7 +722,7 @@ export function jumpBreakpoint(direction: "next" | "prev"): Promise<void> {
 
 /** Click on a line of the editor: next or previous execution of that line (F21). */
 export function jumpToLine(line: number, direction: "next" | "prev"): Promise<void> {
-  const file_id = fileIdOf(get().run, activeTab(get())?.path ?? null);
+  const file_id = tabFileId(get().run, activeTab(get()));
   if (file_id === undefined) return Promise.resolve();
   return findAndGo((from) => ({ kind: "line", direction, file_id, line, from }), `timeline.notice.${direction}Line`);
 }

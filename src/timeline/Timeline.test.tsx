@@ -88,6 +88,19 @@ describe("breakpoint markers come with the timeline (F17, F8)", () => {
   const hitsUpTo = (b: Backend, n: number): number[] =>
     b.trace.fx.steps.filter((s) => s.event === 1 && s.line === 9 && s.idx < n).map((s) => s.idx);
 
+  test("a breakpoint of a trace-source tab rides on get_timeline with the file of the tab", async () => {
+    render(<Timeline />);
+    const b = await startFixtureRun("project", { live: true });
+    const main = useApp.getState().tabs[0];
+    useApp.setState({ tabs: main ? [main] : [], activeId: "t1" }); // util.py has no tab of its own
+    await act(() => goTo(7)); // util.py, line 2: opens its trace tab
+    const trace = useApp.getState().tabs.find((t) => t.trace);
+    expect(trace).toBeDefined();
+    toggleBreakpoint(trace?.id ?? "", 2);
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(timelineArgs(b).at(-1)).toEqual({ runId: 1, buckets: WIDTH, breakpoints: [{ file_id: 1, line: 2 }] });
+  });
+
   test("the breakpoints ride on get_timeline and no find_step scan runs", async () => {
     render(<Timeline />);
     const b = await startFixtureRun("recursion", { live: true, readable: 30 });
