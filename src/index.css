@@ -245,6 +245,11 @@ button {
 .line-prev {
   background: color-mix(in oklch, var(--accent) 5%, transparent);
 }
+/* A caught exception: the same red as the uncaught squiggle, thin and dashed at 55% (Q10). */
+.exception-caught {
+  text-decoration: underline dashed color-mix(in oklch, var(--danger) 55%, transparent) 1px;
+  text-underline-offset: 3px;
+}
 .glyph-current,
 .glyph-prev {
   display: flex;

@@ -60,7 +60,8 @@ export function EditorPane() {
   const breakpoints = useApp((s) => s.breakpoints[tab?.id ?? ""]);
   const [m, setM] = useState<Mounted | null>(null);
   const [found, setFound] = useState<{ key: string; problem: Problem } | null>(null);
-  const [here, setHere] = useState<{ key: string; text: string | null } | null>(null);
+  const [here, setHere] = useState<{ key: string; row: ExceptionSummary | null } | null>(null);
+  const caughtDecorations = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
   const decorations = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
   const bpDecorations = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
   /** Tab whose breakpoints `bpDecorations` shows: after a tab switch it lags until the effect rebuilds them. */
@@ -150,7 +151,7 @@ export function EditorPane() {
     };
   }, [runId, finalStep, uncaughtKey]);
 
-  // Exception squiggle and syntax error.
+  // Exception underline of the current step and syntax error.
   const exceptionHere = snap && (snap.meta.event === 3) ? snap.meta : null;
   const hereStep = exceptionHere?.idx ?? null;
   const hereKey = `${runId}:${hereStep}`;
@@ -159,7 +160,7 @@ export function EditorPane() {
     let stale = false;
     command("get_exceptions_at", { runId, steps: [hereStep] })
       .then(([row]) => {
-        if (!stale) setHere({ key: hereKey, text: row ? `${row.type}: ${row.message}` : null });
+        if (!stale) setHere({ key: hereKey, row: row ?? null });
       })
       .catch((e) => reportFor(runId, e));
     return () => {
@@ -167,6 +168,13 @@ export function EditorPane() {
     };
   }, [runId, hereStep, hereKey]);
   const done = run?.done;
+  // The row of the current step, once it has answered. Until then (or if the lookup fails) the step is underlined without a text.
+  const row = here?.key === hereKey ? here.row : null;
+  const hereText = row ? `${row.type}: ${row.message}` : null;
+  // Only a step that is known to be uncaught, in a finished run, is the solid error. A caught step, one whose
+  // answer is missing, and a caught=false step of a live run (provisional until `done`) get the caught style.
+  const hereUncaught = row !== null && !row.caught && run?.status === "done";
+  const hereCaught = exceptionHere !== null && !hereUncaught ? exceptionHere : null;
   // The syntax error belongs to the text that was run: editing the tab clears it.
   const isEntry = run?.entryTab === tab?.id && run?.source === tab?.text;
   useEffect(() => {
@@ -174,7 +182,7 @@ export function EditorPane() {
     if (!m || !model) return;
     const problems: Problem[] = [];
     if (uncaught) problems.push(uncaught);
-    if (exceptionHere && here?.key === hereKey) problems.push({ file_id: exceptionHere.file_id, line: exceptionHere.line, text: here.text });
+    if (exceptionHere && hereUncaught) problems.push({ file_id: exceptionHere.file_id, line: exceptionHere.line, text: hereText });
     const markers: Monaco.editor.IMarkerData[] = problems
       .filter((p, i) => p.file_id === fileId && p.line <= model.getLineCount() && problems.findIndex((q) => q.line === p.line) === i)
       .map((p) => ({
@@ -196,7 +204,23 @@ export function EditorPane() {
       });
     }
     m.monaco.editor.setModelMarkers(model, "stepscope", markers);
-  }, [m, uncaught, exceptionHere, here, hereKey, done, isEntry, fileId, tab?.id, t]);
+  }, [m, uncaught, exceptionHere, hereUncaught, hereText, done, isEntry, fileId, tab?.id, t]);
+
+  // A caught exception of the current step: a thin dashed underline (Q10), apart from the error marker of the uncaught origin.
+  const caughtLine = hereCaught && hereCaught.file_id === fileId ? hereCaught.line : null;
+  useEffect(() => {
+    const model = m?.editor.getModel();
+    if (!m || !model) return;
+    caughtDecorations.current?.clear();
+    const list: Monaco.editor.IModelDeltaDecoration[] = [];
+    if (caughtLine !== null && caughtLine <= model.getLineCount()) {
+      list.push({
+        range: new m.monaco.Range(caughtLine, model.getLineFirstNonWhitespaceColumn(caughtLine) || 1, caughtLine, model.getLineMaxColumn(caughtLine)),
+        options: { inlineClassName: "exception-caught", hoverMessage: { value: hereText ?? t("editor.exception") } },
+      });
+    }
+    caughtDecorations.current = m.editor.createDecorationsCollection(list);
+  }, [m, caughtLine, hereText, tab?.id, t]);
 
   if (!tab) return null;
   return (

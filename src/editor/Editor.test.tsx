@@ -3,6 +3,7 @@ import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import i18n from "@/i18n";
 import { discardTrace, goTo } from "@/controller";
 import { holdReplies, resetApp, startFixtureRun } from "@/test-support";
+import { command } from "@/trace/client";
 import { fake, TARGET } from "@/test-monaco";
 import { useApp, type RunInfo } from "@/store";
 import { EditorPane } from "./Editor";
@@ -30,6 +31,10 @@ async function mount(): Promise<void> {
 
 const lines = (cls: string): number[] =>
   fake.decorations.filter((d) => d.options.className === cls).map((d) => d.range.startLineNumber);
+
+const inline = (cls: string): number[] =>
+  fake.decorations.filter((d) => d.options.inlineClassName === cls).map((d) => d.range.startLineNumber);
+const markerLines = (): number[] => fake.markers.map((m) => m.startLineNumber).sort();
 
 describe("python highlighting (F1)", () => {
   test("the pane gives Monaco the python language and a glyph margin for breakpoints and arrows", async () => {
@@ -214,14 +219,70 @@ describe("exceptions (F38)", () => {
     ]);
   });
 
-  test("the current step of an exception event is marked too, and only while it is current", async () => {
+  test("a caught step is underlined in the caught style, not as the uncaught marker, and only while it is current", async () => {
     await startFixtureRun("exception");
     await mount();
-    await vi.waitFor(() => expect(fake.markers.map((m) => m.startLineNumber)).toEqual([2]));
+    await vi.waitFor(() => expect(markerLines()).toEqual([2]));
+    expect(inline("exception-caught")).toEqual([]);
     await act(() => goTo(9)); // the caught exception passing through the caller at line 6
-    await vi.waitFor(() => expect(fake.markers.map((m) => m.startLineNumber).sort()).toEqual([2, 6]));
+    await vi.waitFor(() => expect(inline("exception-caught")).toEqual([6]));
+    expect(markerLines()).toEqual([2]); // the uncaught origin keeps its error marker, the caught step has none
+    expect(fake.markers[0]).toMatchObject({ severity: 8, message: "IndexError: list index out of range" });
+    await vi.waitFor(() =>
+      expect(fake.decorations.find((d) => d.options.inlineClassName === "exception-caught")?.options.hoverMessage?.value).toBe("IndexError: list index out of range"),
+    );
     await act(() => goTo(6));
-    await vi.waitFor(() => expect(fake.markers.map((m) => m.startLineNumber)).toEqual([2]));
+    await vi.waitFor(() => expect(inline("exception-caught")).toEqual([]));
+    expect(markerLines()).toEqual([2]);
+  });
+
+  test("an uncaught step of a finished run is an error marker, not a caught underline", async () => {
+    await startFixtureRun("exception");
+    await mount();
+    await act(() => goTo(17)); // the uncaught exception passing through the caller at line 9
+    await vi.waitFor(() => expect(markerLines()).toEqual([2, 9]));
+    expect(inline("exception-caught")).toEqual([]);
+  });
+
+  test("a caught=false step is provisional (caught style) while the run is live, and an error marker once it is done", async () => {
+    const b = await startFixtureRun("exception", { live: true });
+    await mount();
+    await act(() => goTo(15)); // the origin of the uncaught IndexError, line 2
+    await vi.waitFor(() => expect(inline("exception-caught")).toEqual([2]));
+    expect(fake.markers).toEqual([]);
+    await act(async () => b.emit({ t: "done", status: "exception", steps: b.trace.n }));
+    await vi.waitFor(() => expect(markerLines()).toEqual([2]));
+    expect(inline("exception-caught")).toEqual([]);
+  });
+
+  test("the underline of the current step is drawn at once while get_exceptions_at is pending, and stays when it fails", async () => {
+    await startFixtureRun("exception");
+    await mount();
+    await vi.waitFor(() => expect(markerLines()).toEqual([2]));
+    const h = holdReplies((c, a) => c === "get_exceptions_at" && (a.steps as number[])[0] === 9);
+    await act(() => goTo(9));
+    await vi.waitFor(() => expect(h.held).toHaveLength(1));
+    expect(inline("exception-caught")).toEqual([6]);
+    expect(fake.decorations.find((d) => d.options.inlineClassName === "exception-caught")?.options.hoverMessage?.value).toBe("Exception");
+    await act(async () => h.release(true));
+    await vi.waitFor(() => expect(useApp.getState().error).toBe("unknown run"));
+    expect(inline("exception-caught")).toEqual([6]);
+  });
+
+  test("a caught row interleaved in the uncaught propagation keeps the origin marker and the caught step is a caught underline", async () => {
+    await startFixtureRun("exception");
+    const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+    const row = (step: number, caught: boolean, origin: number) => ({ step, type: "IndexError", message: "list index out of range", caught, origin });
+    vi.mocked(command).mockImplementation(((cmd: string, args: Record<string, unknown>) => {
+      const steps = args.steps as number[] | undefined;
+      if (cmd === "get_exceptions_at" && steps?.[0] === 19) return Promise.resolve([row(19, false, 15)]);
+      if (cmd === "get_exceptions_at" && steps?.[0] === 17) return Promise.resolve([row(17, true, 17)]); // a caught exception between the rows of the uncaught one
+      return impl(cmd, args);
+    }) as never);
+    await mount();
+    await act(() => goTo(17));
+    await vi.waitFor(() => expect(inline("exception-caught")).toEqual([9]));
+    expect(fake.markers).toEqual([expect.objectContaining({ severity: 8, startLineNumber: 2, message: "IndexError: list index out of range" })]);
   });
 
   test("the final uncaught step marks the origin only, not the caller it unwound to", async () => {

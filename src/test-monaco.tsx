@@ -6,7 +6,7 @@ import { useEffect, useRef } from "react";
 
 export interface Decoration {
   range: { startLineNumber: number; endLineNumber: number };
-  options: { className?: string; glyphMarginClassName?: string; glyphMargin?: { position: number } };
+  options: { className?: string; inlineClassName?: string; hoverMessage?: { value: string }; glyphMarginClassName?: string; glyphMargin?: { position: number } };
 }
 export interface Marker {
   severity: number;
