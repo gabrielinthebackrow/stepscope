@@ -4,6 +4,7 @@
     "needsTauri": "Le finestre di file e il salvataggio sono disponibili solo nell'app desktop.",
     "entryGone": "Il file di ingresso {{path}} non esiste più, quindi non è più fissato. Premi di nuovo Esegui per eseguire il file attivo.",
     "entryRenamed": "Il file fissato {{path}} non esiste più (è stato rinominato o eliminato fuori da Stepscope). Non è più fissato e non viene ricreato. Premi di nuovo Esegui per eseguire il file attivo.",
+    "entryMissing": "Il file {{path}} non esiste più (è stato rinominato o eliminato fuori da Stepscope), quindi Esegui non lo ricrea né lo esegue. Scegli un'altra scheda, oppure salva questo buffer con Salva o Salva con nome.",
     "sourceEncoding": "{{path}} non è un sorgente Python UTF-8 (i byte non sono UTF-8 valido, oppure dichiara un'altra codifica). Stepscope ne cambierebbe i byte al salvataggio, quindi non lo apre.",
     "sessionSkipped_one": "Non è stato possibile riaprire {{count}} elemento salvato (file o cartella: mancante, illeggibile o fuori dalla cartella home): saltato.",
     "sessionSkipped_other": "Non è stato possibile riaprire {{count}} elementi salvati (file o cartelle: mancanti, illeggibili o fuori dalla cartella home): saltati.",

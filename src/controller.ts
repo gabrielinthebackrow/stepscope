@@ -373,7 +373,9 @@ async function write(id: string, forceDialog: boolean, overwrite: boolean, live:
     // (A first save, of a tab with no path yet, belongs to the launch that asked for it: that one goes on.)
     if (tab.path !== null && path !== tab.path) dropLaunchOf(id);
     // Clean only if no edit came after the text that was written.
-    set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, path, name: baseName(path), disk: text, dirty: t.rev !== rev } : t)) }));
+    set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, path, name: baseName(path), disk: text, dirty: t.rev !== rev, vanished: false } : t)) }));
+    // A tab saved with the traced text of a file is now the tab of that file (an untitled tab, or Save As).
+    closeTraceTwin(id);
     remember(path);
     return path;
   } catch (e) {
@@ -651,15 +653,22 @@ export async function run(): Promise<void> {
     let entrySha256: string | undefined;
     if (!isMock) {
       // A pinned file that was renamed or deleted outside the app is not recreated by the save below: Run stops, the buffer stays (Q16).
+      // The buffer is marked: while its path is missing every Run stops here, also when it is the active tab and no longer pinned.
       const pinned = get().project?.entry;
-      if (tab.path !== null && tab.path === pinned && (await isGone(tab.path))) {
+      if (tab.path !== null && (tab.vanished || tab.path === pinned) && (await isGone(tab.path))) {
         if (live()) {
-          set((st) => (st.project?.entry === pinned ? { project: { ...st.project, entry: null } } : st));
-          report(i18n.t("errors.entryRenamed", { path: pinned }));
+          const path = tab.path;
+          set((st) => ({
+            ...(st.project?.entry === path ? { project: { ...st.project, entry: null } } : {}),
+            tabs: st.tabs.map((t) => (t.id === tab.id ? { ...t, vanished: true } : t)),
+          }));
+          // The active tab runs next: the advice to run it again would be false for this one.
+          report(i18n.t(tab.id === get().activeId ? "errors.entryMissing" : "errors.entryRenamed", { path }));
         }
         return;
       }
       if (!live()) return;
+      if (tab.vanished) set((st) => ({ tabs: st.tabs.map((t) => (t.id === tab.id ? { ...t, vanished: false } : t)) })); // the file is back
       const saved = await prepareEntry(tab, live);
       if (!saved || !live()) return;
       if (!(await prepareProject(tab.id, saved, live))) return;
@@ -818,7 +827,7 @@ function tabShowing(fileId: number): string | undefined {
     // One id per file of the trace: the breakpoints of a closed trace tab are there again when a step enters the file once more.
     id: `trace-${fileId}`,
     path: null,
-    name: i18n.t("top.traceTab", { name: baseName(file.path) }),
+    name: baseName(file.path), // the label (`top.traceTab`) is built when the tab is drawn, so it follows the language
     text: plain(file.source),
     dirty: false,
     rev: 0,
@@ -932,7 +941,9 @@ export function jumpBreakpoint(direction: "next" | "prev"): Promise<void> {
   const empty = `timeline.notice.${direction}Breakpoint` as const;
   if (breakpoints.length === 0) {
     // "None set" only when there is no line at all: breakpoints in tabs outside the trace are set, they can only not be hit.
-    const anySet = Object.values(get().breakpoints).some((lines) => lines.length > 0);
+    // Only the open tabs count: the breakpoints of a closed tab are gone for the user.
+    const { tabs, breakpoints: all } = get();
+    const anySet = tabs.some((t) => (all[t.id]?.length ?? 0) > 0);
     set({ notice: anySet ? nothingFound(empty, direction === "next") : "timeline.notice.noBreakpoints" });
     return Promise.resolve();
   }
@@ -943,7 +954,7 @@ export function jumpBreakpoint(direction: "next" | "prev"): Promise<void> {
 export function jumpToLine(line: number, direction: "next" | "prev"): Promise<void> {
   const file_id = tabFileId(get().run, activeTab(get()));
   if (file_id === undefined) return Promise.resolve();
-  return findAndGo((from) => ({ kind: "line", direction, file_id, line, from }), `timeline.notice.${direction}Line`);
+  return findAndGo((from) => ({ kind: "line", direction, file_id, line, from }), `timeline.notice.${direction}Line`, direction === "next");
 }
 
 // ---------------------------------------------------------------------------

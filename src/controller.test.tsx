@@ -6,7 +6,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { load } from "@tauri-apps/plugin-store";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import * as ctl from "./controller";
 import i18n from "./i18n";
 import { Packages } from "./panels/Packages";
@@ -541,12 +541,34 @@ describe("navigation", () => {
     expect(useApp.getState().notice).toBeNull();
     ctl.toggleBreakpoint("t1", 2); // off again
     await startFixtureRun("recursion");
-    ctl.toggleBreakpoint("other-tab", 7); // set, but in a tab that the trace does not know
+    // An open tab that the trace does not know: its breakpoint is set, it can only not be hit.
+    useApp.setState((s) => ({ tabs: [...s.tabs, { id: "other-tab", path: "/p/other.py", name: "other.py", text: "x", dirty: false, rev: 0, disk: "x" }] }));
+    ctl.toggleBreakpoint("other-tab", 7);
     expect(ctl.breakpointLines()).toEqual([]);
     await ctl.jumpBreakpoint("next");
     expect(useApp.getState().notice).toBe("timeline.notice.nextBreakpoint");
     await ctl.jumpBreakpoint("prev");
     expect(useApp.getState().notice).toBe("timeline.notice.prevBreakpoint");
+  });
+
+  test("F8 after closing the only tab with a breakpoint says that none is set", async () => {
+    const tab = (id: string, name: string): never => ({ id, path: `/p/${name}`, name, text: "x", dirty: false, rev: 0, disk: "x" }) as never;
+    useApp.setState({ tabs: [tab("a", "a.py"), tab("t1", "main.py")], activeId: "a" });
+    ctl.toggleBreakpoint("a", 3);
+    ctl.closeTab("a");
+    await startFixtureRun("recursion");
+    await ctl.jumpBreakpoint("next");
+    expect(useApp.getState().notice).toBe("timeline.notice.noBreakpoints");
+  });
+
+  test("a click on a line in a live run with no later traced run says not traced yet", async () => {
+    await startFixtureRun("recursion", { live: true });
+    const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+    vi.mocked(command).mockImplementation(((cmd: string, args: Record<string, unknown>) => (cmd === "find_step" ? Promise.resolve(null) : impl(cmd, args))) as never);
+    await ctl.jumpToLine(2, "next");
+    expect(useApp.getState().notice).toBe("timeline.notice.notYet");
+    await ctl.jumpToLine(2, "prev"); // everything before the cursor is traced: the text is true
+    expect(useApp.getState().notice).toBe("timeline.notice.prevLine");
   });
 
   test("step out at the module level of a live run keeps the true text: no caller can ever exist", async () => {
@@ -1571,7 +1593,7 @@ describe("the traced source of a file that has no tab (F3, M4)", () => {
     await started();
     await act(() => ctl.goTo(7)); // util.py, line 2
     const [tab] = traceTabs();
-    expect(tab).toMatchObject({ path: null, name: "util.py (trace)", text: UTIL, dirty: false, trace: { file_id: 1 } });
+    expect(tab).toMatchObject({ path: null, name: "util.py", text: UTIL, dirty: false, trace: { file_id: 1 } });
     expect(useApp.getState().activeId).toBe(tab?.id);
     await act(() => ctl.goTo(9)); // back in main.py
     expect(useApp.getState().activeId).toBe("t1");
@@ -1696,6 +1718,54 @@ describe("the traced source of a file that has no tab (F3, M4)", () => {
     expect(useApp.getState().activeId).toBe("t2");
   });
 
+  test("saving an untitled tab with the traced text as the traced path closes the trace tab and moves its breakpoints", async () => {
+    await started([{ id: "t2", path: null, name: "untitled.py", text: UTIL, dirty: true, rev: 1, disk: null }]);
+    await act(() => ctl.goTo(7)); // util.py: no tab has its path, so a trace tab opens
+    const traceId = traceTabs()[0]?.id ?? "";
+    ctl.toggleBreakpoint(traceId, 3);
+    vi.mocked(save).mockResolvedValueOnce("/project/util.py");
+    expect(await ctl.saveTab("t2")).toBe("/project/util.py");
+    expect(traceTabs()).toHaveLength(0);
+    expect(useApp.getState().tabs.find((t) => t.id === "t2")).toMatchObject({ path: "/project/util.py", dirty: false });
+    expect(useApp.getState().activeId).toBe("t2");
+    expect(useApp.getState().breakpoints[traceId]).toBeUndefined();
+    expect(ctl.breakpointLines()).toEqual([{ file_id: 1, line: 3 }]);
+  });
+
+  test("saving an untitled tab with another text keeps the trace tab", async () => {
+    await started([{ id: "t2", path: null, name: "untitled.py", text: UTIL + "# edited\n", dirty: true, rev: 1, disk: null }]);
+    await act(() => ctl.goTo(7));
+    vi.mocked(save).mockResolvedValueOnce("/project/util.py");
+    await ctl.saveTab("t2");
+    expect(traceTabs()).toHaveLength(1);
+  });
+
+  test("reloading a tab from disk with the traced text closes its trace tab and moves its breakpoints", async () => {
+    await started([{ id: "t2", path: "/project/util.py", name: "util.py", text: UTIL + "# edited\n", dirty: true, rev: 1, disk: UTIL }]);
+    await act(() => ctl.goTo(7)); // the tab has another text: a trace tab opens
+    const traceId = traceTabs()[0]?.id ?? "";
+    ctl.toggleBreakpoint(traceId, 3);
+    vi.mocked(readSourceFile).mockResolvedValue(UTIL);
+    await ctl.reloadTab("t2");
+    expect(traceTabs()).toHaveLength(0);
+    expect(useApp.getState().activeId).toBe("t2");
+    expect(useApp.getState().breakpoints[traceId]).toBeUndefined();
+    expect(ctl.breakpointLines()).toEqual([{ file_id: 1, line: 3 }]);
+  });
+
+  test("a refresh of the files does not pull the user back from a tab they chose, when the shown step's file was listed", async () => {
+    const b = await startFixtureRun("project", { live: true });
+    const util = { id: "t2", path: "/project/util.py", name: "util.py", text: UTIL, dirty: false, rev: 0, disk: UTIL };
+    useApp.setState({ tabs: [main, util] as never, activeId: "t1" });
+    const files = holdReplies((cmd) => cmd === "get_files");
+    b.emit({ t: "progress", steps: b.trace.n });
+    await vi.waitFor(() => expect(files.held).toHaveLength(1));
+    ctl.activateTab("t2"); // step 0 is in main.py, the user looks at util.py
+    files.release();
+    await new Promise((r) => setTimeout(r, 20)); // the reply is applied
+    expect(useApp.getState().activeId).toBe("t2");
+  });
+
   test("the breakpoints of a trace tab that was closed go with the trace", async () => {
     await started();
     await act(() => ctl.goTo(7));
@@ -1750,6 +1820,17 @@ describe("the traced source of a file that has no tab (F3, M4)", () => {
     await act(async () => screen.getByRole("button", { name: "Close tab" }).click());
     expect(traceTabs()).toHaveLength(0);
     expect(useApp.getState().activeId).toBe("t1");
+  });
+
+  test("the label of a trace tab follows the language when it is switched", async () => {
+    onTestFinished(() => void i18n.changeLanguage("en"));
+    await started();
+    render(<TopBar />);
+    await act(() => ctl.goTo(7));
+    expect(screen.getByRole("tab", { name: /util\.py \(trace\)/ })).toBeInTheDocument();
+    await act(() => i18n.changeLanguage("it"));
+    expect(screen.getByRole("tab", { name: /util\.py \(traccia\)/ })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /\(trace\)/ })).toBeNull();
   });
 
   test("closing the entry tab drops the trace and its trace tabs with it; the last tab of its own cannot be closed", async () => {
@@ -2685,6 +2766,50 @@ describe("a pinned file renamed outside the app is neither recreated nor run (T3
     await ctl.run();
     expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/p/main.py" });
     expect(vi.mocked(writeTextFileAtomic).mock.calls.filter(([p]) => p === "/p/util.py")).toEqual([]);
+  });
+});
+
+describe("a pinned file renamed outside the app while its tab is active (SV3)", () => {
+  const gone = "failed to open file at path: /p/util.py with error: No such file or directory (os error 2)";
+  const util = (dirty: boolean) => ({ id: "t1", path: "/p/util.py", name: "util.py", text: dirty ? "edited\n" : "u = 1\n", dirty, rev: 0, disk: "u = 1\n" });
+  const main = { id: "t2", path: "/p/main.py", name: "main.py", text: "x = 1\n", dirty: false, rev: 0, disk: "x = 1\n" };
+  const writesOf = (path: string) => vi.mocked(writeTextFileAtomic).mock.calls.filter(([p]) => p === path);
+
+  test.each([false, true])("every Run leaves the marked buffer alone until another tab is chosen or it is saved (dirty: %s)", async (dirty) => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [util(dirty), main], activeId: "t1", project: { root: "/p", entry: "/p/util.py" } });
+    vi.mocked(readSourceFile).mockReset().mockImplementation(async (p) => (p === "/p/main.py" ? main.text : Promise.reject(gone)));
+    vi.mocked(startRun).mockClear();
+    for (const n of [1, 2]) {
+      useApp.setState({ error: null });
+      await ctl.run();
+      expect(writeTextFileAtomic, `Run ${n}`).not.toHaveBeenCalled();
+      expect(startRun, `Run ${n}`).not.toHaveBeenCalled();
+      expect(useApp.getState().error, `Run ${n}`).toContain("/p/util.py");
+      expect(useApp.getState().error, `Run ${n}`).toContain("Save as");
+      expect(useApp.getState().starting).toBeNull();
+    }
+    expect(useApp.getState().project?.entry).toBeNull();
+    expect(useApp.getState().tabs.find((t) => t.id === "t1")).toMatchObject({ text: util(dirty).text, dirty, vanished: true });
+    // Another tab runs, and the old path is not recreated.
+    ctl.activateTab("t2");
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/p/main.py" });
+    expect(writesOf("/p/util.py")).toEqual([]);
+    // An explicit save writes the buffer and clears the mark.
+    expect(await ctl.saveTab("t1")).toBe("/p/util.py");
+    expect(writesOf("/p/util.py")).toHaveLength(1);
+    expect(useApp.getState().tabs.find((t) => t.id === "t1")?.vanished).toBeFalsy();
+  });
+
+  test("a marked buffer whose file is back runs again", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [{ ...util(false), vanished: true }, main], activeId: "t1", project: { root: "/p", entry: null } });
+    vi.mocked(readSourceFile).mockReset().mockImplementation(async (p) => (p === "/p/main.py" ? main.text : "u = 1\n"));
+    vi.mocked(startRun).mockClear();
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/p/util.py" });
+    expect(useApp.getState().tabs.find((t) => t.id === "t1")?.vanished).toBeFalsy();
   });
 });
 

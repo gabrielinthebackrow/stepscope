@@ -39,6 +39,12 @@ test("a package spec error is translated by its reason; an unknown reason gives 
   );
 });
 
+test("a group key with a missing or non-string reason gives the message, not an object or a key", () => {
+  expect(translateError('{"code":"package_spec_invalid","params":{},"message":"x"}')).toBe("x");
+  expect(translateError(coded("package_spec_invalid", { reason: 7 }, "x"))).toBe("x");
+  expect(translateError(coded("package_spec_invalid", { reason: { a: 1 } }, "x"))).toBe("x");
+});
+
 test("a plain string, an Error and other values give their text", () => {
   expect(translateError("cannot write /a: disk full")).toBe("cannot write /a: disk full");
   expect(translateError(new Error("boom"))).toBe("boom");
