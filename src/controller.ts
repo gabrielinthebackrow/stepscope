@@ -437,6 +437,7 @@ export async function run(): Promise<void> {
       source = now.text;
       // Python checks the file against this when it opens it: a save by someone else since the check above is refused.
       entrySha256 = await sha256Hex(source);
+      if (!live()) return; // cancelled during the hash: the trace on screen stays, and nothing is closed
     }
     stopPlay();
     const launch = ++epoch;

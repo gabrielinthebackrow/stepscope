@@ -12,6 +12,10 @@ import { fileIdOf, locksEditor, useApp } from "./store";
 import { command, startRun } from "./trace/client";
 import { fixtures } from "./trace/fixtures";
 import { backendFor, holdReplies, resetApp, startFixtureRun } from "./test-support";
+import { sha256Hex } from "@/lib/sha256";
+
+// Real hashing unless a test holds it.
+vi.mock("@/lib/sha256", async (orig) => ({ sha256Hex: vi.fn((await orig<typeof import("@/lib/sha256")>()).sha256Hex) }));
 
 /** Requests shared with src-tauri/tests/ipc.rs, which deserializes the same files. */
 const shared = (name: string): unknown => JSON.parse(readFileSync(join(import.meta.dirname, "../fixtures/ipc", name), "utf8"));
@@ -1278,6 +1282,48 @@ describe("a launch that has not answered yet (review frontend#2, integration#6)"
     expect(useApp.getState().run).toMatchObject({ id: 9, entryTab: "t1" });
     expect(useApp.getState().starting).toBeNull();
     expect(closes(b)).toEqual([]);
+  });
+});
+
+describe("a launch cancelled while its source is being hashed", () => {
+  /** A finished run is on screen and playing; Run is pressed and its hash is still pending. */
+  async function hashing(): Promise<{ b: ReturnType<typeof backendFor>; hash: ReturnType<typeof held<string>>; launch: Promise<void>; shown: ReturnType<typeof useApp.getState> }> {
+    const b = await startFixtureRun("recursion");
+    useApp.setState({ playing: true });
+    const shown = useApp.getState();
+    const hash = held<string>();
+    vi.mocked(sha256Hex).mockClear().mockReturnValueOnce(hash.promise);
+    vi.mocked(startRun).mockClear();
+    b.log.length = 0;
+    const launch = ctl.run();
+    await vi.waitFor(() => expect(sha256Hex).toHaveBeenCalled());
+    return { b, hash, launch, shown };
+  }
+
+  test("Stop during the hash keeps the trace on screen: nothing cleared, nothing closed, nothing started", async () => {
+    const { b, hash, launch, shown } = await hashing();
+    await ctl.stop();
+    hash.resolve("0".repeat(64));
+    await launch;
+    expect(useApp.getState().run).toBe(shown.run);
+    expect(useApp.getState().cur).toBe(shown.cur);
+    expect(useApp.getState().playing).toBe(true);
+    expect(closes(b)).toEqual([]);
+    expect(startRun).not.toHaveBeenCalled();
+    expect(useApp.getState().starting).toBeNull();
+  });
+
+  test("a newer Run during the hash wins: the old launch neither clears it nor closes anything", async () => {
+    const { b, hash, launch } = await hashing();
+    vi.mocked(startRun).mockImplementationOnce(async () => 2);
+    await ctl.run();
+    expect(useApp.getState().run).toMatchObject({ id: 2 });
+    hash.resolve("0".repeat(64));
+    await launch;
+    expect(useApp.getState().run).toMatchObject({ id: 2 });
+    expect(closes(b)).toEqual([]); // start_run retires the old run in Rust; the stale launch closes nothing
+    expect(startRun).toHaveBeenCalledTimes(1);
+    expect(useApp.getState().starting).toBeNull();
   });
 });
 
