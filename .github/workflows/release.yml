@@ -183,7 +183,7 @@ jobs:
           data="${XDG_DATA_HOME:-$HOME/.local/share}/io.github.gabrielinthebackrow.stepscope"
           apt-get update
           # No Recommends: those of libgtk-3-0 and libwebkit2gtk-4.1-0 pull python3 in, which the smoke must not have.
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb procps "$(realpath "$(find installers -name '*.deb')")"
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb procps ca-certificates "$(realpath "$(find installers -name '*.deb')")"
           smoke "$data" xvfb-run -a stepscope
           appimage=$(realpath "$(find installers -name '*.AppImage')")
           chmod +x "$appimage"

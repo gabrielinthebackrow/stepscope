@@ -176,7 +176,7 @@ test("after a stalled download is rejected Later and Install are enabled, and Es
     () => INFO,
     () =>
       new Promise((_, reject) => {
-        stall = () => reject(JSON.stringify({ code: "update_failed", params: { detail: "operation timed out" }, message: "the update failed: operation timed out" }));
+        stall = () => reject(JSON.stringify({ code: "update_failed", params: { detail: "the connection timed out", reason: "timeout" }, message: "the update failed: the connection timed out" }));
       }),
   );
   render(<TopBar />);
@@ -187,7 +187,7 @@ test("after a stalled download is rejected Later and Install are enabled, and Es
   await user.keyboard("{Escape}");
   expect(dialog()).toBeInTheDocument();
   act(stall);
-  expect(await within(dialog()).findByRole("alert")).toHaveTextContent("The update failed: operation timed out");
+  expect(await within(dialog()).findByRole("alert")).toHaveTextContent("The update failed: the connection timed out.");
   expect(within(dialog()).getByRole("button", { name: "Later" })).toBeEnabled();
   expect(within(dialog()).getByRole("button", { name: "Install and restart" })).toBeEnabled();
   await user.keyboard("{Escape}");

@@ -4672,6 +4672,22 @@ Candidates (outside the list):
 Candidates (outside the list):
 - `docs/known-issues.md:28` ("No end-to-end check of the window") is out of date after the WebdriverIO specs and E2E1, apart from the load-time CSP gap above. The docs lane (MC3/RD1) should update it; it is not in the file list of E2E1.
 
+## Fix 8 lane A: Rust tests, updater and packaging: status and candidates
+
+Closed: ETX1 (one shared `write_executable` that a child `sh` runs, so the test process never holds the write descriptor; stress test `tests/exec_busy.rs` failed 20/20 before and 0/20 after), CA1 (`ca-certificates` in the deb and rpm `depends` and in the `smoke-linux` apt line), UG2 (`install_update` keeps the `Updating` guard until `finish_install` and `restart` have run), UG3 (a timeout in the plugin error chain is `update_failed` with `reason: "timeout"`, translated in en and it).
+
+All points closed.
+
+Minor findings:
+- CA1, left to the release dry run (nothing local covers them): `dpkg-deb -I` must show `ca-certificates` in Depends (no deb was built), and the `smoke-linux` log must no longer show `update check failed: builder error`. The `smoke()` function in `release.yml` only greps stderr for `GLIBC_` and `error while loading shared libraries`, so the run passes either way and someone has to read the log. The smoke apt test in `scripts/config.test.ts` is a source-text regex.
+- UG2: `update::install_update` (`src-tauri/src/update.rs`, the `begin_update().map_err`) still maps `Busy::Install | Busy::Update` to `install_running`, so a second `install_update` during an update shows "A package installation is running". Not reachable in the UI (the dialog disables Install while installing). Map `Busy::Update` to `update_running` and update the `install_update` text in `docs/ipc.md` and `src/trace/types.ts`.
+- UG2: no test checks that `install_update` itself ends the run before `restart`; every `install_update` test passes `|| {}`, and replacing `finish_install(runner, restart).await` with a plain `restart()` keeps all 27 updater tests green. Check a side effect of the shutdown inside the closure of `nothing_starts_between_the_end_of_the_install_and_the_restart` (the run is gone, or a later `start` gets "the app is closing" once the guard is dropped).
+- UG2: `docs/ipc.md`, `pip_install` paragraph: the new sentence "While an update is installed it rejects with ... `update_running`" follows the sentence about `start_run`, so "it" reads as `start_run`, and the paragraph's own list of `pip_install` rejections does not name `update_running`. Suggested wording: "`pip_install` and `start_run` (any interpreter) reject with `update_running` while an update is installed."
+- UG2: the frontend test for `update_running` in `src/errors.test.ts` passes without the fix (the en and it texts already existed); it only pins them. `nothing_starts_between_the_end_of_the_install_and_the_restart` is `#[cfg(target_os = "linux")]`; Windows and macOS builds were not run for this point.
+- UG3: the doc comment of `translateError` in `src/errors.ts` is now one very long line. The fallback order is now `codes.<code>.<reason>`, `codes.<code>_<reason>`, `codes.<code>`, so a future code that sends a `reason` without a key shows its generic sentence, not its `message` (`package_spec_invalid` still ends at `message`). `plugin_failed` also covers the manifest check, so a manifest timeout of the plugin shows "the connection timed out" too.
+
+Candidates (outside the list): none.
+
 ## Fix 8 lane E: docs and scripts: status and candidates
 
 Closed: MC3 (`docs/manual-checks.md`: acceptance criteria, performance on the reference PC, native checks, libraries, results table, the SV1 and SV7 update lines), PF4 (`--release` on every `--test perf` command, with a `scripts/docs.test.ts` check), RD2 (prerequisites of the A6 updater test in `docs/release.md`, the tool id 4 entry of `docs/known-issues.md`), TMP1 (README "Development" note on temp space and `TMPDIR`), ST8 (the status sections of step 8 lanes 1 and 11).

@@ -37,6 +37,10 @@ describe("release configuration of the repository", () => {
       expect(job("smoke-linux")).toMatch(/apt-get install -y --no-install-recommends xvfb/);
     });
 
+    test("the Linux smoke installs the CA certificates the updater needs", () => {
+      expect(job("smoke-linux")).toMatch(/apt-get install -y --no-install-recommends [^\n]*\bca-certificates\b/);
+    });
+
     test("every Linux smoke run starts without the env and the runtime copy", () => {
       expect(job("smoke-linux")).toContain('rm -rf "$data/env" "$data/runtime"');
     });
@@ -122,6 +126,10 @@ describe("release configuration of the repository", () => {
     ["macos", ["app", "dmg"]],
   ])("the %s file lists exactly its installers", (platform, targets) => {
     expect(readJson(`src-tauri/tauri.${platform}.conf.json`).bundle.targets).toEqual(targets);
+  });
+
+  test.each(["deb", "rpm"])("the %s depends on the CA certificates the updater verifies servers with", (kind) => {
+    expect(readJson("src-tauri/tauri.conf.json").bundle.linux[kind].depends).toContain("ca-certificates");
   });
 
   test("the Mac app requires macOS 12.0 or later (PRD N8)", () => {

@@ -231,6 +231,7 @@
     "update_not_installable": "Questa installazione non si aggiorna da sola. Scarica la nuova versione dalla pagina delle release.",
     "update_other_instances": "Chiudi prima le altre finestre di Stepscope.",
     "update_failed": "L'aggiornamento non è riuscito: {{detail}}",
+    "update_failed_timeout": "L'aggiornamento non è riuscito: la connessione è scaduta.",
     "env_failed": "Impossibile preparare l'ambiente Python ($t(codes.env_steps.{{step}})): {{detail}}",
     "env_steps": {
       "probe": "verifica del Python incluso",

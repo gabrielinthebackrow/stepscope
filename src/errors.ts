@@ -25,7 +25,7 @@ function parseCoded(text: string): { code: string; params: Record<string, unknow
 
 /**
  * A rejection as a sentence in the UI language (PRD criterion 8): a coded error with a known code
- * is `codes.<code>` (or `codes.<code>.<reason>` when `params.reason` has a key of its own); an
+ * is `codes.<code>` (or `codes.<code>.<reason>`, or `codes.<code>_<reason>`, when `params.reason` has a key of its own); an
  * unknown code gives its English `message`; anything else is its own text.
  */
 export function translateError(e: unknown): string {
@@ -33,7 +33,8 @@ export function translateError(e: unknown): string {
   const coded = parseCoded(text);
   if (!coded) return text;
   const { code, params, message } = coded;
-  const keys = typeof params.reason === "string" ? [`codes.${code}.${params.reason}`] : [`codes.${code}`];
+  const reason = params.reason;
+  const keys = typeof reason === "string" ? [`codes.${code}.${reason}`, `codes.${code}_${reason}`, `codes.${code}`] : [`codes.${code}`];
   const key = keys.find((k) => i18n.exists(k));
   // A group of keys (`codes.package_spec_invalid` without a usable reason) is an object, not a sentence: the message then.
   const sentence: unknown = key ? i18n.t(key, { ...(params as Record<string, string>), returnObjects: true }) : undefined;

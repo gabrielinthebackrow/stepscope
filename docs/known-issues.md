@@ -69,6 +69,7 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 ## Integration phase
 
 - **AppImage size.** The AppImage is about 145 MiB because it bundles the GTK and WebKit libraries. The deb and rpm are about 43 MiB, within PRD N7.
+- **The updater needs the system CA certificates (Linux).** The updater verifies servers with the distribution's CA store, so the deb and rpm depend on `ca-certificates`. The AppImage uses the host's bundle (`/etc/ssl/certs`), which every desktop distribution has.
 - **Packaging scripts.**
   - `scripts/check-bundle.mjs`:
     - looks in `src-tauri/target/release/bundle` unless given a directory (`node scripts/check-bundle.mjs <dir>`), so `npm run check-bundle` misses `--target` builds;

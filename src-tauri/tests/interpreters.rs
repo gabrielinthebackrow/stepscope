@@ -10,23 +10,7 @@ use std::time::{Duration, Instant};
 use stepscope_lib::interpreters::{discover, require, Discovery, Source};
 use stepscope_lib::pyenv;
 
-/// Writes an executable script. A child `sh` writes the file: if this process wrote it, another
-/// test thread that forks meanwhile would hold the file open for writing until its exec, and
-/// running the script then fails with "Text file busy".
-fn script(path: &Path, body: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let made = Command::new("sh")
-        .args([
-            "-c",
-            r#"printf '#!/bin/sh\n%s\n' "$1" > "$2" && chmod 755 "$2""#,
-            "sh",
-        ])
-        .arg(body)
-        .arg(path)
-        .status()
-        .unwrap();
-    assert!(made.success());
-}
+use common::write_executable as script;
 
 fn venv(dir: &Path) {
     let made = Command::new(common::python())

@@ -336,12 +336,12 @@ async fn install_update<R: Runtime>(
         &status,
         update::DEADLINES,
         &update::other_instances_now(),
+        || restart_app(&app),
     )
     .await?
     {
         return Ok(Some(new_offer));
     }
-    update::finish_install(&runner, || restart_app(&app)).await;
     Ok(None)
 }
 

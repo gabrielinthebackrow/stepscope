@@ -33,6 +33,23 @@ test("update_other_instances is the sentence of Q33 in both languages", async ()
   expect(translateError(text)).toBe("Chiudi prima le altre finestre di Stepscope.");
 });
 
+test("update_running names the update, not a package installation, in both languages", async () => {
+  const text = coded("update_running", {});
+  expect(translateError(text)).toBe("An update is being installed. Wait for it to finish.");
+  await i18n.changeLanguage("it");
+  expect(translateError(text)).toBe("Un aggiornamento è in corso. Attendi che finisca.");
+});
+
+test("a stalled update download is a timeout in both languages; another failure keeps its detail", async () => {
+  const stalled = coded("update_failed", { detail: "the connection timed out", reason: "timeout" });
+  const other = coded("update_failed", { detail: "bad signature" });
+  expect(translateError(stalled)).toBe("The update failed: the connection timed out.");
+  expect(translateError(other)).toBe("The update failed: bad signature");
+  await i18n.changeLanguage("it");
+  expect(translateError(stalled)).toBe("L'aggiornamento non è riuscito: la connessione è scaduta.");
+  expect(translateError(other)).toBe("L'aggiornamento non è riuscito: bad signature");
+});
+
 test("an unknown code gives its message", () => {
   expect(translateError(coded("from_the_future", { x: 1 }))).toBe("english text from Rust");
 });

@@ -180,10 +180,36 @@ pub fn update_failed(detail: &str) -> String {
     )
 }
 
+/// The coded rejection of an error of the updater plugin. The plugin's text drops the cause of a
+/// stalled request ("error decoding response body"), so the source chain is walked: a timeout of
+/// reqwest or of the I/O layer is `update_failed` with `reason: "timeout"`, which the dialog
+/// translates; any other error keeps the plugin's text.
+fn plugin_failed(error: tauri_plugin_updater::Error) -> String {
+    let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(&error);
+    while let Some(err) = cause {
+        let reqwest_timeout = matches!(
+            err.downcast_ref::<tauri_plugin_updater::Error>(),
+            Some(tauri_plugin_updater::Error::Reqwest(e)) if e.is_timeout()
+        );
+        let io_timeout = err
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|e| e.kind() == std::io::ErrorKind::TimedOut);
+        if reqwest_timeout || io_timeout {
+            return coded(
+                "update_failed",
+                serde_json::json!({"detail": "the connection timed out", "reason": "timeout"}),
+                "the update failed: the connection timed out",
+            );
+        }
+        cause = err.source();
+    }
+    update_failed(&error.to_string())
+}
+
 /// Installs the update `updater` finds, unless `bundle` (the bundle type of this install) is a
 /// deb or rpm (`update_not_installable`: the plugin would ask for root), another update is being
 /// installed, a pip installation is going on or a run is active (one thing at a time): that
-/// rejects with `install_running` or `run_active` before anything is downloaded. While it runs,
+/// rejects with `install_running` or `run_active` before anything is downloaded. Until it returns,
 /// `Runner::busy` reports the update, so a run or an installation cannot begin.
 /// `others` are the pids of the other windows of this app (`other_instances_now`; none unless on
 /// Windows): with any, it rejects with `update_other_instances` before anything is downloaded, since
@@ -195,6 +221,8 @@ pub fn update_failed(detail: &str) -> String {
 /// the call returns it (`Some`) for a new confirmation. `None` is an installed update.
 /// The manifest request ends after `deadlines.manifest`; the download is held to the connect and
 /// idle deadlines `updater` was built with (`with_deadlines`). A stall rejects with `update_failed`.
+/// After an installed update (`None`) it calls `finish_install` with `restart`, still holding the
+/// update, so nothing starts between the install and the restart.
 pub async fn install_update(
     runner: &Runner,
     updater: &Updater,
@@ -202,6 +230,7 @@ pub async fn install_update(
     status: &Status,
     deadlines: Deadlines,
     others: &[u32],
+    restart: impl FnOnce(),
 ) -> Res<Option<UpdateInfo>> {
     if !installable(bundle) {
         return Err(coded(
@@ -217,7 +246,7 @@ pub async fn install_update(
             "close the other Stepscope windows first",
         ));
     }
-    let _updating = runner.begin_update().map_err(|busy| match busy {
+    let updating = runner.begin_update().map_err(|busy| match busy {
         Busy::Run => coded(
             "run_active",
             serde_json::json!({}),
@@ -235,7 +264,7 @@ pub async fn install_update(
     let update = tokio::time::timeout(deadlines.manifest, updater.check())
         .await
         .map_err(|_| update_failed("the update server did not answer in time"))?
-        .map_err(|e| update_failed(&e.to_string()))?
+        .map_err(plugin_failed)?
         .ok_or_else(|| update_failed("there is no update to install"))?;
     if update.version != confirmed.version {
         let new_offer = offer(update);
@@ -245,7 +274,10 @@ pub async fn install_update(
     update
         .download_and_install(|_, _| {}, || {})
         .await
-        .map_err(|e| update_failed(&e.to_string()))?;
+        .map_err(plugin_failed)?;
+    // Still held: a run or an installation that begins now would be ended by the shutdown.
+    finish_install(runner, restart).await;
+    drop(updating);
     Ok(None)
 }
 

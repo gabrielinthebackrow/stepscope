@@ -726,14 +726,14 @@ impl Runner {
         // The use lock is released last, after the cleanup below.
         let (_installing, _using) = {
             let mut life = self.life.lock().unwrap();
+            if life.updating {
+                return Err(pyenv::update_running());
+            }
             if life.shutdown {
                 return Err(Self::closing_error());
             }
             if life.installing {
                 return Err(pyenv::install_running());
-            }
-            if life.updating {
-                return Err(pyenv::update_running());
             }
             if life.starting > 0 || life.current.as_ref().is_some_and(|(_, run)| run.is_live()) {
                 return Err(pyenv::run_active());

@@ -347,13 +347,11 @@ async fn cold_starts_from_two_mounts_in_two_processes_agree() {
 /// and records its pid in `held.pid`; every later one appends `overlap` to `log` when the held
 /// process is still alive at its start, then `write` before its first write.
 fn fake_bundle(root: &Path, dir: &Path) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let python = pyenv::bundled_python(root);
     std::fs::create_dir_all(python.parent().unwrap()).unwrap();
     let d = dir.display();
     let script = format!(
-        r#"#!/bin/sh
-D='{d}'
+        r#"D='{d}'
 if [ "$2" = -c ]; then echo 3.13.0; exit 0; fi
 if [ "$3" = pip ]; then exit 0; fi
 if mkdir "$D/first" 2>/dev/null; then
@@ -368,8 +366,7 @@ echo "home = $(dirname "$0")" > "$5/pyvenv.cfg"
 cp "$0" "$5/bin/python"
 "#
     );
-    std::fs::write(&python, script).unwrap();
-    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::write_executable(&python, &script);
     python
 }
 
@@ -481,16 +478,13 @@ async fn a_half_copied_runtime_of_a_dead_process_is_removed() {
 
 #[tokio::test]
 async fn a_failed_venv_is_the_coded_error_env_failed_with_the_step() {
-    use std::os::unix::fs::PermissionsExt;
-
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("data");
     let python = pyenv::bundled_python(&dir.path().join("bundle"));
     std::fs::create_dir_all(python.parent().unwrap()).unwrap();
-    let script = "#!/bin/sh\nif [ \"$2\" = -c ]; then echo 3.13.0; exit 0; fi\n\
+    let script = "if [ \"$2\" = -c ]; then echo 3.13.0; exit 0; fi\n\
                   echo 'venv exploded' >&2\nexit 1\n";
-    std::fs::write(&python, script).unwrap();
-    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::write_executable(&python, script);
 
     let error = pyenv::ensure(&python, &data).await.unwrap_err();
 
