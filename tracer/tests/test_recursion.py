@@ -11,14 +11,17 @@ import textwrap
 
 import pytest
 
+from harness import prepare_child
 
-def native_output(tmp_path, files, stdin=""):
+
+def native_output(tmp_path, files, stdin="", stack_limit=None):
     root = tmp_path / "native"
     root.mkdir()
     for name, source in files.items():
         (root / name).write_text(textwrap.dedent(source).lstrip("\n"), encoding="utf-8")
     done = subprocess.run([sys.executable, "-X", "utf8", "main.py"], cwd=str(root),
-                          input=stdin, capture_output=True, text=True, timeout=60)
+                          input=stdin, capture_output=True, text=True, timeout=60,
+                          preexec_fn=prepare_child(stack_limit=stack_limit) if stack_limit else None)
     assert done.returncode == 0, done.stderr
     return done.stdout
 
@@ -38,7 +41,7 @@ def traced_output(trace_run, files, **opts):
 
 
 def same_as_native(tmp_path, trace_run, files, replies=(), **opts):
-    expected = native_output(tmp_path, files, "".join(line + "\n" for line in replies))
+    expected = native_output(tmp_path, files, "".join(line + "\n" for line in replies), opts.get("stack_limit"))
     assert traced_output(trace_run, files, replies=replies, **opts) == expected
     return expected
 
@@ -287,3 +290,58 @@ def test_a_recursion_error_inside_builtin_calls_leaves_the_limit_as_natively(tmp
                 break
     """})
     assert out.startswith("too deep\nplain first failure ")
+
+
+STACK_LIMIT = 300 * 1024
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stack limit of a process is set with setrlimit")
+@pytest.mark.skipif(sys.version_info < (3, 14), reason="before 3.14 a stack this small crashes the native run")
+def test_tracing_goes_on_after_the_c_stack_overflows_below_the_recursion_limit(tmp_path, trace_run):
+    # Python 3.14 raises RecursionError when the C stack is used up, which on a small stack (the one of
+    # the main thread on Windows) comes before the recursion limit, also in the call of the trace function.
+    out = same_as_native(tmp_path, trace_run, {"main.py": """
+        def g(n):
+            print("", end="")
+            return 1 + sum(map(g, (n - 1,))) if n else 0
+        try:
+            g(10 ** 6)
+        except RecursionError:
+            print("too deep")
+        def p(n):
+            return 1 + p(n - 1) if n else 0
+        for n in range(990, 1200):
+            try:
+                p(n)
+            except RecursionError:
+                print("plain first failure", n)
+                break
+    """}, stack_limit=STACK_LIMIT)
+    assert out.startswith("too deep\nplain first failure ")
+
+
+def test_a_deep_stack_does_not_start_tracing_in_other_threads(tmp_path, trace_run):
+    # Only the main thread is traced: the guard that restores tracing after a C stack overflow
+    # (3.14) must not turn it on in a thread that starts a function while the main stack is deep.
+    r = trace_run({"main.py": """
+        import threading
+        deep, done = threading.Event(), threading.Event()
+        def tick(i):
+            return i
+        def worker():
+            deep.wait()
+            for i in range(5):
+                tick(i)
+            done.set()
+        threading.Thread(target=worker).start()
+        def down(n):
+            if n == 0:
+                deep.set()
+                done.wait()
+                return 0
+            return 1 + down(n - 1)
+        print(down(150))
+    """})
+    assert r.done["status"] == "ok", r.stderr
+    assert "150\n" in "".join(text for _, stream, text in r.trace().output() if stream == 1)
+    assert "tick" not in {c["func"] for c in r.trace().calls()}

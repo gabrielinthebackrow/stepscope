@@ -37,7 +37,9 @@ GROUP_CHILDREN = GROUP.__dict__["exceptions"] if GROUP else None
 GROUP_SHOWN = 10  # sub-exceptions shown per group
 GROUP_DEPTH = 5  # nested groups shown
 GROUP_BUDGET = 50  # sub-exceptions shown in all
-OSERROR_FIELDS = {name: OSError.__dict__[name] for name in ("errno", "strerror", "filename", "filename2")}
+# winerror (Windows only) comes last: when it is set, str() shows it instead of the errno
+OSERROR_FIELDS = {name: OSError.__dict__[name]
+                  for name in ("errno", "strerror", "filename", "filename2", "winerror") if name in OSError.__dict__}
 DIRECT_CAUSE = "\nThe above exception was the direct cause of the following exception:\n\n"
 DURING_HANDLING = "\nDuring handling of the above exception, another exception occurred:\n\n"
 PRIMITIVES = frozenset(id(t) for t in (type(None), bool, int, float, str))
@@ -72,14 +74,21 @@ SUSPEND_OPS = RETURN_OPS | _ops("YIELD_VALUE", "YIELD_FROM", "SEND", "RESUME", "
 GENERATOR_FLAGS = (inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR
                    | inspect.CO_ITERABLE_COROUTINE)
 REARM_DEPTH = 100
+# CPython 3.12.0 to 3.12.9: after a trace call, the interpreter writes back the f_locals dict that was read
+# during it. For a module or class body with inlined comprehension variables (PEP 709) the dict lacks
+# the variable that is bound at that moment, so it is overwritten with None (the program then computes
+# with None, or prints a RuntimeWarning). Read while the variable is still unbound, it is harmless.
+LOCALS_WRITE_BACK_BUG = (3, 12) <= sys.version_info[:3] < (3, 12, 10)
 COUNT_C_CALLS = sys.version_info[:2] == (3, 11) and ctypes is not None
 BUILTIN_FUNCTION = type(len)
 METH_FASTCALL = 0x80  # the flags of a builtin function: VARARGS 1, NOARGS 4, O 8, FASTCALL 0x80, METHOD 0x200
 METH_CALLING = 0x1 | 0x4 | 0x8 | METH_FASTCALL | 0x200
 RECURSION_HEADROOM = 100
+WATCH_STACK = sys.version_info >= (3, 14)  # a C stack overflow can remove the trace and the profile hooks
+WATCH_TOOL = 4  # a sys.monitoring tool id: an error in a callback does not remove it
 PROFILE_ROOM = 10  # 3.11: interpreter levels that the profile hook needs below its limit
 PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__)) + os.sep
-DEFAULT_EXCLUDES = (".venv", "venv", "env", "site-packages", "__pycache__")
+DEFAULT_EXCLUDES = (".venv", "venv", "env", "site-packages", "dist-packages", "__pycache__")
 
 
 def ends_iteration(t, tb, frame):
@@ -275,7 +284,7 @@ class Entry:
     again has a new one, a bare raise does not); pending: Held exceptions raised before it.
     """
     __slots__ = ("frame", "fid", "file_id", "name", "module", "rows", "exc", "handled", "raised",
-                 "tb", "pending", "depth")
+                 "tb", "pending", "depth", "namespace")
 
     def __init__(self, frame, fid, file_id, depth):
         self.frame = frame
@@ -290,6 +299,18 @@ class Entry:
         self.raised = False
         self.tb = 0
         self.pending = []
+        self.namespace = None
+
+    def variables(self):
+        """The dict of the variables of the frame. Where reading f_locals is not safe (see
+        LOCALS_WRITE_BACK_BUG) the dict of a module or class body is read once, at its first step,
+        and kept: it is the same live dict for the whole life of the frame."""
+        frame = self.frame
+        if LOCALS_WRITE_BACK_BUG and not frame.f_code.co_flags & inspect.CO_OPTIMIZED:
+            if self.namespace is None:
+                self.namespace = frame.f_locals
+            return self.namespace
+        return frame.f_locals
 
 
 class FreshSourceLoader(importlib.machinery.SourceFileLoader):
@@ -363,6 +384,7 @@ class Tracer:
         self.call_depth = 0  # of the frame global_trace is looking at
         self.base = None  # before 3.12: the interpreter's depth minus the program's, in global_trace
         self.rearm = False  # the profile hook turns tracing back on after an overflow
+        self.watching = False
         # 3.11: METH_FASTCALL builtin functions running, which the interpreter does not charge once specialized
         self.c_levels = 0
         if COUNT_C_CALLS:
@@ -384,7 +406,11 @@ class Tracer:
                 frame = frame.f_back
             if sys.version_info < (3, 12):
                 depth += 1
-            if depth >= limit:
+            # Python 3.9.0 to 3.9.9 compare the depth with the low-water mark of the new limit.
+            mark = limit
+            if sys.version_info < (3, 9, 10):
+                mark = limit - 50 if limit > 200 else 3 * (limit >> 2)
+            if depth >= mark:
                 raise RecursionError("cannot set the recursion limit to %i at the recursion depth %i: "
                                      "the limit is too low" % (limit, depth))
             real_set(limit + RECURSION_HEADROOM)
@@ -515,7 +541,7 @@ class Tracer:
                     # table may hold it as well (it once was in a variable), and on 3.11 and 3.12
                     # the f_locals dict of the frame still holds the variables deleted since
                     # the last step until it is read again.
-                    frame.f_locals.get("")
+                    entry.variables().get("")
                     refs = EXC_REFS + (id(entry.exc) in self.enc.table)
                     if sys.getrefcount(entry.exc) <= refs:
                         entry.exc = None
@@ -550,6 +576,30 @@ class Tracer:
         self.rearm = True
         sys.setprofile(self._profile)
 
+    def _watch(self):
+        """3.14 stops a call of the trace function whose C stack is used up, and the trace and profile
+        hooks with it, on a small stack (Windows) before the recursion limit. From a deep stack on,
+        the first call of a function turns tracing back on."""
+        monitoring = sys.monitoring
+        try:
+            monitoring.use_tool_id(WATCH_TOOL, "stepscope")
+        except ValueError:
+            return
+        self.watching = True
+        self.watched_thread = threading.get_ident()  # the callback runs in every thread: only this is traced
+        monitoring.register_callback(WATCH_TOOL, monitoring.events.PY_START, self._restart)
+        monitoring.set_events(WATCH_TOOL, monitoring.events.PY_START)
+
+    def _restart(self, code, offset):
+        if threading.get_ident() != self.watched_thread:
+            return
+        if sys.gettrace() is None:
+            sys.settrace(self.global_trace)
+        elif len(self.stack) < REARM_DEPTH:
+            self.watching = False
+            sys.monitoring.set_events(WATCH_TOOL, 0)
+            sys.monitoring.free_tool_id(WATCH_TOOL)
+
     def _profile(self, frame, event, arg):
         """3.11: count the builtin functions that run (c_levels). While armed: turn tracing back on."""
         if COUNT_C_CALLS and event == "c_call":
@@ -581,6 +631,8 @@ class Tracer:
         if self.main is None:
             self.main = entry
         self.stack.append(entry)
+        if WATCH_STACK and not self.watching and len(self.stack) >= REARM_DEPTH:
+            self._watch()
         self.store.add_call(fid, parent, code.co_name, entry.file_id, code.co_firstlineno, self.n)
         self._record(EV_CALL)
 
@@ -770,9 +822,10 @@ class Tracer:
             return ""
 
     def _oserror_text(self, exc, builtin_str):
-        """str(exc) of an OSError: the built-in one when its errno, strerror and filenames are plain
-        values (its str formats all four), else the same text with the type of each other one."""
-        errno, strerror, filename, filename2 = fields = [OSERROR_FIELDS[n].__get__(exc) for n in OSERROR_FIELDS]
+        """str(exc) of an OSError: the built-in one when its errno, strerror, filenames and winerror
+        are plain values (its str formats all of them), else the same text with the type of each other one."""
+        errno, strerror, filename, filename2, *winerror = fields = [
+            OSERROR_FIELDS[n].__get__(exc) for n in OSERROR_FIELDS]
         if all(plain(f, [20]) for f in fields):
             return builtin_str(exc)
         name = viewers.name_of
@@ -780,7 +833,8 @@ class Tracer:
         def show(v, text):
             return ("%s" if text else "%r") % (v,) if plain(v, [20]) else "<%s>" % name(type(v))
 
-        head = "[Errno %s] %s" % (show(errno, True), show(strerror, True))
+        label, code = ("WinError", winerror[0]) if winerror and winerror[0] is not None else ("Errno", errno)
+        head = "[%s %s] %s" % (label, show(code, True), show(strerror, True))
         if filename is None:
             return head
         text = head + ": " + show(filename, False)
@@ -837,7 +891,7 @@ class Tracer:
                 shown.add(id(frame.f_globals))
                 frames.append(self._scope(frame, e.file_id))
             frames.append((e.fid, e.name, e.file_id, frame.f_lineno or frame.f_code.co_firstlineno,
-                           frame.f_locals, e.module))
+                           e.variables(), e.module))
         keyframe = idx % KEYFRAME_EVERY == 0
         data = self.enc.snapshot(frames, ret, keyframe)
         top = stack[-1]

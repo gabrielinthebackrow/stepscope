@@ -3,6 +3,8 @@
 Each program prints "done" only when run natively: any other output is a side effect of the
 tracer (review findings tracer#0, #1, #2, #10).
 """
+import sys
+
 import pytest
 
 from reconstruct import deref, var
@@ -577,6 +579,12 @@ EXACT_TYPES = {
 
 @pytest.mark.parametrize("imports,expression", EXACT_TYPES.values(), ids=EXACT_TYPES.keys())
 def test_the_repr_of_verified_exact_library_types_is_still_shown(trace_run, imports, expression):
+    if "zoneinfo" in imports:
+        import zoneinfo
+        try:
+            zoneinfo.ZoneInfo("UTC")
+        except zoneinfo.ZoneInfoNotFoundError:  # the program fails the same way without the tracer
+            pytest.skip("no IANA time zone database here (Windows without the tzdata package)")
     r = trace_run("""
         %s
         v = %s
@@ -691,8 +699,13 @@ def test_a_fraction_with_int_subclass_components_is_previewed_without_running_th
     assert deref(s, var(s, "g"))["repr"] == "Fraction(1, 3)"
 
 
+# On Windows the fourth argument is the winerror, which str() shows instead of the errno.
+WINDOWS = sys.platform == "win32"
 OSERROR_FIELDS = {
-    "filenames": ("FileNotFoundError(2, 'missing', Name(), 0, Name())", "[Errno 2] missing: <Name> -> <Name>"),
+    "filenames": ("FileNotFoundError(2, 'missing', Name(), 0, Name())",
+                  "[WinError 0] missing: <Name> -> <Name>" if WINDOWS else "[Errno 2] missing: <Name> -> <Name>"),
+    "winerror": ("OSError(2, 'x', 'f', 5, 'g')",
+                 "[WinError <Name>] x: 'f' -> 'g'" if WINDOWS else "[Errno 2] x: 'f' -> 'g'", "winerror"),
     "errno": ("OSError(2, 'x')", "[Errno <Name>] x", "errno"),
     "strerror": ("OSError(2, 'x')", "[Errno 2] <Name>", "strerror"),
     "errno and a filename": ("OSError(2, 'x', Name())", "[Errno <Name>] x: <Name>", "errno"),

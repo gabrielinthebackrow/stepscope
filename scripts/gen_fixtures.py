@@ -13,6 +13,7 @@ The "libs" program needs numpy and pandas in the interpreter that generates it.
 import importlib.util
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -216,7 +217,10 @@ def build(name, spec, workdir):
             "expected_states": {str(i): trace.state(i) for i in pick_steps(count)} if count else {},
         }
         text = json.dumps(fixture, separators=(",", ":"), sort_keys=False)
-        return text.replace(json.dumps(run.root)[1:-1], PROJECT)
+        text = text.replace(json.dumps(run.root)[1:-1], PROJECT)
+        if os.sep == "\\":  # Windows: the fixtures keep the POSIX paths
+            text = re.sub(r"/project((?:\\\\[\w.-]+)+)", lambda m: PROJECT + m.group(1).replace("\\\\", "/"), text)
+        return text
     finally:
         run.cleanup()
 

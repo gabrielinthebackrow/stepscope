@@ -2,6 +2,7 @@
 import json
 import os
 import queue
+import sqlite3
 import subprocess
 import sys
 import textwrap
@@ -14,10 +15,10 @@ RUN_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "run.py"
 TIMEOUT = 60
 
 
-def _prepare_child(file_size_limit):
+def prepare_child(file_size_limit=None, stack_limit=None):
     """preexec_fn: SIGINT is not inherited as ignored (a test runner started in the background
-    ignores it), and files cannot grow beyond file_size_limit, so a database write fails without
-    filling a disk."""
+    ignores it), files cannot grow beyond file_size_limit, so a database write fails without
+    filling a disk, and the stack is at most stack_limit bytes."""
     def apply():
         import signal
         signal.signal(signal.SIGINT, signal.SIG_DFL)
@@ -25,6 +26,9 @@ def _prepare_child(file_size_limit):
             import resource
             signal.signal(signal.SIGXFSZ, signal.SIG_IGN)  # the write fails with EFBIG instead of a kill
             resource.setrlimit(resource.RLIMIT_FSIZE, (file_size_limit, file_size_limit))
+        if stack_limit:
+            import resource
+            resource.setrlimit(resource.RLIMIT_STACK, (stack_limit, resource.getrlimit(resource.RLIMIT_STACK)[1]))
     return apply
 
 
@@ -33,18 +37,19 @@ class Run:
 
     def __init__(self, tmp_path, files, entry="main.py", limit=0, preview=100,
                  primitives="inline", show_stdlib=False, exclude=(), single_file=False,
-                 user_args=(), file_size_limit=None, entry_sha256=None, root=None, prepare=None):
+                 user_args=(), file_size_limit=None, entry_sha256=None, root=None, prepare=None,
+                 stack_limit=None):
         if isinstance(files, str):
             files = {entry: files}
         self.root = os.path.join(str(tmp_path), "proj")
         for name, source in files.items():
             path = os.path.join(self.root, name)
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
+            with open(path, "w", encoding="utf-8", newline="") as f:  # no CRLF on Windows
                 f.write(textwrap.dedent(source).lstrip("\n"))
         if prepare is not None:
             prepare(self.root)  # after the files are written, before the tracer starts
-        self.entry = os.path.join(self.root, entry)
+        self.entry = os.path.normpath(os.path.join(self.root, entry))
         self.db = os.path.join(str(tmp_path), "trace.sqlite")
         cmd = [sys.executable, "-X", "utf8", "-u", RUN_PY, "--db", self.db, "--root", root or self.root,
                "--entry", self.entry, "--limit", str(limit), "--preview", str(preview),
@@ -62,7 +67,7 @@ class Run:
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", cwd=self.root,
             env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),  # as the app starts it
-            preexec_fn=_prepare_child(file_size_limit))
+            preexec_fn=None if sys.platform == "win32" else prepare_child(file_size_limit, stack_limit))
         self.msgs = []
         self.done = None
         self.stderr_lines = []
@@ -79,6 +84,10 @@ class Run:
     def _pump_stderr(self):
         for line in self.proc.stderr:
             self.stderr_lines.append(line)
+
+    def rel(self, path):
+        """A path of the trace relative to the project root, with "/" on every platform."""
+        return os.path.relpath(path, self.root).replace(os.sep, "/")
 
     @property
     def stderr(self):
@@ -138,6 +147,18 @@ class Run:
     def kill(self):
         self.proc.kill()
         self.proc.wait(timeout=TIMEOUT)
+        if sys.platform == "win32":
+            # Windows releases the file locks of a killed process a few ms after wait() returns, and
+            # until then the first read of its WAL database fails with "disk I/O error".
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                try:
+                    probe = Trace(self.db)
+                    probe.count()
+                    probe.close()
+                    break
+                except sqlite3.Error:
+                    time.sleep(0.02)
 
     def cleanup(self):
         if self._trace is not None:

@@ -49,7 +49,7 @@ def test_stdout_and_stderr_buffers_are_captured_without_the_control_pipe(trace_r
         sys.stdout.buffer.write("h\u00e9llo\\n".encode())
         sys.stdout.buffer.flush()
         sys.stderr.buffer.write(b"err\\n")
-        w = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", write_through=True)
+        w = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", newline="\\n", write_through=True)
         w.write("wrapped\\n")
         print("end")
     """)
@@ -173,7 +173,7 @@ def test_restoring_sys_stdin_from_dunder_stdin_brings_back_the_ui_input(trace_ru
 def test_a_wrapped_stdout_is_flushed_at_the_end_of_the_run(trace_run):
     r = trace_run("""
         import io, sys
-        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", newline="\\n")
         print("h\u00e9llo")
         print("second")
     """)
@@ -220,7 +220,7 @@ def test_readlines_reads_to_eof_and_asks_no_more(trace_run):
 def test_input_flushes_a_reassigned_stdout_like_the_native_one(trace_run):
     r = trace_run("""
         import io, sys
-        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", newline="\\n")
         print("before")
         input("name? ")
         x = 1
@@ -477,6 +477,22 @@ def test_a_long_write_is_split_into_rows_of_at_most_row_chars(trace_run):
         assert all(len(t) == ROW_CHARS for t in texts[:-1])
 
 
+def test_many_small_writes_of_one_step_fill_the_rows_of_the_store(tmp_path):
+    import os
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    from stepscope_tracer.store import Store
+    store = Store(str(tmp_path / "t.sqlite"))
+    try:
+        for i in range(10000):
+            store.add_output(0, 1, str(i))
+        expected = "".join(str(i) for i in range(10000))
+        assert [text for _, _, text in store.output] == [
+            expected[i:i + ROW_CHARS] for i in range(0, len(expected), ROW_CHARS)]
+    finally:
+        store.close()
+
+
 def test_many_small_writes_of_one_step_still_coalesce(trace_run):
     r = trace_run("""
         from functools import partial
@@ -488,7 +504,8 @@ def test_many_small_writes_of_one_step_still_coalesce(trace_run):
     assert len(steps) == 1
     (texts,) = steps.values()
     assert "".join(texts) == expected
-    # The 100 ms commit may land inside the run, and the row it commits is not filled afterwards: each commit
-    # (one `progress` message each) can leave one short row. Without coalescing there would be 10000 rows.
+    # A row is final once committed (readers cache pages and read new rows by rowid), and the 100 ms
+    # committer can run in the middle of the step: each commit (one `progress` message each) may cut one row
+    # short. Without coalescing there would be 10000 rows.
     commits = len([m for m in r.msgs if m["t"] == "progress"])
     assert len(texts) <= -(-len(expected) // ROW_CHARS) + commits
