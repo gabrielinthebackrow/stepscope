@@ -815,3 +815,20 @@ Minor findings:
 Candidates (outside the list):
 
 - Hidden tool folders other than `.venv` and `.git` (`.cache`, `.local`, `.tox`, `.mypy_cache`) are walked by `list_project_files`, and they come first in the name order ('.' sorts before letters). On a large folder such as `$HOME`, the 5000 files the cap keeps can all come from them and cut the user's own files. Decide before M2 (sidebar), where `truncated` shows a notice.
+
+## Step 4 lane 5 panels: status and candidates
+
+Closed: N6 (traceback detail, `src/panels/Problems.tsx`, 4 tests in `Problems.test.tsx`). All points closed. N6 is done at component level only: `Problems` is not mounted in `App.tsx` (N0, tab strip, not landed), and its group list is a stand-in for N5 (one `get_problems` page of 200, see the NOTE at `Problems.tsx:10`). The gate passes with `STEPSCOPE_N2_SCALE=3`.
+
+Minor findings:
+
+- `Problems.tsx:34-43`: the traceback effect depends on `[runId, origin]` only. `get_traceback` returns the last readable row (`docs/ipc.md:76-78`), so a row selected during a live run keeps a partial traceback or the "No traceback" notice after `done`. Add `status` (or the N5 refresh tick) to the deps, as the list effect does.
+- `Problems.tsx:34-43`: clicking the same row again after a failed `get_traceback` sends no new request, because the effect keys on the `origin` number. Key it on the `selected` object, or clear the selection on failure.
+- `Problems.tsx:27,39`: both `.catch((e) => reportFor(runId, e))` ignore the `stale` flag, so a late rejection for row A sets the global `error` after the user moved to row B. Use `.catch((e) => !stale && reportFor(runId, e))`.
+- `Problems.tsx:73`: `navigator.clipboard.writeText` throws synchronously when `navigator.clipboard` is undefined (a webview that is not a secure context), before `.catch(report)` is attached. Guard or wrap in `try`. Nothing tests the Clipboard API in the real Tauri webview.
+- `Problems.test.tsx:65`: `vi.unstubAllGlobals()` runs at the end of the copy test body; a failing assertion leaves `navigator` stubbed for the later tests. Move it to `afterEach` or a `finally`.
+
+Candidates (outside the list):
+
+- N5 must extend `Problems.tsx` rather than replace it, and keep the `data-origin` and `data-traceback` hooks that the N6 tests use. N0 must mount the panel; until then F38 criterion 6 cannot be reached in the app.
+- `docs/known-issues.md:110` ("No UI code reads `exceptions.traceback`") is no longer true. Once the panel is mounted, a caught `EOFError` from `input()` shows `stepscope_tracer/ipc.py` frames in the traceback block. Update the entry, or scrub caught rows (TDD 4.3) in a later point.
