@@ -88,7 +88,14 @@
     "speed": "Playback speed",
     "scrubber": "Timeline",
     "goTo": "Go to step (Ctrl+G)",
-    "goToStep": "Go to step (1 to {{max}})"
+    "goToStep": "Go to step (1 to {{max}})",
+    "notice": {
+      "nextBreakpoint": "No next breakpoint hit",
+      "prevBreakpoint": "No earlier breakpoint hit",
+      "nextLine": "No later run of this line",
+      "prevLine": "No earlier run of this line",
+      "stepOut": "No caller to step out to"
+    }
   },
   "console": {
     "title": "Console",

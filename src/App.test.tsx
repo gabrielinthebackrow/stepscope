@@ -188,6 +188,33 @@ describe("keyboard shortcuts drive the app (TDD 6.4)", () => {
     await press(true, "prev", 15, 12);
   });
 
+  test("a jump that finds nothing says so in the timeline area, and the next navigation clears it (Q16)", async () => {
+    await started();
+    toggleBreakpoint("t1", 12); // runs once, at step 24: no hit after it, none before it
+    await act(async () => key(document.body, { key: "End" }));
+    await vi.waitFor(() => expect(cur()).toBe(293));
+    await act(async () => key(document.body, { key: "F8", shiftKey: true }));
+    await vi.waitFor(() => expect(cur()).toBe(24));
+    expect(screen.queryByText("No next breakpoint hit")).toBeNull();
+    await act(async () => key(document.body, { key: "F8" }));
+    await vi.waitFor(() => expect(screen.getByText("No next breakpoint hit")).toBeInTheDocument());
+    expect(cur()).toBe(24);
+    await act(async () => key(document.body, { key: "F8", shiftKey: true }));
+    await vi.waitFor(() => expect(screen.getByText("No earlier breakpoint hit")).toBeInTheDocument());
+    expect(screen.queryByText("No next breakpoint hit")).toBeNull();
+    expect(cur()).toBe(24);
+    await act(async () => key(document.body, { key: "ArrowLeft" }));
+    await vi.waitFor(() => expect(cur()).toBe(23));
+    expect(screen.queryByText("No earlier breakpoint hit")).toBeNull();
+  });
+
+  test("step out with nowhere to go says so", async () => {
+    await started();
+    await act(async () => key(document.body, { key: "ArrowRight", altKey: true, shiftKey: true }));
+    await vi.waitFor(() => expect(screen.getByText("No caller to step out to")).toBeInTheDocument());
+    expect(cur()).toBe(0);
+  });
+
   test("Ctrl+G opens the go-to dialog", async () => {
     await started();
     expect(useApp.getState().goToOpen).toBe(false);

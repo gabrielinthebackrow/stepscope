@@ -444,7 +444,7 @@ export async function run(): Promise<void> {
     navToken++;
     // The UI drops the previous run now, but Rust retires it only when start_run accepts the new one.
     previous = get().run?.id;
-    set({ run: null, cur: null, snap: null, prev: null, timeline: null, layout: new Map(), selected: null, editWarning: false, error: null, starting: tab.id });
+    set({ run: null, cur: null, snap: null, prev: null, timeline: null, layout: new Map(), selected: null, editWarning: false, notice: null, error: null, starting: tab.id });
     // NOTE: interpreter discovery (F14) arrives with TDD step 5: until then the app environment runs everything.
     const interpreter = await command("get_app_interpreter", {});
     if (launch !== epoch || !live()) return closePrevious();
@@ -529,7 +529,7 @@ export async function discardTrace(): Promise<void> {
   epoch++;
   states = null;
   navToken++;
-  set({ run: null, cur: null, snap: null, prev: null, timeline: null, layout: new Map(), selected: null, editWarning: false, starting: null });
+  set({ run: null, cur: null, snap: null, prev: null, timeline: null, layout: new Map(), selected: null, editWarning: false, notice: null, starting: null });
   if (!current) return;
   try {
     await command("close_run", { runId: current.id });
@@ -597,6 +597,7 @@ export function goTo(n: number, owner: SeekOwner = "user"): Promise<void> {
   const target = Math.min(Math.max(Math.trunc(n), 0), current.steps - 1);
   const dir = target >= (cur ?? 0) ? 1 : -1;
   const token = ++navToken;
+  clearNotice();
   const hit = states.peek(target, dir);
   if (hit) {
     pendingSeek = null;
@@ -618,16 +619,25 @@ export const last = (): Promise<void> => goTo((get().run?.steps ?? 1) - 1);
 /** Searches (step over, line jumps...) that have not answered yet. */
 let finds = 0;
 
-/** A search for a step to go to. Like a seek it takes the navigation token first, so a newer intent wins over its late answer. */
-async function findAndGo(query: (from: number) => FindQuery): Promise<void> {
+function clearNotice(): void {
+  if (get().notice !== null) set({ notice: null });
+}
+
+/**
+ * A search for a step to go to. Like a seek it takes the navigation token first, so a newer intent wins over its late answer.
+ * `empty` is the i18n key of the text shown when nothing is found (Q16); without it the jump stays silent.
+ */
+async function findAndGo(query: (from: number) => FindQuery, empty?: string): Promise<void> {
   const { run: current, cur } = get();
   if (!current || cur === null) return;
   const token = ++navToken;
+  clearNotice();
   finds++;
   try {
     const found = await command("find_step", { runId: current.id, query: query(cur) });
     if (token !== navToken || get().run?.id !== current.id) return;
     if (found !== null) await goTo(found);
+    else if (empty) set({ notice: empty });
   } catch (e) {
     if (token === navToken) reportFor(current.id, e);
   } finally {
@@ -636,19 +646,19 @@ async function findAndGo(query: (from: number) => FindQuery): Promise<void> {
 }
 
 export const stepOver = (): Promise<void> => findAndGo((from) => ({ kind: "step_over", from }));
-export const stepOut = (): Promise<void> => findAndGo((from) => ({ kind: "step_out", from }));
+export const stepOut = (): Promise<void> => findAndGo((from) => ({ kind: "step_out", from }), "timeline.notice.stepOut");
 
 export function jumpBreakpoint(direction: "next" | "prev"): Promise<void> {
   const breakpoints = breakpointLines();
   if (breakpoints.length === 0) return Promise.resolve();
-  return findAndGo((from) => ({ kind: "breakpoint", direction, breakpoints, from }));
+  return findAndGo((from) => ({ kind: "breakpoint", direction, breakpoints, from }), `timeline.notice.${direction}Breakpoint`);
 }
 
 /** Click on a line of the editor: next or previous execution of that line (F21). */
 export function jumpToLine(line: number, direction: "next" | "prev"): Promise<void> {
   const file_id = fileIdOf(get().run, activeTab(get())?.path ?? null);
   if (file_id === undefined) return Promise.resolve();
-  return findAndGo((from) => ({ kind: "line", direction, file_id, line, from }));
+  return findAndGo((from) => ({ kind: "line", direction, file_id, line, from }), `timeline.notice.${direction}Line`);
 }
 
 // ---------------------------------------------------------------------------

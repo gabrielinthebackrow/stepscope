@@ -407,6 +407,11 @@ describe("navigation", () => {
     await ctl.goTo(8);
     await ctl.jumpToLine(99, "prev"); // no such line
     expect(cur()).toBe(8);
+    expect(useApp.getState().notice).toBe("timeline.notice.prevLine");
+    await ctl.jumpToLine(99, "next");
+    expect(useApp.getState().notice).toBe("timeline.notice.nextLine");
+    await ctl.goTo(9);
+    expect(useApp.getState().notice).toBeNull();
   });
 
   test("next and previous breakpoint use the breakpoints of the tabs that the trace knows", async () => {

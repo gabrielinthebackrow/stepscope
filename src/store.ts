@@ -71,6 +71,8 @@ export interface AppState {
   starting: string | null;
   /** The user tried to edit while a trace exists (F6). */
   editWarning: boolean;
+  /** i18n key of the short text shown in the timeline area after a jump that found nothing (Q16), cleared by the next navigation. */
+  notice: string | null;
   error: string | null;
 }
 
@@ -96,6 +98,7 @@ export const useApp = create<AppState>(() => ({
   quitting: false,
   starting: null,
   editWarning: false,
+  notice: null,
   error: null,
 }));
 
