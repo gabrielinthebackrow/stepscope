@@ -815,3 +815,12 @@ Minor findings:
 Candidates (outside the list):
 
 - Hidden tool folders other than `.venv` and `.git` (`.cache`, `.local`, `.tox`, `.mypy_cache`) are walked by `list_project_files`, and they come first in the name order ('.' sorts before letters). On a large folder such as `$HOME`, the 5000 files the cap keeps can all come from them and cut the user's own files. Decide before M2 (sidebar), where `truncated` shows a notice.
+
+## Step 4 lane 6 editor: status and candidates
+
+Closed: E1 (timeline draws uncaught differently from caught, `src/timeline/draw.ts`, `src/timeline/draw.test.ts`). All points closed.
+
+- Test gap (`src/timeline/draw.test.ts`): the tests use wide buckets (width 100 with 1 to 4 buckets, bw >= 25 px). The real setup is one bucket per pixel (`Timeline.tsx:25`, bw = 1) and the draw test for it only checks that no `strokeRect` is made and the bar is 2 px red. Add a pixel-level check (real canvas) that an uncaught bar keeps danger-coloured pixels at buckets == width.
+- Outline only on wide bars (`draw.ts:80`, `w >= MIN_OUTLINED_W`): `trace.rs:340` returns `min(buckets, steps)` buckets, so bw is below 4 whenever a run has more than about width/4 steps, and then the uncaught bar is a 2 px solid red full-height bar with no outline. N9 is still met by height (17 px against the 3 px caught tick at 55% alpha), but "bar plus outline" holds only on short runs. To have the outline at every width, widen an uncaught bar to at least 4 px.
+- Breakpoint triangles (`draw.ts:83-93`) are drawn after the exception pass, are 8 px wide and cover y 0-7, so they hide the 3 px caught tick (`draw.ts:66`) in buckets that carry a breakpoint (a loop with try/except and a breakpoint inside). The output marker at y 3-6 has the same problem today. Draw the tick after the triangles or lower in the strip.
+- `src/test-canvas.ts`: the recorder keeps only `fillStyle` and `globalAlpha`, not `strokeStyle` or `lineWidth`. Changing the outline to `colors.danger` (invisible on the red bar) passes every test. Record `strokeStyle` and assert the outline differs from the fill.
