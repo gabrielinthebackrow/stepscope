@@ -15,7 +15,8 @@ use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
-use crate::pyenv;
+use crate::packages::{self, PipEvent, PipResult, PipStatus};
+use crate::{interpreters, pyenv};
 use crate::trace::{self, Res, SourceLine, TimelineCache};
 use crate::tree::{process_alive, Tree, TAG_VAR};
 
@@ -193,6 +194,11 @@ impl Run {
             trace::get_timeline(db, n, buckets, breakpoints.as_deref(), &mut cache)
         })
         .await
+    }
+
+    /// The process has not been reaped yet.
+    fn is_live(&self) -> bool {
+        !*self.exited.borrow()
     }
 
     /// Kills the process and everything it started. Safe after the process has exited.
@@ -489,6 +495,16 @@ struct Lifecycle {
     issued: u64,
     /// `cancel_start` refuses the starts up to this number.
     cancelled: u64,
+    /// `start` calls that have not returned: an install cannot begin while one is pending.
+    starting: u32,
+    /// A package installation is going on (or waits for the environment): no run with the app
+    /// interpreter may start.
+    installing: bool,
+    /// The process tree of the installation, for `pip_cancel` and the kill at shutdown.
+    install: Option<Arc<Tree>>,
+    /// `pip_cancel` came during this installation: it ends as `cancelled`, and no pip starts if
+    /// it was still waiting for the environment.
+    install_cancelled: bool,
 }
 
 impl Lifecycle {
@@ -507,12 +523,34 @@ impl Lifecycle {
     }
 }
 
+/// A `start` call in progress: an install cannot begin meanwhile.
+struct Starting<'a>(&'a Mutex<Lifecycle>);
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().starting -= 1;
+    }
+}
+
+/// The install in progress: lets `start` and `shutdown` see it, until it is dropped.
+struct Installing<'a>(&'a Mutex<Lifecycle>);
+
+impl Drop for Installing<'_> {
+    fn drop(&mut self) {
+        let mut life = self.0.lock().unwrap();
+        life.installing = false;
+        life.install = None;
+        life.install_cancelled = false;
+    }
+}
+
 pub struct Runner {
     /// `<cache>/runs`.
     runs_dir: PathBuf,
     tracer: PathBuf,
     bundled_python: PathBuf,
-    env_dir: PathBuf,
+    /// The app data folder: the app environment and the runtime copy of the bundled Python.
+    data_dir: PathBuf,
     /// Python of the app environment (TDD 5.2), the default interpreter.
     app_python: PathBuf,
     /// Serializes the creation of the app environment (startup task and `start`).
@@ -526,6 +564,8 @@ pub struct Runner {
     /// Test seam: `start` passes through this lock right before it publishes the run, so a test can
     /// hold it and cancel or supersede the start in the window that the last check covers.
     pub launch_gate: tokio::sync::Mutex<()>,
+    /// Test seam: environment variables added to every `pip install`, for example to point it at a folder.
+    pub pip_env: Mutex<Vec<(String, String)>>,
 }
 
 impl Runner {
@@ -533,14 +573,14 @@ impl Runner {
         runs_dir: PathBuf,
         tracer: PathBuf,
         bundled_python: PathBuf,
-        env_dir: PathBuf,
+        data_dir: PathBuf,
     ) -> Self {
         Runner {
             runs_dir,
             tracer,
             bundled_python,
-            app_python: pyenv::venv_python(&env_dir),
-            env_dir,
+            app_python: pyenv::venv_python(&pyenv::env_dir(&data_dir)),
+            data_dir,
             env_lock: tokio::sync::Mutex::new(()),
             next_id: AtomicU64::new(1),
             life: Mutex::new(Lifecycle {
@@ -548,10 +588,15 @@ impl Runner {
                 current: None,
                 issued: 0,
                 cancelled: 0,
+                starting: 0,
+                installing: false,
+                install: None,
+                install_cancelled: false,
             }),
             start_lock: tokio::sync::Mutex::new(()),
             fail_containment: AtomicBool::new(false),
             launch_gate: tokio::sync::Mutex::new(()),
+            pip_env: Mutex::new(vec![]),
         }
     }
 
@@ -566,12 +611,120 @@ impl Runner {
         &self.app_python
     }
 
+    /// Python of the bundle, which the app environment is made from.
+    pub fn bundled_python(&self) -> &Path {
+        &self.bundled_python
+    }
+
     /// Creates the app environment unless it exists. Run at startup, so the first `start`
     /// does not wait for it.
     pub async fn ensure_env(&self) -> Res<()> {
         let _guard = self.env_lock.lock().await;
-        pyenv::ensure(&self.bundled_python, &self.env_dir).await?;
+        pyenv::ensure(&self.bundled_python, &self.data_dir).await?;
         Ok(())
+    }
+
+    /// The packages of the app environment, which is created first if it is not there yet. The
+    /// environment lock is not held while pip runs.
+    pub async fn pip_list(&self) -> Res<Vec<packages::PipPackage>> {
+        self.ensure_env().await?;
+        packages::pip_list(&self.app_python).await
+    }
+
+    /// Installs the packages of `spec` into the app environment, streaming the output of pip to
+    /// `emit`. One at a time, and never while a run is live or a `start` is pending, so a run
+    /// cannot import a half-written package. An invalid spec, or an install that is refused,
+    /// rejects; pip failing is a `failed` result.
+    pub async fn pip_install(
+        &self,
+        spec: &str,
+        emit: impl Fn(PipEvent) + Send + Sync + 'static,
+    ) -> Res<PipResult> {
+        let items = packages::parse_spec(spec)?;
+        let _installing = {
+            let mut life = self.life.lock().unwrap();
+            if life.shutdown {
+                return Err(Self::closing_error());
+            }
+            if life.installing {
+                return Err("a package installation is already running".into());
+            }
+            if life.starting > 0 || life.current.as_ref().is_some_and(|(_, run)| run.is_live()) {
+                return Err("a run is active: stop it before installing packages".into());
+            }
+            life.installing = true;
+            Installing(&self.life)
+        };
+        self.ensure_env().await?;
+        let Some((child, tree)) = self.spawn_pip(&items)? else {
+            return Ok(PipResult { status: PipStatus::Cancelled, code: None, message: None });
+        };
+        let finished = packages::finish(child, &tree, Arc::new(emit), packages::INSTALL_LIMIT).await;
+        let cancelled = {
+            let life = self.life.lock().unwrap();
+            life.shutdown || life.install_cancelled
+        };
+        Ok(if finished.success {
+            PipResult { status: PipStatus::Ok, code: finished.code, message: None }
+        } else if cancelled {
+            PipResult { status: PipStatus::Cancelled, code: finished.code, message: None }
+        } else {
+            let message = if finished.timed_out {
+                "the installation took more than 10 minutes and was stopped".to_string()
+            } else {
+                finished.last_error.unwrap_or_else(|| match finished.code {
+                    Some(code) => format!("pip exited with code {code}"),
+                    None => "pip was killed".to_string(),
+                })
+            };
+            PipResult { status: PipStatus::Failed, code: finished.code, message: Some(message) }
+        })
+    }
+
+    /// Kills the process tree of the running installation, whose `pip_install` then returns
+    /// `cancelled`. During the wait for the environment it keeps pip from starting. With no
+    /// installation it does nothing.
+    pub fn pip_cancel(&self) {
+        let mut life = self.life.lock().unwrap();
+        if !life.installing {
+            return;
+        }
+        life.install_cancelled = true;
+        if let Some(install) = &life.install {
+            install.kill();
+        }
+    }
+
+    /// Spawns pip under the lock that `shutdown` and `pip_cancel` take, so it cannot start
+    /// after they looked for it, and records its tree for their kill. `None`: cancelled already.
+    fn spawn_pip(&self, items: &[String]) -> Res<Option<(tokio::process::Child, Arc<Tree>)>> {
+        // Unique among processes of the app, like the trace path that tags a run.
+        let n = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let tag = self.runs_dir.join(std::process::id().to_string()).join(format!("pip-{n}"));
+        let tag = tag.to_string_lossy().into_owned();
+        let extra = self.pip_env.lock().unwrap().clone();
+        let mut life = self.life.lock().unwrap();
+        if life.shutdown {
+            return Err(Self::closing_error());
+        }
+        if life.install_cancelled {
+            return Ok(None);
+        }
+        let mut child = packages::install_command(&self.app_python, items, &extra, &tag)
+            .spawn()
+            .map_err(|e| format!("cannot start pip: {e}"))?;
+        match Tree::new(&child, &tag) {
+            Ok(tree) => {
+                let tree = Arc::new(tree);
+                life.install = Some(tree.clone());
+                Ok(Some((child, tree)))
+            }
+            // Not contained: it must not run, nor be left unreaped.
+            Err(e) => {
+                let _ = child.start_kill();
+                Err(format!("cannot contain pip: {e}"))
+            }
+        }
     }
 
     /// Closing the tab (TDD 5.3): kills the run (even after its `done`) and deletes its trace.
@@ -594,11 +747,14 @@ impl Runner {
     /// App close: kill the run and delete the trace folder of this process. No start succeeds
     /// afterwards.
     pub async fn shutdown(&self) {
-        let run = {
+        let (run, install) = {
             let mut life = self.life.lock().unwrap();
             life.shutdown = true;
-            life.current.take()
+            (life.current.take(), life.install.clone())
         };
+        if let Some(install) = install {
+            install.kill();
+        }
         if let Some((_, run)) = run {
             run.retire().await;
         }
@@ -625,9 +781,16 @@ impl Runner {
     ) -> Res<u64> {
         let ticket = {
             let mut life = self.life.lock().unwrap();
+            // An install writes into the app environment: a run with that interpreter could import a
+            // half-written package. Refused before it counts as a newer start.
+            if life.installing && Path::new(&cfg.interpreter) == self.app_python {
+                return Err("a package installation is running".into());
+            }
             life.issued += 1;
+            life.starting += 1;
             life.issued
         };
+        let _starting = Starting(&self.life);
         let _serial = self.start_lock.lock().await;
         self.life.lock().unwrap().admit(ticket)?;
         for (name, path) in [("entry", &cfg.entry), ("root", &cfg.root)] {
@@ -648,6 +811,7 @@ impl Runner {
         let env = if Path::new(&cfg.interpreter) == self.app_python {
             self.ensure_env().await
         } else {
+            interpreters::require(Path::new(&cfg.interpreter)).await?;
             Ok(())
         };
         // The environment can take a while: shutdown, a cancel or a newer start may have come in the meantime.
@@ -740,7 +904,11 @@ impl Runner {
     fn spawn(&self, cfg: &RunConfig, db: &Path, tag: &str) -> Res<tokio::process::Child> {
         let interpreter = Path::new(&cfg.interpreter);
         let mut cmd = Command::new(interpreter);
-        pyenv::clean_python_env(&mut cmd);
+        if interpreter == self.app_python {
+            pyenv::clean_python_env(&mut cmd);
+        } else {
+            pyenv::clean_user_python_env(&mut cmd);
+        }
         cmd.args(["-X", "utf8", "-u"])
             .arg(&self.tracer)
             .arg("--db")

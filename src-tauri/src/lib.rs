@@ -1,4 +1,6 @@
 pub mod atomic_write;
+pub mod interpreters;
+pub mod packages;
 pub mod project;
 pub mod pyenv;
 pub mod runner;
@@ -30,6 +32,52 @@ async fn start_run(
 #[tauri::command]
 async fn get_app_interpreter(runner: State<'_, Runner>) -> Res<String> {
     Ok(runner.app_python().to_string_lossy().into_owned())
+}
+
+/// The packages installed in the app environment (see `packages`).
+#[tauri::command]
+async fn pip_list(runner: State<'_, Runner>) -> Res<Vec<packages::PipPackage>> {
+    runner.pip_list().await
+}
+
+/// Installs packages into the app environment, streaming pip's output to `on_event`.
+#[tauri::command]
+async fn pip_install(
+    runner: State<'_, Runner>,
+    spec: String,
+    on_event: Channel<packages::PipEvent>,
+) -> Res<packages::PipResult> {
+    runner
+        .pip_install(&spec, move |event| {
+            let _ = on_event.send(event);
+        })
+        .await
+}
+
+/// Kills the running package installation, which then ends as `cancelled`.
+#[tauri::command]
+async fn pip_cancel(runner: State<'_, Runner>) -> Res<()> {
+    runner.pip_cancel();
+    Ok(())
+}
+
+/// The interpreters to offer (see `interpreters`): the app environment, PATH, the project's
+/// virtual environments and conda. `root` is the project folder, absolute, or null.
+#[tauri::command]
+async fn list_interpreters(
+    runner: State<'_, Runner>,
+    root: Option<String>,
+) -> Res<Vec<interpreters::Interpreter>> {
+    if root.as_deref().is_some_and(|r| !Path::new(r).is_absolute()) {
+        return Err("root must be an absolute path".into());
+    }
+    let found = interpreters::Discovery {
+        path_var: std::env::var_os("PATH").unwrap_or_default(),
+        root: root.map(PathBuf::from),
+        conda: std::env::var_os("CONDA_EXE").unwrap_or_else(|| "conda".into()),
+        py: cfg!(windows).then(|| "py".into()),
+    };
+    Ok(interpreters::discover(runner.app_python(), runner.bundled_python(), &found).await)
 }
 
 /// Saves a file whole or not at all (see `atomic_write`). The text is the new content of the file.
@@ -201,13 +249,13 @@ async fn get_files(runner: State<'_, Runner>, run_id: u64) -> Res<Vec<trace::Tra
 /// Startup (TDD 5.2, 5.3): removes the traces of dead sessions, registers the runner and
 /// starts creating the app environment, so the first run does not wait for it.
 /// `resources` is the `resources` folder of the bundle.
-fn setup<R: Runtime>(app: &AppHandle<R>, runs_dir: PathBuf, resources: PathBuf, env_dir: PathBuf) {
+fn setup<R: Runtime>(app: &AppHandle<R>, runs_dir: PathBuf, resources: PathBuf, data_dir: PathBuf) {
     runner::cleanup_stale(&runs_dir);
     app.manage(Runner::new(
         runs_dir,
         resources.join("tracer").join("run.py"),
         pyenv::bundled_python(&resources),
-        env_dir,
+        data_dir,
     ));
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -268,6 +316,10 @@ fn route_quit<R: Runtime>(app: &AppHandle<R>, menu: &tauri::menu::Menu<R>) -> ta
 fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         get_app_interpreter,
+        list_interpreters,
+        pip_list,
+        pip_install,
+        pip_cancel,
         write_text_file_atomic,
         list_project_files,
         start_run,
@@ -323,7 +375,7 @@ pub fn run() {
                 app.handle(),
                 app.path().app_cache_dir()?.join("runs"),
                 app.path().resource_dir()?.join("resources"),
-                app.path().app_data_dir()?.join("env"),
+                app.path().app_data_dir()?,
             );
             Ok(())
         })
@@ -360,7 +412,7 @@ mod tests {
             dir.join("runs"),
             resources.join("tracer").join("run.py"),
             pyenv::bundled_python(&resources),
-            dir.join("env"),
+            dir.to_path_buf(),
         )
     }
 
@@ -551,7 +603,7 @@ mod tests {
             .filter(|l| l.starts_with("  ") && !l.starts_with("   "))
             .filter_map(|l| l.trim().split_once(": {").map(|(name, _)| name))
             .collect();
-        assert_eq!(names.len(), 20, "{names:?}");
+        assert_eq!(names.len(), 24, "{names:?}");
         let (_app, w, _rx) = build_app(None);
         for name in names {
             let err = call(&w, name, json!({})).err().map(|e| e.to_string());
@@ -769,6 +821,28 @@ mod tests {
         assert!(err.as_str().unwrap().contains("not absolute"), "{err}");
     }
 
+    #[test]
+    fn list_interpreters_answers_through_the_command_with_the_app_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_app, w, _rx) = build_app(Some(new_runner(dir.path())));
+        let list = call(&w, "list_interpreters", json!({"root": null})).unwrap();
+        let expected = pyenv::venv_python(&dir.path().join("env"));
+        assert_eq!(list[0]["path"], expected.to_string_lossy().as_ref());
+        assert_eq!(list[0]["source"], "app");
+        assert_eq!(list[0]["version"].as_array().unwrap().len(), 3);
+        let err = call(&w, "list_interpreters", json!({"root": "relative"})).unwrap_err();
+        assert!(err.as_str().unwrap().contains("absolute"), "{err}");
+    }
+
+    #[test]
+    fn pip_list_answers_through_the_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_app, w, _rx) = build_app(Some(new_runner(dir.path())));
+        let list = call(&w, "pip_list", json!({})).unwrap();
+        let pip = list.as_array().unwrap().iter().find(|p| p["name"] == "pip");
+        assert!(pip.is_some_and(|p| p["version"].is_string()), "{list}");
+    }
+
     #[cfg(unix)]
     #[test]
     fn write_text_file_atomic_saves_a_writable_file_in_a_read_only_folder() {
@@ -894,7 +968,7 @@ mod tests {
     #[test]
     fn setup_cleans_up_creates_the_environment_and_exit_kills_the_run() {
         let dir = tempfile::tempdir().unwrap();
-        let (runs, env) = (dir.path().join("runs"), dir.path().join("env"));
+        let runs = dir.path().join("runs");
         let python = pyenv::bundled_python(&resources());
         let mut dead = std::process::Command::new(&python)
             .args(["-c", "pass"])
@@ -912,7 +986,7 @@ mod tests {
         }
 
         let app = mock_builder().build(mock_context(noop_assets())).unwrap();
-        setup(app.handle(), runs.clone(), resources(), env.clone());
+        setup(app.handle(), runs.clone(), resources(), dir.path().to_path_buf());
         // TDD 5.3: leftovers of dead sessions go, live ones stay.
         assert!(!runs.join(dead_pid.to_string()).exists());
         assert!(runs.join(live.id().to_string()).exists());

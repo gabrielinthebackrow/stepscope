@@ -12,8 +12,10 @@ const EXE = process.platform === "win32" ? "stepscope.exe" : "stepscope";
 // e2e/run.mjs picks free ports for each run so that runs can overlap; the defaults are for `wdio run` by hand.
 const PORT = Number(process.env.STEPSCOPE_E2E_PORT ?? 4444);
 const NATIVE_PORT = Number(process.env.STEPSCOPE_E2E_NATIVE_PORT ?? 4445);
+// e2e/run.mjs stages the app (binary and resources) in the scratch folder; the default is for `wdio run` by hand.
+const APP = process.env.STEPSCOPE_E2E_APP ?? join(ROOT, "src-tauri", "target", "debug", EXE);
 
-// The launcher and every worker load this file: only the launcher (onPrepare) makes the scratch folder and the driver.
+// The launcher and every worker load this file: only the launcher (onPrepare) takes the scratch folder and starts the driver.
 let scratch;
 let driver;
 
@@ -28,14 +30,14 @@ export const config = {
   port: PORT,
   specs: [join(ROOT, "e2e", "*.spec.mjs")],
   maxInstances: 1,
-  capabilities: [{ "tauri:options": { application: join(ROOT, "src-tauri", "target", "debug", EXE) } }],
+  capabilities: [{ "tauri:options": { application: APP } }],
   framework: "mocha",
   reporters: ["spec"],
   mochaOpts: { ui: "bdd", timeout: 120_000 },
   logLevel: "warn",
 
   onPrepare: async () => {
-    scratch = mkdtempSync(join(tmpdir(), "stepscope-e2e-"));
+    scratch = process.env.STEPSCOPE_E2E_SCRATCH ?? mkdtempSync(join(tmpdir(), "stepscope-e2e-"));
     // The workers inherit it: a spec finds the processes of this run by the scratch path in their STEPSCOPE_RUN tag.
     process.env.STEPSCOPE_E2E_SCRATCH = scratch;
     process.once("exit", stopDriver);

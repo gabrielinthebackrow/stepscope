@@ -1,5 +1,7 @@
-//! The app's own Python environment (TDD 5.2): a venv in `<app_data>/env` created from the
-//! bundled CPython on first use. The bundle can be read-only, the venv is not inside it.
+//! The app's own Python environment (TDD 5.2): a venv in `<app_data>/env` created on first use
+//! from a stable copy of the bundled CPython in `<app_data>/runtime/<version>/python`. The bundle
+//! can be read-only and an AppImage mounts it at a new path on every launch, so the venv is
+//! neither inside it nor based on it.
 use std::path::{Path, PathBuf};
 
 use tokio::process::Command;
@@ -31,10 +33,22 @@ pub fn venv_python(env: &Path) -> PathBuf {
 /// LD_LIBRARY_PATH and PATH, so programs do not load the bundle's libraries.
 pub fn clean_python_env(cmd: &mut Command) {
     cmd.env_remove("PYTHONHOME").env_remove("PYTHONPATH");
+    drop_appdir_entries(cmd, &["LD_LIBRARY_PATH", "PATH"]);
+}
+
+/// Like `clean_python_env`, for an interpreter the user chose: it keeps the user's PYTHONPATH
+/// minus its entries inside the AppImage (a venv may rely on it). PYTHONHOME is still removed.
+pub fn clean_user_python_env(cmd: &mut Command) {
+    cmd.env_remove("PYTHONHOME");
+    drop_appdir_entries(cmd, &["LD_LIBRARY_PATH", "PATH", "PYTHONPATH"]);
+}
+
+/// Removes the entries under `$APPDIR` from the path lists `names`; a list left empty is removed.
+fn drop_appdir_entries(cmd: &mut Command, names: &[&str]) {
     let Some(appdir) = std::env::var_os("APPDIR") else {
         return;
     };
-    for name in ["LD_LIBRARY_PATH", "PATH"] {
+    for name in names {
         let Some(value) = std::env::var_os(name) else {
             continue;
         };
@@ -61,45 +75,186 @@ fn made_from(env: &Path, bundled: &Path) -> bool {
     home.and_then(|home| Path::new(&home).canonicalize().ok()) == bin && bin.is_some()
 }
 
-/// Python of the app environment. A missing venv is created. A venv whose bundled Python moved
-/// (an AppImage mounts at a new path on every launch, the interpreter links in `bin` then
-/// dangle) is repaired in place: the installed packages are kept (TDD 5.2, F15).
-pub async fn ensure(bundled: &Path, env: &Path) -> Res<PathBuf> {
-    let python = venv_python(env);
-    if python.exists() && made_from(env, bundled) {
-        return Ok(python);
-    }
-    let mut cmd = Command::new(bundled);
+/// Written in the env once its venv exists and pip works. Without it the env is not ready: an
+/// interrupted `python -m venv` leaves a venv without pip (TDD 5.2).
+const READY: &str = ".stepscope-ready";
+
+/// A Python command with the app's clean environment (no console window on Windows).
+fn python_command(python: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new(python);
     clean_python_env(&mut cmd);
-    if env.join("pyvenv.cfg").exists() {
-        // `venv` skips links that exist, so drop the interpreter links first (the pip and
-        // other scripts are plain files and stay).
-        for entry in std::fs::read_dir(python.parent().expect("bin folder"))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            if entry.file_type().is_ok_and(|t| t.is_symlink()) {
-                let _ = std::fs::remove_file(entry.path());
-            }
-        }
-        cmd.args(["-m", "venv", "--upgrade"]);
-    } else {
-        // --clear also repairs a folder left by an interrupted attempt.
-        cmd.args(["-m", "venv", "--clear"]);
-    }
-    cmd.arg(env);
+    cmd.args(args);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    let out = cmd
-        .output()
-        .await
-        .map_err(|e| format!("cannot run {}: {e}", bundled.display()))?;
-    if !out.status.success() {
-        return Err(format!(
-            "cannot create the app environment: {}",
-            String::from_utf8_lossy(&out.stderr)
-        ));
+    cmd
+}
+
+/// Runs `python args`; an error carries `what` and the stderr of the process when it fails.
+/// Starting an interpreter that was just copied can fail with "text file busy": another thread
+/// forked while the copy held the file open for writing, and the child keeps that descriptor
+/// until it runs its own program. It goes away in milliseconds, so the start is tried again.
+async fn run_checked(python: &Path, args: &[&str], what: &str) -> Res<std::process::Output> {
+    let mut busy = 0;
+    let out = loop {
+        match python_command(python, args).output().await {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && busy < 100 => {
+                busy += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            other => break other.map_err(|e| format!("cannot {what}: {e}"))?,
+        }
+    };
+    if out.status.success() {
+        return Ok(out);
     }
+    Err(format!("cannot {what}: {}", String::from_utf8_lossy(&out.stderr)))
+}
+
+/// The app environment folder inside the app data folder.
+pub fn env_dir(data: &Path) -> PathBuf {
+    data.join("env")
+}
+
+/// The `python` folder of the bundle that holds `bundled` (see `bundled_python`).
+fn python_root(bundled: &Path) -> PathBuf {
+    let bin = bundled.parent().expect("bundled python folder");
+    if cfg!(windows) {
+        bin.to_path_buf()
+    } else {
+        bin.parent().expect("bundled python root").to_path_buf()
+    }
+}
+
+/// Copies a folder tree, keeping symlinks on Unix (the bundle's Python has them).
+fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let (from, to) = (entry.path(), dst.join(entry.file_name()));
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_tree(&from, &to)?;
+        } else if cfg!(unix) && kind.is_symlink() {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(std::fs::read_link(&from)?, &to)?;
+        } else {
+            std::fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies the bundled Python to `dst` through a temporary sibling folder and a rename, so a
+/// half copy is never used. A concurrent instance that renamed first wins.
+fn copy_bundle(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let tmp = dst.with_extension(format!("tmp-{}", std::process::id()));
+    std::fs::create_dir_all(tmp.parent().expect("runtime folder"))?;
+    let _ = std::fs::remove_dir_all(&tmp);
+    let renamed = copy_tree(src, &tmp).and_then(|()| std::fs::rename(&tmp, dst));
+    if renamed.is_err() {
+        let _ = std::fs::remove_dir_all(&tmp);
+        if dst.is_dir() {
+            return Ok(());
+        }
+    }
+    renamed
+}
+
+/// The folder `<data>/runtime/<version>` that holds the stable copy of the bundled Python. The
+/// version comes from the bundled Python itself.
+async fn runtime_dir(bundled: &Path, data: &Path) -> Res<PathBuf> {
+    let version = ["-c", "import sys; print('%d.%d.%d' % sys.version_info[:3])"];
+    let out = run_checked(bundled, &version, "probe the bundled Python").await?;
+    let version = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if version.is_empty() {
+        return Err("the bundled Python printed no version".into());
+    }
+    Ok(data.join("runtime").join(version))
+}
+
+/// Copies the bundled Python to `<runtime>/python` unless it is there. Older runtime folders stay.
+async fn copy_runtime(bundled: &Path, runtime: &Path) -> Res<()> {
+    if bundled_python(runtime).exists() {
+        return Ok(());
+    }
+    let (src, dst) = (python_root(bundled), runtime.join("python"));
+    tokio::task::spawn_blocking(move || copy_bundle(&src, &dst))
+        .await
+        .map_err(|e| format!("cannot copy the bundled Python: {e}"))?
+        .map_err(|e| format!("cannot copy the bundled Python: {e}"))
+}
+
+/// Takes the exclusive lock `<data>/env.lock`, which other app instances on the same data folder
+/// also take, and waits for it. Released when the returned file is dropped.
+async fn lock_env(data: &Path) -> Res<std::fs::File> {
+    let (dir, path) = (data.to_path_buf(), data.join("env.lock"));
+    let locked = move || -> std::io::Result<std::fs::File> {
+        std::fs::create_dir_all(dir)?;
+        let file = std::fs::File::create(path)?;
+        file.lock()?;
+        Ok(file)
+    };
+    tokio::task::spawn_blocking(locked)
+        .await
+        .map_err(|e| format!("cannot lock the app environment: {e}"))?
+        .map_err(|e| format!("cannot lock the app environment: {e}"))
+}
+
+/// Python of the app environment `<data>/env`. A missing venv is created from the stable copy
+/// of the bundled Python. A venv made from another Python (an older version of the app based it
+/// on the bundle itself, which an AppImage mounts at a new path on every launch) is re-pointed
+/// to the copy in place: the installed packages are kept (TDD 5.2, F15). The env is ready only
+/// with pip: a venv with a `pyvenv.cfg` is never cleared, it is repaired in place.
+///
+/// Copying the runtime and making or repairing the env happen under `<data>/env.lock`, so two
+/// app instances that start cold do not race; readiness is checked again once the lock is taken.
+/// The lock is not held after `ensure` returns, so runs and installs do not hold it.
+pub async fn ensure(bundled: &Path, data: &Path) -> Res<PathBuf> {
+    let runtime = runtime_dir(bundled, data).await?;
+    let stable = bundled_python(&runtime);
+    let env = env_dir(data);
+    let env = env.as_path();
+    let python = venv_python(env);
+    let marker = env.join(READY);
+    let ready = || python.exists() && made_from(env, &stable) && marker.exists();
+    if ready() {
+        return Ok(python);
+    }
+    let _lock = lock_env(data).await?;
+    if ready() {
+        return Ok(python);
+    }
+    copy_runtime(bundled, &runtime).await?;
+    let made = python.exists() && made_from(env, &stable);
+    if !made {
+        let mut args = vec!["-m", "venv"];
+        if env.join("pyvenv.cfg").exists() {
+            // `venv` skips links that exist, so drop the interpreter links first (the pip and
+            // other scripts are plain files and stay).
+            for entry in std::fs::read_dir(python.parent().expect("bin folder"))
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                if entry.file_type().is_ok_and(|t| t.is_symlink()) {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+            args.push("--upgrade");
+        } else {
+            // --clear also repairs a folder left by an interrupted attempt.
+            args.push("--clear");
+        }
+        let env_arg = env.to_string_lossy();
+        args.push(&env_arg);
+        run_checked(&stable, &args, "create the app environment").await?;
+    }
+    let pip = ["-m", "pip", "--version"];
+    if run_checked(&python, &pip, "run pip").await.is_err() {
+        let ensurepip = ["-m", "ensurepip", "--upgrade", "--default-pip"];
+        run_checked(&python, &ensurepip, "install pip").await?;
+        run_checked(&python, &pip, "run pip").await?;
+    }
+    std::fs::write(&marker, "").map_err(|e| format!("cannot write {}: {e}", marker.display()))?;
     Ok(python)
 }

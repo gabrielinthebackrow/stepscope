@@ -2,14 +2,16 @@
 // Without a display (a VPS, CI) on Linux the run goes under xvfb-run, which stops its X server when it ends.
 // tauri-driver is started and stopped by wdio.conf.mjs, on ports chosen here so that runs can overlap on one machine.
 import { spawnSync } from "node:child_process";
-import { closeSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
+import { closeSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const npx = process.platform === "win32" ? "npx.cmd" : "npx";
+const EXE = process.platform === "win32" ? "stepscope.exe" : "stepscope";
 const BUILD_LOCK = join(ROOT, "node_modules", ".e2e-build.lock");
 
 /** Runs a command in the repo root and exits with its status when it fails. */
@@ -45,31 +47,64 @@ function lockIsStale(file) {
   }
 }
 
-/** Takes the build lock, waiting for other runs (vite refuses two builds of one worktree at once). Released on exit. */
-async function lockBuild() {
+/** Takes the lock file, waiting for other runs. Returns the release function, which also runs on exit. */
+async function takeLock(file) {
   for (;;) {
     try {
-      const fd = openSync(BUILD_LOCK, "wx");
+      const fd = openSync(file, "wx");
       writeSync(fd, String(process.pid));
       closeSync(fd);
-      return;
+      break;
     } catch (e) {
       if (e.code !== "EEXIST") throw e;
-      if (lockIsStale(BUILD_LOCK)) rmSync(BUILD_LOCK, { force: true });
+      if (lockIsStale(file)) rmSync(file, { force: true });
       else await sleep(500);
     }
   }
+  const release = () => {
+    process.off("exit", release);
+    rmSync(file, { force: true });
+  };
+  process.on("exit", release);
+  return release;
 }
 
-function unlockBuild() {
-  process.off("exit", unlockBuild);
-  rmSync(BUILD_LOCK, { force: true });
+/** Cargo's effective target folder (it honors CARGO_TARGET_DIR and the cargo config). */
+function targetDirectory() {
+  const r = spawnSync("cargo", ["metadata", "--format-version", "1", "--no-deps"], {
+    cwd: join(ROOT, "src-tauri"),
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (r.status !== 0) {
+    console.error(`cargo metadata failed (${r.error?.message ?? r.stderr})`);
+    process.exit(r.status ?? 1);
+  }
+  return JSON.parse(r.stdout).target_directory;
 }
 
-await lockBuild();
-process.on("exit", unlockBuild);
+// The scratch folder of the run: the app under test is staged in it and wdio.conf.mjs removes it at the end.
+const scratch = mkdtempSync(join(tmpdir(), "stepscope-e2e-"));
+process.once("exit", () => rmSync(scratch, { recursive: true, force: true }));
+process.env.STEPSCOPE_E2E_SCRATCH = scratch;
+
+// Two locks, always taken in this order: the worktree's (vite refuses two builds of one worktree at once) and the
+// target folder's (worktrees that share a CARGO_TARGET_DIR must not build over a binary that another is copying).
+const target = targetDirectory();
+mkdirSync(target, { recursive: true });
+const unlockBuild = await takeLock(BUILD_LOCK);
+const unlockTarget = await takeLock(join(target, ".stepscope-e2e.lock"));
 run(npx, ["tauri", "build", "--debug", "--no-bundle"]);
+// Tauri finds the bundled resources only beside a binary in a Cargo output folder (a `.cargo-lock` file in a
+// target/<profile> folder), else it looks in the install folder: stage the binary and resources as such a folder.
+const staged = join(scratch, "target", "debug");
+mkdirSync(staged, { recursive: true });
+writeFileSync(join(staged, ".cargo-lock"), "");
+copyFileSync(join(target, "debug", EXE), join(staged, EXE));
+cpSync(join(target, "debug", "resources"), join(staged, "resources"), { recursive: true, verbatimSymlinks: true });
+unlockTarget();
 unlockBuild();
+process.env.STEPSCOPE_E2E_APP = join(staged, EXE);
 
 // NOTE: a port could be taken between this check and tauri-driver binding it; the window is a few milliseconds.
 const [driverPort, nativePort] = await freePorts(2);
