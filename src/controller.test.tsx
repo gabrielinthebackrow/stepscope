@@ -13,7 +13,7 @@ import { command, startRun } from "./trace/client";
 import { fixtures } from "./trace/fixtures";
 import { backendFor, holdReplies, resetApp, startFixtureRun } from "./test-support";
 import { sha256Hex } from "@/lib/sha256";
-import { sendEof, submitInput } from "./runIo";
+import { resumeRun, sendEof, submitInput } from "./runIo";
 
 // Real hashing unless a test holds it.
 vi.mock("@/lib/sha256", async (orig) => ({ sha256Hex: vi.fn((await orig<typeof import("@/lib/sha256")>()).sha256Hex) }));
@@ -1431,6 +1431,74 @@ describe("input requests of the run (F9, F36)", () => {
     second.release(true);
     await old;
     expect(useApp.getState().error).toBeNull();
+  });
+});
+
+describe("resuming a step-limit pause (F11)", () => {
+  const continues = (b: { log: { cmd: string; args: Record<string, unknown> }[] }): Record<string, unknown>[] =>
+    b.log.filter((l) => l.cmd === "continue_run").map((l) => l.args);
+  const status = (): string | undefined => useApp.getState().run?.status;
+
+  test("double sends the absolute limit 2 * steps, and the pause stays until continue_run answers", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    b.emit({ t: "limit_reached", steps: 1000 });
+    expect(status()).toBe("paused");
+    const reply = holdReplies((cmd) => cmd === "continue_run");
+    const resuming = resumeRun("double");
+    expect(continues(b)).toEqual([{ runId: 1, limit: 2000 }]);
+    expect(status()).toBe("paused");
+    reply.release();
+    await resuming;
+    expect(status()).toBe("running");
+  });
+
+  test("unlimited sends 0", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    b.emit({ t: "limit_reached", steps: 1000 });
+    await resumeRun("unlimited");
+    expect(continues(b)).toEqual([{ runId: 1, limit: 0 }]);
+    expect(status()).toBe("running");
+  });
+
+  test("a rejection keeps the pause, reports the error and can be tried again", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    b.emit({ t: "limit_reached", steps: 1000 });
+    const reply = holdReplies((cmd) => cmd === "continue_run");
+    const resuming = resumeRun("double");
+    reply.release(true);
+    await resuming;
+    expect(status()).toBe("paused");
+    expect(useApp.getState().error).toBe("unknown run");
+    await resumeRun("double");
+    expect(continues(b)).toHaveLength(2);
+  });
+
+  test("a second click while one is in flight sends once", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    b.emit({ t: "limit_reached", steps: 1000 });
+    const reply = holdReplies((cmd) => cmd === "continue_run");
+    const first = resumeRun("double");
+    const second = resumeRun("unlimited");
+    reply.release();
+    await Promise.all([first, second]);
+    expect(continues(b)).toEqual([{ runId: 1, limit: 2000 }]);
+  });
+
+  test("nothing is sent when the run is not paused", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    await resumeRun("double");
+    expect(continues(b)).toEqual([]);
+  });
+
+  test("a reply that arrives after the next event or for an old run does not overwrite the status", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    b.emit({ t: "limit_reached", steps: 1000 });
+    const reply = holdReplies((cmd) => cmd === "continue_run");
+    const resuming = resumeRun("double");
+    b.emit({ t: "done", status: "ok", steps: 1000 });
+    reply.release();
+    await resuming;
+    expect(status()).toBe("done");
   });
 });
 

@@ -33,3 +33,23 @@ export const submitInput = (text: string): Promise<void> => answer(text);
 
 /** Sends EOF to the oldest pending request. */
 export const sendEof = (): Promise<void> => answer(null);
+
+/** The run whose continue_run has not answered yet. */
+let resuming: RunId | null = null;
+
+/** Resumes a step-limit pause (F11): "double" asks for 2 * steps (an absolute count, docs/ipc.md), "unlimited" for 0. */
+export async function resumeRun(how: "double" | "unlimited"): Promise<void> {
+  const current = useApp.getState().run;
+  if (!current || current.status !== "paused" || resuming === current.id) return;
+  const { id, steps } = current;
+  resuming = id;
+  try {
+    await command("continue_run", { runId: id, limit: how === "double" ? 2 * steps : 0 });
+    // The pause stays visible until Rust accepts. An event that came meanwhile (progress, done, a new pause) has the last word.
+    useApp.setState((s) => (s.run?.id === id && s.run.status === "paused" && s.run.steps === steps ? { run: { ...s.run, status: "running" } } : s));
+  } catch (e) {
+    reportFor(id, e);
+  } finally {
+    if (resuming === id) resuming = null;
+  }
+}
