@@ -1,0 +1,249 @@
+# Release (TDD 7). A `v*` tag builds the installers into a draft release; you publish the draft by hand.
+# A push to release-dry-run/** is a dry run: same build, into a throwaway draft named dry-run-<run id>.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+    branches: ["release-dry-run/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The tag must match the app version. Skipped on a dry run and on a dispatch from a branch.
+  version:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: node scripts/check-version.mjs "$GITHUB_REF_NAME"
+
+  build:
+    needs: version
+    # The version job is skipped (not failed) when there is no tag.
+    if: ${{ !cancelled() && needs.version.result != 'failure' }}
+    name: build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    container:
+      image: ${{ matrix.container }}
+      # FUSE for the AppImage mount check of check-bundle.mjs.
+      options: --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor:unconfined
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # TDD 7: NSIS only on Windows (tauri.windows.conf.json also sets it; the flag keeps the build explicit).
+          - os: windows-2025
+            args: --bundles nsis
+            bundle: src-tauri/target/release/bundle
+            check: --expect nsis
+            installers: src-tauri/target/release/bundle/nsis/*.exe
+          # Each Mac DMG is built, and so can be started, on its own architecture.
+          - os: macos-15
+            args: --target aarch64-apple-darwin
+            bundle: src-tauri/target/aarch64-apple-darwin/release/bundle
+            check: --expect dmg
+            installers: src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+          - os: macos-15-intel
+            args: ""
+            bundle: src-tauri/target/release/bundle
+            check: --expect dmg
+            installers: src-tauri/target/release/bundle/dmg/*.dmg
+          # Built on Ubuntu 22.04 (glibc 2.35, PRD criterion 9), in a container because the 22.04 runner retires
+          # in April 2027. The glibc check fails an AppImage that needs a newer glibc.
+          - os: ubuntu-24.04
+            container: ubuntu:22.04
+            args: ""
+            bundle: src-tauri/target/release/bundle
+            check: --expect appimage,deb,rpm --glibc-max 2.35
+            installers: |
+              src-tauri/target/release/bundle/deb/*.deb
+              src-tauri/target/release/bundle/appimage/*.AppImage
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Tauri packages
+        if: matrix.container
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y git curl wget file ca-certificates build-essential pkg-config \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev libxdo-dev patchelf rpm cpio libarchive-tools fuse libfuse2
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: node scripts/fetch-python.mjs
+      - name: Release tag and notes
+        id: release
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag="$GITHUB_REF_NAME"
+            notes=$(node scripts/release-notes.mjs "${tag#v}")
+          else
+            tag="dry-run-$GITHUB_RUN_ID"
+            notes="Dry run of release.yml: delete this draft."
+          fi
+          {
+            echo "tag=$tag"
+            echo "notes<<RELEASE_NOTES_EOF"
+            echo "$notes"
+            echo "RELEASE_NOTES_EOF"
+          } >> "$GITHUB_OUTPUT"
+      - uses: tauri-apps/tauri-action@action-v1.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # No FUSE for the AppImage tools (linuxdeploy) while bundling.
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        with:
+          tagName: ${{ steps.release.outputs.tag }}
+          releaseName: Stepscope ${{ steps.release.outputs.tag }}
+          releaseBody: ${{ steps.release.outputs.notes }}
+          releaseDraft: true
+          args: ${{ matrix.args }}
+      - run: node scripts/check-bundle.mjs "$GITHUB_WORKSPACE/${{ matrix.bundle }}" ${{ matrix.check }}
+      - name: Minimum macOS version and signature (RC3, RC4)
+        if: runner.os == 'macOS'
+        run: |
+          app=$(echo ${{ matrix.bundle }}/macos/*.app)
+          /usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$app/Contents/Info.plist" | sed 's/^/LSMinimumSystemVersion=/'
+          # Evidence only: an unsigned app (Intel today, before RC4) must not fail the leg.
+          codesign -dv "$app" || echo "codesign exit $?"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: installers-${{ matrix.os }}
+          path: ${{ matrix.installers }}
+          if-no-files-found: error
+
+  # Each installer is installed and started on a stock runner of its own platform. It passes when the app is
+  # still running and the environment marker (TDD 5.2) appears within 180 s, and fails on a loader error.
+  # The runners have a system Python, so "no Python installed" is a manual check.
+  smoke-linux:
+    needs: build
+    # The skipped version job (dry run) would skip this job too: wait only for the build result.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: installers-ubuntu-24.04
+          path: installers
+      - name: Install and start the deb, then the AppImage
+        run: |
+          smoke() {
+            data=$1; shift
+            marker="$data/env/.stepscope-ready"
+            rm -rf "$data/env"
+            "$@" 2> stderr.log &
+            pid=$!
+            for _ in $(seq 90); do
+              [ -f "$marker" ] && break
+              kill -0 "$pid" 2>/dev/null || break
+              sleep 2
+            done
+            status=0
+            [ -f "$marker" ] || { echo "no ready marker: $marker"; status=1; }
+            kill -0 "$pid" 2>/dev/null || { echo "the app is not running"; status=1; }
+            grep -E 'GLIBC_|error while loading shared libraries' stderr.log && status=1
+            tail -n 50 stderr.log
+            kill "$pid" 2>/dev/null || true
+            pkill -f stepscope || true
+            sleep 2
+            if [ "$status" = 0 ]; then echo "ok: $marker"; fi
+            return "$status"
+          }
+          data="${XDG_DATA_HOME:-$HOME/.local/share}/io.github.gabrielinthebackrow.stepscope"
+          sudo apt-get update
+          sudo apt-get install -y xvfb "$(realpath "$(find installers -name '*.deb')")"
+          smoke "$data" xvfb-run -a stepscope
+          appimage=$(realpath "$(find installers -name '*.AppImage')")
+          chmod +x "$appimage"
+          smoke "$data" xvfb-run -a "$appimage" --appimage-extract-and-run
+
+  smoke-windows:
+    needs: build
+    # The skipped version job (dry run) would skip this job too: wait only for the build result.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: installers-windows-2025
+          path: installers
+      - name: Install, start and uninstall
+        env:
+          MSYS_NO_PATHCONV: 1
+        run: |
+          data="$APPDATA/io.github.gabrielinthebackrow.stepscope"
+          dir="$LOCALAPPDATA/Stepscope"
+          marker="$data/env/.stepscope-ready"
+          "$(find installers -name '*-setup.exe')" /S
+          "$dir/stepscope.exe" 2> stderr.log &
+          pid=$!
+          for _ in $(seq 90); do
+            [ -f "$marker" ] && break
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 2
+          done
+          status=0
+          [ -f "$marker" ] || { echo "no ready marker: $marker"; status=1; }
+          kill -0 "$pid" 2>/dev/null || { echo "the app is not running"; status=1; }
+          tail -n 50 stderr.log
+          taskkill //F //IM stepscope.exe || true
+          sleep 2
+          "$dir/uninstall.exe" /S "_?=$(cygpath -w "$dir")"
+          [ ! -e "$dir/stepscope.exe" ] || { echo "the uninstaller left stepscope.exe"; status=1; }
+          if [ "$status" = 0 ]; then echo "ok: $marker"; fi
+          exit "$status"
+
+  smoke-macos:
+    needs: build
+    # The skipped version job (dry run) would skip this job too: wait only for the build result.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    name: smoke-macos (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: installers-${{ matrix.os }}
+          path: installers
+      - name: Copy the app out of the DMG and start it
+        run: |
+          data="$HOME/Library/Application Support/io.github.gabrielinthebackrow.stepscope"
+          marker="$data/env/.stepscope-ready"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "$(find installers -name '*.dmg')"
+          mkdir "$RUNNER_TEMP/app"
+          cp -R "$RUNNER_TEMP/dmg/Stepscope.app" "$RUNNER_TEMP/app/"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          "$RUNNER_TEMP/app/Stepscope.app/Contents/MacOS/stepscope" 2> stderr.log &
+          pid=$!
+          for _ in $(seq 90); do
+            [ -f "$marker" ] && break
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 2
+          done
+          status=0
+          [ -f "$marker" ] || { echo "no ready marker: $marker"; status=1; }
+          kill -0 "$pid" 2>/dev/null || { echo "the app is not running"; status=1; }
+          tail -n 50 stderr.log
+          kill "$pid" 2>/dev/null || true
+          if [ "$status" = 0 ]; then echo "ok: $marker"; fi
+          exit "$status"

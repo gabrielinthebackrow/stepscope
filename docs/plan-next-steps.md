@@ -3492,6 +3492,17 @@ Minor findings:
 Candidates (outside the list):
 - BS6: `find()` walks the whole mounted DMG with `readdirSync`; an unreadable folder (for example a root-owned `.Trashes`) would throw EACCES before `Stepscope.app` is reached. To confirm in the macOS legs of the post-merge dry run; if it happens, start the search at `<mount>/Stepscope.app`.
 
+## Steps 6-7 lane 22 release workflow: status and candidates
+
+Closed: RL4 (smoke-linux, smoke-windows and smoke-macos in `release.yml`; dry run 47660407380 green on all four legs, each log shows the marker path). All points closed.
+
+Minor findings:
+- `.github/workflows/release.yml` `smoke-windows`: `taskkill //F //IM stepscope.exe || true` does nothing. `MSYS_NO_PATHCONV: 1` makes Git Bash pass the double slashes through, and run 47660407380 logs `ERROR: Invalid argument/option - '//F'.`, hidden by `|| true`. The app is still running when `uninstall.exe /S` starts; the `stepscope.exe` check passes because the NSIS uninstaller closes the app itself in silent mode. Use `taskkill /F /IM stepscope.exe` (single slashes).
+- `.github/workflows/release.yml` `smoke-linux`: only `$data/env` is removed before the AppImage run, as the point asks. The deb run leaves `$data/runtime/<version>/python`, and `pyenv::ensure` (`copy_runtime`) skips the copy when it exists. So `venv` and `ensurepip` run from the deb's copy, and a broken stdlib in the AppImage (a missing venv or ensurepip) would still pass; only the version probe in `runtime_dir` uses the AppImage's Python. Removing `$data/runtime` (or the whole data folder) before the AppImage run makes the legs independent.
+
+Candidates (outside the list):
+- The draft `dry-run-47640828734` (run 47640828734, "RL1 run 3" on `release-dry-run/step67-lane22`) is still listed by `gh release list`. Delete it with `gh release delete dry-run-47640828734 --yes --cleanup-tag`; RL7 will automate this.
+
 ## Steps 6-7 lane 23 release configuration and restart: status and candidates
 
 Closed points: none. All points closed.
