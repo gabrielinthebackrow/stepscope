@@ -114,11 +114,13 @@ def test_snapshot_cost_stays_bounded_with_many_retained_objects():
     enc.snapshot(frames_for({"n": 1}, 1), NO_RET, False)  # the step that hides them: linear, once
     slowest = 0
     for _ in range(3000):
-        start = time.perf_counter()
+        # CPU time of this thread: a descheduled process on a loaded host does not count
+        start = time.thread_time()
         enc.snapshot(frames_for({"n": 1}, 1), NO_RET, False)
-        slowest = max(slowest, time.perf_counter() - start)
+        slowest = max(slowest, time.thread_time() - start)
     assert len(keep) == 50000
-    # measured: 2 ms with the chunk limit, tens of ms without it
+    # measured: 2 ms with the chunk limit, 60 ms without it (the full sweeps are rare, so
+    # the median and the total cannot see them: only the slowest snapshot does)
     assert slowest < 0.02
 
 

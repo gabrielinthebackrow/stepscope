@@ -907,7 +907,28 @@ def test_a_for_over_a_class_iterator_leaves_no_exception_rows(trace_run):
         pass
     """)
     assert r.done["status"] == "ok", r.stderr
-    assert r.trace().exceptions() == []
+    t = r.trace()
+    assert t.exceptions() == []
+    assert [c["ret"] for c in t.calls() if c["func"] == "__next__"][-1] is None  # no value for the ending call
+
+
+def test_a_stop_iteration_raised_by_a_function_a_for_calls_through_map_is_still_recorded(trace_run):
+    r = trace_run("""
+    def f(x):
+        if x == 2:
+            raise StopIteration
+        return x
+    it = iter([5])
+    for y in map(f, [1, 2, 3]):
+        print(y)
+    for y in map(lambda x: (x, next(it)), [1, 2]):
+        print(y)
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    assert [o[2] for o in t.output()] == ["1\n", "(1, 5)\n"]
+    # each StopIteration: the raise in the function and its arrival at the for
+    assert outcomes(t) == {"StopIteration": [1, 1, 1, 1]}
 
 
 def test_a_for_over_a_class_iterator_that_wraps_next_leaves_no_exception_rows(trace_run):

@@ -96,14 +96,19 @@ DEFAULT_EXCLUDES = (".venv", "venv", "env", "site-packages", "dist-packages", "_
 def ends_iteration(t, tb, frame):
     """Whether the exception is the end of a yield from, an await, a for or an async for, raised by the
     interpreter or by the __next__ or __anext__ it called: not a problem. A for consumes the StopIteration
-    that arrives at its FOR_ITER. A StopIteration raised by program code elsewhere has a traceback; so does
-    the StopAsyncIteration of an async __anext__."""
+    that arrives at its FOR_ITER, if the interpreter or a __next__ raised it. A StopIteration raised by
+    other program code (a function called by map, say) has a traceback that ends elsewhere; so does the
+    StopAsyncIteration of an async __anext__."""
     at = frame.f_lasti
     if at < 0:
         return False
     code = frame.f_code.co_code
     if t is StopIteration:
-        return code[at] == FOR_ITER or (tb is None and code[at] in DELEGATION_OPS)
+        if code[at] == FOR_ITER:
+            while tb is not None and tb.tb_next is not None:
+                tb = tb.tb_next
+            return tb is None or tb.tb_frame.f_code.co_name == "__next__"
+        return tb is None and code[at] in DELEGATION_OPS
     while at and code[at] == CACHE:  # 3.12 and later: f_lasti may be on the cache entry that follows the SEND
         at -= 2
     return t is StopAsyncIteration and tb is not None \
@@ -134,6 +139,7 @@ def ends_loop(t, tb, frame):
     gets it. Not a generator, whose StopIteration becomes a RuntimeError."""
     caller = frame.f_back
     return tb is not None and tb.tb_next is None and caller is not None \
+        and frame.f_code.co_name in ("__next__", "__anext__") \
         and not frame.f_code.co_flags & (inspect.CO_GENERATOR | inspect.CO_ASYNC_GENERATOR) \
         and ends_iteration(t, tb, caller) and not has_handler(frame)
 
