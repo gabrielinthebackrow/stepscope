@@ -12,8 +12,10 @@ import { CALLS_PAGE, closeCalls, loadCallsPage, openCalls, revealCall, useCalls,
 
 const ROW = 24;
 const INDENT = 14;
+/** The indentation of a row stops at this part of the width of the tree: a deeper row shows its depth as a number (Q19). */
+const MAX_INDENT = 0.4;
 
-/** A visible row: a call, or the place of a child whose page is not here yet. */
+/** A visible row: a call, or the place of a child whose page is not here yet. The key is `<parent>:<position among the siblings>` for both, so it does not change when the page arrives. */
 type Entry =
   | { kind: "call"; key: string; depth: number; call: CallRow; open: boolean }
   | { kind: "gap"; key: string; depth: number; parent: number; page: number };
@@ -32,11 +34,11 @@ function flatten(parents: Record<number, ParentCalls>): Entry[] {
     const page = Math.floor(i / CALLS_PAGE);
     const call = node.pages[page]?.[i % CALLS_PAGE];
     if (!call) {
-      out.push({ kind: "gap", key: `g${top.parent}:${i}`, depth: top.depth, parent: top.parent, page });
+      out.push({ kind: "gap", key: `${top.parent}:${i}`, depth: top.depth, parent: top.parent, page });
       continue;
     }
     const open = parents[call.id] !== undefined;
-    out.push({ kind: "call", key: `c${call.id}`, depth: top.depth, call, open });
+    out.push({ kind: "call", key: `${top.parent}:${i}`, depth: top.depth, call, open });
     if (open) stack.push({ parent: call.id, next: 0, depth: top.depth + 1 });
   }
   return out;
@@ -50,11 +52,15 @@ export function CallTree() {
   const parents = useCalls((s) => s.parents);
   // The call that owns the current step (`StepMeta.call_id` is `CallRow.id`): its row is marked when it is loaded.
   const owner = useApp((s) => s.snap?.meta.call_id);
+  // Once the run is over, a call without an end step was cut off (Stop, step limit, error): it is not running (Q18).
+  const over = useApp((s) => s.run?.status === "done");
   const entries = useMemo(() => flatten(parents), [parents]);
   const scroller = useRef<HTMLDivElement>(null);
+  // Width of the tree in px, 0 until it is measured.
+  const [width, setWidth] = useState(0);
   const [activeKey, setActiveKey] = useState<string | null>(null);
-  // The key of the row that Reveal has opened the path to: selected and scrolled to once it is in `entries`.
-  const [revealed, setRevealed] = useState<string | null>(null);
+  // The id of the call that Reveal has opened the path to: selected and scrolled to once its row is in `entries`.
+  const [revealed, setRevealed] = useState<number | null>(null);
   const opened = useRef<number | undefined>(undefined);
   const asked = useRef(new Set<string>());
 
@@ -64,23 +70,32 @@ export function CallTree() {
   const virtual = useVirtualizer({ count: entries.length, getScrollElement: () => scroller.current, estimateSize: () => ROW, overscan: 6 });
   const visible = virtual.getVirtualItems();
 
+  const hasRun = runId !== undefined;
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setWidth(Math.floor(el.clientWidth)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [hasRun]);
+
   useEffect(() => {
     if (shown && runId !== undefined) void openCalls(0);
   }, [shown, runId]);
 
-  // The module call is the only root: it starts open, once for each run (the user can close it).
+  // The module call is the only root: it opens once for each run, when it has a child (the user can close it).
   const root = parents[0]?.pages[0]?.[0];
   useEffect(() => {
-    if (!root || opened.current === runId) return;
+    if (!root || root.child_count === 0 || opened.current === runId) return;
     opened.current = runId;
-    if (root.child_count > 0) void openCalls(root.id);
+    void openCalls(root.id);
   }, [root, runId]);
 
   useEffect(() => {
     if (revealed === null) return;
-    const i = entries.findIndex((e) => e.key === revealed);
+    const i = entries.findIndex((e) => e.kind === "call" && e.call.id === revealed);
     if (i >= 0) {
-      setActiveKey(revealed);
+      setActiveKey(entries[i]?.key ?? null);
       virtual.scrollToIndex(i, { align: "center" });
     }
     setRevealed(null);
@@ -126,7 +141,7 @@ export function CallTree() {
     if (owner === undefined) return;
     void revealCall(owner).then((ok) => {
       if (!ok) return;
-      setRevealed(`c${owner}`);
+      setRevealed(owner);
       scroller.current?.focus();
     });
   };
@@ -191,7 +206,9 @@ export function CallTree() {
           {visible.map((v) => {
             const e = entries[v.index];
             if (!e) return null;
-            const style = { height: ROW, transform: `translateY(${v.start}px)`, paddingLeft: 8 + e.depth * INDENT };
+            const cap = width > 0 ? Math.floor(width * MAX_INDENT) : Infinity;
+            const deep = e.depth * INDENT > cap;
+            const style = { height: ROW, transform: `translateY(${v.start}px)`, paddingLeft: 8 + Math.min(e.depth * INDENT, cap) };
             const owns = e.kind === "call" && e.call.id === owner;
             const common = {
               role: "treeitem",
@@ -215,6 +232,7 @@ export function CallTree() {
                 {...common}
                 aria-expanded={c.child_count > 0 ? e.open : undefined}
                 aria-current={c.id === owner ? "true" : undefined}
+                title={t("callTree.step", { n: c.start_step + 1 })}
                 onClick={() => {
                   setActiveKey(e.key);
                   scroller.current?.focus();
@@ -236,10 +254,15 @@ export function CallTree() {
                 ) : (
                   <span className="size-4 shrink-0" />
                 )}
+                {deep && (
+                  <span data-depth className="shrink-0 text-[10px] tabular-nums text-muted">
+                    {e.depth + 1}
+                  </span>
+                )}
                 <span className="font-mono font-medium">{c.func}</span>
                 <span className="text-muted">{t("callTree.line", { n: c.line })}</span>
                 {c.end_step === null ? (
-                  <span className="italic text-muted">{t("callTree.running")}</span>
+                  <span className="italic text-muted">{t(over ? "callTree.interrupted" : "callTree.running")}</span>
                 ) : c.ret === null ? (
                   <span className="italic text-muted">{t("callTree.raised")}</span>
                 ) : (

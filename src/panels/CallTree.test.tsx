@@ -10,13 +10,23 @@ import { CallTree } from "./CallTree";
 
 beforeEach(() => resetApp());
 
-// jsdom has no layout: give every scroll area a 240px viewport (10 rows of 24px).
+// jsdom has no layout: give every scroll area a 240px viewport (10 rows of 24px), and the width that a test sets (0: not measured).
 const saved = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight");
+const savedWidth = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth");
+let width = 0;
 beforeAll(() => {
   Object.defineProperty(Element.prototype, "clientHeight", { configurable: true, get: (): number => 240 });
+  Object.defineProperty(Element.prototype, "clientWidth", { configurable: true, get: (): number => width });
+  // like the real one, it reports the size when it starts to observe
+  vi.stubGlobal("ResizeObserver", class { constructor(private cb: () => void) {} observe(): void { this.cb(); } unobserve(): void {} disconnect(): void {} });
 });
 afterAll(() => {
   if (saved) Object.defineProperty(Element.prototype, "clientHeight", saved);
+  if (savedWidth) Object.defineProperty(Element.prototype, "clientWidth", savedWidth);
+  vi.unstubAllGlobals();
+});
+beforeEach(() => {
+  width = 0;
 });
 
 const tree = (): HTMLElement => screen.getByRole("tree");
@@ -79,11 +89,92 @@ describe("call tree (N2)", () => {
     expect(rowOf("boom").textContent).not.toContain("→");
   });
 
+  test("after the run is stopped a call without an end step reads interrupted, a finished call keeps its result (S21, Q18)", async () => {
+    const b = await shown({ live: true });
+    const rows: CallRow[] = [
+      { id: 90, parent: 1, func: "slow", file_id: 0, line: 3, start_step: 1, end_step: null, ret: null, child_count: 0 },
+      { id: 91, parent: 1, func: "fine", file_id: 0, line: 4, start_step: 2, end_step: 5, ret: "7", child_count: 0 },
+    ];
+    const real = vi.mocked(command).getMockImplementation() as (cmd: string, args: unknown) => Promise<unknown>;
+    vi.mocked(command).mockImplementation((async (cmd: string, args: { parent: number }) =>
+      cmd === "get_calls" && args.parent === 1 ? { calls: rows, total: 2 } : real(cmd, args)) as never);
+    fireEvent.click(within(rowOf("<module>")).getByRole("button", { name: "Collapse" }));
+    fireEvent.click(within(rowOf("<module>")).getByRole("button", { name: "Expand" }));
+    await waitFor(() => expect(rowOf("slow")).toBeDefined());
+    // live: as before
+    expect(rowOf("slow").textContent).toContain("running");
+    expect(rowOf("fine").textContent).toContain("→ 7");
+
+    await act(async () => b.emit({ t: "done", status: "stopped", steps: b.trace.n }));
+    await waitFor(() => expect(rowOf("slow").textContent).toContain("interrupted"));
+    expect(rowOf("slow").textContent).not.toContain("running");
+    expect(rowOf("slow").textContent).not.toContain("→");
+    expect(rowOf("slow").textContent).not.toContain("raised");
+    expect(rowOf("fine").textContent).toContain("→ 7");
+  });
+
   test("clicking a row moves cur to the first step of that call", async () => {
     await shown();
     expect(cur()).toBe(0);
     fireEvent.click(rowOf("→ 120"));
     await waitFor(() => expect(cur()).toBe(4)); // call 2 starts at step 4
+  });
+
+  test("hovering a call shows its first step, numbered from 1 like the timeline (S23)", async () => {
+    await shown();
+    const fact = rowOf("→ 120");
+    expect(fact).toHaveAttribute("title", "Step 5"); // call 2 starts at step 4
+    fireEvent.click(fact);
+    await waitFor(() => expect(cur()).toBe(4));
+  });
+
+  test("a deep call is indented at most 40% of the width of the tree and shows its real depth (S11, Q19)", async () => {
+    width = 500; // the cap is 200 px
+    // jsdom has no layout: the content is 402 rows of 24px, and Element.scrollTo, which the virtualizer uses, does not exist
+    const height = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight");
+    Object.defineProperty(Element.prototype, "scrollHeight", { configurable: true, get: (): number => 402 * 24 });
+    onTestFinished(() => {
+      if (height) Object.defineProperty(Element.prototype, "scrollHeight", height);
+    });
+    Object.defineProperty(Element.prototype, "scrollTo", {
+      configurable: true,
+      value(this: Element, o: ScrollToOptions): void {
+        this.scrollTop = o.top ?? 0;
+        this.dispatchEvent(new Event("scroll"));
+      },
+    });
+    onTestFinished(() => void Reflect.deleteProperty(Element.prototype, "scrollTo"));
+    await startFixtureRun("recursion");
+    // A chain: call k is the only child of call k - 1, down to call 402 (count(400) and the module)
+    const last = 402;
+    const real = vi.mocked(command).getMockImplementation() as (cmd: string, args: unknown) => Promise<unknown>;
+    vi.mocked(command).mockImplementation((async (cmd: string, args: { parent: number }) => {
+      if (cmd === "locate_call") return Array.from({ length: last }, (_, i) => ({ id: i + 1, parent: i, offset: 0 }));
+      if (cmd !== "get_calls") return real(cmd, args);
+      const id = args.parent + 1;
+      const calls: CallRow[] = id > last ? [] : [{ id, parent: args.parent, func: `f${id}`, file_id: 0, line: 1, start_step: 1, end_step: 2, ret: "None", child_count: id < last ? 1 : 0 }];
+      return { calls, total: calls.length };
+    }) as never);
+    const snap = useApp.getState().snap;
+    if (!snap) throw new Error("no snapshot");
+    act(() => useApp.setState({ snap: { ...snap, meta: { ...snap.meta, call_id: last } } }));
+    useApp.setState({ bottomTab: "callTree" });
+    render(<CallTree />);
+    await waitFor(() => expect(items().length).toBeGreaterThan(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "Reveal current call" }));
+    const at = (level: number): HTMLElement | undefined => items().find((r) => r.getAttribute("aria-level") === String(level));
+    await waitFor(() => expect(at(last)).toBeDefined());
+    expect(at(last)?.style.paddingLeft).toBe("208px"); // 8 + the cap of 200
+    expect(at(last)?.querySelector("[data-depth]")?.textContent).toBe("402");
+    expect(at(last)).toHaveAttribute("aria-level", "402");
+
+    // Near the top the rows are indented as before, with no number
+    tree().scrollTop = 0;
+    fireEvent.scroll(tree());
+    await waitFor(() => expect(at(4)).toBeDefined());
+    expect(at(4)?.style.paddingLeft).toBe("50px"); // 8 + 3 * 14
+    expect(at(4)?.querySelector("[data-depth]")).toBeNull();
   });
 
   test("the keyboard walks the tree: Down, Right to expand, Enter to jump, Left to collapse", async () => {
@@ -132,6 +223,89 @@ describe("call tree (N2)", () => {
     await waitFor(() => expect(tree().textContent).toContain("child49999"));
     expect(items().length).toBeLessThan(100);
     expect(items().find((r) => r.textContent?.includes("child0"))).toBeUndefined();
+  });
+
+  test("the keyboard focus on a row that is still loading stays on it when its page arrives (S10)", async () => {
+    // jsdom has no layout: the content is 651 rows of 24px, and Element.scrollTo, which the virtualizer uses, does not exist
+    const height = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight");
+    Object.defineProperty(Element.prototype, "scrollHeight", { configurable: true, get: (): number => 651 * 24 });
+    onTestFinished(() => {
+      if (height) Object.defineProperty(Element.prototype, "scrollHeight", height);
+    });
+    Object.defineProperty(Element.prototype, "scrollTo", {
+      configurable: true,
+      value(this: Element, o: ScrollToOptions): void {
+        this.scrollTop = o.top ?? 0;
+        this.dispatchEvent(new Event("scroll"));
+      },
+    });
+    onTestFinished(() => void Reflect.deleteProperty(Element.prototype, "scrollTo"));
+    const b = await startFixtureRun("recursion");
+    const real = vi.mocked(command).getMockImplementation() as (cmd: string, args: unknown) => Promise<unknown>;
+    const total = 650;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    vi.mocked(command).mockImplementation((async (cmd: string, args: { parent: number; offset: number; limit: number }) => {
+      if (cmd !== "get_calls" || args.parent !== 1) return real(cmd, args);
+      b.log.push({ cmd, args });
+      if (args.offset === 600) await held;
+      const n = Math.max(0, Math.min(args.limit, total - args.offset));
+      const calls: CallRow[] = Array.from({ length: n }, (_, i) => ({
+        id: 1000 + args.offset + i, parent: 1, func: `child${args.offset + i}`, file_id: 0, line: 1, start_step: args.offset + i === 649 ? 9 : 1, end_step: 10, ret: "None", child_count: 0,
+      }));
+      return { calls, total };
+    }) as never);
+    useApp.setState({ bottomTab: "callTree" });
+    render(<CallTree />);
+    await waitFor(() => expect(tree().textContent).toContain("child0"));
+    act(() => tree().focus());
+
+    fireEvent.keyDown(tree(), { key: "End" });
+    await waitFor(() => expect(b.log.some((l) => l.cmd === "get_calls" && l.args.parent === 1 && l.args.offset === 600)).toBe(true));
+    const activeRow = (): HTMLElement | null => document.getElementById(tree().getAttribute("aria-activedescendant") ?? "");
+    expect(activeRow()).toHaveAttribute("aria-busy", "true");
+
+    await act(async () => release());
+    await waitFor(() => expect(tree().textContent).toContain("child649"));
+    expect(tree().getAttribute("aria-activedescendant")).toBe(rowOf("child649").id);
+    expect(activeRow()).not.toHaveAttribute("aria-busy");
+    fireEvent.keyDown(tree(), { key: "Enter" });
+    await waitFor(() => expect(cur()).toBe(9));
+  });
+
+  test("the module call opens when its first child arrives, and a collapse by the user is kept (S22)", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    const real = vi.mocked(command).getMockImplementation() as (cmd: string, args: { parent: number }) => Promise<{ calls: CallRow[]; total: number }>;
+    let children = 0;
+    let roots = 0;
+    vi.mocked(command).mockImplementation((async (cmd: string, args: { parent: number }) => {
+      const reply = await real(cmd, args);
+      if (cmd !== "get_calls" || args.parent !== 0) return reply;
+      roots++;
+      return { ...reply, calls: reply.calls.map((c) => ({ ...c, child_count: children })) };
+    }) as never);
+    useApp.setState({ bottomTab: "callTree" });
+    render(<CallTree />);
+    await waitFor(() => expect(items()).toHaveLength(1));
+    expect(rowOf("<module>")).not.toHaveAttribute("aria-expanded");
+
+    // The first refresh that brings a child opens the module and shows it
+    children = 1;
+    const refreshed = roots;
+    act(() => b.emit({ t: "progress", steps: b.trace.n + 1 }));
+    await waitFor(() => expect(roots).toBeGreaterThan(refreshed));
+    await waitFor(() => expect(rowOf("fact")).toBeDefined());
+    expect(rowOf("<module>")).toHaveAttribute("aria-expanded", "true");
+
+    // The user collapses it: a later refresh leaves it collapsed
+    fireEvent.click(within(rowOf("<module>")).getByRole("button", { name: "Collapse" }));
+    await waitFor(() => expect(items()).toHaveLength(1));
+    const collapsed = roots;
+    act(() => b.emit({ t: "progress", steps: b.trace.n + 2 }));
+    await waitFor(() => expect(roots).toBeGreaterThan(collapsed));
+    await act(async () => undefined);
+    expect(items()).toHaveLength(1);
+    expect(rowOf("<module>")).toHaveAttribute("aria-expanded", "false");
   });
 
   test("the row of the call that owns the current step is marked, and only when it is loaded", async () => {
