@@ -230,5 +230,5 @@ export function registerWorldExport(run: WorldExport): () => void {
 
 export const exportWorld: WorldExport = (render) => (mounted ? mounted(render) : Promise.reject(new Error("no visualization on screen")));
 
-// The browser checks (a bench build, scripts/browser-check.mjs) call it from the page; a release build has no such property.
-if (import.meta.env.DEV) (window as unknown as { __exportWorld?: WorldExport }).__exportWorld = exportWorld;
+// The browser checks (a bench build, scripts/browser-check.mjs) call the export from the page; a release build has no such property.
+if (import.meta.env.DEV) (window as unknown as { __export?: object }).__export = { exportWorld, renderSvg, renderPng };

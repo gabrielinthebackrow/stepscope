@@ -2,8 +2,8 @@
 // drawn, so nothing is measured in the DOM: the same object always asks for the same room. The numbers follow the
 // styles of `.viz-*` in index.css (12px mono text, 11px sans heads), and were checked in Chromium against the rendered
 // size of every object of the fixtures. An estimate errs on the large side: a card too big for its room covers its neighbours.
-import type { Cell, HeapObject, NdarrayObject, Value } from "@/trace/types";
-import { isFloat, pyFloat } from "./format";
+import type { Cell, DataframeObject, HeapObject, NdarrayObject, PrimitiveObject, SeriesObject, Value } from "@/trace/types";
+import { numberText, pyFloat } from "./format";
 
 export interface Px {
   w: number;
@@ -30,18 +30,23 @@ function text(v: Value): { chars: number; clamp: boolean } {
   if (v.t === "obj") return { chars: String(v.v).length, clamp: false };
   if (v.t === "int") return { chars: v.v === "" ? 30 : String(v.v).length, clamp: false };
   if (v.v === null || typeof v.v === "boolean") return { chars: 5, clamp: false };
-  if (typeof v.v === "number") return { chars: (isFloat(v.v, v.t) ? pyFloat(v.v) : String(v.v)).length, clamp: false };
+  if (typeof v.v === "number") return { chars: numberText(v.v, v.t).length, clamp: false };
   const cut = v.len !== undefined && v.len > v.v.length ? 14 + String(v.len).length : 0;
   return { chars: JSON.stringify(v.v).length + cut, clamp: true };
+}
+
+/** Size of a text of `chars` characters when it may be at most `max` px wide (and at most 4 lines when `clamp`). */
+function textBox(chars: number, clamp: boolean, max: number): Px {
+  const natural = chars * MONO + 4;
+  const w = Math.min(natural, Math.max(max, 16));
+  const lines = Math.ceil((chars * MONO) / Math.max(w - 4, 1) - 1e-6);
+  return { w, h: Math.max(1, clamp ? Math.min(4, lines) : lines) * LINE };
 }
 
 /** Size of a value's text when it may be at most `max` px wide. */
 function valueBox(v: Value, max: number): Px {
   const { chars, clamp } = text(v);
-  const natural = chars * MONO + 4;
-  const w = Math.min(natural, Math.max(max, 16));
-  const lines = Math.ceil((chars * MONO) / Math.max(w - 4, 1) - 1e-6);
-  return { w, h: Math.max(1, clamp ? Math.min(4, lines) : lines) * LINE };
+  return textBox(chars, clamp, max);
 }
 
 function headWidth(label: string, chips: string[]): number {
@@ -69,9 +74,7 @@ function wrap(items: Px[], max: number): Px {
 
 /** Width of a name or key when it may be at most `max` px wide (a name is cut anywhere, as the table cell does). */
 function keyBox(k: Value | string, max: number): Px {
-  if (typeof k !== "string") return valueBox(k, max);
-  const w = Math.min(k.length * MONO + 4, Math.max(max, 16));
-  return { w, h: Math.max(1, Math.ceil((k.length * MONO) / Math.max(w - 4, 1) - 1e-6)) * LINE };
+  return typeof k === "string" ? textBox(k.length, false, max) : valueBox(k, max);
 }
 
 /** The last two axes of an ndarray of 1 or more dimensions: the extent the preview is cut from (a 1-d array is one row). */
@@ -101,6 +104,18 @@ export function sectionLabel(shape: number[], k: number): string {
 export function ndarrayCut(shape: number[], rows: number, cols: number): boolean {
   const [fullRows, fullCols] = gridExtent(shape);
   return !shape.includes(0) && (rows < fullRows || cols < fullCols);
+}
+
+/** The notes under an ndarray of which `stored` sections were recorded: the section navigation and "N of M sections recorded". */
+export function ndarrayNotes(shape: number[], stored: number): { total: number; nav: boolean; partial: boolean } {
+  const total = sectionTotal(shape);
+  const nav = shape.length > 2 && total > 0;
+  return { total, nav, partial: nav && stored < total };
+}
+
+/** Rows and columns of a dataframe or series before the preview cut it (a series is one column). */
+export function tableExtent(obj: DataframeObject | SeriesObject): [number, number] {
+  return [obj.shape[0] ?? 0, obj.k === "series" ? 1 : (obj.shape[1] ?? 0)];
 }
 
 /**
@@ -159,6 +174,11 @@ export function cellText(c: Cell, float: boolean): string {
   if (typeof c === "boolean") return c ? "True" : "False";
   if (typeof c === "string") return c.replace(/[\n\r\t]/g, (ch) => (ch === "\n" ? "\\n" : ch === "\r" ? "\\r" : "\\t"));
   return typeof c === "object" ? JSON.stringify(c) : String(c);
+}
+
+/** The value a boxed int, float or str of the heap shows. */
+export function scalarValue(obj: PrimitiveObject): Value {
+  return "f" in obj ? { f: obj.f } : { v: obj.v ?? null, t: obj.t, len: obj.len };
 }
 
 /** Whether numpy calls the dtype a number (int, uint, float, complex): its cells align to the right even when they arrive as text (`nan`, `inf`, integers beyond 2^53). */
@@ -243,8 +263,7 @@ export function estimate(obj: HeapObject): Px {
     case "int":
     case "float":
     case "str": {
-      const v: Value = "f" in obj ? { f: obj.f } : { v: obj.v ?? null, t: obj.t, len: obj.len };
-      const b = valueBox(v, inner - 20);
+      const b = valueBox(scalarValue(obj), inner - 20);
       return { w: Math.min(BOX_MAX_W, Math.max(headWidth(obj.k, []), b.w + 20) + 2), h: BODY_PAD_Y + HEAD_H + b.h };
     }
     case "ndarray": {
@@ -259,21 +278,19 @@ export function estimate(obj: HeapObject): Px {
       if (is2d) widths.unshift(String(tall).length);
       const cut = ndarrayCut(obj.shape, rows.length, rows[0]?.length ?? 0);
       const head = headWidth("ndarray", [`(${obj.shape.join(", ")})`, obj.dtype]);
-      const total = sectionTotal(obj.shape);
-      const nav = obj.shape.length > 2 && total > 0;
-      const notes = (cut ? 36 : 0) + (nav ? 36 : 0) + (nav && grids.length < total ? 36 : 0);
+      const { nav, partial } = ndarrayNotes(obj.shape, grids.length);
+      const notes = (cut ? 36 : 0) + (nav ? 36 : 0) + (partial ? 36 : 0);
       return table(obj.shape.length === 0 ? [8] : widths, obj.shape.length === 0 ? 0 : tall, false, head, notes);
     }
     case "dataframe":
     case "series": {
-      const isSeries = obj.k === "series";
       const names = obj.columns;
       const widths = names.map((n, j) => {
         const cells = obj.rows.map((r) => cellText(r[j] ?? null, obj.dtypes[j]?.startsWith("float") ?? false).length);
         return Math.max(n.length * 0.8, (obj.dtypes[j] ?? "").length * 0.8, ...cells);
       });
       widths.unshift(Math.max(1, ...obj.index.map((i) => cellText(i ?? null, false).length)));
-      const [fullRows, fullCols] = isSeries ? [obj.shape[0] ?? 0, 1] : [obj.shape[0] ?? 0, obj.shape[1] ?? 0];
+      const [fullRows, fullCols] = tableExtent(obj);
       const cut = obj.rows.length < fullRows || names.length < fullCols;
       return table(widths, obj.rows.length, true, headWidth(obj.k, [`(${obj.shape.join(", ")})`]), cut ? 36 : 0);
     }

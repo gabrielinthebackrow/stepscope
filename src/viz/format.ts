@@ -12,6 +12,11 @@ export function pyFloat(n: number): string {
 }
 
 /** Whether a numeric JSON value of a frame or container is a float (see `InlineValue.t`). */
-export function isFloat(v: number, t: string | undefined): boolean {
+function isFloat(v: number, t: string | undefined): boolean {
   return t === "float" || !Number.isInteger(v);
+}
+
+/** The text of an inline number: a float as Python writes it, an int as its digits. */
+export function numberText(n: number, t: string | undefined): string {
+  return isFloat(n, t) ? pyFloat(n) : String(n);
 }

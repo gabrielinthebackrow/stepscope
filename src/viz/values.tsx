@@ -4,10 +4,11 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import type { Cell, InlineValue, Value } from "@/trace/types";
 import { VizContext } from "./context";
-import { isFloat, pyFloat } from "./format";
+import { numberText } from "./format";
+import { cellText } from "./size";
 
 /** Start of an arrow: a dot placed in a variable, item or attribute that refers to an object. */
-export function RefDot({ oid, sel }: { oid: number; sel?: string }) {
+function RefDot({ oid, sel }: { oid: number; sel?: string }) {
   return <span className="viz-dot" data-to={oid} data-sel={sel} />;
 }
 
@@ -22,7 +23,7 @@ function InlineView({ v }: { v: InlineValue }) {
   if (v.v === null) return <span className="viz-none">None</span>;
   if (typeof v.v === "boolean") return <span>{v.v ? "True" : "False"}</span>;
   if (typeof v.v === "number") {
-    return <span className="tabular-nums">{isFloat(v.v, v.t) ? pyFloat(v.v) : String(v.v)}</span>;
+    return <span className="tabular-nums">{numberText(v.v, v.t)}</span>;
   }
   const cut = v.len !== undefined && v.len > v.v.length;
   return (
@@ -43,9 +44,6 @@ export function ValueView({ value, changed, sel }: { value: Value; changed?: boo
 
 /** A cell of an ndarray, dataframe or series preview. */
 export function CellView({ cell, float = false }: { cell: Cell; float?: boolean }) {
-  if (typeof cell === "number" && float) return <>{pyFloat(cell)}</>;
   if (cell === null) return <span className="viz-none">None</span>;
-  if (typeof cell === "boolean") return <>{cell ? "True" : "False"}</>;
-  if (typeof cell === "object") return <>{JSON.stringify(cell)}</>;
-  return <>{String(cell)}</>;
+  return <>{typeof cell === "string" ? cell : cellText(cell, float)}</>; // a text cell is shown raw (cellText escapes it for the layout)
 }

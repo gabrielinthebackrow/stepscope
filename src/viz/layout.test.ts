@@ -1,11 +1,8 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { fixtures } from "@/trace/fixtures";
 import { FixtureTrace } from "@/trace/mock";
 import { reconstruct, type Snapshot } from "@/trace/reconstruct";
 import type { HeapObject, State, Value } from "@/trace/types";
-import { diffStates } from "./diff";
 import { BOX_MAX_W, estimate } from "./size";
 import { COLS, extent, GAP_X, GAP_Y, LANE_ROWS, layout, slotXY, UNIT_H, UNIT_W, type Memory, type Slot } from "./layout";
 
@@ -332,14 +329,6 @@ describe("layout", () => {
     for (let i = 2; i < at.length; i++) expect(at[i]?.a, `step ${i}`).toBe(at[i % 2]?.a); // ... and jumps on each step that swings
   });
 
-  test("D3.1: known-issues.md says that a swinging card jumps on every step, not once", () => {
-    const issues = readFileSync(join(import.meta.dirname, "../../docs/known-issues.md"), "utf8");
-    const entry = issues.split("\n").find((l) => l.startsWith("- **") && /grown|swing/i.test(l.slice(0, 80))) ?? "";
-    expect(entry).not.toMatch(/jump once/i);
-    expect(entry).toMatch(/swings? across/i);
-    expect(entry).toMatch(/on every (forward )?step/i);
-  });
-
   for (const name of ["recursion", "class_instances", "libs"]) {
     test(`${name}: laying the trace out again remembers no new slot, and an object that never moves has one`, () => {
       const memory: Memory = new Map();
@@ -536,21 +525,6 @@ describe("layout", () => {
       heap: { "1": { k: "list", items: [{ r: 1 }], len: 1 } },
     };
     expect(layout(state, new Map()).size).toBe(1);
-  });
-});
-
-describe("diffStates", () => {
-  const snaps = allSnapshots("aliasing_copy");
-
-  test("nothing changes without a previous step", () => {
-    const d = diffStates(null, snaps[3]?.state as State);
-    expect(d.vars.size + d.objects.size).toBe(0);
-  });
-
-  test("a step that assigns a variable marks it", () => {
-    const changed = snaps.flatMap((s, i) => (i === 0 ? [] : [diffStates(snaps[i - 1]?.state ?? null, s.state)]));
-    expect(changed.some((c) => c.vars.size > 0)).toBe(true);
-    expect(changed.some((c) => c.objects.size > 0)).toBe(true);
   });
 });
 

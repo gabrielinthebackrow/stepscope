@@ -22,11 +22,11 @@ function timelineRefresher(): { ask: (width: number) => void; stop: () => void }
   let busy = false;
   let width = 0; // pixels of the strip as of the last `ask`
   let timer: number | undefined;
+  let epoch = 0; // `stop` ends it: a request still in flight neither stores its reply nor asks again
   const wanted = (): { id: number; buckets: number; breakpoints: SourceLine[]; steps: number; done: boolean } | null => {
     const r = useApp.getState().run;
-    const buckets = width;
-    return r && r.steps > 0 && buckets > 0
-      ? { id: r.id, buckets, breakpoints: breakpointLines(), steps: r.steps, done: r.status === "done" }
+    return r && r.steps > 0 && width > 0
+      ? { id: r.id, buckets: width, breakpoints: breakpointLines(), steps: r.steps, done: r.status === "done" }
       : null;
   };
   type Want = NonNullable<ReturnType<typeof wanted>>;
@@ -40,9 +40,11 @@ function timelineRefresher(): { ask: (width: number) => void; stop: () => void }
       const req = wanted();
       if (!req) return;
       busy = true;
+      const started = epoch;
       const { id, buckets, breakpoints } = req;
       command("get_timeline", { runId: id, buckets, ...(breakpoints.length > 0 && { breakpoints }) })
         .then((tl) => {
+          if (started !== epoch) return false;
           const now = wanted();
           if (now && same(req, now)) useApp.setState({ timeline: tl });
           return now !== null && (!same(req, now) || tl.steps < now.steps);
@@ -54,12 +56,17 @@ function timelineRefresher(): { ask: (width: number) => void; stop: () => void }
           return now !== null && (!same(req, now) || now.steps > req.steps);
         })
         .then((again) => {
+          if (started !== epoch) return;
           busy = false;
           if (again) ask(width);
         });
     }, REFRESH_MS);
   };
-  return { ask, stop: () => clearTimeout(timer) };
+  const stop = (): void => {
+    clearTimeout(timer);
+    epoch++;
+  };
+  return { ask, stop };
 }
 
 export function Timeline() {

@@ -241,14 +241,18 @@ describe("a frame that never comes (EX6)", () => {
     await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
     const before = cards(container);
     const frames = vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0); // a hidden window never calls back
-    const hung = new Promise<string>((r) => setTimeout(() => r("still waiting"), 2500));
-    const outcome = exporting(async (world) => `rendered ${cards(world)}`).then(
-      (r) => r,
-      (e: Error) => e.message,
-    );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); // the wait of about a second is not real
     try {
+      const hung = new Promise<string>((r) => setTimeout(() => r("still waiting"), 2500));
+      const outcome = exporting(async (world) => `rendered ${cards(world)}`).then(
+        (r) => r,
+        (e: Error) => e.message,
+      );
+      await act(async () => {}); // React renders every card of the export mode
+      await vi.advanceTimersByTimeAsync(2500);
       expect(await Promise.race([outcome, hung])).toBe(`rendered ${SIZE}`);
     } finally {
+      vi.useRealTimers();
       frames.mockRestore();
     }
     await act(async () => void (await new Promise((r) => setTimeout(r, 30))));

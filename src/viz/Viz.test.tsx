@@ -1129,10 +1129,10 @@ describe("arrows of a linked list class with method cards, stepped from step 0 (
 });
 
 describe("a big heap draws only what is in view (review frontend#13)", () => {
-  // 400 variables, each a list of 60 items of its own (wide and tall: a few of them per row)
+  // 400 variables, each a list of 8 items of its own
   const many = (): State => ({
     frames: [frame(Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`v${i}`, { r: i + 1 }])))],
-    heap: Object.fromEntries(Array.from({ length: 400 }, (_, i) => [String(i + 1), list(60, ...Array.from({ length: 60 }, (_, k) => ({ v: k })))])),
+    heap: Object.fromEntries(Array.from({ length: 400 }, (_, i) => [String(i + 1), list(8, ...Array.from({ length: 8 }, (_, k) => ({ v: k })))])),
   });
   const drawn = (c: HTMLElement): number[] => [...c.querySelectorAll<HTMLElement>("[data-oid]")].map((b) => Number(b.dataset.oid));
   const worldHeight = (): number => extent(layout(many(), new Map()).values()).height;

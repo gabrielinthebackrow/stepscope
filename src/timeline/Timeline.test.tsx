@@ -1,8 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "@/i18n";
-import { GoToDialog } from "@/components/GoToDialog";
 import { discardTrace, goTo, run, stopPlay, toggleBreakpoint } from "@/controller";
 import { holdReplies, resetApp, startFixtureRun, type Backend } from "@/test-support";
 import { startRun } from "@/trace/client";
@@ -376,6 +374,21 @@ describe("failures of a discarded run", () => {
   });
 });
 
+describe("stopping the refresher", () => {
+  test("a reply that arrives after the Timeline unmounted starts no new get_timeline", async () => {
+    const { unmount } = render(<Timeline />);
+    const b = await startFixtureRun("recursion", { live: true, readable: 20 });
+    const h = holdReplies((c) => c === "get_timeline");
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(h.held).toHaveLength(1);
+    await emit(b, 40); // the reply in flight is already out of date: it would ask again
+    unmount();
+    await act(async () => h.release());
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(timelineCalls(b)).toBe(1); // the 20-step request, and none after the unmount
+  });
+});
+
 describe("what the canvas shows (F17, F18)", () => {
   const realGetContext = HTMLCanvasElement.prototype.getContext;
   let ops: Op[] = [];
@@ -588,52 +601,6 @@ describe("scrubber", () => {
 });
 
 describe("go to step", () => {
-  async function open(): Promise<void> {
-    render(<GoToDialog />);
-    await act(async () => useApp.setState({ goToOpen: true }));
-  }
-
-  test("takes a 1-based step number", async () => {
-    await startFixtureRun("recursion");
-    vi.useRealTimers();
-    await open();
-    const user = userEvent.setup();
-    await user.type(screen.getByRole("textbox"), "5{Enter}");
-    await vi.waitFor(() => expect(cur()).toBe(4));
-    expect(useApp.getState().goToOpen).toBe(false);
-  });
-
-  test("a number beyond the last step goes to the last step, 0 and text are ignored", async () => {
-    await startFixtureRun("recursion");
-    vi.useRealTimers();
-    await open();
-    const user = userEvent.setup();
-    await user.type(screen.getByRole("textbox"), "99999{Enter}");
-    await vi.waitFor(() => expect(cur()).toBe(293));
-    await act(async () => useApp.setState({ goToOpen: true }));
-    await user.type(screen.getByRole("textbox"), "0{Enter}");
-    await act(async () => useApp.setState({ goToOpen: true }));
-    await user.type(screen.getByRole("textbox"), "abc{Enter}");
-    expect(cur()).toBe(293);
-  });
-
-  test("Escape closes it without moving", async () => {
-    await startFixtureRun("recursion");
-    vi.useRealTimers();
-    await open();
-    const user = userEvent.setup();
-    await user.type(screen.getByRole("textbox"), "7{Escape}");
-    expect(useApp.getState().goToOpen).toBe(false);
-    expect(cur()).toBe(0);
-  });
-
-  test("the dialog mentions the step range and is hidden when closed", async () => {
-    await startFixtureRun("recursion");
-    render(<GoToDialog />);
-    expect(screen.queryByRole("textbox")).toBeNull();
-    await act(async () => useApp.setState({ goToOpen: true }));
-    expect(screen.getByText("Go to step (1 to 294)")).toBeInTheDocument();
-  });
   test("the step counter reserves the width of its longest label, so the scale does not change while seeking (review frontend#8)", async () => {
     render(<Timeline />);
     await startFixtureRun("recursion");

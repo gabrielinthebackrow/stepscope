@@ -4830,3 +4830,20 @@ Minor findings:
 - C1-3, `src-tauri/src/kv.rs:41`: the merged doc comment of `update_merging` has one line of about 150 characters (others wrap at 100). Cosmetic; rustfmt passes.
 
 Candidates: none.
+
+## Cleanup L4: visualizer, timeline, browser-check: status and candidates
+
+Closed: C4-1, C4-2, C4-3, C4-4, C4-5. All points closed.
+
+- V17 EX6 (`src/viz/export.test.tsx:252`): `await vi.advanceTimersByTimeAsync(2500)` runs outside `act`, so the test prints "An update to Viz inside a test was not wrapped in act(...)" (it still passes). Fix: `await act(() => vi.advanceTimersByTimeAsync(2500))`.
+- V17 EX6: the test takes about 300-700 ms, not under 100 ms (baseline 1318-1404 ms); the cost is rendering the 40 cards, not the wait. It advances 2500 ms, not 1000 ms (to fail fast, not hang), so a `FRAME_LIMIT_MS` between 1000 and 2500 still passes; 3000 fails as required.
+- D7 (`src/docs.decisions.test.ts`, `sources` helper of the D9 block): the corpus now also reads `docs/known-issues.md`, because the quoted "Layout memory is not bounded" was matched only by the deleted D3.7 guard. The "names exist in the code" check is a little looser: a stale name that still appears in known-issues prose passes.
+- `src/docs.decisions.test.ts:1`: the header comment still says the file covers the PRD and TDD texts of Q8 and Q17; it now also holds the D3.1 and D9 checks.
+- `src/timeline/Timeline.test.tsx`: the describe "go to step" now holds one test (the step counter); not renamed.
+- C4-5 (`src/timeline/Timeline.tsx`, `stop`): it leaves `busy = true` and the stale `timer` set, so a refresher used again after `stop` never asks again. Production is not affected (Timeline is mounted once, a remount makes a new refresher); in dev Fast Refresh may keep the instance. Possible fix: `timer = undefined; busy = false;` in `stop`, with a test that needs an export (lint `react-refresh/only-export-components` rejects it today). "A later start works" was therefore not tested.
+- `vite.config.ts:17` still sets `testTimeout: 30_000`, raised for the big-heap tests (V2) that now take under 1 s each. Outside this lane.
+- `docs/plan-next-steps.md` (around line 3997) still names the dev-only bridge `window.__exportWorld`; after V5 it is `window.__export` (`exportWorld`, `renderSvg`, `renderPng`). Historical note, update or leave.
+- `src/panels/Problems.tsx:76`: unused eslint-disable warning, already there, outside this lane.
+- `scripts/browser-check.mjs`: section 19d (about line 1585) has `const corner = ...` indented 8 spaces instead of 4 (cosmetic). The header numbering is still partly out of order (12, 3c to 3g, 13, 14, 17). `arrowStartIn` keeps the last arrow that starts inside the card, as section 11 did; the old section 1d copy kept the first (same result on today's fixture).
+
+Candidates: none beyond the bullets above.
