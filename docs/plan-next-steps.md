@@ -3483,6 +3483,21 @@ Candidates (outside the list):
 - Accessibility: once a long error reaches the `max-h-20` cap, the banner text span in `src/App.tsx` is a scroll area without keyboard focus (no `tabIndex`; WebKitGTK does not focus scroll areas). Keyboard-only users cannot scroll it. `tabIndex={0}` on the span would fix it.
 - One of three e2e runs of `banner.spec.mjs` exited 1 while its summary said 1 spec file passed (2 passing); the rerun exited 0. Cause unknown (the log was deleted); it looks like a flaky e2e teardown unrelated to T11.
 
+## Steps 6-7 lane 17 editor clicks, first view, README and changelog: status and candidates
+
+Closed: H10 (a press released outside the editor is cleared), H11 (right and middle clicks do not jump), H16 (first view at `max(fit, 30%)`), DOC1 (README install guide), DOC2 (`CHANGELOG.md` 1.0.0). All points closed.
+
+Minor findings:
+- H10: the order that the delayed `pointerup` clear relies on (pointerup, then mouseup, then the timeout) was checked only in Chromium; the fake-editor test only simulates it, and no e2e or browser-check covers a real line click that jumps. The Pointer Events spec requires the order, so the risk is low (a WebKitGTK difference would go unnoticed).
+- H11 / H10 (`src/editor/Editor.tsx` `onMouseDown`): `pressed = null` runs before the button check, so pressing a right or middle button while the left is held cancels the left press, while releasing another button does not. Harmless chord edge case, not specified.
+- H16 (`scripts/browser-check.mjs`, section 6 near line 908 and section 7 near line 998): the zoom checks of the 15-node list (30%), 30 and 60 small variables (20%, 10%) run right after `openState` without Fit. The first view is now never below 30%, so they no longer test the Fit zoom (TDD 336 describes the 30% check as Fit's). Same results as before today. Fix: call `fitToWindow(page)` before them, as 1b, 1c and 17 do.
+- DOC1 (`README.md`, Download table and Linux section): the `.rpm` row names openSUSE, which has no `dnf`. Drop openSUSE or add `sudo zypper install ./Stepscope*.rpm`.
+- DOC2 (`scripts/readme.test.ts:25`): the test accepts only the exact line `## 1.0.0`, while `scripts/release-notes.mjs` also accepts a dated heading (`## 1.0.0 - 2026-12-01`). Match it the same way (first word after `## ` equals the version) so adding a date does not fail the test.
+
+Candidates (outside the list):
+- A right or middle click on the glyph margin still toggles a breakpoint (`onMouseDown`, `GUTTER_GLYPH_MARGIN` branch has no button check). H11 covers jumping only. Consider a follow-up point.
+- The 1.0.0 section is Markdown (`### Added`, inline code). `release-notes.mjs` passes it through unchanged, so the GitHub release body and the update dialog (UP7, lane 15) get raw Markdown; if UP7 shows it as plain text, students see `### Added` and backticks. For UP7 to handle.
+
 ## Steps 6-7 lane 18 Rust env, pip gating and env errors: status and candidates
 
 Closed: CA8 (dead `python.tmp-<pid>` folders removed under `env.lock`), EC4 (`env_failed {step, detail}` for the venv, ensurepip, copy and lock failures). All points closed. The lane's end-of-lane gate failed after its points were merged into `step67` with the full gate, so the lane was parked as `wip/step67-lane18-end`; the run log (run 9c288295) does not record the failure's cause, and it was not investigated.

@@ -27,6 +27,8 @@ interface Arrow {
 
 const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 2.5;
+/** The first view of a run opens at the fit zoom, but at 30% at least (Q19). */
+const FIRST_VIEW_MIN_ZOOM = 0.3;
 const PAD = 32;
 const GRID = 22;
 /** Left edge of the object area in the world: the frame column (w-64) and the gap-24 after it. */
@@ -231,19 +233,20 @@ export function Viz() {
     [prev, changes, seq, selected, selectedOid],
   );
 
-  const fit = useCallback(() => {
+  // The zoom that shows the whole heap; `least` keeps a huge heap readable (the Fit button passes none).
+  const fit = useCallback((least = 0) => {
     const vp = viewport.current;
     const w = world.current;
     if (!vp || !w) return;
-    const k = clampZoom(Math.min(1, (vp.clientWidth - 2 * PAD) / w.offsetWidth, (vp.clientHeight - 2 * PAD) / w.offsetHeight));
-    setView({ k, x: PAD, y: PAD });
+    const whole = Math.min(1, (vp.clientWidth - 2 * PAD) / w.offsetWidth, (vp.clientHeight - 2 * PAD) / w.offsetHeight);
+    setView({ k: clampZoom(Math.max(least, whole)), x: PAD, y: PAD });
   }, []);
 
-  // Fit once when the first state of a run arrives.
+  // Fit once when the first state of a run arrives: the whole heap, but never below a readable zoom, from the top left (Q19).
   useEffect(() => {
     if (!snap || runId === null || fittedRun.current === runId) return;
     fittedRun.current = runId;
-    requestAnimationFrame(fit);
+    requestAnimationFrame(() => fit(FIRST_VIEW_MIN_ZOOM));
   }, [snap, runId, fit]);
 
   // Paths of the arrows that start in a card, as last measured, by dot. A step that moves no card and changes no object keeps
@@ -573,7 +576,7 @@ export function Viz() {
         <button className="btn-icon" onClick={() => zoomBy(1.25)} title={t("viz.zoomIn")} aria-label={t("viz.zoomIn")}>
           <ZoomIn size={15} />
         </button>
-        <button className="btn-icon" onClick={fit} title={t("viz.fit")} aria-label={t("viz.fit")}>
+        <button className="btn-icon" onClick={() => fit()} title={t("viz.fit")} aria-label={t("viz.fit")}>
           <Maximize size={15} />
         </button>
         {(["png", "svg"] as const).map((kind) => (

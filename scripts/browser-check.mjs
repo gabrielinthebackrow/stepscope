@@ -5,7 +5,8 @@
 //   2. dragging over the timeline asks the backend for no more steps than the pointer moved (frontend#8);
 //   3. the console of a 2,000,004-chunk output reaches its last line and stays far below the 33,554,432 px limit of
 //      the browser, with a bounded DOM (frontend#12);
-//   4. a heap of 621 objects fits the window with every card inside it, at 8% or more (frontend#13);
+//   4. a heap of 621 objects opens at 30% with the first frame in view, and Fit then puts every card inside the window,
+//      at 8% or more (frontend#13, Q19); a small heap opens at its fit;
 //   5-6. an ordinary heap and a few small variables: whole cards, readable zoom, no overlap, no arrow over a card;
 //   7. linked lists and trees of instances: no overlap; no arrow over a card for lists, `cur` into a chain included,
 //      tree arrows may cross cards (D1); Fit stays readable: 15-node list >= 30%, depth-4 tree >= 55%;
@@ -98,6 +99,12 @@ async function openState(browser, url, stateJs) {
   await page.waitForSelector("[data-oid]", { timeout: 30000 });
   await page.waitForTimeout(1500);
   return page;
+}
+
+/** The first view of a run opens at 30% at least (Q19): a check that needs the whole heap in view presses Fit first. */
+async function fitToWindow(page) {
+  await page.getByRole("button", { name: "Fit to window" }).click();
+  await page.waitForTimeout(400);
 }
 
 /**
@@ -193,6 +200,7 @@ try {
        }));
        return { states };`,
     );
+    await fitToWindow(page);
     const result = await page.evaluate(async () => {
       const key = (k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
       const settle = () =>
@@ -289,6 +297,7 @@ try {
        }));
        return { states };`,
     );
+    await fitToWindow(page);
     const result = await page.evaluate(async (RETARGET_RUNS) => {
       const key = (k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
       const settle = () =>
@@ -788,7 +797,7 @@ try {
     await page.close();
   }
 
-  // 4. A heap of 621 objects fits the window, without overlapping cards.
+  // 4. A heap of 621 objects opens at 30% with the first frame in view (Q19); Fit then fits the window, without overlapping cards.
   {
     const page = await openState(
       browser,
@@ -799,16 +808,45 @@ try {
        for (let o = 22; o < oid; o++) heap[String(o)] = { k: "instance", cls: "Cell", attrs: { v: { v: o } } };
        return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { grid: { r: 1 } } }], heap };`,
     );
-    const r = await page.evaluate(() => {
+    const zoomOf = (pg) => pg.evaluate(() => Number.parseInt(document.querySelector(".font-mono.w-10")?.textContent ?? "0", 10));
+    const inside = () => {
       const vp = document.querySelector(".dot-grid").getBoundingClientRect();
+      const within = (c) => c.left >= vp.left - 1 && c.right <= vp.right + 1 && c.top >= vp.top - 1 && c.bottom <= vp.bottom + 1;
       const cards = [...document.querySelectorAll("[data-oid]")].map((c) => c.getBoundingClientRect());
-      return { inside: cards.filter((c) => c.left >= vp.left - 1 && c.right <= vp.right + 1 && c.top >= vp.top - 1 && c.bottom <= vp.bottom + 1).length };
-    });
+      const frame = document.querySelector(".viz-frame")?.getBoundingClientRect();
+      return { inside: cards.filter(within).length, frameInside: frame !== undefined && within(frame) };
+    };
+    // The first state of a run opens at 30%, not at the 8% of the whole heap (Q19), with the first frame in view.
+    const first = await page.evaluate(inside);
+    const firstZoom = await zoomOf(page);
+    console.log(`     621 objects at the first view: ${firstZoom}%, first frame in view: ${first.frameInside}`);
+    check(firstZoom === 30, `the 621 grid opens at 30% (${firstZoom}%)`);
+    check(first.frameInside, "the first frame is in view at the first view of the 621 grid");
+    // The Fit button still fits the whole heap.
+    await page.getByRole("button", { name: "Fit to window" }).click();
+    await page.waitForTimeout(400);
+    const r = await page.evaluate(inside);
     const o = await page.evaluate(overlaps);
     console.log(`     621 objects: ${o.cards} cards drawn at ${o.zoom}, ${r.inside} of them inside the viewport, ${o.n} overlapping pairs`);
-    check(o.cards === 621 && r.inside === o.cards, "all 621 cards lie inside the window after the first fit");
+    check(o.cards === 621 && r.inside === o.cards, "all 621 cards lie inside the window after Fit");
     check(o.n === 0, "no two of the 621 cards overlap");
-    check(Number.parseInt(o.zoom, 10) >= 8, `Fit shows the 621 cards at 8% or more (${o.zoom})`);
+    check(Number.parseInt(o.zoom, 10) >= 8 && Number.parseInt(o.zoom, 10) < 30, `Fit shows the 621 cards at 8% or more, about 8% (${o.zoom})`);
+    await page.close();
+  }
+
+  // 4b. A small heap opens at its own fit (above 30%), the same zoom as the Fit button gives.
+  {
+    const page = await openState(
+      browser,
+      served.url,
+      `return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { a: { r: 1 } } }], heap: { "1": { k: "list", items: [{ v: 1 }, { v: 2 }], len: 2 } } };`,
+    );
+    const opened = await page.evaluate(() => Number.parseInt(document.querySelector(".font-mono.w-10")?.textContent ?? "0", 10));
+    await page.getByRole("button", { name: "Fit to window" }).click();
+    await page.waitForTimeout(400);
+    const fitted = await page.evaluate(() => Number.parseInt(document.querySelector(".font-mono.w-10")?.textContent ?? "0", 10));
+    console.log(`     small heap: opens at ${opened}%, Fit gives ${fitted}%`);
+    check(opened > 30 && opened === fitted, `a small heap opens at its fit (${opened}% and ${fitted}%)`);
     await page.close();
   }
 
@@ -1401,6 +1439,7 @@ try {
        });
        return { states };`,
     );
+    await fitToWindow(page);
     const rects = () => page.evaluate(() => [...document.querySelectorAll("[data-oid]")].map((c) => { const r = c.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map((x) => Math.round(x * 10) / 10).join(","); }));
     const before = await rects();
     const label = () => page.evaluate(() => document.querySelector('[data-oid="1"]').textContent.match(/\[[^\]]*\]/)?.[0]);
