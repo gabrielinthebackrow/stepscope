@@ -793,3 +793,20 @@ Candidates (outside the list):
 
 - `ObjectBox` memo comparator (`objects.tsx:368`) omits `onInspect`, and `inspect` (`Viz.tsx:115`) closes over `runId`. Safe today only because `controller.ts:430` clears `snap` and `run` together; add a comment or make `inspect` independent of `runId`.
 - The inspector (`absolute top-3 right-3 w-80 z-10`) can cover an "Attributes" button in a large heap until the user pans or closes it; not tested.
+
+## Step 4 lane 3 panels: status and candidates
+
+Closed: none. Stopped at N0 (bottom tab strip), not closed.
+
+Open:
+
+1. The gate fails at `npm test`: 1 failed, 683 passed (31 files, 30 passed). The failing test is `src/controller.test.tsx` "a launch cancelled while its source is being hashed > a newer Run during the hash wins: the old launch clears, closes and starts nothing" (line 1316): `TestTimeoutError: Test timed out in 30000ms`. typecheck and lint pass before it.
+
+Minor findings:
+
+- **Problems placeholder is false after a failure.** `src/i18n/en.json` and `it.json`, `problems.placeholder` ("No problems." / "Nessun problema."). It also shows after a run that raised an uncaught exception (seen in Chromium with the exception fixture: the badge reads "Raised an exception" and the panel reads "No problems."). Q7 sends students to the Problems tab after a failure. Use a neutral text like the Call tree one ("Problems appear here.") until N5/N6 land.
+- **Scroll test cannot fail.** The N0 test "Call tree shows its panel and hides the console..." (`src/App.test.tsx`): the `scrollTop` assertion passes in jsdom whether the node is hidden, unmounted or kept. The `toBe(consoleNode)` identity check is what catches an unmount, so the test stays valid. The scroll claim is covered in a real browser only for the follow case (`browser-check` item 13), not for keeping the position.
+
+Candidates (outside the list):
+
+- (none)
