@@ -255,6 +255,29 @@ describe("exceptions (F38)", () => {
     expect(inline("exception-caught")).toEqual([]);
   });
 
+  test("a step read as caught=false while the run is live is read again at done: the tracer has marked it caught since", async () => {
+    const b = await startFixtureRun("exception", { live: true });
+    const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+    let finished = false;
+    vi.mocked(command).mockImplementation(((cmd: string, args: Record<string, unknown>) => {
+      const steps = args.steps as number[] | undefined;
+      // caught_updates arrive in a later batch: the row of step 9 reads caught=false until the run is over
+      if (cmd === "get_exceptions_at" && steps?.[0] === 9) {
+        return Promise.resolve([{ step: 9, type: "IndexError", message: "list index out of range", caught: finished, origin: 7 }]);
+      }
+      return impl(cmd, args);
+    }) as never);
+    await mount();
+    await act(() => goTo(9));
+    await vi.waitFor(() => expect(inline("exception-caught")).toEqual([6]));
+    expect(fake.markers).toEqual([]);
+    finished = true;
+    await act(async () => b.emit({ t: "done", status: "exception", steps: b.trace.n }));
+    await vi.waitFor(() => expect(markerLines()).toEqual([2])); // the uncaught origin only
+    await vi.waitFor(() => expect(inline("exception-caught")).toEqual([6]));
+    expect(markerLines()).toEqual([2]);
+  });
+
   test("the underline of the current step is drawn at once while get_exceptions_at is pending, and stays when it fails", async () => {
     await startFixtureRun("exception");
     await mount();

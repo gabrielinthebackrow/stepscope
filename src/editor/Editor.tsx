@@ -154,7 +154,9 @@ export function EditorPane() {
   // Exception underline of the current step and syntax error.
   const exceptionHere = snap && (snap.meta.event === 3) ? snap.meta : null;
   const hereStep = exceptionHere?.idx ?? null;
-  const hereKey = `${runId}:${hereStep}`;
+  // `done` is part of the key: a row read while the run was live may still say caught=false (caught_updates come later), so it is read again.
+  const runDone = run?.status === "done";
+  const hereKey = `${runId}:${hereStep}:${runDone}`;
   useEffect(() => {
     if (runId === undefined || hereStep === null) return;
     let stale = false;
@@ -173,7 +175,7 @@ export function EditorPane() {
   const hereText = row ? `${row.type}: ${row.message}` : null;
   // Only a step that is known to be uncaught, in a finished run, is the solid error. A caught step, one whose
   // answer is missing, and a caught=false step of a live run (provisional until `done`) get the caught style.
-  const hereUncaught = row !== null && !row.caught && run?.status === "done";
+  const hereUncaught = row !== null && !row.caught && runDone;
   const hereCaught = exceptionHere !== null && !hereUncaught ? exceptionHere : null;
   // The syntax error belongs to the text that was run: editing the tab clears it.
   const isEntry = run?.entryTab === tab?.id && run?.source === tab?.text;
