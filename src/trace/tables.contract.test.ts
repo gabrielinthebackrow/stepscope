@@ -187,3 +187,34 @@ describe("the mock locate_call", () => {
     expect(trace.locateCall(-1)).toEqual([]);
   });
 });
+
+describe("the command tables", () => {
+  const root = join(import.meta.dirname, "../..");
+  const read = (path: string): string => readFileSync(join(root, path), "utf8");
+  const handler = /generate_handler!\[([^\]]+)\]/.exec(read("src-tauri/src/lib.rs"))?.[1] ?? "";
+  const commands = handler.split(",").map((c) => c.trim()).filter((c) => c !== "");
+  const tableRows = (text: string): string[] => text.split("\n").filter((line) => line.startsWith("|"));
+
+  test("lib.rs registers the commands that the tables are checked against", () => {
+    expect(commands.length).toBeGreaterThan(20);
+    expect(commands).toContain("get_problems");
+  });
+
+  test("every command of invoke_handler is a row of the TDD 5.1 table", () => {
+    const tdd = read("docs/TDD.md");
+    const section = tdd.slice(tdd.indexOf("### 5.1"), tdd.indexOf("### 5.2"));
+    const rows = tableRows(section);
+    expect(rows.length).toBeGreaterThan(10);
+    // A row names a command as `name(args)` or `name`.
+    const missing = commands.filter((c) => !rows.some((row) => new RegExp("`" + c + "[`(]").test(row)));
+    expect(missing).toEqual([]);
+  });
+
+  test("every command of invoke_handler is a row of the Commands table of docs/ipc.md", () => {
+    const doc = read("docs/ipc.md");
+    const section = doc.slice(doc.indexOf("## Commands"), doc.indexOf("### Run lifecycle"));
+    const rows = tableRows(section);
+    const missing = commands.filter((c) => !rows.some((row) => row.startsWith("| `" + c + "` |")));
+    expect(missing).toEqual([]);
+  });
+});

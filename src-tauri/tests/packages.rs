@@ -383,7 +383,17 @@ async fn hang_pip(h: &Harness) -> Hung {
         pid.to_string_lossy()
     );
     std::fs::write(Path::new(site.trim()).join("sitecustomize.py"), code).unwrap();
-    *h.runner.pip_env.lock().unwrap() = vec![("PIP_INDEX_URL".into(), url)];
+    // The child inherits the environment of the test process, and a caller's `PIP_NO_INDEX=1` or
+    // `PIP_EXTRA_INDEX_URL` would end pip before the cancel: every inherited `PIP_*` setting is
+    // emptied (pip reads an empty value as unset; `PIP_CONFIG_FILE` stays, it keeps the null device
+    // that `install_command` sets), and the loopback index is the only one left.
+    let mut env: Vec<(String, String)> = std::env::vars_os()
+        .filter_map(|(name, _)| name.into_string().ok())
+        .filter(|name| name.starts_with("PIP_") && name != "PIP_CONFIG_FILE")
+        .map(|name| (name, String::new()))
+        .collect();
+    env.push(("PIP_INDEX_URL".into(), url));
+    *h.runner.pip_env.lock().unwrap() = env;
     Hung {
         _listener: listener,
         pid,

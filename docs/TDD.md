@@ -240,17 +240,28 @@ Con `--limit 0` non c'e' soglia.
 |---|---|
 | `start_run(cfg, channel) -> run_id` | Cancella la traccia precedente, avvia il tracer, inoltra gli eventi sul `Channel` |
 | `stop_run(id)` | Registra lo stop, kill dell'albero di processi, attesa della fine del processo, conteggio dei passi letto dal database; esito `stopped` |
+| `close_run(id)` | Chiusura del tab del run o scarto della traccia: kill dell'albero (anche dopo `done`), attesa della fine del processo e delle letture in corso, cancellazione della traccia. L'id non e' piu' valido e non parte nessun evento |
 | `send_input(id, value)` / `continue_run(id, limit)` | Scrive sullo stdin del tracer |
 | `get_steps(id, from, to) -> StepBatch` | Righe da `from` a `to` piu' il keyframe precedente e i delta intermedi, payload come JSON grezzo (`RawValue`, nessun doppio parsing) |
 | `get_output(id, upto)` | Output fino al passo `upto`, paginato |
 | `get_timeline(id, buckets, breakpoints?)` | Per ogni bucket: profondita' massima, flag di eccezione, output e chiamata, e con `breakpoints` anche se una riga indicata vi e' eseguita. Un riepilogo per passo, tenuto per esecuzione e esteso solo con i passi nuovi |
 | `find_step(id, query)` | Ricerca: prossima o precedente esecuzione di una riga, prossimo breakpoint (insieme di righe), step over (`depth <= d`), step out (`depth < d`) |
 | `get_calls(id, parent, offset, limit)` | Albero delle chiamate caricato a richiesta |
+| `locate_call(id, call_id)` | Le chiamate dalla radice a `call_id`, ciascuna con la sua posizione tra i figli del genitore, per aprire l'albero fino a quella chiamata |
 | `get_exceptions(id)` | Elenco delle eccezioni, ogni riga con il passo `origin` in cui l'eccezione e' stata sollevata |
 | `get_exceptions_at(id, steps)` | Ultima riga di eccezione di ciascun passo richiesto, senza traceback: usata dal refresh live al posto di `get_exceptions` |
+| `get_problems(id, offset, limit)` | Le eccezioni raggruppate per origine (una riga per propagazione), senza traceback, paginate, con il gruppo non catturato finale |
+| `get_traceback(id, origin)` | Traceback completo del gruppo sollevato al passo `origin`, o `null` |
+| `get_files(id)` | File della traccia (`file_id`, percorso, testo): da richiedere di nuovo dopo `progress` per i file importati piu' tardi |
 | `cancel_start()` | Annulla gli `start_run` non ancora spawnati (Stop durante la preparazione del venv) |
+| `get_app_interpreter()` | Percorso assoluto del Python dell'ambiente dell'app, l'interprete predefinito di `RunConfig.interpreter` |
+| `list_project_files(root)` | File `.py` della cartella di progetto per la barra laterale: percorsi relativi ordinati, cartelle di ambienti e `.git` escluse, al massimo 5000 |
+| `write_text_file_atomic(path, text)` | Salvataggio di un file dell'editor: file temporaneo sincronizzato e rename; un errore lascia il file com'era |
+| `get_update_status()` | Esito dell'unica verifica di aggiornamento all'avvio (solo build installate, mai in debug): le informazioni sulla versione nuova o `null` |
+| `install_update()` | Scarica l'aggiornamento, ne verifica la firma e lo installa. Rifiutato con `run_active` o `install_running` se c'e' un run o un'installazione di pacchetti, con `update_failed` se il download o la firma falliscono |
 | `list_interpreters(root)` | Interprete dell'app, PATH (`python3`, `python`, `py -0p` su Windows), `.venv`/`venv` di `root` (cartella assoluta del progetto, o `null`), ambienti conda (`conda env list --json`) |
 | `pip_list()` / `pip_install(spec)` | Sull'ambiente dell'app, output in streaming sul Channel. `spec` e' un elenco di pacchetti PEP 508 separati da spazi (niente URL, percorsi, opzioni). Risultato `{status: ok \| failed \| cancelled, code, message}`; `message` e' l'ultima riga `ERROR:` di pip. Uno alla volta, mai durante un run (dettagli in `docs/ipc.md`) |
+| `pip_cancel()` | Termina l'albero di processi dell'installazione in corso, che risolve `cancelled`; senza installazione non fa nulla |
 
 La lettura del database avviene su un pool di connessioni in sola lettura (WAL permette letture concorrenti alla scrittura del tracer). Le query lunghe girano in `spawn_blocking`.
 

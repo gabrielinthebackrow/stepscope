@@ -1295,7 +1295,7 @@ Common to X1 and X2: the step 4 harness (`npm run e2e`, `e2e/run.mjs`, `e2e/wdio
 - torch and other library objects with real libraries (torch was not run here; the claim that a tensor shows its type only comes from reading the code): step 8 verification.
 - Step 4 minors and candidates, as assigned in scout-candidates section 3 (the C2 multi-line prompt, the N6 traceback placement and the E1 last-step bar of the step 4 fix lane are now S7, S9 and S13). Step 6: limit validation, locale of counts, the Italian plural badge, the E4 notice. Step 7: rustfmt drift, the cfg-gated `Running` dead code, bundle targets, e2e scratch left on SIGINT. Step 8: timing-based tests and weak assertions, `get_calls` and `get_problems` paging, the `Run::end` read guard, stale `pressed`, right or middle click jumps, a trace tab next to a file tab of the same file, no tab for a file not yet in `run.files`.
 - Saving over another user's writable file in a sticky folder (EPERM at the rename, P2 candidate): step 8; not an ordinary student case, and the save fails with an error, it loses nothing.
-- Doc pass: known-issues "No UI code reads `exceptions.traceback`" (false since the Problems panel), the "F8/Shift+F8 exact targets" and "raw_output decoding across 8 KB" test gaps, the "tests skip as root" wording: step 8.
+- Doc pass: known-issues "No UI code reads `exceptions.traceback`" (false since the Problems panel), the "F8/Shift+F8 exact targets" and "raw_output decoding across 8 KB" test gaps, the "tests skip as root" wording: done by H18 (steps 6 and 7).
 
 **Accepted, no work (Q15, Q17)**
 - Index and column names, MultiIndex labels, `Period`, ndarray subclasses, `pd.Index` and `pd.Timestamp` cards, numpy scalars as separate cards, `"nan"` versus NaN, DataFrame head only: known-issues entries written by V4.
@@ -2693,13 +2693,12 @@ Common to the lane: the local tests are in `scripts/config.test.ts` (created by 
 - N2 at 16 ms with `STEPSCOPE_N2_SCALE=1` on reference hardware (A3).
 - Native checks not reachable from CI: conda activation on Windows, `py -0p`, the WindowsApps alias, the macOS `/usr/bin/python3` installer prompt, the AppImage mounted twice, Gatekeeper on a quarantined download.
 - torch and other library objects with real libraries.
-- Layout memory (slot positions for the whole trace are a TDD 6.2 requirement; known-issues "Layout memory is not bounded").
 - Edge cases that need unusual input (scout-candidates section 2D): the 3.11 `IndexError` at `tracer.py:432` (`gen.throw` into a `yield from`, 3.11 only); the Debian `dist-packages` leak (a project opened at `/`); nested `except*` groups; the late live `get_problems` reply after `done` (a wrong badge for under a second); save after the tab closed with a non-modal Save As dialog.
 - From the step 5 lanes: S3 (`.pyc` in excluded folders); `get_calls` on a very wide parent beyond T17; route B for sections and a cell budget per snapshot (only if trace size needs them).
 - Step 5 lane minors: in Packages, the pending state and the stale table after an install, the install log not following the output, the silent `pip_cancel` rejection (`Packages.tsx:88`, harmless), the missing client test of `pipInstall`; the fixed waits of the X1 and X2 specs; U3's `loaded` flag staying false; the caught tick spilling in `src/timeline/draw.ts`; the `(2,0,3)` control row of the section control; the S14 mock rule.
 
 **Decided against (no work)**
-- "Reset to defaults" (Q1), shortcut remapping (Q4), translated Monaco menus (Q6), a manual "Check for updates" and an off switch (Q11), a modal at start for updates (Q12), in-app install for deb and rpm (Q14), restoring unsaved text, traces, breakpoints or panel sizes (Q10), conda discovery outside PATH (Q23, known-issues only).
+- "Reset to defaults" (Q1), shortcut remapping (Q4), translated Monaco menus (Q6), a manual "Check for updates" and an off switch (Q11), a modal at start for updates (Q12), in-app install for deb and rpm (Q14), restoring unsaved text, traces, breakpoints or panel sizes (Q10), conda discovery outside PATH (Q23, known-issues "Conda environments are found only with conda on PATH"), bounding the layout memory (slot positions for the whole trace are a TDD 6.2 requirement, by design; known-issues "Layout memory is not bounded").
 
 **Not in the PRD**
 - Code signing with an Apple or Windows certificate, notarization, telemetry, a branch protection rule (optional user action).
@@ -2747,7 +2746,7 @@ Open on purpose, documented in `docs/known-issues.md` (do not chase; stability f
 - The `next` arrows of a chain built through `__init__` that wraps into another lane (`head = Node(i, head)` with 15 nodes) and an arrow from a variable into the middle of a chain (`cur`) may cross cards.
 - Arrows from the items of a list or dict are curves and cross the items before them on the row.
 - A card that outgrows its room, or whose size swings across its home size, moves itself and returns when the step is shown again.
-- The layout memory is not bounded (positions for the whole trace); the cache of states is not bounded by bytes (frontend#17, step 8).
+- The layout memory is not bounded: positions for the whole trace are a TDD 6.2 requirement, by design (known-issues "Layout memory is not bounded"). The cache of states is bounded by an estimate of its bytes (H8, frontend#17).
 - Fit shows a long chain or a deep tree whole but small.
 
 ## Phase A editor and files: status and candidates
@@ -3479,6 +3478,22 @@ Minor findings:
 Candidates (outside the list):
 - Accessibility: once a long error reaches the `max-h-20` cap, the banner text span in `src/App.tsx` is a scroll area without keyboard focus (no `tabIndex`; WebKitGTK does not focus scroll areas). Keyboard-only users cannot scroll it. `tabIndex={0}` on the span would fix it.
 - One of three e2e runs of `banner.spec.mjs` exited 1 while its summary said 1 spec file passed (2 passing); the rerun exited 0. Cause unknown (the log was deleted); it looks like a flaky e2e teardown unrelated to T11.
+
+## Steps 6-7 lane 19 Rust tests, package codes, strings and doc pass: status and candidates
+
+Closed: H7 (Rust timing tests wait for the condition), EC2 (`package_spec_invalid` with reasons), T19 (`hang_pip` clears inherited `PIP_*`), LG6 (dynamic i18n keys and the rendered App), H18 (doc entries and command tables). All points closed.
+
+Minor findings:
+- H7, non-Linux coverage: `assert_nothing_spawned` (`src-tauri/tests/runner.rs`, near the top) does nothing off Linux, so `a_start_cancelled_during_the_environment_preparation_never_spawns` and `a_cancel_that_comes_right_before_the_spawn_still_refuses_the_start` no longer check that the program did not run on macOS and Windows (the old marker file did). On Windows `process_alive` is false as soon as the process exits, before tokio reaped it, so `wait_reaped` may let the `close_waits_*` tests miss m1-m3 there. `a_suspended_process_is_contained_and_resumed` was not compiled or run (no Windows host).
+- H7, leak on failure: in `stop_spares_a_process_whose_environment_only_contains_the_marker` the siblings are Python loops that append every 10 ms and are killed only on the success path. After a failed assertion they run until the tempdir is removed, and a sibling can recreate its file during `remove_dir_all`, which leaves the loop running. A drop guard would fix it. `docs/known-issues.md:130` still describes `sleep 300` children that leak for 5 minutes.
+- LG6: keys chosen by a ternary are in no test: `CallTree.tsx:311` (`callTree.collapse`/`expand`) and `:331` (`callTree.interrupted`/`running`). The literal scan (`\bt\(\s*"`) skips them and the App render shows them only briefly, so deleting them from both catalogs passes all tests. List them in a family test, or scan the literals inside `t(...)`.
+- LG6: `looksLikeKey` in `src/i18n/i18n.test.ts` needs a dot, so a missing top-level key (`appName`, `TopBar.tsx:67`) is not caught by the App render (the parity and literal tests catch it). The notice test compares the catalog with a hard-coded list, not with `controller.ts`: a new `timeline.notice.*` string passed to `findAndGo` without a catalog entry passes it.
+- H18, strictness: the TDD 5.1 check in `src/trace/tables.contract.test.ts` (regex `` `name[`(] `` on any table row) passes when a command is only mentioned in another row (`get_exceptions` in the `get_exceptions_at` row, `start_run` in the `cancel_start` row). Matching the first cell (`/^\| `name[`(]/`) would make it strict. The ipc.md Commands-table check passes without the fix (that table already had every command); the real gap there was the N = 0 sentence, which no table test sees.
+- H18, stale docs: `docs/ipc.md` "Differences from the TDD" (lines 138 and 146) still says `get_files`, `get_problems`, `get_traceback` and `locate_call` are added, but TDD 5.1 now lists them. The "Command rules" N = 0 bullet there lacks `locate_call` and `get_traceback`, unlike the corrected convention sentence at line 15. `docs/plan-next-steps.md:2966` (Step 4 lane 5 section) still lists "No UI code reads `exceptions.traceback`" as open.
+- H18: the TDD 5.1 table has rows for `get_update_status` and `install_update`, which are not in this branch's `invoke_handler` (UP3/UP4 elsewhere), so the test cannot check them yet.
+
+Candidates (outside the list):
+- With more inherited pip variables (for example `PIP_QUIET`, `PIP_FIND_LINKS`) three `tests/packages.rs` tests fail: `pip_list_names_pip_in_the_app_environment`, `pip_never_imports_modules_from_the_launch_folder`, `installs_a_package_and_a_run_imports_it_and_a_missing_one_fails`. They call `pip_list` or `pip_install` directly, not `hang_pip`. With only `PIP_NO_INDEX=1` (T19's case) all pass.
 
 ## Steps 6-7 lane 21 CI workflow: status and candidates
 

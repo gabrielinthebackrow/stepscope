@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::{Child, Command};
 
+use crate::interpreters::coded;
 use crate::pyenv;
 use crate::trace::Res;
 use crate::tree::{Tree, TAG_VAR};
@@ -27,39 +28,60 @@ const FORBIDDEN: [char; 5] = ['@', '/', '\\', ':', ';'];
 const OPERATORS: [&str; 7] = ["==", "!=", ">=", "<=", "~=", "<", ">"];
 
 /// Splits a spec on whitespace into items that are safe to pass to pip after `--`: each is a
-/// PEP 508 name, optional extras in `[...]` and optional comma-separated version specifiers.
+/// PEP 508 name, optional extras in `[...]` and optional comma-separated version specifiers. A
+/// refusal is the coded error `package_spec_invalid {spec, reason}`: `reason` is `empty`,
+/// `too_long`, `option`, `url_or_path`, `marker` or `name`, and `spec` is the spec for the first
+/// two and the item at fault for the others.
 pub fn parse_spec(spec: &str) -> Res<Vec<String>> {
+    let refuse = |spec: &str, reason: &str, message: String| {
+        coded(
+            "package_spec_invalid",
+            serde_json::json!({"spec": spec, "reason": reason}),
+            &message,
+        )
+    };
     if spec.chars().count() > MAX_LEN {
-        return Err(format!(
-            "the package spec is longer than {MAX_LEN} characters"
-        ));
+        let message = format!("the package spec is longer than {MAX_LEN} characters");
+        return Err(refuse(spec, "too_long", message));
     }
     let items: Vec<String> = spec.split_whitespace().map(str::to_owned).collect();
     if items.is_empty() {
-        return Err("the package spec is empty".into());
+        return Err(refuse(spec, "empty", "the package spec is empty".into()));
     }
     for item in &items {
-        check_item(item).map_err(|reason| format!("{item:?} is not a package name: {reason}"))?;
+        check_item(item).map_err(|(reason, why)| {
+            refuse(
+                item,
+                reason,
+                format!("{item:?} is not a package name: {why}"),
+            )
+        })?;
     }
     Ok(items)
 }
 
-fn check_item(item: &str) -> Result<(), String> {
+/// `Err` is the reason code and the English detail.
+fn check_item(item: &str) -> Result<(), (&'static str, String)> {
     if item.starts_with('-') {
-        return Err("options are not allowed".into());
+        return Err(("option", "options are not allowed".into()));
     }
     if let Some(c) = item.chars().find(|c| FORBIDDEN.contains(c)) {
-        return Err(format!("{c:?} is not allowed (no URLs, paths or markers)"));
+        let reason = if c == ';' { "marker" } else { "url_or_path" };
+        let why = format!("{c:?} is not allowed (no URLs, paths or markers)");
+        return Err((reason, why));
     }
+    let bad = |why: String| ("name", why);
     let (name, rest) = item.split_at(
         item.find(['[', '=', '!', '<', '>', '~'])
             .unwrap_or(item.len()),
     );
-    check_name(name)?;
+    check_name(name).map_err(bad)?;
     let specifiers = match rest.strip_prefix('[') {
         Some(inside) => {
-            let (extras, after) = inside.split_once(']').ok_or("the extras are not closed")?;
-            extras.split(',').try_for_each(check_name)?;
+            let (extras, after) = inside
+                .split_once(']')
+                .ok_or_else(|| bad("the extras are not closed".into()))?;
+            extras.split(',').try_for_each(check_name).map_err(bad)?;
             after
         }
         None => rest,
@@ -67,7 +89,10 @@ fn check_item(item: &str) -> Result<(), String> {
     if specifiers.is_empty() {
         return Ok(());
     }
-    specifiers.split(',').try_for_each(check_specifier)
+    specifiers
+        .split(',')
+        .try_for_each(check_specifier)
+        .map_err(bad)
 }
 
 /// Letters and digits, with `.`, `_` and `-` inside only.
@@ -357,6 +382,66 @@ mod tests {
             assert!(parse_spec(spec).is_err(), "{spec:?}");
         }
         assert!(parse_spec(&"a".repeat(200)).is_ok());
+    }
+
+    /// The `code`, `reason` and `spec` of the coded error that `parse_spec` returns for `spec`.
+    fn refusal(spec: &str) -> (String, String, String) {
+        let error = parse_spec(spec).unwrap_err();
+        let json: serde_json::Value = serde_json::from_str(&error).expect(&error);
+        let text = |v: &serde_json::Value| v.as_str().unwrap().to_owned();
+        (
+            text(&json["code"]),
+            text(&json["params"]["reason"]),
+            text(&json["params"]["spec"]),
+        )
+    }
+
+    #[test]
+    fn a_refused_spec_is_a_coded_error_with_a_reason() {
+        let long = "a".repeat(201);
+        for (spec, reason, offending) in [
+            ("", "empty", ""),
+            ("  ", "empty", "  "),
+            (long.as_str(), "too_long", long.as_str()),
+            ("-r x", "option", "-r"),
+            (
+                "numpy --index-url=http://x",
+                "option",
+                "--index-url=http://x",
+            ),
+            ("foo@http://h/f.whl", "url_or_path", "foo@http://h/f.whl"),
+            ("./pkg", "url_or_path", "./pkg"),
+            (r"C:\pkg", "url_or_path", r"C:\pkg"),
+            (
+                "numpy;python_version<'3'",
+                "marker",
+                "numpy;python_version<'3'",
+            ),
+            ("num py=1", "name", "py=1"),
+            ("_x", "name", "_x"),
+            ("pandas[a", "name", "pandas[a"),
+            ("numpy==", "name", "numpy=="),
+        ] {
+            assert_eq!(
+                refusal(spec),
+                (
+                    "package_spec_invalid".into(),
+                    reason.into(),
+                    offending.into()
+                ),
+                "{spec:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_message_of_a_refusal_stays_in_english() {
+        let error = parse_spec("-r x").unwrap_err();
+        let json: serde_json::Value = serde_json::from_str(&error).unwrap();
+        assert_eq!(
+            json["message"],
+            "\"-r\" is not a package name: options are not allowed"
+        );
     }
 
     #[test]

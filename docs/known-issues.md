@@ -32,11 +32,11 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 ## Rust core phase
 
 - **Old runtime folders stay.** The app copies the bundled Python to `<app_data>/runtime/<version>/python` (about 110 MB per Python version); folders of older versions are never deleted (`src-tauri/src/pyenv.rs`).
+- **Conda environments are found only with conda on PATH.** `list_interpreters` lists them with `conda env list --json`. An app started from the desktop menu or the Dock often has no `conda` on its PATH, so those environments are missing from the selector. Nothing changes in 1.0.0: choose "Custom path..." and type the `python` of the environment (for example `~/miniconda3/envs/NAME/bin/python`).
 - **Environment of a user interpreter.** The app interpreter runs without `PYTHONHOME` and `PYTHONPATH`. A user interpreter runs without `PYTHONHOME` and keeps the user's `PYTHONPATH` minus its entries under `$APPDIR` (dropped when nothing is left). `$APPDIR` entries are also dropped from `PATH` and `LD_LIBRARY_PATH` for both (`src-tauri/src/pyenv.rs`).
 - **Test gaps.** Not asserted:
   - deletion of the WAL sidecars;
-  - `clean_python_env` keeping outside PATH entries and removing all-APPDIR variables;
-  - `raw_output` UTF-8 decoding across 8 KB read boundaries.
+  - `clean_python_env` keeping outside PATH entries and removing all-APPDIR variables.
 
 - **Descendants that cannot be found.** Unix stop and close reach children outside the process group through the parent chain: on Linux also through the `STEPSCOPE_RUN` tag in their environment, on macOS from the tracer's pid (`proc_listchildpids`, each pid rechecked by start time before it is signalled). A child that started in its own session (`start_new_session=True`) is stopped as long as its parent chain to the tracer is intact. On macOS an orphan whose parent exited before the stop survives, and so does any descendant on a Unix other than Linux and macOS. On Linux one that also cleared its environment and lost its parent survives too. Retired runs cancel their pipe readers, so a survivor cannot keep the run alive (`src-tauri/src/tree.rs`). The macOS code was tested only by the `native.yml` runner (`tests/runner.rs`, `stop_kills_a_detached_child_within_a_second` and `close_kills_a_detached_child_within_a_second`); an orphan is not covered there.
 - **Windows paths are not run.** Job Object setup with a suspended process (`tree.rs`), the deletion retry with an open reader (`runner.rs`) and the `#[cfg(windows)]` tests in `tests/runner.rs` (suspended process contained and resumed, descendant of the first line killed) could not run or be compiled here. The forced containment failure is tested on every platform through `Runner::fail_containment`, but not with a real Job Object error. `tree.rs` was compiled for `x86_64-pc-windows-gnu` in a scratch crate: the full crate does not build for that target without a mingw C compiler for the bundled SQLite.
@@ -48,8 +48,6 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 - **Quit paths that bypass the close request (macOS).** The Quit menu item and Cmd+Q are routed to the guarded window close (`on_menu_event`, `route_quit` in `src-tauri/src/lib.rs`), covered by unit tests of the routing on both sides. Not covered: Quit from the Dock icon menu and the OS logout or shutdown, which end the app through the platform. The routing was not run on a Mac (the menu is built there only; the Linux tests build the same replacement on a menu with a predefined Quit item).
 - **Window close guard and breakpoints are only unit tested.** The close-request handler and the dialog run against a mocked Tauri window, and the breakpoint tracking against a fake Monaco in the pane tests (the stickiness and change events are also tested against real Monaco in `src/editor/breakpoints.test.ts`). A real installed-app check (close with unsaved tabs, insert a line above a breakpoint) belongs to the E2E suite (TDD 10 step 8).
 - **Test gaps.** Not checked or asserted:
-  - i18n template keys;
-  - F8/Shift+F8 exact targets;
   - the default CACHE_SIZE of 2000;
   - the 600 ms amber flash;
   - Escape with a non-empty editor selection, which needs the E2E suite (TDD 10 step 8). The fix (a capture-phase listener) is covered only by a jsdom test.
@@ -112,7 +110,7 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 
 ## Traceback scrub round
 
-- **Caught EOFError row keeps tracer frames.** In `try: input() / except EOFError: ...` the stored traceback of the caught `EOFError` row still contains `stepscope_tracer/ipc.py`. Only the `uncaught` row is scrubbed (TDD 4.3). No UI code reads `exceptions.traceback`.
+- **Caught EOFError row keeps tracer frames.** In `try: input() / except EOFError: ...` the stored traceback of the caught `EOFError` row still contains `stepscope_tracer/ipc.py`. Only the `uncaught` row is scrubbed (TDD 4.3). The Problems panel shows this traceback (`get_traceback`), so a caught `EOFError` from `input()` shows those frames there.
 
 ## Frontend review round (reload, close, step 0, timeline, console gaps)
 
@@ -151,7 +149,7 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 - **Not tested natively on Windows or macOS.** `write_text_file_atomic` is tested on Linux (Rust integration tests with an injected failure after a partial write, and the command in a mock app). Windows needs the rename to replace an existing file, which `std::fs::rename` does; that was not run there.
 - **The folder is not synced after the rename.** After a power loss the old file may come back, never a partial one.
 - **Only the mode of a replaced file is kept.** Owner and extended attributes of a replaced file are not kept (only the mode is); a hard link to the file is broken by the replacement.
-- **A read-only folder, or a file of another user in a sticky folder, is saved in place, without the atomic guarantee.** When no temporary file can be created in the folder (permission denied or read-only filesystem), or the rename of the temporary file over the file is denied (a sticky folder such as `/tmp` with a writable file of another user), and the file itself is writable, the file is truncated and rewritten, with its old bytes kept in memory and put back if the write fails. A crash or power loss in the middle of that write leaves a partial file; no backup can be kept beside the file because the folder is read-only. A new file in such a folder is refused. The read-only folder tests skip when run as root, which writes anywhere; the sticky folder test runs only as root, which it needs to drop to uid 65534.
+- **A read-only folder, or a file of another user in a sticky folder, is saved in place, without the atomic guarantee.** When no temporary file can be created in the folder (permission denied or read-only filesystem), or the rename of the temporary file over the file is denied (a sticky folder such as `/tmp` with a writable file of another user), and the file itself is writable, the file is truncated and rewritten, with its old bytes kept in memory and put back if the write fails. A crash or power loss in the middle of that write leaves a partial file; no backup can be kept beside the file because the folder is read-only. A new file in such a folder is refused. The tests that need a folder the user cannot write skip when run as root, which writes anywhere; the sticky folder test runs only as root, which it needs to drop to uid 65534; the others inject the failure and run as root too.
 - **The command ignores the fs plugin's scope.** It writes any absolute path the window asks for (the plugin limited writes to `$HOME` and dialog picks). The window loads only the app's own pages.
 
 ## Source encoding round
