@@ -742,6 +742,46 @@ async fn locate_call_gives_nothing_for_the_id_of_a_module_scope_frame() {
     assert!(!trace::locate_call(&run.db, n, ids[0]).unwrap().is_empty());
 }
 
+/// A finished run whose `calls` table has `wide` children of call 1 (ids from 1000, readable) and
+/// 5 more that start at or after the readable steps.
+async fn run_with_wide_parent(h: &Harness, wide: u64) -> (std::sync::Arc<stepscope_lib::runner::Run>, u64) {
+    let (run, _) = h.finished("x = 1\n").await;
+    let n = run.readable();
+    let mut conn = rusqlite::Connection::open(&run.db).unwrap();
+    let tx = conn.transaction().unwrap();
+    {
+        let mut insert = tx.prepare("INSERT INTO calls VALUES (?1, 1, 'f', 1, 1, ?2, ?2, NULL)").unwrap();
+        for i in 0..wide {
+            insert.execute([1000 + i, 1]).unwrap();
+        }
+        for i in 0..5 {
+            insert.execute([1000 + wide + i, n]).unwrap();
+        }
+    }
+    tx.commit().unwrap();
+    (run, n)
+}
+
+#[tokio::test]
+async fn get_calls_on_a_parent_with_200000_children_stays_fast() {
+    let h = Harness::new();
+    let (run, n) = run_with_wide_parent(&h, 200_000).await;
+    let page = |offset| {
+        let start = std::time::Instant::now();
+        let page = trace::get_calls(&run.db, n, 1, offset, 100).unwrap();
+        (serde_json::to_value(page).unwrap(), start.elapsed())
+    };
+    let (first, _) = page(0);
+    assert_eq!(first["total"], 200_000); // the 5 calls past the readable steps are not counted
+    let (deep, took) = page(150_000);
+    assert_eq!(deep["calls"].as_array().unwrap().len(), 100);
+    assert_eq!(deep["calls"][0]["id"], 1000 + 150_000);
+    assert_eq!(deep["calls"][99]["id"], 1000 + 150_099);
+    // Measured: 27 ms in a release build (150 ms in a debug build). The bound only catches a
+    // change that makes the page much slower, such as a scan per page of every sibling.
+    assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+}
+
 #[tokio::test]
 async fn a_run_with_only_caught_exceptions_has_no_uncaught_problem() {
     let h = Harness::new();
