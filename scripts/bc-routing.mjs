@@ -5,9 +5,9 @@
 // P9 (corridor rules): an arrow from a card never runs over the text of its own card, at any step of the programs with classes whose
 // method cards stand above the class (not the arrows from a list, tuple, set or dict: those have no corridor, TDD 6.2.4, so a target
 // placed over their columns gets a curve).
-// P10 (targets to the left): at any step of aliasing no arrow to a card on the left runs over the head of a card other than its
-// target, and at any step of lru none comes near the dot of another arrow. Both are asserted for the arrows to a card on the left; the
-// arrows to other targets (curves through the cards of a row, V4/P5) are counted and shown, not asserted. A target wholly on the left
+// P10 (targets to the left): at any step of aliasing no arrow, to the left or not, runs over the head of a card other than its
+// target, and at any step of lru no arrow to a card on the left comes near the dot of another arrow (the arrows to other targets, V4/P5,
+// are counted and shown, not asserted). A target wholly on the left
 // is entered from its right edge (lru), also on the routes of the tracks (P7), and an arrow from the item of a wide list to a card on
 // its left does not run along the items of its own list.
 //
@@ -252,26 +252,17 @@ async function checkOwnText(browser, url, check) {
     check(arrows > 0 && over.length === 0, `${name}: no arrow runs over the text of its own card at any of ${total} steps (${arrows} arrows from instances and classes; ${over.length} over text: ${over.slice(0, 4).join("; ")})`);
   }
 
-  // P10 asserts the arrows to a card on the left of the dot. The arrows to the right (from list and dict items through the cards of their
-  // siblings on the row) are V4 (P5): counted and shown in the message, not asserted.
+  // P10: every arrow at every step of aliasing (VC-1: P5 removed the arrows through the cards of a row, V4).
   const heads = [];
-  let lefts = 0;
-  let rightHeads = 0;
-  const rightSteps = new Set();
+  let arrows = 0;
   const aliasing = await walk(browser, url, "aliasing", (geo, step) => {
     for (const a of buildArrows(geo)) {
-      const left = toLeft(a, geo.cards);
-      if (left) lefts++;
+      arrows++;
       const cards = overHeads(a, geo.cards);
-      if (cards.length === 0) continue;
-      if (left) heads.push(`${step}: ${a.from?.label} over ${cards.join(",")}`);
-      else {
-        rightHeads++;
-        rightSteps.add(step);
-      }
+      if (cards.length > 0) heads.push(`${step}: ${a.from?.label} -> ${a.to} over ${cards.join(",")}`);
     }
   });
-  check(heads.length === 0, `aliasing: no arrow to a card on the left runs over the head of another card (own card included), at any of ${aliasing} steps (${lefts} arrow-steps to the left; ${heads.length} over a head: ${heads.slice(0, 4).join("; ")}; not asserted, V4/P5: ${rightHeads} arrow-steps to other targets over a head, at ${rightSteps.size} steps)`);
+  check(arrows > 0 && heads.length === 0, `aliasing: no arrow runs over the head of a card other than its target, at any of ${aliasing} steps (${arrows} arrow-steps; ${heads.length} over a head: ${heads.slice(0, 4).join("; ")})`);
 
   // An arrow from an item of a wide list to a card on its left leaves the dot by 50 px: it does not run along the items of its own list.
   {
