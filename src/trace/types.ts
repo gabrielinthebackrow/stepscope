@@ -46,7 +46,10 @@ export interface Frame {
   name: string;
   file_id: number;
   line: number;
-  /** In definition order. */
+  /**
+   * In definition order. A comprehension that runs in the frame (inlined, Python 3.12 and later) has its variables last, under
+   * the key `"comp:" + name`: not a Python name, so it never meets a variable of the frame that has the same name.
+   */
   vars: Record<string, Value>;
   /** Only on a `return` step that is not an exception unwind. */
   ret?: Value;

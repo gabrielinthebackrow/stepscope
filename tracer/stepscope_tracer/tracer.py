@@ -148,6 +148,73 @@ def has_handler(frame):
     return any(e.start <= at < e.end and e.target != wrapper and not only_reraises(code, e.target) for e in entries)
 
 
+# CPython 3.12 and later run a list, set or dict comprehension in the frame that holds it (PEP 709): its variables
+# are fast locals of that frame, saved by LOAD_FAST_AND_CLEAR at the start and restored at the end.
+INLINES_COMPREHENSIONS = sys.version_info >= (3, 12)
+LOAD_FAST_AND_CLEAR = dis.opmap.get("LOAD_FAST_AND_CLEAR", -1)
+COMPREHENSION_SPANS = {}  # code object -> spans, see comprehension_spans
+
+
+def restored_names(insts, i):
+    """(names, offset of the RERAISE) of the handler at insts[i] if it gives names back to the frame (SWAP, POP_TOP,
+    an optional SWAP, STORE_FAST for each name, RERAISE: what the interpreter runs when an inlined comprehension
+    raises), else None."""
+    ops = [x.opname for x in insts[i:i + 3]]
+    if ops[:2] != ["SWAP", "POP_TOP"]:
+        return None
+    j = i + 2 + (ops[2:] == ["SWAP"])
+    names = []
+    while j < len(insts) and insts[j].opname == "STORE_FAST":
+        names.append(insts[j].argval)
+        j += 1
+    return (names, insts[j].offset) if names and j < len(insts) and insts[j].opname == "RERAISE" else None
+
+
+def stored_names(insts, start, end):
+    """The names that the instructions from offset start up to end store into (a fast local or a cell)."""
+    names = set()
+    for x in insts:
+        if start <= x.offset < end:
+            if x.opname == "STORE_FAST_STORE_FAST":
+                names.update(x.argval)
+            elif x.opname == "STORE_FAST_LOAD_FAST":
+                names.add(x.argval[0])
+            elif x.opname in ("STORE_FAST", "STORE_DEREF"):
+                names.add(x.argval)
+    return names
+
+
+def comprehension_spans(code):
+    """[(start, end, names)] of the inlined comprehensions of the code: while f_lasti is in start..end the names are
+    the comprehension's own, not the frame's. The names are in the order of the code (the outer loop variable
+    first), and the comprehensions are in the order of their start, so that a nested one comes after the one that
+    holds it. The table of the handlers tells: a comprehension is the try block whose handler restores the names
+    that it saved. The span goes up to the first instruction after the block, where the variable still holds the
+    last value, and the handler's code is a span too (a comprehension that raised has not given its names back
+    yet). A name that the comprehension only reads (the interpreter also saves those of a class body that it must
+    not see) is not its own. Nested comprehensions have spans of their own."""
+    spans = COMPREHENSION_SPANS.get(code)
+    if spans is None:
+        spans = COMPREHENSION_SPANS[code] = []
+        if INLINES_COMPREHENSIONS and code.co_exceptiontable and LOAD_FAST_AND_CLEAR in code.co_code[::2]:
+            insts = list(dis.get_instructions(code))
+            index = {x.offset: i for i, x in enumerate(insts)}
+            entries = dis._parse_exception_table(code)
+            targets = {e.target for e in entries}
+            body = {}  # handler -> (start, end) over the entries that lead to it, the handlers' own code left out
+            for e in entries:
+                if e.start not in targets and e.target in index:
+                    first, last = body.get(e.target, (e.start, e.end))
+                    body[e.target] = (min(first, e.start), max(last, e.end))
+            for target, (start, end) in sorted(body.items(), key=lambda item: item[1]):
+                restored = restored_names(insts, index[target])  # the handler stores the names in reverse
+                stored = restored and stored_names(insts, start, end)
+                names = restored and [n for n in reversed(restored[0]) if n in stored]
+                if names:
+                    spans += [(start, end, names), (target, restored[1], names)]
+    return spans
+
+
 def ends_loop(t, tb, frame):
     """Whether the exception raised in this frame (the __next__ or __anext__ of a class) is the end of the for
     or async for that called it: raised here, in a function that has no handler to catch it, so the loop
@@ -338,7 +405,7 @@ class Entry:
     again has a new one, a bare raise does not); pending: Held exceptions raised before it.
     """
     __slots__ = ("frame", "fid", "file_id", "name", "module", "rows", "exc", "handled", "raised",
-                 "tb", "pending", "depth", "namespace", "ends_loop")
+                 "tb", "pending", "depth", "namespace", "ends_loop", "outer")
 
     def __init__(self, frame, fid, file_id, depth):
         self.frame = frame
@@ -355,17 +422,55 @@ class Entry:
         self.pending = []
         self.namespace = None
         self.ends_loop = False  # the frame leaves with the StopIteration that ends a for (no row, no return value)
+        self.outer = {}  # function frame: the values that its names, which a comprehension also binds, had before it
 
     def variables(self):
-        """The dict of the variables of the frame. Where reading f_locals is not safe (see
-        LOCALS_WRITE_BACK_BUG) the dict of a module or class body is read once, at its first step,
-        and kept: it is the same live dict for the whole life of the frame."""
+        """The dict of the variables of the frame. From 3.12 the dict of a module or class body is read once, at its
+        first step, and kept: it is the same live dict for the whole life of the frame, and f_locals is not it while an
+        inlined comprehension runs (3.13: only the comprehension's variables; 3.12.0 to 3.12.9: reading it also
+        overwrites those variables, see LOCALS_WRITE_BACK_BUG)."""
         frame = self.frame
-        if LOCALS_WRITE_BACK_BUG and not frame.f_code.co_flags & inspect.CO_OPTIMIZED:
+        if INLINES_COMPREHENSIONS and not frame.f_code.co_flags & inspect.CO_OPTIMIZED:
             if self.namespace is None:
                 self.namespace = frame.f_locals
             return self.namespace
         return frame.f_locals
+
+    def scopes(self):
+        """(variables, comp): the variables of the frame and, apart, the ones of an inlined comprehension that is
+        running in it (None if none). A comprehension variable is not a variable of the frame, even where it has the
+        name of one: a function's own x keeps the value that it had before the comprehension, a module's or class's
+        own names stay as they are. The comprehension's variables of a module or class body cannot be read where
+        LOCALS_WRITE_BACK_BUG is."""
+        frame = self.frame
+        code = frame.f_code
+        spans = comprehension_spans(code) if INLINES_COMPREHENSIONS else None
+        if not spans:
+            return self.variables(), None
+        active = dict.fromkeys(n for start, end, names in spans if start <= frame.f_lasti <= end for n in names)
+        if not code.co_flags & inspect.CO_OPTIMIZED:
+            if not active or LOCALS_WRITE_BACK_BUG:
+                return self.variables(), None
+            namespace = self.variables()
+            held = frame.f_locals
+            if held is namespace:  # all of the comprehension's variables are unbound: f_locals is the namespace itself
+                return namespace, None
+            comp = {n: held[n] for n in active if n in held}
+            return namespace, comp or None
+        held = frame.f_locals
+        if not active:
+            self.outer = {n: held[n] for _, _, names in spans for n in names if n in held}
+            return held, None
+        own = {}
+        comp = {n: held[n] for n in active if n in held}  # the order of the code, not the one of the slots
+        for n in code.co_varnames:  # the order of the slots, which is the one of f_locals
+            if n in active:
+                if n in self.outer:
+                    own[n] = self.outer[n]
+            elif n in held:
+                own[n] = held[n]
+        own.update((n, v) for n, v in held.items() if n not in own and n not in active)  # cells and free variables
+        return own, comp or None
 
 
 class FreshSourceLoader(importlib.machinery.SourceFileLoader):
@@ -963,8 +1068,9 @@ class Tracer:
             elif id(frame.f_globals) not in shown:  # a function of another module: its globals come first
                 shown.add(id(frame.f_globals))
                 frames.append(self._scope(frame, e.file_id))
+            variables, comp = e.scopes()
             frames.append((e.fid, e.name, e.file_id, frame.f_lineno or frame.f_code.co_firstlineno,
-                           e.variables(), e.module))
+                           variables, e.module, comp))
         keyframe = idx % KEYFRAME_EVERY == 0
         data = self.enc.snapshot(frames, ret, keyframe)
         top = stack[-1]
@@ -984,7 +1090,7 @@ class Tracer:
             self.next_fid += 1  # an id like the ones of calls, for a frame that is not a call
             name = dict.get(g, "__name__")
             known = self.scopes[id(g)] = (self.next_fid, name if type(name) is str else "<module>", g)
-        return (known[0], known[1], file_id, frame.f_code.co_firstlineno, g, True)
+        return (known[0], known[1], file_id, frame.f_code.co_firstlineno, g, True, None)
 
     def output(self, stream, text):
         self.store.add_output(max(self.n - 1, 0), stream, text)

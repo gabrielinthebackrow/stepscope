@@ -10,7 +10,6 @@ one removes its entries (C8b empties the section).
 """
 import collections
 import re
-import sys
 
 Entry = collections.namedtuple("Entry", "programs kind loc what has why point", defaults=("", None))
 
@@ -34,6 +33,14 @@ ALLOWED = [
     Entry("35", "content", ".*", r"extra\.repr", r"\A<traceback>\n<traceback object>\Z",
           "b5: a traceback is an opaque card with the type only (no tb_lineno): TDD 4.4 'Oggetti senza vista "
           "dedicata', PRD F29"),
+    # C1, C1b: the oracle reads f_locals, which is not the state of the program during a comprehension.
+    Entry("13", "var", "<module>", "order", r"\A.*\n.*\Z",
+          "C1b: the comprehension variables come in the order of the code (outer loop variable first); f_locals "
+          "follows the slot order of the frame, shared by all its comprehensions (here j got its slot from the "
+          "comprehension of line 3)"),
+    Entry("12", "var", r"Prova@1\.(base|valori|ok)", "presence", r"\A.+\nabsent\Z",
+          "C1: the class namespace stays visible during a comprehension (TDD 4.4); the oracle reads f_locals of "
+          "a class body on 3.13 and 3.14 and misses base, valori and ok"),
     # Design decisions that the oracle cannot show: it reads the same things as Stepscope, so no difference
     # arises and no entry is needed. They stay listed here so that they are not taken for bugs.
     #   b6: a suspended generator shows its name and state, not its local variables (TDD 4.4 'generator': name,
@@ -58,7 +65,3 @@ PENDING = [
     Entry("20 29", "content", "return value", r"extra\.repr", r"\A<cell>\n<cell: empty>\Z",
           "C7: the __classcell__ returned by a class body that uses super() is shown as a card", "C7"),
 ]
-
-if sys.version_info >= (3, 13):  # C1: PEP 667 makes f_locals of a module frame hold only the comprehension variables
-    PENDING.insert(0, Entry("01 08 09 10 13 14 20 24", "var", r"<module>\..*", "presence", r"\Aabsent\n",
-                            "C1: the global frame lacks the globals during a module comprehension", "C1"))

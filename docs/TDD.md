@@ -114,11 +114,13 @@ La profondita' (`depth`) e' il numero di frame utente nello stack, frame globale
 ### 4.4 Modello dello stato
 
 Lo stato di un passo e' formato da:
-- `frames`: stack dei frame utente, dal globale al corrente. Per ogni frame: `fid`, nome della funzione, `file_id`, riga, variabili in ordine di definizione (mappa nome -> Value) ed eventuale `ret`.
+- `frames`: stack dei frame utente, dal globale al corrente. Per ogni frame: `fid`, nome della funzione, `file_id`, riga, variabili in ordine di definizione (mappa nome -> Value, poi quelle di una comprehension in corso, vedi sotto) ed eventuale `ret`.
 - `heap`: mappa `oid -> HeapObject` degli oggetti raggiungibili dai frame.
 - Value: `{"v": primitivo}` oppure `{"r": oid}`.
 
 Frame globale: si mostrano solo le variabili definite dal codice utente. Sono esclusi i nomi dunder, i moduli importati e le funzioni e classi provenienti da moduli non utente, salvo `--show-stdlib` (F35).
+
+Comprehension: da Python 3.12 (PEP 709) una list, set o dict comprehension gira nel frame che la contiene, senza un frame `<listcomp>` (3.9-3.11 hanno ancora il frame proprio e non cambiano). Le sue variabili non sono variabili del frame: compaiono in `vars` dopo quelle del frame, con chiave `"comp:" + nome` (non e' un nome Python, quindi non incontra mai una variabile omonima), solo mentre la comprehension gira (il tracer lo sa dalla tabella delle eccezioni del codice: il blocco che salva e ripristina quei nomi). La scheda del frame le elenca dopo le variabili del frame, sotto una riga separatrice "comprehension". Le variabili della comprehension sono in un ordine deterministico, quello del codice (la variabile del ciclo piu' esterno per prima, poi le altre; una comprehension annidata dopo quella che la contiene), uguale su frame globale, di classe e di funzione e indipendente da `PYTHONHASHSEED`. Il frame globale mostra sempre i globali (con il filtro sopra), il corpo di una classe il proprio spazio dei nomi, una funzione le proprie variabili: se una variabile della funzione ha il nome di quella della comprehension (`x = 100` e `[x for x in ...]`), la `x` della funzione resta 100 per tutta la comprehension e quella della comprehension e' sotto la separatrice. Nessun oggetto ancora vivo esce dall'heap e nessun oggetto non modificato viene rimandato. Su CPython 3.12.0-3.12.9 le variabili della comprehension di un frame globale o di classe non si leggono (`docs/known-issues.md`).
 
 Tipi di HeapObject (`k`):
 

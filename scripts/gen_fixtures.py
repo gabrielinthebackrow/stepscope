@@ -36,6 +36,7 @@ VIZBUGS = [
     "descrittori_meta", "albero_bst", "ciclo_weakref_with", "banca", "lista_concatenata", "lru", "bst_da_lista",
     "matrici", "record_json", "aliasing", "chiusure", "min_heap",
     "hanoi", "gerarchia", "bst_passi", "lista_doppia", "pila_coda", "trie", "union_find", "grafo",
+    "comprehension",
 ]
 
 PROGRAMS = {

@@ -44,6 +44,8 @@
 //   25-27. The checks of the visualizer fix round, one module each, with the helpers of scripts/viz-geometry.mjs: where the cards
 //       go (bc-layout.mjs, P1-P5), where the arrows run (bc-routing.mjs, P6-P11), and that panning and zooming change no route
 //       (bc-pan.mjs).
+//   28. The frame cards while a comprehension runs (C1, bc-frames.mjs): the globals and their objects stay, the comprehension's variables
+//       are listed under a separator, a function's own x stays 100 while the loop variable x is a row of its own.
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -53,6 +55,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, webkit } from "playwright-core";
+import { checkFrames } from "./bc-frames.mjs";
 import { checkLayout } from "./bc-layout.mjs";
 import { checkPan } from "./bc-pan.mjs";
 import { checkRouting } from "./bc-routing.mjs";
@@ -1814,11 +1817,12 @@ try {
     await page.close();
   }
 
-  // 25. Layout, 26. Routing, 27. Pan: one module each (the lanes of the visualizer fix round fill them).
+  // 25. Layout, 26. Routing, 27. Pan, 28. Frames: one module each (the lanes of the visualizer fix round fill them).
   const lane = { browser, url: served.url, check };
   await checkLayout(lane);
   await checkRouting(lane);
   await checkPan(lane);
+  await checkFrames(lane);
 } finally {
   await browser?.close();
   server?.close();

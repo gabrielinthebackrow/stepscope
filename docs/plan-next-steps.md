@@ -5144,3 +5144,31 @@ Minor findings:
 Candidates:
 
 - C8b hand-off: `normalize.ss_object` hard-codes `defaults: {}` and `cells: {}` for Stepscope functions. The oracle shows user exceptions as type `other` with their repr, keeps the implicit `__class__` cell (program 20) and drops dunders on both sides. The test can see the C2, C3, C5 and C7 fixes only after C8b updates the normalizer and the oracle.
+
+## Corr T1: comprehension scope (C1): status and candidates
+
+Closed: C1 (comprehension variables as `comp:<name>` keys in `vars` under a "comprehension" separator; globals, class namespace and heap kept during a comprehension on 3.12.10+, 3.13, 3.14). All points closed.
+
+Minor findings:
+
+- `tracer/stepscope_tracer/tracer.py` (`Entry.scopes()`, module/class branch, `active` is a set and `comp = {n: held[n] for n in active ...}`): the comprehension variables of a module or class frame come out in hash order, not definition order (corpus 10 `[(x, y) for x in ... for y in ...]` shows y before x; the app does not fix PYTHONHASHSEED, so the order can change between runs). Function frames follow `co_varnames` and are fine. Fix: iterate the span names in order (deduplicated) or `held`. Related: on 3.12, when the shadowed name is a cell variable of the function, its own row moves after the other rows while the comprehension runs (the `own.update(...)` at the end of the function branch appends cells).
+- `Entry.outer` starts empty on a new Entry, so a coroutine resumed inside an inlined comprehension that awaits (`async def main(l): x = 100; r = [await f(x) for x in l]`) loses the function's own `x` until the comprehension ends (steps 8-12 in the repro, on 3.13). Not a regression (the base hid it too); rare in student code. Fix: keep the outer values per frame object on the Tracer.
+- No vitest is left for the C1 UI logic (separator row, which rows are comprehension rows, the changed flag, the `it` label): `src/viz/Frames.test.tsx` was removed because it is outside the lane. `scripts/bc-frames.mjs` covers the separator and rows in Chromium (English only), the tracer tests cover the data.
+- `scripts/bc-frames.mjs` reads `fixtures/traces/comprehension.json`, generated on 3.13, so the browser does not show the 3.12 and 3.14 behavior; the pytest matrix carries the versions.
+- Corpus 12 differs from the oracle after the fix only because the oracle reads just `f_locals` of a class body (it misses `base` and `valori`); Stepscope is right.
+
+Candidates:
+
+- `src/viz/Viz.tsx` (selection, `vars[selected.name]`): clicking a comprehension row (`comp:x`) highlights its arrow and also its object card; needs a follow-up outside the C1 lane.
+- `docs/ipc.md` does not describe the `comp:` keys of `vars` (outside the C1 lane).
+
+## Corr T1b: comprehension variable order (C1b): status and candidates
+
+Closed: C1, C1b (the `comp:` variables come out in the order of the code, outer loop variable first, on module, class and function frames, whatever `PYTHONHASHSEED`). All points closed. The C1 findings of the earlier run are already listed under "Corr T1" above (the hash-order one is fixed by C1b).
+
+Minor findings:
+
+- The oracle (`verify/ref/oracle.py`) can differ from the tracer in the order of the comprehension variables, and a later diff run must not flag it as a regression. The oracle reads the merged `f_locals`, which follow the slot order, and a frame's slots are shared by all its comprehensions and by its parameters. Corpus 13, line 4 `{i: [i * j for j in range(3)] for i in range(2)}` (3.13 and 3.14): oracle `j, i` (`j` got its slot from the earlier `trasposta` comprehension), tracer `i, j`. Same for `mix(y)` in `fixtures/programs/comprehension.py` (`y` is parameter slot 0). The point's rule (code order) decides for the tracer; the point's named cases (corpus 10 x,y; fixture `nested` i,j) match the oracle.
+- No test compares the order with the oracle (it is not in the repo); `test_comprehension_variables_come_in_the_order_of_the_code_whatever_the_hash_seed` asserts the code order literally.
+
+Candidates: none.

@@ -164,7 +164,9 @@ def from_stepscope(trace):
         last = frames[-1] if frames else {}
         out.append(canon_step({
             "event": EVENTS[row["event"]], "line": row["line"],
-            "stack": [{"name": f["name"], "vars": {n: ss_value(v) for n, v in f["vars"].items()}} for f in frames],
+            # C1: a comprehension variable is the key comp:<name>; f_locals shows it under its plain name
+            "stack": [{"name": f["name"], "vars": {n.removeprefix("comp:"): ss_value(v) for n, v in f["vars"].items()}}
+                      for f in frames],
             "heap": {k: ss_object(o) for k, o in heap.items()},
             "ret": ss_value(last["ret"]) if "ret" in last else None,
             "exc": exc.get(i), "stdout": so_far}))
