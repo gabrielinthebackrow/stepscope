@@ -7,6 +7,7 @@ import {
   CALL_ROW, CALLS_PAGE, EXCEPTION_ROW, expectKeys, OUTPUT_CHUNK, OUTPUT_PAGE, RUN_EVENT, STEP_BATCH,
   TIMELINE, TIMELINE_BUCKET, TRACE_FILE,
 } from "./key-tables";
+import { FixtureTrace } from "./mock";
 import type { DoneStatus, RunEvent } from "./types";
 
 const named = fixtures.map((f) => [f.name, f] as const);
@@ -130,5 +131,19 @@ describe("tracer messages match RunEvent", () => {
     const find = (t: string) => fixtures.flatMap((f) => f.messages).find((m) => m.t === t);
     expect(find("input_request")).toEqual({ t: "input_request", id: 1, prompt: "Name? " });
     expect(find("limit_reached")).toEqual({ t: "limit_reached", steps: 20 });
+  });
+});
+
+describe("the mock timeline", () => {
+  test.each(named)("%s: uncaught marks the rows that were never caught, only once the last step is event 4", (_name, fx) => {
+    const n = fx.steps.length;
+    if (n === 0) return;
+    const ended = fx.steps[n - 1]?.event === 4;
+    const expected = new Set(ended ? fx.exceptions.filter((e) => e.caught === 0).map((e) => e.step) : []);
+    const t = new FixtureTrace(fx).getTimeline(n);
+    expect(t.buckets.map((b) => b.uncaught)).toEqual(fx.steps.map((_s, i) => expected.has(i)));
+    const live = new FixtureTrace(fx);
+    live.n = n - 1;
+    expect(live.getTimeline(n).buckets.every((b) => !b.uncaught)).toBe(true);
   });
 });

@@ -54,15 +54,18 @@ export class FixtureTrace {
     if (n === 0) return { steps: 0, buckets: [] };
     const m = Math.min(buckets, n);
     const withOutput = new Set(this.fx.output.map((o) => o.step));
+    const ended = this.fx.steps[n - 1]?.event === 4;
+    const uncaught = new Set(ended ? this.fx.exceptions.filter((e) => e.caught === 0 && e.step < n).map((e) => e.step) : []);
     const out: Timeline["buckets"] = [];
     for (let i = 0; i < m; i++) {
-      const b: Timeline["buckets"][number] = { max_depth: 0, exception: false, output: false, call: false };
+      const b: Timeline["buckets"][number] = { max_depth: 0, exception: false, uncaught: false, output: false, call: false };
       if (breakpoints) b.breakpoint = false;
       for (let s = Math.floor((i * n) / m); s < Math.floor(((i + 1) * n) / m); s++) {
         const st = this.fx.steps[s];
         if (!st) continue;
         b.max_depth = Math.max(b.max_depth, st.depth);
         b.exception ||= st.event === 3 || st.event === 4;
+        b.uncaught ||= uncaught.has(s);
         b.call ||= st.event === 0;
         b.output ||= withOutput.has(s);
         if (breakpoints && st.event === 1 && breakpoints.some((p) => p.file_id === st.file_id && p.line === st.line)) b.breakpoint = true;

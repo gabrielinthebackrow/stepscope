@@ -184,7 +184,10 @@ pub fn get_output(db: &Path, n: u64, upto: u64, offset: u64, limit: u64) -> Res<
 #[derive(Serialize, Clone, Copy, Default, Debug, PartialEq)]
 pub struct TimelineBucket {
     max_depth: u64,
+    /// A step of the bucket has event 3 or 4 (caught or not).
     exception: bool,
+    /// A step of the final uncaught propagation is in the bucket. False while the run is live.
+    uncaught: bool,
     output: bool,
     call: bool,
     /// A requested breakpoint line ran in the bucket. Present only when breakpoints were asked.
@@ -201,6 +204,8 @@ pub struct Timeline {
 const EXCEPTION: u8 = 1;
 const CALL: u8 = 2;
 const OUTPUT: u8 = 4;
+/// The step is the last one of a run that ended with an uncaught exception (event 4).
+const FINAL: u8 = 8;
 
 /// What the timeline needs of each readable step (5 bytes per step), kept per run and extended
 /// with the steps and output rows that are new, so a refresh never rescans the trace.
@@ -211,6 +216,9 @@ pub struct TimelineCache {
     /// Output rows up to this rowid are in `flags`. Rows are appended with a step that never
     /// decreases, so the first row of an unreadable step ends a pass.
     output_rowid: i64,
+    /// Steps of the rows that were never caught, read once when the last step is event 4: until
+    /// then `exceptions.caught` still changes, so it cannot be kept per step.
+    uncaught: Option<Vec<u64>>,
 }
 
 impl TimelineCache {
@@ -237,7 +245,8 @@ impl TimelineCache {
             self.depth.push(depth);
             self.flags.push(match event {
                 0 => CALL,
-                3 | 4 => EXCEPTION,
+                3 => EXCEPTION,
+                4 => EXCEPTION | FINAL,
                 _ => 0,
             });
         }
@@ -330,6 +339,17 @@ pub fn get_timeline(
     };
     let nb = buckets.min(n);
     cache.extend(&conn, n)?;
+    if cache.uncaught.is_none() && cache.flags[n as usize - 1] & FINAL != 0 {
+        let mut stmt = conn
+            .prepare("SELECT step FROM exceptions WHERE caught = 0 AND step < ?1")
+            .map_err(err)?;
+        let steps = stmt.query_map([n], |r| r.get(0)).map_err(err)?;
+        cache.uncaught = Some(steps.collect::<Result<_, _>>().map_err(err)?);
+    }
+    let mut uncaught = vec![false; nb as usize];
+    for &step in cache.uncaught.iter().flatten() {
+        uncaught[bucket_of(step, n, nb)] = true;
+    }
     let hits = breakpoints
         .map(|b| breakpoint_hits(&conn, n, nb, b))
         .transpose()?;
@@ -340,6 +360,7 @@ pub fn get_timeline(
         out.push(TimelineBucket {
             max_depth: cache.depth[range].iter().copied().max().unwrap_or(0) as u64,
             exception: flags & EXCEPTION != 0,
+            uncaught: uncaught[i as usize],
             output: flags & OUTPUT != 0,
             call: flags & CALL != 0,
             breakpoint: hits.as_ref().map(|h| h[i as usize]),

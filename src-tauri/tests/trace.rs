@@ -227,6 +227,76 @@ async fn timeline_buckets() {
     assert!(trace::get_timeline(&run.db, n, 0, None, &mut Default::default()).is_err());
 }
 
+/// Timeline buckets as JSON, with the readable steps and the steps that have output.
+async fn timeline_of(source: &str, nb: u64) -> (Vec<Value>, Vec<Value>, Vec<u64>, Vec<Value>) {
+    let h = Harness::new();
+    let (run, _) = h.finished(source).await;
+    let n = run.readable();
+    let t = trace::get_timeline(&run.db, n, nb, None, &mut Default::default()).unwrap();
+    let buckets = serde_json::to_value(t).unwrap()["buckets"].as_array().unwrap().clone();
+    let out = serde_json::to_value(trace::get_output(&run.db, n, n, 0, 100).unwrap()).unwrap();
+    let output_steps = out["chunks"].as_array().unwrap().iter().map(|c| c["step"].as_u64().unwrap()).collect();
+    let rows = serde_json::to_value(trace::get_exceptions(&run.db, n).unwrap()).unwrap();
+    (buckets, all_steps(&run.db, n), output_steps, rows.as_array().unwrap().clone())
+}
+
+/// `call` and `output` of every bucket follow the steps that it covers.
+fn assert_call_and_output_flags(buckets: &[Value], steps: &[Value], output_steps: &[u64]) {
+    let (n, nb) = (steps.len() as u64, buckets.len() as u64);
+    for (i, bucket) in buckets.iter().enumerate() {
+        let range = (i as u64 * n / nb)..((i as u64 + 1) * n / nb);
+        let call = range.clone().any(|s| steps[s as usize]["event"] == 0);
+        let output = output_steps.iter().any(|s| range.contains(s));
+        assert_eq!((bucket["call"].as_bool(), bucket["output"].as_bool()), (Some(call), Some(output)), "bucket {i}");
+    }
+}
+
+#[tokio::test]
+async fn timeline_marks_the_buckets_of_the_uncaught_propagation() {
+    let source = "def f():\n    print('x')\n    return [][1]\nf()\n";
+    for nb in [1000, 3] {
+        let (buckets, steps, output_steps, rows) = timeline_of(source, nb).await;
+        let n = steps.len() as u64;
+        assert_call_and_output_flags(&buckets, &steps, &output_steps);
+        let uncaught_steps: Vec<u64> =
+            rows.iter().filter(|r| r["caught"] == false).map(|r| r["step"].as_u64().unwrap()).collect();
+        assert!(uncaught_steps.len() >= 2, "{rows:?}"); // the frame of f and the final step
+        let origin = rows.last().unwrap()["origin"].as_u64().unwrap();
+        for i in 0..buckets.len() {
+            let expected = uncaught_steps
+                .iter()
+                .chain([&origin, &(n - 1)])
+                .any(|&s| trace::bucket_of(s, n, buckets.len() as u64) == i);
+            assert_eq!(buckets[i]["uncaught"], expected, "nb {nb} bucket {i}");
+            let has_exception = (i as u64 * n / buckets.len() as u64..(i as u64 + 1) * n / buckets.len() as u64)
+                .any(|s| steps[s as usize]["event"] == 3 || steps[s as usize]["event"] == 4);
+            assert_eq!(buckets[i]["exception"], has_exception, "nb {nb} bucket {i}");
+        }
+        assert_eq!(buckets.last().unwrap()["uncaught"], true);
+        assert_eq!(buckets[trace::bucket_of(origin, n, buckets.len() as u64)]["uncaught"], true);
+    }
+}
+
+#[tokio::test]
+async fn timeline_does_not_mark_a_caught_exception_as_uncaught() {
+    let source = "def f():\n    print('x')\n    try:\n        return [][1]\n    except IndexError:\n        return 0\nprint(f())\n";
+    let (buckets, steps, output_steps, _) = timeline_of(source, 1000).await;
+    assert_call_and_output_flags(&buckets, &steps, &output_steps);
+    assert!(buckets.iter().any(|b| b["exception"] == true));
+    assert!(buckets.iter().all(|b| b["uncaught"] == false), "{buckets:?}");
+}
+
+#[tokio::test]
+async fn timeline_is_not_uncaught_before_the_last_step_is_readable() {
+    let h = Harness::new();
+    let (run, _) = h.finished("def f():\n    return [][1]\nf()\n").await;
+    let n = run.readable();
+    let t = trace::get_timeline(&run.db, n - 1, 1000, None, &mut Default::default()).unwrap();
+    let buckets = serde_json::to_value(t).unwrap()["buckets"].as_array().unwrap().clone();
+    assert!(buckets.iter().any(|b| b["exception"] == true));
+    assert!(buckets.iter().all(|b| b["uncaught"] == false), "{buckets:?}");
+}
+
 #[tokio::test]
 async fn find_step_matches_a_scan_of_all_steps() {
     let h = Harness::new();

@@ -226,8 +226,10 @@ export interface StepBatch {
 
 export interface TimelineBucket {
   max_depth: number;
-  /** Some step in the bucket has event 3 or 4. */
+  /** Some step in the bucket has event 3 or 4 (caught or not). */
   exception: boolean;
+  /** Some step of the final uncaught propagation (the rows with `caught` false once the last step is event 4) is in the bucket. Always false while the run is live. */
+  uncaught: boolean;
   /** Some output row belongs to a step in the bucket. */
   output: boolean;
   /** Some step in the bucket has event 0. */

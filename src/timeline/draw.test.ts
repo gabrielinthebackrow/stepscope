@@ -8,6 +8,7 @@ const colors: Colors = { accent: "ACCENT", danger: "DANGER", muted: "MUTED", bor
 const bucket = (b: Partial<TimelineBucket> = {}): TimelineBucket => ({
   max_depth: 1,
   exception: false,
+  uncaught: false,
   output: false,
   call: false,
   ...b,

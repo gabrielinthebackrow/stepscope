@@ -142,6 +142,7 @@ export const TIMELINE: KeyTable<Timeline> = { steps: "required", buckets: "requi
 export const TIMELINE_BUCKET: KeyTable<TimelineBucket> = {
   max_depth: "required",
   exception: "required",
+  uncaught: "required",
   output: "required",
   call: "required",
   breakpoint: "optional",

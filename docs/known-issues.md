@@ -31,7 +31,6 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 - **Test gaps.** Not asserted:
   - deletion of the WAL sidecars;
   - `clean_python_env` keeping outside PATH entries and removing all-APPDIR variables;
-  - per-bucket output and call flags in `timeline_buckets`;
   - `raw_output` UTF-8 decoding across 8 KB read boundaries.
 
 - **Descendants that cannot be found.** Unix stop and close reach children outside the process group only on Linux, through the `STEPSCOPE_RUN` tag in their environment and the parent chain. On macOS such a child (`start_new_session=True`) survives, as does any orphan whose parent exited before the stop (the planned fix, step 8 of `docs/plan-next-steps.md`, finds descendants by parent pid and creation time while the tracer is alive; it needs a native macOS runner to test, and no code changed for it yet). On Linux one that also cleared its environment and lost its parent survives too. Retired runs cancel their pipe readers, so a survivor cannot keep the run alive (`src-tauri/src/tree.rs`).
