@@ -827,7 +827,7 @@ describe("arrows follow their dots (F25, review frontend#13)", () => {
 
   const orthogonal = (oid: number): string => {
     const slot = slotOf(oid);
-    const x = (slot.col + slot.w) * UNIT_W - GAP_X / 2;
+    const x = (slot.col + slot.w) * UNIT_W - GAP_X / 2 + 3; // a lone arrow takes the first track of the gutter, 5 px from the cards
     return `M100.5,50.5 H${x - 6} Q${x},50.5 ${x},56.5 V209 Q${x},215 ${x + 6},215 H299`;
   };
 
@@ -868,44 +868,114 @@ describe("arrows follow their dots (F25, review frontend#13)", () => {
     expect(inner).toBe(orthogonal(1));
   });
 
-  test("an arrow from an instance back to a card on its left is a curve, not an orthogonal route", async () => {
+  test("an arrow from an instance back to a card wholly on its left goes along a clear line and enters the card from its right edge", async () => {
+    stub.world = { w: 800, h: 400 };
+    stub.rect = (el) => {
+      if (el.hasAttribute("data-to") && el.closest("[data-oid]")) return el.closest("[data-oid]")?.getAttribute("data-oid") === "2" ? { x: 320, y: 210, width: 1, height: 1 } : { x: 100, y: 50, width: 1, height: 1 };
+      if (el.getAttribute("data-oid") === "1") return { x: 50, y: 40, width: 80, height: 60 };
+      if (el.getAttribute("data-oid") === "2") return { x: 300, y: 200, width: 82, height: 30 };
+      return null;
+    };
+    // the slots come from the layout, not from the stubbed rects: node 2 is the child of node 1, so on its right
+    const node: State = {
+      frames: [frame({ a: { r: 1 } })],
+      heap: { "1": { k: "instance", cls: "Node", attrs: { next: { r: 2 } } }, "2": { k: "instance", cls: "Node", attrs: { prev: { r: 1 } } } },
+    };
+    const { container } = showState(node);
+    await act(async () => undefined);
+    const inner = [...container.querySelectorAll<SVGPathElement>("path.arrow")].map((p) => p.getAttribute("d") ?? "").find((d) => d.startsWith("M320.5,210.5"));
+    expect(inner).toMatch(/ [HV]/);
+    expect(inner).not.toMatch(/ C/);
+    expect(inner).toMatch(/ H131$/); // the right edge of the target (50 + 80) + 1
+  });
+
+  test("a target whose left edge is more than 20 px left of the dot is entered from its right edge, also by a curve", async () => {
     stub.world = { w: 800, h: 400 };
     stub.rect = (el) => {
       if (el.hasAttribute("data-to") && el.closest("[data-oid]")) return { x: 320, y: 210, width: 1, height: 1 };
-      if (el.getAttribute("data-oid") === "1") return { x: 50, y: 40, width: 80, height: 60 };
+      if (el.getAttribute("data-oid") === "1") return { x: 250, y: 40, width: 200, height: 60 };
       if (el.getAttribute("data-oid") === "2") return { x: 300, y: 200, width: 82, height: 30 };
       return null;
     };
     const node: State = {
       frames: [frame({ a: { r: 2 } })],
-      heap: { "1": { k: "instance", cls: "Node", attrs: { next: { v: null } } }, "2": { k: "instance", cls: "Node", attrs: { prev: { r: 1 } } } },
+      heap: { "1": { k: "list", items: [{ v: 0 }], len: 1 }, "2": { k: "dict", entries: [[{ v: "a" }, { r: 1 }]], len: 1 } }, // a dict: its entries are one under the other, its arrows leave sideways (a list: P11)
     };
     const { container } = showState(node);
     await act(async () => undefined);
     const inner = [...container.querySelectorAll<SVGPathElement>("path.arrow")].map((p) => p.getAttribute("d") ?? "").find((d) => d.startsWith("M320.5,210.5"));
     expect(inner).toMatch(/^M\S+ C/);
-    expect(inner).not.toMatch(/ [HV]/);
+    expect(inner).toMatch(/ 451,\S+$/); // the right edge of the target (250 + 200) + 1, not its left edge
+    expect(Number(inner?.match(/ C(\S+?),/)?.[1])).toBeGreaterThan(382); // the first segment is out of the card of the item (it ends at 300 + 82)
+  });
+
+  test("an arrow from an entry of a wide dict to a card on the left does not run along its entries: its first segment is 50 px, not out of the card", async () => {
+    stub.world = { w: 1200, h: 400 };
+    stub.rect = (el) => {
+      if (el.hasAttribute("data-to") && el.closest("[data-oid]")) return { x: 320, y: 210, width: 1, height: 1 };
+      if (el.getAttribute("data-oid") === "1") return { x: 250, y: 40, width: 200, height: 60 };
+      if (el.getAttribute("data-oid") === "2") return { x: 300, y: 200, width: 900, height: 30 };
+      return null;
+    };
+    const node: State = {
+      frames: [frame({ a: { r: 2 } })],
+      heap: { "1": { k: "list", items: [{ v: 0 }], len: 1 }, "2": { k: "dict", entries: [[{ v: "a" }, { r: 1 }]], len: 1 } }, // a dict: its entries are one under the other, its arrows leave sideways (a list: P11)
+    };
+    const { container } = showState(node);
+    await act(async () => undefined);
+    const inner = [...container.querySelectorAll<SVGPathElement>("path.arrow")].map((p) => p.getAttribute("d") ?? "").find((d) => d.startsWith("M320.5,210.5"));
+    expect(inner).toMatch(/^M320\.5,210\.5 C370\.5,210\.5 /);
   });
 
   test("an arrow between two nodes one under the other goes down the gap right of their column and enters from the right", async () => {
     stub.world = { w: 800, h: 600 };
     stub.rect = (el) => {
-      if (el.hasAttribute("data-to") && el.closest("[data-oid]")) return { x: 100, y: 50, width: 1, height: 1 };
+      if (el.hasAttribute("data-to") && el.closest("[data-oid]")) return el.closest("[data-oid]")?.getAttribute("data-oid") === "2" ? { x: 100, y: 50, width: 1, height: 1 } : { x: 10, y: 10, width: 1, height: 1 };
       if (el.getAttribute("data-oid") === "1") return { x: 0, y: 0, width: 80, height: 60 };
-      if (el.getAttribute("data-oid") === "2") return { x: 0, y: 200, width: 82, height: 30 };
+      if (el.getAttribute("data-oid") === "2") return { x: 0, y: 0, width: 80, height: 60 };
+      if (el.getAttribute("data-oid") === "3") return { x: 0, y: 200, width: 82, height: 30 };
       return null;
     };
+    // the two children of node 1 are one under the other in the lane after it; node 2 points at node 3, the one under it
     const node: State = {
-      frames: [frame({ a: { r: 1 }, b: { r: 2 } })],
-      heap: { "1": { k: "instance", cls: "Node", attrs: { next: { r: 2 } } }, "2": { k: "instance", cls: "Node", attrs: { next: { v: null } } } },
+      frames: [frame({ a: { r: 1 } })],
+      heap: {
+        "1": { k: "instance", cls: "Node", attrs: { left: { r: 2 }, right: { r: 3 } } },
+        "2": { k: "instance", cls: "Node", attrs: { next: { r: 3 } } },
+        "3": { k: "instance", cls: "Node", attrs: { next: { v: null } } },
+      },
     };
     const { container } = showState(node);
     await act(async () => undefined);
     const d = [...container.querySelectorAll<SVGPathElement>("path.arrow")].map((p) => p.getAttribute("d") ?? "").find((x) => x.startsWith("M100.5,50.5"));
     // D3.5: the exact x of the line: the right edge of the column of the cards, in the gap (the stubbed rects only place the dot and the target)
-    const slot = slotOf(1);
-    const x = (slot.col + slot.w) * UNIT_W - GAP_X / 2;
+    const slot = slotOf(2);
+    const x = (slot.col + slot.w) * UNIT_W - GAP_X / 2 + 3; // a lone arrow takes the first track of the gutter, 5 px from the cards
     expect(d).toBe(`M100.5,50.5 H${x - 6} Q${x},50.5 ${x},56.5 V209 Q${x},215 ${x - 6},215 H83`);
+  });
+
+  test("the last corner of an orthogonal arrow stays between its line and the card: no overshoot into the card when they are less than 6 px apart", async () => {
+    stub.world = { w: 800, h: 600 };
+    const line = (): number => (slotOf(2).col + slotOf(2).w) * UNIT_W - GAP_X / 2 + 3; // read when the arrows are measured: the layout is there by then
+    stub.rect = (el) => {
+      if (el.hasAttribute("data-to") && el.closest("[data-oid]")) return el.closest("[data-oid]")?.getAttribute("data-oid") === "2" ? { x: 100, y: 50, width: 1, height: 1 } : { x: 10, y: 10, width: 1, height: 1 };
+      if (el.getAttribute("data-oid") === "1" || el.getAttribute("data-oid") === "2") return { x: 0, y: 0, width: 80, height: 60 };
+      if (el.getAttribute("data-oid") === "3") return { x: 0, y: 200, width: line() - 4 - 1, height: 30 }; // its right edge + 1 is 4 px from the line
+      return null;
+    };
+    const node: State = {
+      frames: [frame({ a: { r: 1 } })],
+      heap: {
+        "1": { k: "instance", cls: "Node", attrs: { left: { r: 2 }, right: { r: 3 } } },
+        "2": { k: "instance", cls: "Node", attrs: { next: { r: 3 } } },
+        "3": { k: "instance", cls: "Node", attrs: { next: { v: null } } },
+      },
+    };
+    const { container } = showState(node);
+    await act(async () => undefined);
+    const d = [...container.querySelectorAll<SVGPathElement>("path.arrow")].map((p) => p.getAttribute("d") ?? "").find((p) => p.startsWith("M100.5,50.5"));
+    const x = line();
+    expect(d).toBe(`M100.5,50.5 H${x - 6} Q${x},50.5 ${x},56.5 V211 Q${x},215 ${x - 4},215 H${x - 4}`);
   });
 
   test("an arrow from an item of a list to a card on its right stays a curve (the gap right of a list is not kept free)", async () => {
@@ -924,6 +994,51 @@ describe("arrows follow their dots (F25, review frontend#13)", () => {
     await act(async () => undefined);
     const inner = [...container.querySelectorAll<SVGPathElement>("path.arrow")].map((p) => p.getAttribute("d") ?? "").find((d) => d.startsWith("M100.5,50.5"));
     expect(inner).toMatch(/^M100\.5,50\.5 C/);
+  });
+
+  describe("P11: an arrow from a cell of a sequence leaves it downward, not sideways along the dots of its neighbours", () => {
+    const itemArrow = async (card: HeapObject, dot: { x: number; y: number }, target: { x: number; y: number; width: number }): Promise<string | undefined> => {
+      stub.world = { w: 800, h: 400 };
+      stub.rect = (el) => {
+        if (el.hasAttribute("data-to") && el.closest("[data-oid]")) return { x: dot.x, y: dot.y, width: 1, height: 1 };
+        if (el.getAttribute("data-oid") === "1") return { x: 50, y: 40, width: 200, height: 60 };
+        if (el.getAttribute("data-oid") === "2") return { x: target.x, y: target.y, width: target.width, height: 30 };
+        return null;
+      };
+      const { container } = showState({ frames: [frame({ a: { r: 1 } })], heap: { "1": card, "2": list(2) } });
+      await act(async () => undefined);
+      return [...container.querySelectorAll<SVGPathElement>("path.arrow")].map((p) => p.getAttribute("d") ?? "").find((d) => d.startsWith(`M${dot.x + 0.5},${dot.y + 0.5}`));
+    };
+
+    test("to a card on the right: the first control point is 30 px under the dot", async () => {
+      expect(await itemArrow({ k: "list", items: [{ r: 2 }], len: 1 }, { x: 100, y: 50 }, { x: 400, y: 200, width: 82 })).toMatch(/^M100\.5,50\.5 C100\.5,80\.5 /);
+    });
+
+    test("to a card level with the dot or above it: the curve stays under the row of dots until just before the target", async () => {
+      const d = await itemArrow({ k: "list", items: [{ r: 2 }], len: 1 }, { x: 100, y: 50 }, { x: 400, y: 40, width: 82 });
+      expect(d).toBe("M100.5,50.5 C100.5,80.5 379,80.5 399,55");
+    });
+
+    test("to a card far above: it is still a curve whose first control point is 30 px under the dot (no route, known-issues)", async () => {
+      const d = await itemArrow({ k: "list", items: [{ r: 2 }], len: 1 }, { x: 100, y: 50 }, { x: 400, y: -100, width: 82 });
+      expect(d).toMatch(/^M100\.5,50\.5 C100\.5,80\.5 \S+ 399,-?\d+(\.\d+)?$/);
+    });
+
+    test("to a card on the left: the same, and the curve enters the right edge of the target", async () => {
+      const d = await itemArrow({ k: "tuple", items: [{ r: 2 }], len: 1 }, { x: 200, y: 50 }, { x: 60, y: 200, width: 82 });
+      expect(d).toMatch(/^M200\.5,50\.5 C200\.5,80\.5 /);
+      expect(d).toMatch(/ 143,\S+$/);
+    });
+
+    test("to a card on the left level with the dot or above it: out under the row, 120 px right of the target, then up (not through the cards above)", async () => {
+      const d = await itemArrow({ k: "tuple", items: [{ r: 2 }], len: 1 }, { x: 200, y: 150 }, { x: 60, y: 20, width: 82 });
+      expect(d).toBe("M200.5,150.5 C200.5,180.5 263,180.5 143,35");
+    });
+
+    test("the items of a dict are one under the other: its arrows still leave sideways", async () => {
+      const d = await itemArrow({ k: "dict", entries: [[{ v: "a" }, { r: 2 }]], len: 1 }, { x: 100, y: 50 }, { x: 400, y: 200, width: 82 });
+      expect(d).toMatch(/^M100\.5,50\.5 C2\d\d(\.\d+)?,50\.5 /);
+    });
   });
 
   test("D2: a jump between two steps where nothing changes still moves the arrow when the card was drawn with another width before", async () => {
@@ -1229,8 +1344,9 @@ describe("a big heap draws only what is in view (review frontend#13)", () => {
     const nums = (paths[tail]?.getAttribute("d") ?? "").match(/-?[\d.]+/g)?.map(Number) ?? [];
     const slot = slotOf(100);
     // the left edge of the slot of node 100, a little below its top
-    expect(nums.at(-2)).toBe(352 + slotXY(slot).x - 1);
-    expect(nums.at(-1)).toBe(10 + slotXY(slot).y + 16);
+    // (a routed arrow, from the slots: it ends with a corner at the row of the target, then a horizontal line to the edge)
+    expect(nums.at(-1)).toBe(352 + slotXY(slot).x - 1);
+    expect(nums.at(-2)).toBe(10 + slotXY(slot).y + 16);
   });
 
   test("an object that refers to one in view is drawn, so that its arrow has a start", async () => {

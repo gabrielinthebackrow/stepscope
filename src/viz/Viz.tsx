@@ -9,9 +9,9 @@ import { VizContext, type VizCtx } from "./context";
 import { diffStates } from "./diff";
 import { EXPORT_FAILED, registerWorldExport, type WorldExport } from "./export";
 import { Frames } from "./Frames";
-import { childRefs, extent, GAP_X, GAP_Y, layout, rootRefs, slotXY, UNIT_H, UNIT_W, type Memory, type Slot } from "./layout";
+import { childRefs, extent, layout, rootRefs, slotXY, UNIT_H, UNIT_W, type Memory, type Slot } from "./layout";
 import { Inspector, ObjectBox } from "./objects";
-import { corridor, variableRoute, type Corridor } from "./route";
+import { cardRoutes, Tracks, variableRoute, type CardRoute, type Lanes } from "./route";
 import { saveWorld, type ExportKind } from "./save";
 import { estimate } from "./size";
 
@@ -82,43 +82,72 @@ const zoomAround = (v: View, factor: number, px: number, py: number): View => {
   return { k, x: px - ((px - v.x) / v.k) * k, y: py - ((py - v.y) / v.k) * k };
 };
 
+/** A target whose left edge is farther than this left of the dot is entered from its right edge. */
+const LEFT_EDGE = 20;
+/** A curve from the entry of a dict leaves its card by a long first segment only if the card ends this close (px) to the right of the dot: farther it would run along the other entries. */
+const SEQUENCE_REST = 70;
+/** How far under its dot the arrow from a cell of a sequence first goes (P11): the dots of the cells are in one row, 36 px apart. */
+const CELL_EXIT = 30;
+
+/** The routes between cards of the last heap drawn (see `cardRoutes`), with the tracks they take: the same heap and slots have the same ones. */
+let lastRoutes: { slots: Map<number, Slot>; heap: State["heap"]; routes: Map<string, CardRoute>; lanes: Lanes } | null = null;
+function routesOf(slots: Map<number, Slot>, heap: State["heap"]): NonNullable<typeof lastRoutes> {
+  if (lastRoutes && lastRoutes.slots === slots && sameHeap(lastRoutes.heap, heap)) return lastRoutes;
+  const lanes = { gutters: new Tracks(), rows: new Tracks() };
+  lastRoutes = { slots, heap, routes: cardRoutes(slots, heap, lanes), lanes };
+  return lastRoutes;
+}
+
 /**
  * Path from a reference dot to the left edge of its object (or around, for a cycle). From an instance or class to
- * another card, when a free line exists (`route`, see `corridor`), it is orthogonal: sideways out of the dot to that line
- * (for a line on the left of the source: right, up or down the gutter to the gap above or below the source, along the gap),
- * along it to the row of the target, sideways into the target from the side where the line is. Otherwise, and for an arrow to
- * a card that is wholly on the left of its own card, it is a Bezier. `at`: the world origin of the heap.
+ * another card, when it has a route (`route`: the x of a vertical line, see `cardRoutes`), it is orthogonal: sideways out of the
+ * dot to that line (for a line on the left of the source: right, up or down the gutter to the gap above or below the source,
+ * along the gap), along it to the row of the target, sideways into the target from the side where the line is. Otherwise, and
+ * for an arrow to a card on its left with no route, it is a Bezier, into the right edge of a target whose left edge is more than
+ * `LEFT_EDGE` px left of the dot. `src`: the card of the dot, and `leaves`: it is an instance or a class (see the curve below).
+ * From a cell of a list, tuple or set (`down`: the dots of the cells are in one row) the Bezier first goes `CELL_EXIT` px down, out
+ * of the row of dots, not along it over the dots of the neighbouring cells. `at`: the world origin of the heap.
  */
-function arrowPath(from: DOMRect, to: DOMRect, own: boolean, src: DOMRect | undefined, route: Corridor | undefined, at: DOMRect): string {
+function arrowPath(from: DOMRect, to: DOMRect, own: boolean, route: CardRoute | undefined, at: DOMRect, src?: DOMRect, leaves = false, down = false): string {
   const x1 = from.x + from.width / 2;
   const y1 = from.y + from.height / 2;
   const ty = to.y + Math.min(16, to.height / 2);
-  if (!own && src && route && to.x + to.width > src.x) {
-    const corridor = at.x + route.line * UNIT_W - GAP_X / 2;
-    const onRight = corridor > to.x + to.width / 2;
-    const x2 = onRight ? to.x + to.width + 1 : to.x - 1;
-    if (route.around) {
-      const right = at.x + route.around.right * UNIT_W - GAP_X / 2;
-      const gap = at.y + route.around.boundary * UNIT_H - GAP_Y / 2;
-      return roundedPath([[x1, y1], [right, y1], [right, gap], [corridor, gap], [corridor, ty], [x2, ty]], 6);
-    }
+  if (!own && route) {
+    const corridor = at.x + route.x;
+    const x2 = route.onRight ? to.x + to.width + 1 : to.x - 1;
+    if (route.around) return roundedPath([[x1, y1], [at.x + route.around.x, y1], [at.x + route.around.x, at.y + route.around.y], [corridor, at.y + route.around.y], [corridor, ty], [x2, ty]], 6);
     const r = Math.min(6, Math.abs(ty - y1) / 2);
     const s = Math.sign(ty - y1);
     const sx = Math.sign(corridor - x1);
     const ex = Math.sign(x2 - corridor);
-    return `M${x1},${y1} H${corridor - sx * r} Q${corridor},${y1} ${corridor},${y1 + s * r} V${ty - s * r} Q${corridor},${ty} ${corridor + ex * r},${ty} H${x2}`;
+    const re = Math.min(r, Math.abs(x2 - corridor)); // the last corner stays between the line and the card
+    return `M${x1},${y1} H${corridor - sx * r} Q${corridor},${y1} ${corridor},${y1 + s * r} V${ty - s * re} Q${corridor},${ty} ${corridor + ex * re},${ty} H${x2}`;
   }
   if (own) {
     const x2 = to.x + to.width / 2;
     return `M${x1},${y1} C${x1 + 60},${y1 - 50} ${x2 + 60},${to.y - 50} ${x2},${to.y - 1}`;
   }
-  if (to.x + to.width < x1) {
+  if (to.x + to.width < x1 || to.x < x1 - LEFT_EDGE) {
     const x2 = to.x + to.width + 1;
-    const dx = 50;
-    return `M${x1},${y1} C${x1 + dx},${y1} ${x2 + dx},${ty} ${x2},${ty}`;
+    if (down) {
+      // A target level with the exit or above it: out under the row of dots, 120 px right of the target (clear of its own card and of those above it), then up.
+      const low = ty < y1 + CELL_EXIT;
+      return `M${x1},${y1} C${x1},${y1 + CELL_EXIT} ${x2 + (low ? 120 : 50)},${low ? y1 + CELL_EXIT : ty} ${x2},${ty}`;
+    }
+    // From an instance or a class (`leaves`), or from the entry of a dict whose card ends within SEQUENCE_REST px of the dot: the first
+    // control point is out of the own card, farther for a steeper climb, so the curve does not climb over its header. From the entry of a
+    // wider dict a long first segment would run along the text of its entries.
+    // The end is as long as the first segment only for an instance or a class: a dict entry enters its target by the last 50 px, as before.
+    const dx = src && (leaves || src.x + src.width - x1 <= SEQUENCE_REST) ? Math.max(50, src.x + src.width - x1 + 40 + Math.abs(ty - y1) / 10) : 50;
+    return `M${x1},${y1} C${x1 + dx},${y1} ${x2 + (leaves ? dx : 50)},${ty} ${x2},${ty}`;
   }
   const x2 = to.x - 1;
   const dx = Math.max(40, Math.abs(x2 - x1) / 2);
+  if (down) {
+    // A target level with the exit or above it: the curve stays under the row of dots until just before the target.
+    const low = ty < y1 + CELL_EXIT;
+    return `M${x1},${y1} C${x1},${y1 + CELL_EXIT} ${x2 - (low ? 20 : dx)},${Math.max(ty, y1 + CELL_EXIT)} ${x2},${ty}`;
+  }
   return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${ty} ${x2},${ty}`;
 }
 
@@ -295,17 +324,24 @@ export function Viz() {
     w.querySelectorAll("[data-oid]").forEach((b) => boxes.set((b as HTMLElement).dataset.oid ?? "", b));
     const key = useApp.getState().selected;
     const selKey = key ? `${key.fid}:${key.name}` : null;
-    const all = geometry.current.slots;
-    let frameDots = 0;
-    const out: Arrow[] = [];
+    // Where the arrows run is allocated from the slots and the references of all the objects, not from the cards in the DOM: panning
+    // takes cards out and brings them in, and no route changes. The arrows from variables take the tracks that are left.
+    const { slots: all, heap: objects } = geometry.current;
+    const between = all && objects ? routesOf(all, objects) : null;
+    const lanes: Lanes | null = between ? { gutters: new Tracks(between.lanes.gutters), rows: new Tracks(between.lanes.rows) } : null;
+    const drawn: (Arrow | undefined)[] = []; // by dot, in the order of the DOM
     const last = known.current;
     const next = new Map<Element, string>();
-    w.querySelectorAll<HTMLElement>("[data-to]").forEach((dot) => {
+    // The arrows that must cross the lanes (a curve would run over cards) take their tracks first, those down the first lane what is left.
+    const toFirstLane = (d: HTMLElement): number => (!d.closest("[data-oid]") && all?.get(Number(d.dataset.to))?.col === 0 ? 1 : 0);
+    const dots = [...w.querySelectorAll<HTMLElement>("[data-to]")];
+    dots.map((_, n) => n).sort((a, b) => toFirstLane(dots[a] as HTMLElement) - toFirstLane(dots[b] as HTMLElement) || a - b).forEach((n) => {
+      const dot = dots[n] as HTMLElement;
       const card = dot.closest<HTMLElement>("[data-oid]");
       const cached = reuse && card ? last.get(dot) : undefined;
       if (cached !== undefined) {
         next.set(dot, cached);
-        out.push({ d: cached, active: selKey !== null && dot.dataset.sel === selKey });
+        drawn[n] = { d: cached, active: selKey !== null && dot.dataset.sel === selKey };
         return;
       }
       const oid = dot.dataset.to ?? "";
@@ -325,20 +361,22 @@ export function Viz() {
       const from = rel(dot);
       // An arrow from a variable to a card of a further lane goes down the gap beside the heap, across the lanes between two
       // rows where no card is, and into its target from the gutter on its left: it crosses no card (TDD 6.2).
-      if (!card && box) {
-        const corners = geometry.current.slots && variableRoute(geometry.current.slots, Number(oid), from, to, heapAt, frameDots++);
+      if (!card && all && lanes) {
+        const corners = variableRoute(all, Number(oid), from, to, heapAt, lanes);
         if (corners) {
-          out.push({ d: roundedPath(corners, 6), active: selKey !== null && dot.dataset.sel === selKey });
+          drawn[n] = { d: roundedPath(corners, 6), active: selKey !== null && dot.dataset.sel === selKey };
           return;
         }
       }
-      // Only the children of an instance or a class have a free gap on their left (TDD 6.2); items of a sequence do not.
+      // Only the children of an instance or a class have a route between the cards (TDD 6.2); items of a sequence do not.
       const kind = card ? geometry.current.heap?.[card.dataset.oid ?? ""]?.k : undefined;
-      const column = card && (kind === "instance" || kind === "class") ? rel(card) : undefined;
-      const d = arrowPath(from, to, card === box, column, column && all ? corridor(all, Number(card?.dataset.oid), Number(oid), geometry.current.heap) : undefined, heapAt);
+      const route = card ? between?.routes.get(`${card.dataset.oid}>${oid}`) : undefined;
+      const cell = kind === "list" || kind === "tuple" || kind === "set" || kind === "frozenset";
+      const d = arrowPath(from, to, card === box, route, heapAt, card ? rel(card) : undefined, kind === "instance" || kind === "class", cell);
       if (card) next.set(dot, d);
-      out.push({ d, active: selKey !== null && dot.dataset.sel === selKey });
+      drawn[n] = { d, active: selKey !== null && dot.dataset.sel === selKey };
     });
+    const out = drawn.filter((a): a is Arrow => a !== undefined);
     known.current = next;
     out.sort((a, b) => Number(a.active) - Number(b.active));
     // The same arrows again (most steps move none): keep the state, so React does not draw 600 paths for nothing.
