@@ -298,6 +298,41 @@ async fn timeline_is_not_uncaught_before_the_last_step_is_readable() {
 }
 
 #[tokio::test]
+async fn timeline_keeps_no_uncaught_rows_until_the_row_of_the_final_step_is_in() {
+    // The tracer commits the event 4 step before it inserts its row: a refresh in between must not
+    // freeze the rows without it.
+    let h = Harness::new();
+    let (run, _) = h.finished("def f():\n    return [][1]\nf()\n").await;
+    let n = run.readable();
+    let conn = rusqlite::Connection::open(&run.db).unwrap();
+    let row = "SELECT rowid, step, type, message, traceback, caught, origin FROM exceptions WHERE step = ?1";
+    let last: (i64, i64, String, String, String, i64, i64) = conn
+        .query_row(row, [n - 1], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))
+        .unwrap();
+    conn.execute("DELETE FROM exceptions WHERE rowid = ?1", [last.0]).unwrap();
+    let mut cache = trace::TimelineCache::default();
+    let uncaught = |cache: &mut trace::TimelineCache| {
+        let t = trace::get_timeline(&run.db, n, n, None, cache).unwrap();
+        serde_json::to_value(t).unwrap()["buckets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["uncaught"].as_bool().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let before = uncaught(&mut cache);
+    assert!(before.iter().any(|&u| u) && !before[n as usize - 1], "{before:?}");
+    conn.execute(
+        "INSERT INTO exceptions(rowid, step, type, message, traceback, caught, origin) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        rusqlite::params![last.0, last.1, last.2, last.3, last.4, last.5, last.6],
+    )
+    .unwrap();
+    let after = uncaught(&mut cache);
+    assert!(after[n as usize - 1], "{after:?}");
+    assert_eq!(after, uncaught(&mut Default::default()));
+}
+
+#[tokio::test]
 async fn find_step_matches_a_scan_of_all_steps() {
     let h = Harness::new();
     let (run, _) = h.finished(PROGRAM).await;

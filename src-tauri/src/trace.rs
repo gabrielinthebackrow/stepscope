@@ -216,8 +216,8 @@ pub struct TimelineCache {
     /// Output rows up to this rowid are in `flags`. Rows are appended with a step that never
     /// decreases, so the first row of an unreadable step ends a pass.
     output_rowid: i64,
-    /// Steps of the rows that were never caught, read once when the last step is event 4: until
-    /// then `exceptions.caught` still changes, so it cannot be kept per step.
+    /// Steps of the rows that were never caught, kept once the last step is event 4 and its row is
+    /// in: until then `exceptions.caught` still changes, so it cannot be kept per step.
     uncaught: Option<Vec<u64>>,
 }
 
@@ -339,15 +339,26 @@ pub fn get_timeline(
     };
     let nb = buckets.min(n);
     cache.extend(&conn, n)?;
+    let mut uncaught_now = vec![];
     if cache.uncaught.is_none() && cache.flags[n as usize - 1] & FINAL != 0 {
         let mut stmt = conn
             .prepare("SELECT step FROM exceptions WHERE caught = 0 AND step < ?1")
             .map_err(err)?;
-        let steps = stmt.query_map([n], |r| r.get(0)).map_err(err)?;
-        cache.uncaught = Some(steps.collect::<Result<_, _>>().map_err(err)?);
+        let steps: Vec<u64> = stmt
+            .query_map([n], |r| r.get(0))
+            .map_err(err)?
+            .collect::<Result<_, _>>()
+            .map_err(err)?;
+        // The tracer commits the event 4 step before it inserts its row, so the rows can be short
+        // of the last one for a moment: keep them only once that row is in.
+        if steps.contains(&(n - 1)) {
+            cache.uncaught = Some(steps);
+        } else {
+            uncaught_now = steps;
+        }
     }
     let mut uncaught = vec![false; nb as usize];
-    for &step in cache.uncaught.iter().flatten() {
+    for &step in cache.uncaught.iter().flatten().chain(&uncaught_now) {
         uncaught[bucket_of(step, n, nb)] = true;
     }
     let hits = breakpoints
