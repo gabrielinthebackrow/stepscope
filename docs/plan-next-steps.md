@@ -3274,3 +3274,18 @@ Candidates (outside the list):
 - Wide characters break column alignment in a `<U` array: padding counts UTF-16 code units, but CJK takes about 2 monospace cells and an emoji counts as 2 units. Rare in student code; the size estimate already counted `length`.
 - There is no React error boundary in `src/`: one render error in a visualizer card unmounted the editor and the timeline (the T1 symptom). A boundary around the visualizer panel would keep them alive for any future render bug.
 - DOC2 asks for a changelog "in Keep a Changelog style", whose usual heading is `## [1.0.0] - YYYY-MM-DD`. `scripts/release-notes.mjs` matches only when the first word of the heading equals the version, so a bracketed heading would make RL1 exit 1 (loudly). Write the heading without brackets, or let the script also accept `[x.y.z]`.
+
+## Steps 6-7 lane 10 bundle checks: status and candidates
+
+Closed: BS3 (`--expect` kinds in `check-bundle`), BS4 (`scripts/check-glibc.mjs`), BS5 (AppImage glibc check, `--glibc-max`). All points closed.
+
+Minor findings:
+- BS3: the `--expect` parsing at the bottom of `scripts/check-bundle.mjs` ignores bad input. `--expect` without a value and `--expect=rpm` both run with `expect = []` and no error, so a typo in the release.yml call (RL1-RL3) turns the check off. Reject a missing or empty value and any `--` argument other than `--expect` and `--glibc-max`.
+- BS5: `--glibc-max` in `scripts/check-bundle.mjs` is not validated, and `checkGlibc` (`scripts/check-glibc.mjs`) does not validate `max` (only its CLI does). A malformed limit such as `2,35`, `2.x` or `3` makes `compare` return NaN or a wrong order and the check passes (checked on a copy of `/bin/sh`, which needs GLIBC_2.38). Assert `/^\d+\.\d+$/` inside `checkGlibc` and throw, so RL2's call fails closed.
+- BS3: a kind counts as present from the folder name only (`basename(dirname(f))` in `main`). A `deb/` folder holding a `.tar.gz` or `.rpm` satisfies `--expect deb`, and an installer nested deeper (`<kind>/sub/file`) does not count. Enough for Tauri's flat `bundle/<kind>/` layout; match the extension to the kind (deb, rpm, AppImage, exe, dmg) if the layout changes.
+- BS4: `glibcVersions` (`scripts/check-glibc.mjs`) runs its regex over the whole objdump output, including the header line with the file path. A path containing `GLIBC_x.y` gives a false version (`/bin/true` copied into a folder `GLIBC_9.99` reported `GLIBC_9.99`). Unlikely in a real bundle; match only the version column, e.g. `/\(GLIBC_(\d+)\.(\d+)[.\d]*\)/`.
+- BS4: in `scripts/check-glibc.test.ts` the `shNeeds` doc comment mentions `sort -V`, which the code does not use, and `minor - 1` gives `x.-1` if a host's highest version ends in `.0`.
+- BS5: the test "passes the glibc check when glibcMax is its need" only asserts that no glibc FAIL line appears, because the fake mount times out and `main` still fails. It also passes before the fix. The failing-case test is what discriminates (its glibc-line assertion; `main` returns true before the fix too).
+
+Candidates:
+- None.

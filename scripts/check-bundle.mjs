@@ -4,21 +4,30 @@
 // - content: every installer is unpacked and must hold the bundled Python and exactly the tracer files
 //   of the repository (same names, same SHA-256): an installer built before a tracer change fails.
 //   The expected files are the ones scripts/prepare-resources.mjs ships: run.py and stepscope_tracer/**/*.py.
-// Usage: node scripts/check-bundle.mjs [bundle directory] (default: src-tauri/target/release/bundle).
+// Usage: node scripts/check-bundle.mjs [bundle directory] [--expect appimage,deb,rpm] [--glibc-max 2.35]
+// (default bundle: src-tauri/target/release/bundle).
+// --expect lists the installer kinds (bundle/<kind>/ folders) that must hold an installer: a missing kind is a FAIL line.
+// --glibc-max: an AppImage whose ELF files need a newer glibc fails (scripts/check-glibc.mjs; default 2.35, Ubuntu 22.04).
 // - Linux installers (AppImage, deb, rpm): the bundled Python runs and traces a program.
 // - AppImage: from its read-only mount the Python creates a venv, and the bundle is not writable.
+// Every subprocess is bounded (extract 120 s, Python and tracer runs 30 s, mount 30 s): a timeout is a FAIL line.
 // The msi, nsis and dmg content checks list the unpacked files only: they cannot run here.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkGlibc } from "./check-glibc.mjs";
 
 const MIB = 1024 * 1024;
 const BUDGET_MIB = { ".deb": 60, ".rpm": 60, ".msi": 60, ".exe": 60, ".dmg": 60, ".tar.gz": 60, ".AppImage": 160 };
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BUNDLE = join(ROOT, "src-tauri", "target", "release", "bundle");
+/** Milliseconds each subprocess may take before it is killed and the step fails. */
+const TIMEOUTS_MS = { extract: 120_000, run: 30_000, mount: 30_000 };
+/** Oldest supported glibc: Ubuntu 22.04 (PRD criterion 9). */
+const GLIBC_MAX = "2.35";
 const VERSION_CODE = "import sys; print(sys.version_info[:2])";
 
 /** Installers are files directly inside bundle/<kind>/. Subfolders are build intermediates. */
@@ -32,21 +41,32 @@ function files(dir) {
     );
 }
 
+/** execFileSync that kills the child after `ms` and throws "<step> timed out" instead of waiting for it. */
+function runBounded(step, ms, cmd, args, options) {
+  try {
+    return execFileSync(cmd, args, { ...options, timeout: ms, killSignal: "SIGKILL" });
+  } catch (e) {
+    if (e.code === "ETIMEDOUT") throw new Error(`${step} timed out after ${ms / 1000} s`);
+    throw e;
+  }
+}
+
 /** Unpacks an installer into `dir`. */
-function unpack(file, dir) {
+function unpack(file, dir, ms) {
+  const run = (cmd, args, options) => runBounded("extraction", ms, cmd, args, options);
   if (file.endsWith(".AppImage")) {
-    execFileSync(file, ["--appimage-extract"], { cwd: dir, stdio: "ignore" });
+    run(file, ["--appimage-extract"], { cwd: dir, stdio: "ignore" });
   } else if (file.endsWith(".deb")) {
-    const member = execFileSync("ar", ["t", file], { encoding: "utf8" }).split("\n").find((m) => m.startsWith("data.tar"));
+    const member = run("ar", ["t", file], { encoding: "utf8" }).split("\n").find((m) => m.startsWith("data.tar"));
     const data = join(dir, member);
-    writeFileSync(data, execFileSync("ar", ["p", file, member], { maxBuffer: 1 << 30 }));
-    execFileSync("tar", ["-xf", data, "-C", dir]);
+    writeFileSync(data, run("ar", ["p", file, member], { maxBuffer: 1 << 30 }));
+    run("tar", ["-xf", data, "-C", dir]);
   } else if (file.endsWith(".tar.gz")) {
-    execFileSync("tar", ["-xzf", file, "-C", dir]);
+    run("tar", ["-xzf", file, "-C", dir]);
   } else if (file.endsWith(".rpm")) {
-    execFileSync("bsdtar", ["-xf", file, "-C", dir]);
+    run("bsdtar", ["-xf", file, "-C", dir]);
   } else {
-    execFileSync("7z", ["x", "-y", `-o${dir}`, file], { stdio: "ignore" });
+    run("7z", ["x", "-y", `-o${dir}`, file], { stdio: "ignore" });
   }
 }
 
@@ -87,48 +107,56 @@ export function staleTracerFiles(shippedDir, repoDir) {
 }
 
 /** Runs the tracer on a one-line program. Its last message must be `done` with status ok. */
-function checkTracer(python, run, dir) {
+function checkTracer(python, run, dir, ms) {
   const prog = join(dir, "prog");
   mkdirSync(prog);
   writeFileSync(join(prog, "main.py"), "x = 1\n");
   const args = ["-X", "utf8", "-u", run, "--db", join(prog, "run.sqlite"), "--root", prog];
   args.push("--entry", join(prog, "main.py"), "--limit", "0", "--preview", "100", "--primitives", "inline", "--");
-  const done = JSON.parse(execFileSync(python, args, { encoding: "utf8" }).trim().split("\n").at(-1));
+  const done = JSON.parse(runBounded("the tracer run", ms, python, args, { encoding: "utf8" }).trim().split("\n").at(-1));
   if (done.t !== "done" || done.status !== "ok") throw new Error(`the tracer ended with ${JSON.stringify(done)}`);
 }
 
-/** Throws unless the installer ships Python 3.13 and the tracer, and (Linux) both work. */
-function checkContent(file, repoDir) {
+/** Throws unless the installer ships Python 3.13 and the tracer, and (Linux) both work; an AppImage must also load on `glibcMax`. */
+function checkContent(file, repoDir, timeouts, glibcMax) {
   const dir = mkdtempSync(join(tmpdir(), "stepscope-bundle-"));
   try {
-    unpack(file, dir);
+    unpack(file, dir, timeouts.extract);
     const windows = file.endsWith(".msi") || file.endsWith(".exe");
     const python = find(dir, windows ? "resources/python/python.exe" : "resources/python/bin/python3.13");
     const run = find(dir, "resources/tracer/run.py");
     if (!python || !run) throw new Error(`missing ${python ? "resources/tracer/run.py" : "the bundled Python"}`);
     const stale = staleTracerFiles(dirname(run), repoDir);
     if (stale.length > 0) throw new Error(`the tracer differs from tracer/ in: ${stale.join(", ")}; rebuild the installer`);
+    if (file.endsWith(".AppImage")) {
+      const { highest, over } = checkGlibc(join(dir, "squashfs-root"), glibcMax);
+      console.log(`     ${file}: highest glibc needed ${highest ? `GLIBC_${highest}` : "none"} (max ${glibcMax})`);
+      if (over.length > 0) throw new Error(`glibc: ${over.map((o) => `${o.file} needs GLIBC_${o.version}`).join(", ")} (max ${glibcMax})`);
+    }
     if (windows || file.endsWith(".dmg")) return;
-    const out = execFileSync(python, ["-c", VERSION_CODE], { encoding: "utf8" }).trim();
+    const out = runBounded("the Python run", timeouts.run, python, ["-c", VERSION_CODE], { encoding: "utf8" }).trim();
     if (out !== "(3, 13)") throw new Error(`bundled Python printed ${out}, expected (3, 13)`);
-    checkTracer(python, run, dir);
+    checkTracer(python, run, dir, timeouts.run);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
 /** TDD 9.3: Python from the read-only mount creates a venv elsewhere, and cannot write into the mount. */
-async function checkReadOnlyMount(file) {
+async function checkReadOnlyMount(file, timeouts) {
   const dir = mkdtempSync(join(tmpdir(), "stepscope-mount-"));
   const child = spawn(file, ["--appimage-mount"], { stdio: ["ignore", "pipe", "ignore"] });
   try {
+    let timer;
     const mount = await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`the mount timed out after ${timeouts.mount / 1000} s`)), timeouts.mount);
       child.stdout.once("data", (d) => resolve(String(d).trim()));
       child.once("exit", () => reject(new Error("--appimage-mount exited without a mount point")));
-    });
+    }).finally(() => clearTimeout(timer));
     const python = join(mount, "usr", "lib", "Stepscope", "resources", "python", "bin", "python3.13");
-    execFileSync(python, ["-m", "venv", "--clear", join(dir, "env")], { stdio: "ignore" });
-    const out = execFileSync(join(dir, "env", "bin", "python"), ["-c", VERSION_CODE], { encoding: "utf8" }).trim();
+    runBounded("the venv creation", timeouts.run, python, ["-m", "venv", "--clear", join(dir, "env")], { stdio: "ignore" });
+    const venvPython = join(dir, "env", "bin", "python");
+    const out = runBounded("the venv Python run", timeouts.run, venvPython, ["-c", VERSION_CODE], { encoding: "utf8" }).trim();
     if (out !== "(3, 13)") throw new Error(`the venv Python printed ${out}, expected (3, 13)`);
     let wrote = true;
     try {
@@ -143,11 +171,24 @@ async function checkReadOnlyMount(file) {
   }
 }
 
-/** Checks every installer under `bundle`. Resolves to true when any check failed. */
-export async function main(bundle, repoDir) {
-  const installers = files(bundle).filter((f) => Object.keys(BUDGET_MIB).some((ext) => f.endsWith(ext)));
+/**
+ * Checks every installer under `bundle`. Resolves to true when any check failed.
+ * `options.expect` lists the kinds (folder names) that must hold an installer, `options.glibcMax` is the highest
+ * glibc an AppImage may need; the other options override TIMEOUTS_MS.
+ */
+export async function main(bundle, repoDir, { expect = [], glibcMax = GLIBC_MAX, ...timeouts } = {}) {
+  const limits = { ...TIMEOUTS_MS, ...timeouts };
+  // Stepscope.app.tar.gz is the macOS updater archive (the dmg is the installer): it holds no bundled Python layout to check.
+  const installers = files(bundle).filter(
+    (f) => !f.endsWith(".app.tar.gz") && Object.keys(BUDGET_MIB).some((ext) => f.endsWith(ext)),
+  );
   if (installers.length === 0) throw new Error(`no installer found under ${bundle}`);
   let failed = false;
+  const kinds = new Set(installers.map((f) => basename(dirname(f))));
+  for (const kind of expect.filter((k) => !kinds.has(k))) {
+    failed = true;
+    console.log(`FAIL ${join(bundle, kind)}: no ${kind} installer found`);
+  }
   for (const file of installers) {
     const ext = Object.keys(BUDGET_MIB).find((e) => file.endsWith(e));
     const size = statSync(file).size / MIB;
@@ -155,8 +196,8 @@ export async function main(bundle, repoDir) {
     failed ||= over;
     console.log(`${over ? "FAIL" : "ok  "} ${file}: ${size.toFixed(1)} MiB (budget ${BUDGET_MIB[ext]})`);
     try {
-      checkContent(file, repoDir);
-      if (file.endsWith(".AppImage")) await checkReadOnlyMount(file);
+      checkContent(file, repoDir, limits, glibcMax);
+      if (file.endsWith(".AppImage")) await checkReadOnlyMount(file, limits);
     } catch (e) {
       failed = true;
       console.log(`FAIL ${file}: ${e.message}`);
@@ -167,5 +208,13 @@ export async function main(bundle, repoDir) {
 
 // realpath: a script started through a symlinked path must not skip the checks silently.
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exit((await main(process.argv[2] ?? BUNDLE, join(ROOT, "tracer"))) ? 1 : 0);
+  const args = process.argv.slice(2);
+  /** Removes `--name value` from `args` and returns the value (undefined when the flag is absent). */
+  const take = (name) => {
+    const at = args.indexOf(name);
+    return at < 0 ? undefined : (args.splice(at, 2)[1] ?? "");
+  };
+  const expect = (take("--expect") ?? "").split(",").filter(Boolean);
+  const glibcMax = take("--glibc-max") ?? GLIBC_MAX;
+  process.exit((await main(args[0] ?? BUNDLE, join(ROOT, "tracer"), { expect, glibcMax })) ? 1 : 0);
 }

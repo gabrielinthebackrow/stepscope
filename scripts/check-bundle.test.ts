@@ -1,9 +1,10 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { main, staleTracerFiles } from "./check-bundle.mjs";
+import { checkGlibc } from "./check-glibc.mjs";
 
 let tmp: string;
 beforeEach(() => {
@@ -70,17 +71,19 @@ describe("main", () => {
 if [ "$1" = "-c" ]; then echo "(3, 13)"; else echo '{"t":"done","status":"ok"}'; fi
 `;
 
-  /** A pacman-style package (a .tar.gz) with a stub Python, so the Linux content checks run end to end. */
-  function fakeBundle(tracer: Record<string, string>): string {
+  /** One package (a .tar.gz) per kind folder, with a stub Python, so the Linux content checks run end to end. */
+  function fakeBundle(tracer: Record<string, string>, python = STUB_PYTHON, kinds = ["pacman"]): string {
     const stage = join(tmp, "stage");
     const resources = join(stage, "data", "usr", "lib", "Stepscope", "resources");
     put(join(resources, "tracer"), tracer);
-    put(join(resources, "python", "bin"), { python3: STUB_PYTHON });
+    put(join(resources, "python", "bin"), { python3: python });
     chmodSync(join(resources, "python", "bin", "python3"), 0o755);
     symlinkSync("python3", join(resources, "python", "bin", "python3.13"));
     const bundle = join(tmp, "bundle");
-    mkdirSync(join(bundle, "pacman"), { recursive: true });
-    execFileSync("tar", ["-czf", join(bundle, "pacman", "Fake.tar.gz"), "-C", stage, "data"]);
+    for (const kind of kinds) {
+      mkdirSync(join(bundle, kind), { recursive: true });
+      execFileSync("tar", ["-czf", join(bundle, kind, "Fake.tar.gz"), "-C", stage, "data"]);
+    }
     return bundle;
   }
 
@@ -101,6 +104,136 @@ if [ "$1" = "-c" ]; then echo "(3, 13)"; else echo '{"t":"done","status":"ok"}';
     expect(log).toHaveBeenCalledWith(
       expect.stringContaining("the tracer differs from tracer/ in: stepscope_tracer/tracer.py"),
     );
+  });
+
+  describe("expected installer kinds", () => {
+    test("a bundle with only deb/ fails naming the missing rpm", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      put(join(tmp, "repo"), repoTracer);
+      const bundle = fakeBundle(repoTracer, STUB_PYTHON, ["deb"]);
+      expect(await main(bundle, join(tmp, "repo"), { expect: ["deb", "rpm"] })).toBe(true);
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/FAIL .*rpm/));
+      expect(log).not.toHaveBeenCalledWith(expect.stringMatching(/FAIL .*deb\b/));
+    });
+
+    test("a bundle with deb/ and rpm/ passes", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      put(join(tmp, "repo"), repoTracer);
+      const bundle = fakeBundle(repoTracer, STUB_PYTHON, ["deb", "rpm"]);
+      expect(await main(bundle, join(tmp, "repo"), { expect: ["deb", "rpm"] })).toBe(false);
+      expect(log).not.toHaveBeenCalledWith(expect.stringContaining("FAIL"));
+    });
+  });
+
+  describe("the macOS update archive", () => {
+    function macosBundle(): string {
+      const bundle = join(tmp, "bundle");
+      put(bundle, { "macos/Stepscope.app.tar.gz": "archive", "macos/Stepscope.app.tar.gz.sig": "sig" });
+      return bundle;
+    }
+
+    test("Stepscope.app.tar.gz and its .sig alone are not installers", async () => {
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      await expect(main(macosBundle(), join(tmp, "repo"))).rejects.toThrow("no installer found");
+    });
+
+    test("next to a deb with its .sig, only the deb is checked", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      const bundle = macosBundle();
+      put(bundle, { "deb/x.deb": "not a deb", "deb/x.deb.sig": "sig" });
+      expect(await main(bundle, join(tmp, "repo"))).toBe(true);
+      const lines = log.mock.calls.map(([line]) => String(line));
+      expect(lines.some((l) => l.includes("x.deb"))).toBe(true);
+      expect(lines.filter((l) => l.includes("Stepscope.app.tar.gz") || l.includes(".sig"))).toEqual([]);
+    });
+  });
+
+  /** A shell script standing in for an AppImage: `body` runs for every option (--appimage-extract, --appimage-mount). */
+  function appImage(body: string): string {
+    const bundle = join(tmp, "bundle");
+    mkdirSync(join(bundle, "appimage"), { recursive: true });
+    writeFileSync(join(bundle, "appimage", "Fake.AppImage"), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(bundle, "appimage", "Fake.AppImage"), 0o755);
+    return bundle;
+  }
+
+  /** The tree `--appimage-extract` unpacks: a good bundle (stub Python, current tracer) plus a copy of /bin/sh. */
+  function squashfsRoot(): string {
+    const root = join(tmp, "stage", "squashfs-root");
+    const resources = join(root, "usr", "lib", "Stepscope", "resources");
+    put(join(resources, "tracer"), repoTracer);
+    put(join(resources, "python", "bin"), { python3: STUB_PYTHON });
+    chmodSync(join(resources, "python", "bin", "python3"), 0o755);
+    symlinkSync("python3", join(resources, "python", "bin", "python3.13"));
+    mkdirSync(join(root, "usr", "bin"), { recursive: true });
+    copyFileSync("/bin/sh", join(root, "usr", "bin", "sh"));
+    return root;
+  }
+
+  describe.skipIf(process.platform !== "linux")("the glibc check of an AppImage", () => {
+    test("a tree needing more glibc than glibcMax fails with a glibc line naming the file", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      put(join(tmp, "repo"), repoTracer);
+      const root = squashfsRoot();
+      const [major, minor] = (checkGlibc(root).highest ?? "").split(".").map(Number);
+      const body = `if [ "$1" = "--appimage-extract" ]; then cp -a "${root}" .; else sleep 100; fi`;
+      const options = { glibcMax: `${major}.${minor - 1}`, mount: 400 };
+      expect(await main(appImage(body), join(tmp, "repo"), options)).toBe(true);
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/FAIL .*Fake\.AppImage: glibc: .*usr\/bin\/sh needs GLIBC_/));
+    });
+
+    test("the same tree passes the glibc check when glibcMax is its need", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      put(join(tmp, "repo"), repoTracer);
+      const root = squashfsRoot();
+      const body = `if [ "$1" = "--appimage-extract" ]; then cp -a "${root}" .; else sleep 100; fi`;
+      const options = { glibcMax: checkGlibc(root).highest, mount: 400 };
+      await main(appImage(body), join(tmp, "repo"), options);
+      expect(log).not.toHaveBeenCalledWith(expect.stringMatching(/FAIL .*glibc/));
+    });
+  });
+
+  // The fakes hang on purpose: POSIX shell scripts only.
+  describe.skipIf(process.platform === "win32")("a subprocess that never ends", () => {
+    const fast = { extract: 400, run: 400, mount: 400 };
+    const SLEEPS = `#!/bin/sh\nsleep 100\n`;
+    const SLEEPS_ON_TRACER = `#!/bin/sh\nif [ "$1" = "-c" ]; then echo "(3, 13)"; else sleep 100; fi\n`;
+
+    test("an extraction that sleeps fails with a FAIL line naming the step", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      put(join(tmp, "repo"), repoTracer);
+      expect(await main(appImage("sleep 100"), join(tmp, "repo"), fast)).toBe(true);
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/FAIL .*Fake\.AppImage: extraction timed out/));
+    }, 10_000);
+
+    test("a Python run that sleeps fails with a FAIL line naming the step", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      put(join(tmp, "repo"), repoTracer);
+      expect(await main(fakeBundle(repoTracer, SLEEPS), join(tmp, "repo"), fast)).toBe(true);
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/FAIL .*Fake\.tar\.gz: the Python run timed out/));
+    }, 10_000);
+
+    test("a tracer run that sleeps fails with a FAIL line naming the step", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      put(join(tmp, "repo"), repoTracer);
+      expect(await main(fakeBundle(repoTracer, SLEEPS_ON_TRACER), join(tmp, "repo"), fast)).toBe(true);
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/FAIL .*Fake\.tar\.gz: the tracer run timed out/));
+    }, 10_000);
+
+    test("a mount that never prints a mount point fails with a FAIL line naming the step", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      put(join(tmp, "repo"), repoTracer);
+      // --appimage-extract unpacks a good bundle (stub Python, current tracer); --appimage-mount hangs.
+      const stage = join(tmp, "stage");
+      const resources = join(stage, "squashfs-root", "usr", "lib", "Stepscope", "resources");
+      put(join(resources, "tracer"), repoTracer);
+      put(join(resources, "python", "bin"), { python3: STUB_PYTHON });
+      chmodSync(join(resources, "python", "bin", "python3"), 0o755);
+      symlinkSync("python3", join(resources, "python", "bin", "python3.13"));
+      const body = `if [ "$1" = "--appimage-extract" ]; then cp -a "${join(stage, "squashfs-root")}" .; else sleep 100; fi`;
+      expect(await main(appImage(body), join(tmp, "repo"), fast)).toBe(true);
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/FAIL .*Fake\.AppImage: the mount timed out/));
+    }, 10_000);
   });
 
   test("started through a symlink, the script still runs and exits 1 when there is no installer", () => {
