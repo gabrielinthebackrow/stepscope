@@ -25,6 +25,7 @@ const ARGS: { [C in keyof Commands]: Record<keyof Commands[C]["args"], true> } =
   get_exceptions: { runId: true },
   get_exceptions_at: { runId: true, steps: true },
   get_problems: { runId: true, offset: true, limit: true },
+  get_traceback: { runId: true, origin: true },
   get_files: { runId: true },
   get_app_interpreter: {},
   write_text_file_atomic: { path: true, text: true },
@@ -75,6 +76,7 @@ const RESULT: { [C in keyof Commands]: string } = {
   get_exceptions: "ExceptionRow[]",
   get_exceptions_at: "ExceptionSummary[]",
   get_problems: "Problems",
+  get_traceback: "string | null",
   get_files: "TraceFile[]",
   get_app_interpreter: "string",
   write_text_file_atomic: "null",
@@ -95,6 +97,7 @@ test("type level: the documented result names are the result types", () => {
   expectTypeOf<Commands["get_exceptions"]["result"]>().toEqualTypeOf<ExceptionRow[]>();
   expectTypeOf<Commands["get_exceptions_at"]["result"]>().toEqualTypeOf<ExceptionSummary[]>();
   expectTypeOf<Commands["get_problems"]["result"]>().toEqualTypeOf<Problems>();
+  expectTypeOf<Commands["get_traceback"]["result"]>().toEqualTypeOf<string | null>();
   expectTypeOf<Commands["get_files"]["result"]>().toEqualTypeOf<TraceFile[]>();
   expectTypeOf<Commands["get_app_interpreter"]["result"]>().toEqualTypeOf<string>();
   expectTypeOf<Commands["write_text_file_atomic"]["result"]>().toEqualTypeOf<null>();

@@ -448,6 +448,8 @@ export interface Commands {
   get_exceptions_at: { args: { runId: RunId; steps: number[] }; result: ExceptionSummary[] };
   /** Groups of exception rows by origin, without tracebacks, paginated. `limit` is capped at 10000. */
   get_problems: { args: { runId: RunId; offset: number; limit: number }; result: Problems };
+  /** Full traceback of the last row of the group raised at step `origin` (`ProblemGroup.origin`); `null` if no group starts there. */
+  get_traceback: { args: { runId: RunId; origin: number }; result: string | null };
   get_files: { args: { runId: RunId }; result: TraceFile[] };
   /** Absolute path of the app environment's Python: the default `RunConfig.interpreter`. */
   get_app_interpreter: { args: Record<never, never>; result: string };

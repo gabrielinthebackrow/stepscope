@@ -163,5 +163,10 @@ describe("the mock problems", () => {
     const ended = fx.steps.at(-1)?.event === 4;
     expect(p.uncaught?.caught ?? null).toBe(ended ? false : null);
     expect(trace.getProblems(1, 1).groups).toEqual(p.groups.slice(1, 2));
+    for (const g of p.groups) {
+      const own = rows.filter((r) => r.origin === g.origin);
+      expect(trace.getTraceback(g.origin)).toBe(own.at(-1)?.traceback);
+    }
+    expect(trace.getTraceback(-1)).toBeNull();
   });
 });

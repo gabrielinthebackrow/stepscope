@@ -732,6 +732,24 @@ pub fn get_problems(db: &Path, n: u64, offset: u64, limit: u64) -> Res<Problems>
     })
 }
 
+/// The traceback of the last readable row of the group raised at step `origin`, `None` when no
+/// group starts there.
+pub fn get_traceback(db: &Path, n: u64, origin: u64) -> Res<Option<String>> {
+    let Some(conn) = open(db, n)? else {
+        return Ok(None);
+    };
+    conn.query_row(
+        "SELECT l.traceback FROM exceptions o
+         JOIN exceptions l ON l.rowid =
+            (SELECT MAX(e.rowid) FROM exceptions e WHERE e.origin = o.rowid AND e.step < ?1)
+         WHERE o.rowid = o.origin AND o.step = ?2 AND o.step < ?1 ORDER BY o.rowid LIMIT 1",
+        [n, origin],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(err)
+}
+
 #[derive(Serialize)]
 pub struct TraceFile {
     id: i64,

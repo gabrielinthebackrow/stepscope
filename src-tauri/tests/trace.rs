@@ -639,6 +639,34 @@ wrapper()
 }
 
 #[tokio::test]
+async fn the_traceback_of_a_group_is_the_one_of_its_last_row() {
+    let h = Harness::new();
+    let source = "def inner():\n    return [][1]\ntry:\n    inner()\nexcept IndexError:\n    pass\ninner()\n";
+    let (run, _) = h.finished(source).await;
+    let n = run.readable();
+    let rows = serde_json::to_value(trace::get_exceptions(&run.db, n).unwrap()).unwrap();
+    let rows = rows.as_array().unwrap();
+    let problems = serde_json::to_value(trace::get_problems(&run.db, n, 0, 100).unwrap()).unwrap();
+    let groups = problems["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 2);
+    for g in groups {
+        let want = rows.iter().rfind(|r| r["origin"] == g["origin"]).unwrap()["traceback"].as_str().unwrap();
+        let got = trace::get_traceback(&run.db, n, g["origin"].as_u64().unwrap()).unwrap();
+        assert_eq!(got.as_deref(), Some(want));
+    }
+    let uncaught = problems["uncaught"]["origin"].as_u64().unwrap();
+    let text = trace::get_traceback(&run.db, n, uncaught).unwrap().unwrap();
+    assert!(text.contains("IndexError"), "{text}");
+    // Not an origin: a step that is not the first row of a group, or beyond the readable steps.
+    assert_eq!(trace::get_traceback(&run.db, n, n + 100).unwrap(), None);
+    assert_eq!(trace::get_traceback(&run.db, n, 0).unwrap(), None);
+    assert_eq!(trace::get_traceback(&run.db, uncaught, uncaught).unwrap(), None);
+    // Nothing readable at N = 0, and no database.
+    assert_eq!(trace::get_traceback(&run.db, 0, 0).unwrap(), None);
+    assert_eq!(trace::get_traceback(std::path::Path::new("/nonexistent/run.sqlite"), 0, 0).unwrap(), None);
+}
+
+#[tokio::test]
 async fn a_run_with_only_caught_exceptions_has_no_uncaught_problem() {
     let h = Harness::new();
     let (run, _) = h.finished("try:\n    [][1]\nexcept IndexError:\n    pass\n").await;

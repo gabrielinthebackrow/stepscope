@@ -41,6 +41,7 @@ export function backendFor(name: string, readable?: number): Backend {
     get_exceptions: () => trace.getExceptions(),
     get_exceptions_at: (a: Commands["get_exceptions_at"]["args"]) => trace.getExceptionsAt(a.steps),
     get_problems: (a: Commands["get_problems"]["args"]) => trace.getProblems(a.offset, a.limit),
+    get_traceback: (a: Commands["get_traceback"]["args"]) => trace.getTraceback(a.origin),
     get_files: () => trace.getFiles(),
     get_app_interpreter: () => "/app/python",
     stop_run: () => null,

@@ -144,6 +144,11 @@ export class FixtureTrace {
     return { groups: groups.slice(offset, offset + Math.min(limit, 10000)), total: groups.length, uncaught };
   }
 
+  getTraceback(origin: number): string | null {
+    const own = this.getExceptions().filter((e) => e.origin === origin);
+    return own.length > 0 ? (own[own.length - 1] as ExceptionRow).traceback : null;
+  }
+
   getFiles(): TraceFile[] {
     return this.n === 0 ? [] : this.fx.files;
   }
@@ -222,6 +227,7 @@ export function createMockBackend(): Backend {
     get_exceptions: async ({ runId }) => current(runId).getExceptions(),
     get_exceptions_at: async ({ runId, steps }) => current(runId).getExceptionsAt(steps),
     get_problems: async ({ runId, offset, limit }) => current(runId).getProblems(offset, limit),
+    get_traceback: async ({ runId, origin }) => current(runId).getTraceback(origin),
     get_files: async ({ runId }) => current(runId).getFiles(),
     get_app_interpreter: async () => "/usr/bin/python3",
     write_text_file_atomic: () => Promise.reject("write_text_file_atomic is not available in the dev mock"),
