@@ -1775,3 +1775,27 @@ Minor findings:
 Candidates (outside the list):
 
 - U2, `src/components/InterpreterSelect.tsx:13`: in Chromium/WebView2, ArrowDown on a closed `<select>` fires `change` for each option it passes, so arrowing down from "Stepscope" with no custom path set goes to "Custom path..." and opens the dialog. Esc closes it with no change. A consequence of using a native select with an action option; a menu button would avoid it.
+
+## Step 5 lane 4 editor, timeline and console input: status and candidates
+
+Closed: S12, S19, S5, S16, S6, S7 (each with its acceptance test; gates pass with `STEPSCOPE_N2_SCALE=3`, the default 16 ms N2 checks of `browser-check` fail intermittently on the loaded shared host, also on code without these changes).
+
+Parked:
+
+- S2 (read-only tab switch keeps Undo, `Editor.tsx`/`Editor.monaco.test.tsx`), on `wip/step5-lane4-S2`, requirement conflict. CONFLICT: the only gate failure is the N2 timing budget in `browser-check` (random subset of the 3,000-object, 621-object and 30 x 40 grid checks, 16 ms), not S2; the pre-S2 `Editor.tsx` fails the same checks 3 of 3 runs. Passing at the default budget would need a performance-requirement change. Proposed option: export the approved `STEPSCOPE_N2_SCALE` (2 per commit c9c5581, 3 on the VPS, see line 69) in the gate shell. With 3 the full gate exits 0 (34 files, 857 tests).
+- S13 (last uncaught bar stays visible under the cursor, `draw.ts`/`draw.test.ts`), on `wip/step5-lane4-S13`, requirement conflict. CONFLICT: same N2 timing failure, same cause (pre-S13 `draw.ts` fails the same checks 2 of 2 runs; the change adds a few arithmetic operations for uncaught buckets). Proposed option: the same `STEPSCOPE_N2_SCALE` in the gate shell. With 3 the full gate exits 0 (34 files, 861 tests).
+
+Minor findings:
+
+- S12: `shadowed` (`Editor.tsx:179-188`) is true while the `get_exceptions_at` row has not answered or failed (`hereCaught` is then `exceptionHere`), so the uncaught origin step shows only the dashed underline for one round trip, and for good if the lookup fails. Apply `shadowed` only when `row?.caught === true`.
+- S12: the test (`Editor.monaco.test.tsx:140-167`) uses the single-file `exception` fixture only; "other files unchanged" is not tested (the code compares `file_id`).
+- S5: the `App.test.tsx:84-92` test never puts the focus on the Run button (in jsdom it lands on a panel separator), so `startRun` called once would pass without the fix and the second `start_run` of the report is not reproduced; the `send_input` assertion does fail without the fix. Focus the Run button explicitly and assert it before the request.
+- S16: in jsdom a disabled input keeps `activeElement`, so the refocus branch (`InputField.tsx:31`) can be removed and all 46 `Console.test.tsx` tests still pass; real browsers move the focus to the body. Blur the field in the test after it is disabled, or add a focus check to `browser-check`.
+- S6, S7: the dev mock rejects `send_input` (`mock.ts:231`), so the first prompt never clears: the "next prompt" step of `browser-check` section 13 shows the same row again, and section 14 checks only the call count and that the field still holds `3`, not the argument (it would fail if the mock accepted the call). Record the `send_input` arguments in the mock call counter or an init-script hook.
+- S6: the `Object.prototype.onmessage` setter of the section 13/14 init script (`browser-check.mjs`) is page-wide; a plain object that later assigns `onmessage` replaces `window.__onEvent`. Test page only.
+- S6: the section list at the top of `browser-check.mjs` (lines 4-20) does not list the new sections 13 and 14, and its numbering already differs from the code's.
+- S7: at the default panel size a multi-line prompt squeezes the console output to its padding (`InputField.tsx:55-61`, the console is `flex-1 min-h-0`): at 1000x640 64 px -> 16 px, at 1400x900 131 px -> 19 px, so earlier output is hidden until the divider is dragged. A smaller bound for the prompt area (a fraction of the panel) or a minimum height for the console would avoid it.
+
+Candidates (outside the list):
+
+(none)

@@ -2,12 +2,13 @@
 import { act, render } from "@testing-library/react";
 import { loader } from "@monaco-editor/react";
 import type * as Monaco from "monaco-editor";
-import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "@/i18n";
 import "@/monaco";
-import { resetApp } from "@/test-support";
+import { fixtures } from "@/trace/fixtures";
+import { resetApp, startFixtureRun } from "@/test-support";
 import { useApp, type RunInfo } from "@/store";
-import { activateTab, newTab, requestQuit } from "@/controller";
+import { activateTab, goTo, newTab, requestQuit } from "@/controller";
 import { EditorPane } from "./Editor";
 
 beforeAll(() => {
@@ -134,5 +135,68 @@ describe("a programmatic text update belongs to no tab (review frontend#1, criti
     await vi.waitFor(() => expect(textOf(blank)).toBe("z = 0"));
     expect(dirty()).toEqual([blank]);
     expect(textOf("t1")).toBe(A);
+  });
+});
+
+describe("a caught and an uncaught exception on one line look different (review sol4 major 12, Q10)", () => {
+  // Monaco keeps its models across tests: start each one without the models of the others.
+  beforeEach(async () => {
+    for (const model of ((await loader.init()) as typeof Monaco).editor.getModels()) model.dispose();
+  });
+
+  test("the caught step shows the dashed underline alone, the uncaught origin comes back when the step changes", async () => {
+    await startFixtureRun("exception"); // line 2 raises twice: step 7 (caught) and step 15 (uncaught, the origin of the run's error)
+    render(<EditorPane />);
+    const monaco: typeof Monaco = await loader.init();
+    await vi.waitFor(() => expect(monaco.editor.getModels().length).toBe(1));
+    const model = monaco.editor.getModels()[0] as Monaco.editor.ITextModel;
+    const errors = (): number[] => monaco.editor.getModelMarkers({ resource: model.uri, owner: "stepscope" }).map((m) => m.startLineNumber).sort();
+    const dashed = (): number[] =>
+      model.getAllDecorations().filter((d) => d.options.inlineClassName === "exception-caught").map((d) => d.range.startLineNumber).sort();
+    await vi.waitFor(() => expect(errors()).toEqual([2]));
+    expect(dashed()).toEqual([]);
+    await act(() => goTo(7)); // caught, on the line of the uncaught origin
+    await vi.waitFor(() => expect(dashed()).toEqual([2]));
+    expect(errors()).toEqual([]);
+    await act(() => goTo(9)); // the same exception passing through line 6: each marker on its own line
+    await vi.waitFor(() => expect(dashed()).toEqual([6]));
+    expect(errors()).toEqual([2]);
+    await act(() => goTo(15)); // uncaught
+    await vi.waitFor(() => expect(dashed()).toEqual([]));
+    expect(errors()).toEqual([2]);
+  });
+});
+
+describe("the same line number in two files keeps both markers (review sol4 minor 6)", () => {
+  // The `exception` trace with its uncaught origin (step 15) moved to util.py:2, and the step 17 that propagates it to main.py:2.
+  const NAME = "exception-two-files";
+  beforeEach(async () => {
+    for (const model of ((await loader.init()) as typeof Monaco).editor.getModels()) model.dispose();
+    const base = structuredClone(fixtures.find((f) => f.name === "exception")) as (typeof fixtures)[number];
+    const util = "def risky(items, i):\n    return items[i]\n";
+    base.name = NAME;
+    base.files = [base.files[0] as (typeof base.files)[number], { id: 1, path: "/project/util.py", source: util }];
+    for (const step of base.steps) {
+      if (step.idx === 15) step.file_id = 1;
+      if (step.idx === 17) step.line = 2;
+    }
+    fixtures.push(base);
+  });
+  afterEach(() => {
+    fixtures.splice(0, fixtures.length, ...fixtures.filter((f) => f.name !== NAME));
+  });
+
+  test("at the propagation step main.py has its marker on line 2 and util.py keeps the one of the origin", async () => {
+    await startFixtureRun(NAME);
+    expect(useApp.getState().tabs.map((t) => t.path)).toEqual(["/project/main.py", "/project/util.py"]);
+    render(<EditorPane />);
+    const monaco: typeof Monaco = await loader.init();
+    await vi.waitFor(() => expect(monaco.editor.getModels().length).toBe(1));
+    const errors = (id: string): number[] =>
+      monaco.editor.getModelMarkers({ resource: monaco.Uri.parse(id), owner: "stepscope" }).map((m) => m.startLineNumber).sort();
+    await act(() => goTo(17)); // uncaught, passing through main.py:2 (the origin is util.py:2)
+    await vi.waitFor(() => expect(errors("t1")).toEqual([2]));
+    await act(async () => activateTab("t2"));
+    await vi.waitFor(() => expect(errors("t2")).toEqual([2]));
   });
 });

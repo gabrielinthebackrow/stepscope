@@ -583,7 +583,7 @@ describe("input field (F9, F36)", () => {
     return { b, view };
   }
 
-  test("a request shows a textbox named by the prompt and an EOF button, and does not take the focus", async () => {
+  test("a request shows a textbox named by the prompt and an EOF button, and takes the focus from the body", async () => {
     await startFixtureRun("recursion", { live: true }).then((b) => {
       render(<Console />);
       expect(screen.queryByRole("textbox")).toBeNull();
@@ -592,7 +592,44 @@ describe("input field (F9, F36)", () => {
     });
     expect(field("Name?")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /EOF/ })).toBeEnabled();
-    expect(document.activeElement).not.toBe(field());
+    expect(document.activeElement).toBe(field());
+  });
+
+  test.each([
+    ["an input", () => document.createElement("input")],
+    ["a textarea", () => document.createElement("textarea")],
+    ["a select", () => document.createElement("select")],
+    ["a content-editable element", () => {
+        const el = document.createElement("div");
+        el.setAttribute("contenteditable", "true"); // jsdom does not reflect the contentEditable property
+        el.tabIndex = 0;
+        return el;
+      }],
+    ["the Monaco edit context", () => Object.assign(document.createElement("div"), { className: "native-edit-context", tabIndex: 0 })],
+  ])("a request does not take the focus from %s", async (_name, make) => {
+    const b = await startFixtureRun("recursion", { live: true });
+    render(<Console />);
+    const other = make();
+    // Monaco keeps its edit context inside `.monaco-editor`
+    const host = document.body.appendChild(document.createElement("div"));
+    if (other.className === "native-edit-context") host.className = "monaco-editor";
+    host.append(other);
+    other.focus();
+    expect(document.activeElement).toBe(other);
+    act(() => b.emit({ t: "input_request", prompt: "Name? " }));
+    expect(field("Name?")).toBeInTheDocument();
+    expect(document.activeElement).toBe(other);
+    host.remove();
+  });
+
+  test("a button that has the focus (Run) hands it to the field", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    render(<Console />);
+    const button = document.body.appendChild(document.createElement("button"));
+    button.focus();
+    act(() => b.emit({ t: "input_request", prompt: "Name? " }));
+    expect(document.activeElement).toBe(field());
+    button.remove();
   });
 
   test("the pending prompt is a visible label in front of the field and is its accessible name", async () => {
@@ -603,6 +640,22 @@ describe("input field (F9, F36)", () => {
     expect(screen.getByLabelText("Name?")).toBe(field());
     expect(field()).toHaveAccessibleName("Name?");
     expect(label.compareDocumentPosition(field()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("a four-line menu prompt is shown whole above the row, wrapped, in a scrolling area, and still names the field", async () => {
+    const menu = "Menu\n1) add\n2) remove\n3) list\n4) quit\nChoice? ";
+    await waiting(menu);
+    const label = (field() as HTMLInputElement).labels?.[0] as HTMLElement;
+    expect(label.textContent).toBe(menu);
+    for (const line of ["Menu", "1) add", "2) remove", "3) list", "4) quit", "Choice?"]) expect(label).toHaveTextContent(line);
+    // line breaks kept and wrapped, not cut to one line with an ellipsis; a bounded height that scrolls
+    expect(label).toHaveClass("whitespace-pre-wrap");
+    expect(label).not.toHaveClass("truncate");
+    expect(label.className).toMatch(/\bmax-h-/);
+    expect(label).toHaveClass("overflow-y-auto");
+    expect(label.compareDocumentPosition(field()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(field()).toHaveAccessibleName(/^Menu\s+1\) add\s+2\) remove\s+3\) list\s+4\) quit\s+Choice\?$/);
+    expect(screen.getByRole("button", { name: /EOF/ })).toBeVisible();
   });
 
   test("a request without a prompt still has an accessible name", async () => {
@@ -667,6 +720,26 @@ describe("input field (F9, F36)", () => {
     await user.keyboard("1{Enter}");
     await vi.waitFor(() => expect(field("b?")).toHaveValue(""));
     await vi.waitFor(() => expect(field("b?")).toHaveFocus());
+  });
+
+  test("a late reply does not take the focus back from the element that the user moved it to", async () => {
+    const { b } = await waiting("a? ");
+    act(() => b.emit({ t: "input_request", prompt: "b? " }));
+    const reply = holdReplies((cmd) => cmd === "send_input");
+    const user = userEvent.setup();
+    await user.click(field("a?"));
+    await user.keyboard("1{Enter}");
+    expect(field("a?")).toBeDisabled();
+    const other = document.body.appendChild(document.createElement("textarea")); // the editor, say
+    try {
+      other.focus();
+      await act(async () => reply.release());
+      await vi.waitFor(() => expect(field("b?")).toBeEnabled());
+      expect(field("b?")).toHaveValue("");
+      expect(document.activeElement).toBe(other);
+    } finally {
+      other.remove();
+    }
   });
 
   test("the field goes away when the run ends", async () => {

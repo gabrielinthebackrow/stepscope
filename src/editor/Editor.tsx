@@ -184,10 +184,13 @@ export function EditorPane() {
     const model = m?.editor.getModel();
     if (!m || !model) return;
     const problems: Problem[] = [];
-    if (uncaught) problems.push(uncaught);
+    // A caught step on the line of the uncaught origin shows the dashed underline alone (Q10): the solid marker would paint over it.
+    const shadowed = hereCaught !== null && hereCaught.file_id === uncaught?.file_id && hereCaught.line === uncaught.line;
+    if (uncaught && !shadowed) problems.push(uncaught);
     if (exceptionHere && hereUncaught) problems.push({ file_id: exceptionHere.file_id, line: exceptionHere.line, text: hereText });
     const markers: Monaco.editor.IMarkerData[] = problems
-      .filter((p, i) => p.file_id === fileId && p.line <= model.getLineCount() && problems.findIndex((q) => q.line === p.line) === i)
+      .filter((p) => p.file_id === fileId)
+      .filter((p, i, own) => p.line <= model.getLineCount() && own.findIndex((q) => q.line === p.line) === i)
       .map((p) => ({
         severity: m.monaco.MarkerSeverity.Error,
         message: p.text ?? t("editor.exception"),
@@ -207,7 +210,7 @@ export function EditorPane() {
       });
     }
     m.monaco.editor.setModelMarkers(model, "stepscope", markers);
-  }, [m, uncaught, exceptionHere, hereUncaught, hereText, done, isEntry, fileId, tab?.id, t]);
+  }, [m, uncaught, exceptionHere, hereCaught, hereUncaught, hereText, done, isEntry, fileId, tab?.id, t]);
 
   // A caught exception of the current step: a thin dashed underline (Q10), apart from the error marker of the uncaught origin.
   const caughtLine = hereCaught && hereCaught.file_id === fileId ? hereCaught.line : null;

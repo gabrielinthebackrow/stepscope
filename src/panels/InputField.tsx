@@ -4,6 +4,11 @@ import { useTranslation } from "react-i18next";
 import { sendEof, submitInput } from "@/runIo";
 import { useApp } from "@/store";
 
+/** Focus in the editor (Monaco keeps it in a textarea or an edit context inside `.monaco-editor`) or in another text field. */
+function typingElsewhere(el: Element | null): boolean {
+  return el !== null && el.closest("input, textarea, select, [contenteditable]:not([contenteditable=false]), .monaco-editor") !== null;
+}
+
 function Field({ prompt }: { prompt: string }) {
   const { t } = useTranslation();
   const [text, setText] = useState("");
@@ -12,11 +17,18 @@ function Field({ prompt }: { prompt: string }) {
   const id = useId();
   const refocus = useRef(false);
 
-  // A disabled field cannot take the focus: it comes back once the send is over, if the user had it in the field.
+  // The request takes the focus (Q6), so that the answer can be typed at once, unless the user is typing somewhere else.
+  useEffect(() => {
+    if (!typingElsewhere(document.activeElement)) box.current?.focus();
+  }, []);
+
+  // A disabled field cannot take the focus: it comes back once the send is over, if the user had it in the field
+  // and has not put it somewhere else meanwhile (then the body has it).
   useEffect(() => {
     if (!sending && refocus.current) {
       refocus.current = false;
-      box.current?.focus();
+      const at = document.activeElement;
+      if (at === null || at === document.body) box.current?.focus();
     }
   }, [sending]);
 
@@ -40,23 +52,29 @@ function Field({ prompt }: { prompt: string }) {
   };
 
   return (
-    <div className="flex shrink-0 items-center gap-2 border-t border-border bg-surface px-3 py-1.5">
-      {/* The console shows output up to the step before the current one: the pending prompt is not in it yet. */}
-      <label htmlFor={id} className="max-w-[40%] shrink-0 truncate font-mono text-[12px]">
+    <div className="flex min-h-0 shrink flex-col border-t border-border bg-surface">
+      {/* The console shows output up to the step before the current one: the pending prompt is not in it yet, so it is shown whole here
+          (a menu has many lines): wrapped, with its line breaks, in an area of bounded height that scrolls. */}
+      <label
+        htmlFor={id}
+        className="block max-h-28 min-h-0 shrink overflow-y-auto px-3 pt-1.5 font-mono text-[12px] leading-4 break-words whitespace-pre-wrap"
+      >
         {prompt === "" ? t("console.input") : prompt}
       </label>
-      <input
-        id={id}
-        ref={box}
-        value={text}
-        disabled={sending}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={onKeyDown}
-        className="min-w-0 flex-1 rounded-md border border-border bg-surface-2 px-2 py-0.5 font-mono text-[12px]"
-      />
-      <button type="button" className="btn" disabled={sending} onClick={() => void send(true)}>
-        {t("console.eof")}
-      </button>
+      <div className="flex shrink-0 items-center gap-2 px-3 py-1.5">
+        <input
+          id={id}
+          ref={box}
+          value={text}
+          disabled={sending}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={onKeyDown}
+          className="min-w-0 flex-1 rounded-md border border-border bg-surface-2 px-2 py-0.5 font-mono text-[12px]"
+        />
+        <button type="button" className="btn" disabled={sending} onClick={() => void send(true)}>
+          {t("console.eof")}
+        </button>
+      </div>
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { open as pick, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
@@ -94,6 +95,57 @@ describe("the console input field (F9, F36)", () => {
     await act(async () => reply.release(true));
     expect(await screen.findByText("unknown run")).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Name?" })).toHaveValue("Ada");
+  });
+});
+
+describe("the first input prompt takes the focus (C2, Q6)", () => {
+  const sent = (b: Backend, cmd: string): Record<string, unknown>[] => b.log.filter((l) => l.cmd === cmd).map((l) => l.args);
+
+  /** A run started with the Run button, which keeps the focus. */
+  async function runWithButton(): Promise<{ b: Backend; user: ReturnType<typeof userEvent.setup> }> {
+    const b = backendFor("recursion", undefined);
+    const text = "name = input()\n";
+    useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text, dirty: false, rev: 0, disk: text }], activeId: "t1" });
+    vi.mocked(readSourceFile).mockResolvedValue(text);
+    render(<App />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /Run/ }));
+    await vi.waitFor(() => expect(useApp.getState().run).not.toBeNull());
+    return { b, user };
+  }
+
+  test("typing the answer and Enter, with no other click, answers the request and does not start the program again", async () => {
+    const { b, user } = await runWithButton();
+    act(() => b.emit({ t: "input_request", prompt: "Name? " }));
+    const box = await screen.findByRole("textbox", { name: "Name?" });
+    expect(document.activeElement).toBe(box);
+    await user.keyboard("Ada{Enter}");
+    await vi.waitFor(() => expect(sent(b, "send_input")).toEqual([{ runId: 1, value: "Ada" }]));
+    expect(vi.mocked(startRun)).toHaveBeenCalledTimes(1);
+  });
+
+  test("the focus in the editor stays there", async () => {
+    const { b } = await runWithButton();
+    const inner = document.createElement("textarea");
+    inner.className = "inputarea";
+    const host = document.createElement("div");
+    host.className = "monaco-editor";
+    host.append(inner);
+    screen.getByTestId("editor").parentElement?.append(host);
+    inner.focus();
+    act(() => b.emit({ t: "input_request", prompt: "Name? " }));
+    await screen.findByRole("textbox", { name: "Name?" });
+    expect(document.activeElement).toBe(inner);
+  });
+
+  test("the focus in the go-to field stays there", async () => {
+    const { b } = await runWithButton();
+    await act(async () => useApp.setState({ goToOpen: true }));
+    const goTo = within(screen.getByRole("dialog")).getByRole("textbox");
+    goTo.focus();
+    act(() => b.emit({ t: "input_request", prompt: "Name? " }));
+    await screen.findByRole("textbox", { name: "Name?" });
+    expect(document.activeElement).toBe(goTo);
   });
 });
 

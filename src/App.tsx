@@ -127,7 +127,8 @@ export default function App() {
             </Group>
           </Panel>
           <Separators vertical />
-          <Panel defaultSize="26%" minSize="8%" maxSize="60%">
+          {/* minSize is in pixels, as measured in scripts/browser-check.mjs: the tab strip (32 px), the console padding (16 px), the input row (41 px) and a prompt area of two lines (2 x 16 px + 6 px). */}
+          <Panel defaultSize="26%" minSize={128} maxSize="60%">
             <BottomTabs />
           </Panel>
         </Group>
