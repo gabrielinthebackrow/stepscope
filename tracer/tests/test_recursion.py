@@ -205,7 +205,8 @@ def test_recursion_through_a_c_wrapper_fails_at_the_native_depth(tmp_path, trace
     """})
 
 
-@pytest.mark.skipif(sys.version_info < (3, 12), reason="before 3.12 the native read counts levels that the tracer does not")
+@pytest.mark.skipif(sys.version_info < (3, 12),
+                    reason="before 3.12 the native read counts levels that the tracer does not")
 def test_a_recursion_that_ends_in_input_fails_at_the_native_depth(tmp_path, trace_run):
     out = same_as_native(tmp_path, trace_run, {"main.py": """
         import sys
@@ -223,7 +224,8 @@ def test_a_recursion_that_ends_in_input_fails_at_the_native_depth(tmp_path, trac
     assert "first failure" in out and "ok 8" in out
 
 
-@pytest.mark.skipif(sys.version_info < (3, 11), reason="before 3.11 the native run counts the sum call too and fails at 530")
+@pytest.mark.skipif(sys.version_info < (3, 11),
+                    reason="before 3.11 the native run counts the sum call too and fails at 530")
 def test_a_warmed_recursion_through_sum_map_reaches_the_native_depth(tmp_path, trace_run):
     out = same_as_native(tmp_path, trace_run, {"main.py": """
         def walk(n):

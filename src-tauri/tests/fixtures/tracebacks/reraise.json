@@ -1,0 +1,14 @@
+[
+  "Traceback (most recent call last):\n  File \"<root>/main.py\", line 3, in g\nKeyError: 'k'\n",
+  "Traceback (most recent call last):\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 3, in g\nKeyError: 'k'\n",
+  "Traceback (most recent call last):\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 3, in g\nKeyError: 'k'\n",
+  "Traceback (most recent call last):\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 3, in g\nKeyError: 'k'\n",
+  "Traceback (most recent call last):\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 5, in g\n  [Previous line repeated 1 more time]\n  File \"<root>/main.py\", line 3, in g\nKeyError: 'k'\n",
+  "Traceback (most recent call last):\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 5, in g\n  [Previous line repeated 2 more times]\n  File \"<root>/main.py\", line 3, in g\nKeyError: 'k'\n",
+  "Traceback (most recent call last):\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 5, in g\n  [Previous line repeated 3 more times]\n  File \"<root>/main.py\", line 3, in g\nKeyError: 'k'\n",
+  "Traceback (most recent call last):\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 5, in g\n  [Previous line repeated 4 more times]\n  File \"<root>/main.py\", line 3, in g\nKeyError: 'k'\n",
+  "Traceback (most recent call last):\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 5, in g\n  [Previous line repeated 5 more times]\n  File \"<root>/main.py\", line 3, in g\nKeyError: 'k'\n",
+  "Traceback (most recent call last):\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 5, in g\n  [Previous line repeated 6 more times]\n  File \"<root>/main.py\", line 3, in g\nKeyError: 'k'\n",
+  "Traceback (most recent call last):\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 5, in g\n  [Previous line repeated 7 more times]\n  File \"<root>/main.py\", line 3, in g\nKeyError: 'k'\n",
+  "Traceback (most recent call last):\n  File \"<root>/main.py\", line 9, in <module>\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 5, in g\n  File \"<root>/main.py\", line 5, in g\n  [Previous line repeated 7 more times]\n  File \"<root>/main.py\", line 3, in g\nKeyError: 'k'\n"
+]

@@ -38,6 +38,7 @@ SWEEP_RATE = 32      # periodic checks cost at most this many references per ste
 SWEEP_MIN_WAIT = 8   # steps between periodic checks, at least
 YOUNG_STEPS = 16     # steps a newly retained object is looked at every step
 YOUNG_MAX = 64
+SHRINK_ENTRIES = 5000  # retained entries looked at when a displayed long container gets shorter
 # Library classes (module, name) whose instances never change after creation: encoded once.
 FROZEN_LIBRARY = frozenset(
     [("datetime", n) for n in ("date", "datetime", "time", "timedelta", "timezone")]
@@ -107,6 +108,8 @@ class Encoder:
         self.sweep_wait = SWEEP_MIN_WAIT
         self.sweep_budget = SWEEP_WORK
         self.young = {}        # id -> age of the entries retained most recently
+        self.shrunk = False    # a container longer than its preview got shorter in this step
+        self.shrink_wait = 0   # steps before the retained entries are looked at for that again
         self.sweep_queue = []  # ids of retained entries still to check in this round
         # Per type caches are weak: a class made in a function must stay collectable.
         self.ours = viewers.TypeMap()  # type -> is it defined by the tracer
@@ -291,7 +294,7 @@ class Encoder:
             return cached[0]
         t = type(o)
         self.kids = []
-        fp = None
+        fp = m = None
         try:
             kind = self.builtin_kinds.get(id(t)) or self.kinds.get(t) or self.kinds.set(t, self._kind(t))
             fp = self._fingerprint(o, t, kind)
@@ -307,6 +310,8 @@ class Encoder:
             d = {"k": "opaque", "type": viewers.type_name(t)}
             fp = None
         s = self.dumps(d)
+        if fp is not None and m is not None and fp[0] < m[0][0] and m[0][0] > self.preview:
+            self.shrunk = True
         if id(t) in IMMUTABLE or id(t) in self.frozen:
             self.cache[oid] = (s, self.kids)
         elif fp is not None:
@@ -578,6 +583,17 @@ class Encoder:
                     todo.append(r)
         return found
 
+    def _free_after_shrink(self):
+        """A container that showed only a preview of its items got shorter (a clear, a pop): what it
+        held past the preview may have lost its last holder. Nothing says which retained entries it
+        held, so up to SHRINK_ENTRIES of them are looked at, and then not again for a time in
+        proportion to that (about SWEEP_RATE entries per step on average)."""
+        self.shrunk = False
+        if self.shrink_wait <= 0 and self.retained:
+            self.pending = list(islice(self.retained.values(), SHRINK_ENTRIES))
+            self.shrink_wait = len(self.pending) // SWEEP_RATE
+            self._free_unheld()
+
     def _recheck_young(self):
         """Whatever held a just retained object (a dead frame, an exception) is often gone a step later."""
         young = self.young
@@ -625,6 +641,9 @@ class Encoder:
                 while len(self.young) > YOUNG_MAX:
                     del self.young[next(iter(self.young))]
             rest = e = None
+        if self.shrunk:
+            self._free_after_shrink()
+        self.shrink_wait -= 1
         # The retained objects are checked a few at a time, and the less often the more
         # work a check was, so the cost per step stays bounded.
         self.sweep_wait -= 1

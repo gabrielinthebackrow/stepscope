@@ -1345,3 +1345,244 @@ async fn a_timeline_cache_reused_with_a_smaller_n_ignores_the_steps_at_or_above_
         .iter()
         .all(|b| b["uncaught"] == false));
 }
+
+/// Traceback segments (TDD 4.7): a marker line, then the frame lines new at the row.
+const SEGMENT_MARK: &str = "\x1eSEGMENT\n";
+const TB_HEADER: &str = "Traceback (most recent call last):\n";
+
+const UNWIND_40: &str =
+    "def f(n):\n    if n == 0:\n        raise ValueError(\"bottom\")\n    f(n - 1)\nf(40)\n";
+const RERAISE: &str = "def g(n):\n    if n == 0:\n        raise KeyError(\"k\")\n    try:\n        g(n - 1)\n    except KeyError:\n        raise\ntry:\n    g(10)\nexcept KeyError:\n    pass\n";
+const EXCEPTION_GROUP: &str = "def a():\n    raise ExceptionGroup(\"eg\", [ValueError(1), TypeError(2)])\ndef b():\n    a()\ndef c():\n    b()\nc()\n";
+
+fn golden(name: &str) -> Vec<String> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/tracebacks")
+        .join(format!("{name}.json"));
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// The frame lines of a traceback text with the collapsed runs written out, and what follows them.
+fn expand(text: &str) -> Option<(Vec<String>, String)> {
+    let mut rest = text.strip_prefix(TB_HEADER)?;
+    let mut frames: Vec<String> = vec![];
+    while let Some((line, after)) = rest.split_once('\n') {
+        if line.starts_with("  File \"") {
+            frames.push(format!("{line}\n"));
+        } else if let Some(more) = line
+            .strip_prefix("  [Previous line repeated ")
+            .and_then(|s| s.split(' ').next())
+        {
+            let last = frames.last().unwrap().clone();
+            frames.extend(std::iter::repeat_n(last, more.parse().unwrap()));
+        } else {
+            break;
+        }
+        rest = after;
+    }
+    Some((frames, rest.to_string()))
+}
+
+/// Rewrites every row of a group whose frames extend the ones of the row before into a segment.
+/// Returns how many rows were rewritten.
+fn rewrite_as_segments(db: &std::path::Path) -> usize {
+    let conn = rusqlite::Connection::open(db).unwrap();
+    let rows: Vec<(i64, i64, String)> = conn
+        .prepare("SELECT rowid, origin, traceback FROM exceptions ORDER BY rowid")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let mut last_of_group = std::collections::HashMap::new();
+    let mut rewritten = 0;
+    for (rowid, origin, text) in rows {
+        if let (Some(prev), Some((frames, tail))) = (last_of_group.get(&origin), expand(&text)) {
+            let (prev_frames, prev_tail): &(Vec<String>, String) = prev;
+            if *prev_tail == tail
+                && frames.len() > prev_frames.len()
+                && frames.ends_with(prev_frames)
+            {
+                let new = frames[..frames.len() - prev_frames.len()].concat();
+                conn.execute(
+                    "UPDATE exceptions SET traceback = ?1 WHERE rowid = ?2",
+                    rusqlite::params![format!("{SEGMENT_MARK}{new}"), rowid],
+                )
+                .unwrap();
+                rewritten += 1;
+            }
+        }
+        if let Some(parts) = expand(&text) {
+            last_of_group.insert(origin, parts);
+        }
+    }
+    rewritten
+}
+
+/// Runs `source`, optionally stores the rows as segments, and compares what the queries return
+/// with the golden texts made by the tracer before segments existed.
+async fn assert_tracebacks_match_golden(source: &str, name: &str, segmented: bool) {
+    let h = Harness::new();
+    let (run, _) = h.finished(source).await;
+    let n = run.readable();
+    let root = h.root().to_string_lossy().into_owned();
+    let norm = |t: &str| t.replace(&root, "<root>");
+    if segmented {
+        // The tracer stores segments itself now: the rewrite only changes rows it left whole.
+        rewrite_as_segments(&run.db);
+        let stored: i64 = rusqlite::Connection::open(&run.db)
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM exceptions WHERE traceback LIKE ?1 || '%'",
+                [SEGMENT_MARK],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(stored >= 2, "{stored} segment rows");
+    }
+    let rows = serde_json::to_value(trace::get_exceptions(&run.db, n).unwrap()).unwrap();
+    let rows = rows.as_array().unwrap();
+    let want = golden(name);
+    let got: Vec<String> = rows
+        .iter()
+        .map(|r| norm(r["traceback"].as_str().unwrap()))
+        .collect();
+    assert_eq!(got, want);
+    // get_traceback at every step that has a row returns the text up to the last row of that step.
+    for (i, row) in rows.iter().enumerate() {
+        let (step, origin) = (
+            row["step"].as_u64().unwrap(),
+            row["origin"].as_u64().unwrap(),
+        );
+        let last = rows
+            .iter()
+            .rposition(|r| r["origin"] == row["origin"] && r["step"].as_u64().unwrap() <= step)
+            .unwrap();
+        let text = trace::get_traceback(&run.db, step + 1, origin)
+            .unwrap()
+            .unwrap();
+        assert_eq!(norm(&text), want[last], "row {i} at step {step}");
+    }
+}
+
+#[tokio::test]
+async fn golden_tracebacks_of_the_tracer_are_read_unchanged() {
+    assert_tracebacks_match_golden(UNWIND_40, "unwind40", false).await;
+    assert_tracebacks_match_golden(RERAISE, "reraise", false).await;
+    assert_tracebacks_match_golden(EXCEPTION_GROUP, "exception_group", false).await;
+}
+
+#[tokio::test]
+async fn golden_tracebacks_stored_as_segments_read_back_the_same() {
+    assert_tracebacks_match_golden(UNWIND_40, "unwind40", true).await;
+    assert_tracebacks_match_golden(RERAISE, "reraise", true).await;
+    assert_tracebacks_match_golden(EXCEPTION_GROUP, "exception_group", true).await;
+}
+
+fn segment_db(rows: &[(u64, u64, &str)]) -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("run.sqlite");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE exceptions(
+           step INTEGER, type TEXT, message TEXT, traceback TEXT, caught INTEGER, origin INTEGER);",
+    )
+    .unwrap();
+    for (i, (step, origin, text)) in rows.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO exceptions(rowid, step, type, message, traceback, caught, origin)
+             VALUES (?1, ?2, 'E', 'x', ?3, 0, ?4)",
+            rusqlite::params![i as i64 + 1, step, text, origin],
+        )
+        .unwrap();
+    }
+    (dir, db)
+}
+
+#[test]
+fn segment_rows_are_joined_outermost_first_and_runs_are_collapsed_again() {
+    let frame = |line: u32, name: &str| format!("  File \"a.py\", line {line}, in {name}\n");
+    let full = format!(
+        "{TB_HEADER}{}{}ValueError: x\n",
+        frame(2, "f"),
+        frame(2, "f")
+    );
+    let seg = |frames: String| format!("{SEGMENT_MARK}{frames}");
+    let rows = [
+        (3, 1, full.clone()),
+        (5, 1, seg(frame(2, "f"))),
+        (7, 1, seg(frame(2, "f") + &frame(2, "f"))),
+        (8, 4, format!("{TB_HEADER}{}Other: y\n", frame(9, "h"))),
+        (9, 1, seg(frame(5, "g"))),
+        (10, 1, seg(frame(9, "<module>"))),
+    ];
+    let refs: Vec<(u64, u64, &str)> = rows.iter().map(|(s, o, t)| (*s, *o, t.as_str())).collect();
+    let (_dir, db) = segment_db(&refs);
+    let tb = |n, origin| trace::get_traceback(&db, n, origin).unwrap();
+    // Up to the first row: the stored text, byte for byte.
+    assert_eq!(tb(4, 3).as_deref(), Some(full.as_str()));
+    // A run of 3 frames, then 5 (two more shown as the collapse note), then a different frame.
+    assert_eq!(
+        tb(8, 3),
+        Some(format!(
+            "{TB_HEADER}{f}{f}{f}  [Previous line repeated 2 more times]\nValueError: x\n",
+            f = frame(2, "f")
+        ))
+    );
+    let all = tb(100, 3).unwrap();
+    let f = frame(2, "f");
+    assert_eq!(
+        all,
+        format!(
+            "{TB_HEADER}{}{}{f}{f}{f}  [Previous line repeated 2 more times]\nValueError: x\n",
+            frame(9, "<module>"),
+            frame(5, "g"),
+        )
+    );
+    // The other group is unaffected by the rows between.
+    assert_eq!(tb(100, 8), Some(rows[3].2.clone()));
+    // get_exceptions returns the same joined texts, in row order.
+    let got = serde_json::to_value(trace::get_exceptions(&db, 100).unwrap()).unwrap();
+    let texts: Vec<&str> = got
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["traceback"].as_str().unwrap())
+        .collect();
+    assert_eq!(texts[0], full);
+    assert_eq!(texts[2], tb(8, 3).unwrap());
+    assert_eq!(texts[3], rows[3].2);
+    assert_eq!(texts[5], all);
+}
+
+#[test]
+fn a_row_stored_whole_after_segments_starts_the_text_again() {
+    let whole = format!("{TB_HEADER}  File \"a.py\", line 1, in f\nE: x\n");
+    let rows = [
+        (
+            1,
+            1,
+            format!("{TB_HEADER}  File \"a.py\", line 9, in z\nE: x\n"),
+        ),
+        (
+            2,
+            1,
+            format!("{SEGMENT_MARK}  File \"a.py\", line 8, in y\n"),
+        ),
+        (3, 1, whole.clone()),
+        (
+            4,
+            1,
+            format!("{SEGMENT_MARK}  File \"a.py\", line 0, in w\n"),
+        ),
+    ];
+    let refs: Vec<(u64, u64, &str)> = rows.iter().map(|(s, o, t)| (*s, *o, t.as_str())).collect();
+    let (_dir, db) = segment_db(&refs);
+    assert_eq!(trace::get_traceback(&db, 4, 1).unwrap(), Some(whole));
+    assert_eq!(
+        trace::get_traceback(&db, 5, 1).unwrap(),
+        Some(format!(
+            "{TB_HEADER}  File \"a.py\", line 0, in w\n  File \"a.py\", line 1, in f\nE: x\n"
+        ))
+    );
+}
