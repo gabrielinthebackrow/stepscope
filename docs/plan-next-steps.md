@@ -3310,6 +3310,23 @@ Candidates (outside the list):
 - An inherited `PIP_PYTHON` (pip >= 22.3, `--python`) still sends an install to another interpreter while pip reports success (checked with pip 26.3). Add it to `DESTINATION_VARS` in `packages.rs`. Related: `pip_list` still inherits `PIP_USER`, `PIP_PATH` and `pip.conf`, so the list can be empty or wrong.
 - `Runner::shutdown` deletes `pip-tmp` right after `install.kill()` without waiting for the tree to exit. On Linux and macOS SIGKILL makes that safe; on Windows `TerminateJobObject` is asynchronous and the deletion relies on `delete_with_retry` (5 s). Not run on Windows.
 
+## Steps 6-7 lane 9 frontend memory and panels: status and candidates
+
+Closed: H9, T13, T17, H14. All points closed.
+
+Minor findings:
+- H9: `scripts/heap-memory.test.ts` passes with a thin margin: 11,635,648 bytes kept against the 12,582,912 limit. About 10.3 MB of it is the input batch built inside the measured window; the snapshots add about 1.3 MB. A Node/V8 or jsdom change could push it over 12 MB. Building the batch before the first `collect()` would measure only what `reconstruct` keeps, but it changes how the point measures.
+- T13: the reset is in `Field.send` (`InputField.tsx:41-45`), after a reply Rust accepted, not on a change of request identity as the point words it. Today every other change of the queue unmounts `Field`, so the two are the same. If the queue can move without `Field.send`, the reset will not follow.
+- T13: the test runs in jsdom with a simulated `scrollTop`; the bug was seen in Chromium and WebKit and the fix was not checked in either, and `browser-check` has no case for a queued menu.
+- T17: nothing tests that a row key (parent, position) stays the same when its page loads; the test only checks `aria-activedescendant` after End.
+- T17: `flatten` is exported from `CallTree.tsx` only for the test (eslint-disable and a NOTE), so the test reaches into internals.
+- T17: `@tanstack/virtual` still builds one measurement object per row whenever `count` changes (a parent opens, closes or changes its total). A page load does not change `count`.
+- H14: above 10,000 loaded rows a refresh sends `ceil(wanted / MAX_LIMIT)` requests (`Problems.tsx:51-54`), not one `{offset: 0, limit: min(pages * PAGE, 10000)}` as the point words it; with a hard `min` the list could never pass 10,000 problems (the `onScroll` guard `loaded < pages.current.n * PAGE` would always return). Up to 10,000 rows it is exactly one request. `total` and `uncaught` still come only from the first reply (`r[0]`), as before.
+- H14: in the S20 test "5,001 groups: the last one is reached…" the per-scroll wait went from `setTimeout(r, 0)` to `setTimeout(r, 20)`. It is not needed (the test passes with 0 on the fixed code) and the report did not mention it; revert it or leave it.
+
+Candidates (outside the list):
+- H8 weight in `states.ts` `store` (`snap.heapSize * HEAP_KEY_BYTES + brought`): it still charges each snapshot for a full heap index. After H9 a delta snapshot holds only its patch plus a shared keyframe index, so the 64 MB estimate counts far more than the cache holds and steps outside the `PREFETCH` window are evicted earlier than memory requires. Not a regression (the same eviction as before H9; steps near the cursor are protected by `keep`). A follow-up could charge the heap-index bytes only at keyframe nodes and the patch size per delta.
+
 ## Steps 6-7 lane 10 bundle checks: status and candidates
 
 Closed: BS3 (`--expect` kinds in `check-bundle`), BS4 (`scripts/check-glibc.mjs`), BS5 (AppImage glibc check, `--glibc-max`). All points closed.

@@ -199,7 +199,59 @@ describe("problem list (F38, N5)", () => {
     expect(asks.map((a) => a.offset)).toEqual([0]);
 
     await act(async () => fireEvent.scroll(getByTestId("problems-list")));
-    await vi.waitFor(() => expect(asks.some((a) => a.offset === asks[0]?.limit)).toBe(true));
+    await vi.waitFor(() => expect(asks.at(-1)).toEqual({ offset: 0, limit: 400 }));
+  });
+
+  test("a refresh of 3 loaded pages is one get_problems for all the loaded rows (H14)", async () => {
+    const b = await startFixtureRun("exception", { live: true, readable: 8 });
+    const group = (i: number): ProblemGroup => ({ origin: i, first_step: i, last_step: i, type: "ValueError", message: `m${i}`, caught: true, frames: 1 });
+    const impl = vi.mocked(command).getMockImplementation() as (c: string, a: Record<string, unknown>) => Promise<unknown>;
+    const asks: { offset: number; limit: number }[] = [];
+    vi.mocked(command).mockImplementation(((cmd: string, a: { offset: number; limit: number }) => {
+      if (cmd !== "get_problems") return impl(cmd, a);
+      asks.push({ offset: a.offset, limit: a.limit });
+      const n = Math.max(0, Math.min(a.limit, 450 - a.offset));
+      return Promise.resolve({ groups: Array.from({ length: n }, (_, i) => group(a.offset + i + 100)), total: 450, uncaught: null });
+    }) as never);
+    const { getByTestId, container } = render(<Problems />);
+    const loaded = (): number => container.querySelectorAll("[data-origin]").length;
+    await vi.waitFor(() => expect(loaded()).toBeGreaterThan(0));
+    // 450 groups are 3 pages: the list asks the next page each time it is scrolled to its end
+    for (const upto of [400, 600]) {
+      await act(async () => fireEvent.scroll(getByTestId("problems-list")));
+      await vi.waitFor(() => expect(asks.some((a) => a.offset + a.limit >= upto)).toBe(true));
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+    }
+    const first = origins(container);
+    asks.length = 0;
+
+    await act(async () => b.emit({ t: "progress", steps: 10 }));
+    await vi.waitFor(() => expect(asks.length).toBeGreaterThan(0), { timeout: 3000 });
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(asks).toEqual([{ offset: 0, limit: 600 }]);
+    expect(origins(container)).toEqual(first);
+  });
+
+  test("more rows than one get_problems returns (10,000) take one request per 10,000 (H14)", async () => {
+    await startFixtureRun("exception");
+    const group = (i: number): ProblemGroup => ({ origin: i, first_step: i, last_step: i, type: "ValueError", message: `m${i}`, caught: true, frames: 1 });
+    const impl = vi.mocked(command).getMockImplementation() as (c: string, a: Record<string, unknown>) => Promise<unknown>;
+    const asks: { offset: number; limit: number }[] = [];
+    vi.mocked(command).mockImplementation(((cmd: string, a: { offset: number; limit: number }) => {
+      if (cmd !== "get_problems") return impl(cmd, a);
+      asks.push({ offset: a.offset, limit: a.limit });
+      const n = Math.max(0, Math.min(a.limit, 10_000, 12_000 - a.offset));
+      return Promise.resolve({ groups: Array.from({ length: n }, (_, i) => group(a.offset + i + 100)), total: 12_000, uncaught: null });
+    }) as never);
+    const { getByTestId, container } = render(<Problems />);
+    await vi.waitFor(() => expect(container.querySelectorAll("[data-origin]").length).toBeGreaterThan(0));
+    // 51 pages are 10,200 rows
+    for (let want = 400; want <= 10_200; want += 200) {
+      await act(async () => fireEvent.scroll(getByTestId("problems-list")));
+      await vi.waitFor(() => expect(asks.some((a) => a.offset + a.limit >= want)).toBe(true));
+      await act(async () => new Promise((r) => setTimeout(r, 20)));
+    }
+    expect(asks.slice(-2)).toEqual([{ offset: 0, limit: 10_000 }, { offset: 10_000, limit: 200 }]);
   });
 
   test("the Problems tab shows the count of uncaught problems once the run is done", async () => {
@@ -265,7 +317,7 @@ describe("virtualized list and slow refreshes (S20)", () => {
     for (let i = 0; i < 60 && !container.querySelector('[data-origin="5999"]'); i++) {
       await act(async () => {
         scrollTo(list.scrollHeight);
-        await new Promise((r) => setTimeout(r, 0));
+        await new Promise((r) => setTimeout(r, 20));
       });
       expect(mounted()).toBeLessThan(40);
     }

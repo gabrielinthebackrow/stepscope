@@ -11,6 +11,8 @@ import { command } from "@/trace/client";
 import type { ProblemGroup } from "@/trace/types";
 
 const PAGE = 200;
+/** The most rows that one `get_problems` returns (docs/ipc.md). */
+const MAX_LIMIT = 10_000;
 /** Height of a row, in px: the list mounts only the rows in view (and a few more), like the call tree. */
 const ROW = 24;
 /** Minimum time between two refreshes of the list during a run, in ms. */
@@ -45,7 +47,11 @@ export function Problems() {
   const load = (id: number): void => {
     const mine = ++newest.current;
     lastLoad.current = Date.now();
-    const asks = Array.from({ length: pages.current.n }, (_, i) => command("get_problems", { runId: id, offset: i * PAGE, limit: PAGE }));
+    // One request for all the loaded rows (the page grid only decides when more are wanted); more than MAX_LIMIT rows take one request per MAX_LIMIT.
+    const wanted = pages.current.n * PAGE;
+    const asks = Array.from({ length: Math.ceil(wanted / MAX_LIMIT) }, (_, i) =>
+      command("get_problems", { runId: id, offset: i * MAX_LIMIT, limit: Math.min(MAX_LIMIT, wanted - i * MAX_LIMIT) }),
+    );
     Promise.all(asks)
       .then((r) => {
         // A reply is applied when no newer one was: a slow `get_problems` must not drop every reply while the run goes on.
