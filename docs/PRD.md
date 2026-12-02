@@ -121,7 +121,7 @@ Thonny offre stepping e vista heap in locale, ma con un'interfaccia datata e sen
 | N2 | Avanzamento di un passo con frecce o tastiera | < 16 ms per passo gia' in cache |
 | N3 | Avvio dell'app | < 2 s |
 | N4 | RAM dell'app a riposo | < 250 MB |
-| N5 | Velocita' di tracciamento, programma con poche decine di oggetti | da misurare in fase di prototipo; obiettivo >= 10.000 passi/s |
+| N5 | Velocita' di tracciamento, programma con poche decine di oggetti | >= 10.000 passi/s con il Python incluso (3.13); sugli interpreti piu' vecchi (3.9-3.11) best effort |
 | N6 | Stop | processo terminato entro 1 s |
 | N7 | Dimensione dell'installer | circa 40-60 MB (include Python) |
 | N8 | Piattaforme | Windows 10+, macOS 12+ (Intel e Apple Silicon), Linux x86_64 (AppImage, deb, rpm) |
