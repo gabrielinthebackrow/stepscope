@@ -1,0 +1,368 @@
+# Stepscope - Technical Design Document
+
+Stato: bozza per revisione
+Data: 2026-12-02
+Riferimento: [PRD.md](PRD.md). I codici F* e N* rimandano ai requisiti del PRD.
+
+## 1. Architettura
+
+```
++--------------------------- Stepscope app (Tauri 2) ---------------------------+
+|                                                                                |
+|  WebView: React + TypeScript                Rust core                          |
+|  - Editor (Monaco)          invoke()        - runner: avvia/ferma il tracer     |
+|  - Visualizzazione    <---------------->    - trace: legge SQLite, decomprime   |
+|  - Timeline, Console        Channel         - interpreters: scoperta Python     |
+|  - Ricostruzione stato      (eventi)        - packages: pip nell'ambiente app   |
+|                                                      |  spawn + pipe            |
++------------------------------------------------------|-------------------------+
+                                                       v
+                         Processo Python (interprete scelto)
+                         stepscope_tracer -> esegue il codice utente
+                         - sys.settrace sui soli file utente
+                         - scrive la traccia in SQLite (WAL)
+                         - canale di controllo JSON lines su pipe
+```
+
+Principi:
+- Il tracer e' Python puro, solo libreria standard, compatibile 3.9-3.14: gira con qualsiasi interprete scelto dall'utente.
+- La traccia vive su disco (SQLite) e non in RAM: la sua lunghezza e' limitata solo dallo spazio su disco.
+- Rust non interpreta lo stato: fa da ponte tra processo, file di traccia e interfaccia.
+- L'interfaccia ricostruisce lo stato di un passo a partire da keyframe e delta, con cache.
+
+## 2. Struttura del repository
+
+```
+stepscope/
+  docs/                     PRD.md, TDD.md
+  tracer/
+    run.py                  entry point invocato da Rust
+    stepscope_tracer/       tracer.py, encoder.py, viewers.py, store.py, ipc.py
+    tests/                  pytest
+  src-tauri/
+    Cargo.toml, tauri.conf.json, capabilities/
+    src/                    lib.rs, runner.rs, trace.rs, interpreters.rs, packages.rs
+    resources/              python/ (scaricato in build), tracer/ (copiato in build)
+  src/                      frontend React
+    editor/ viz/ timeline/ panels/ trace/ settings/ i18n/ lib/
+  scripts/                  fetch-python.mjs, bench/
+  e2e/                      WebdriverIO
+  .github/workflows/        ci.yml, release.yml
+```
+
+## 3. Stack tecnologico
+
+| Area | Scelta | Motivo |
+|---|---|---|
+| Shell desktop | Tauri 2 | Installer leggeri, WebView di sistema, updater e bundler multipiattaforma |
+| Frontend | React 19, TypeScript, Vite | Ecosistema maturo per editor e componenti |
+| UI | Tailwind CSS 4, shadcn/ui (Radix), lucide-react | Componenti accessibili, stile neutro e moderno |
+| Editor | monaco-editor via @monaco-editor/react, caricato in locale (no CDN) | Stesso editor di VS Code; funziona offline |
+| Pannelli | react-resizable-panels | Separatori trascinabili |
+| Stato UI | Zustand | Semplice, senza boilerplate |
+| Liste lunghe | @tanstack/react-virtual | Albero delle chiamate e console con milioni di righe |
+| i18n | i18next + react-i18next | Standard de facto |
+| Esportazione | html-to-image | PNG e SVG del canvas |
+| Rust | rusqlite (feature bundled), flate2, serde_json, tokio | Lettura traccia e gestione processi |
+| Plugin Tauri | dialog, fs, store, updater, process, os | File, impostazioni, aggiornamenti, lingua di sistema |
+| Python incluso | python-build-standalone 3.13, `install_only_stripped` | Distribuzione Python portabile, include pip, ensurepip e venv |
+| Test | pytest, cargo test, vitest, WebdriverIO + tauri-driver | Copertura per ogni livello |
+
+## 4. Tracer Python
+
+### 4.1 Avvio
+
+Rust lancia:
+
+```
+<python> -X utf8 -u <resources>/tracer/run.py --db <run.sqlite> --root <dir progetto>
+         --entry <file.py> --limit <N|0> --preview <N> --primitives inline|heap
+         [--show-stdlib] [--exclude <dir>]... -- <argomenti utente>
+```
+
+`run.py`:
+1. Aggiunge la propria cartella a `sys.path`, importa `stepscope_tracer`, poi imposta `sys.path[0]` alla cartella del file di avvio (come `python file.py`).
+2. Imposta `sys.argv = [entry, *argomenti]`.
+3. Prepara il canale di controllo (4.6), apre il database (4.7).
+4. Compila il sorgente con `compile(src, entry, "exec")` ed esegue `exec` in un dizionario globals nuovo con `__name__ = "__main__"` e `__file__ = entry`, dopo `sys.settrace(global_trace)`.
+5. Alla fine registra l'esito (ok, eccezione non catturata, limite) e chiude il database.
+
+Gli errori di sintassi vengono rilevati da `compile` e restituiti come esito `syntax_error`, con riga e colonna, senza traccia.
+
+### 4.2 Filtro dei file utente
+
+Un frame e' "utente" se `realpath(co_filename)` sta sotto `--root` e non sotto le cartelle escluse. Le esclusioni predefinite sono `.venv`, `venv`, `env`, `site-packages`, `__pycache__` e quelle passate con `--exclude`. In modalita' file singolo, `--root` e' la cartella del file e viene tracciato solo quel file. L'esito del controllo viene messo in cache per `co_filename`.
+
+- `global_trace(frame, "call", arg)` restituisce `local_trace` solo per i frame utente, altrimenti `None`. Il codice di libreria non viene tracciato e non costa nulla oltre alla chiamata iniziale.
+- Le callback utente invocate da codice di libreria (per esempio `sorted(key=f)` o `map(f, ...)`) vengono tracciate, perche' il controllo e' per singolo frame.
+- Durante l'esecuzione della funzione di trace CPython sospende il tracciamento: chiamare `repr` o metodi di numpy e pandas durante la codifica non genera passi.
+
+### 4.3 Eventi e passi
+
+Ogni evento registrato e' un passo:
+
+| Evento | Quando | Dati extra |
+|---|---|---|
+| `call` | ingresso in una funzione utente | argomenti |
+| `line` | prima dell'esecuzione di una riga | |
+| `return` | uscita dalla funzione | valore di ritorno |
+| `exception` | eccezione sollevata in un frame utente | tipo, messaggio |
+| `uncaught` | passo finale se il programma termina con un'eccezione | traceback completo |
+
+La profondita' (`depth`) e' il numero di frame utente nello stack, frame globale incluso.
+
+### 4.4 Modello dello stato
+
+Lo stato di un passo e' formato da:
+- `frames`: stack dei frame utente, dal globale al corrente. Per ogni frame: `fid`, nome della funzione, `file_id`, riga, variabili in ordine di definizione (mappa nome -> Value) ed eventuale `ret`.
+- `heap`: mappa `oid -> HeapObject` degli oggetti raggiungibili dai frame.
+- Value: `{"v": primitivo}` oppure `{"r": oid}`.
+
+Frame globale: si mostrano solo le variabili definite dal codice utente. Sono esclusi i nomi dunder, i moduli importati e le funzioni e classi provenienti da moduli non utente, salvo `--show-stdlib` (F35).
+
+Tipi di HeapObject (`k`):
+
+| k | Contenuto |
+|---|---|
+| `list`, `tuple`, `set`, `frozenset` | `items: Value[]`, `len` |
+| `dict` | `entries: [Value, Value][]`, `len` |
+| `instance` | `cls`, `attrs` (da `__dict__` e `__slots__`) |
+| `class` | `name`, `bases`, `attrs` (metodi e attributi di classe) |
+| `function` | `name`, `params`, `qualname`; le lambda con la riga di definizione |
+| `generator` | `name`, stato (creato, sospeso, terminato) |
+| `range`, `bytes` | rappresentazione compatta |
+| `str`, `int`, `float` | solo in modalita' `--primitives heap` (F32) |
+| `ndarray` | `shape`, `dtype`, `preview` (fino a 50x20 celle), `sliceable` |
+| `dataframe`, `series` | `shape`, `columns`, `dtypes`, `index`, `rows` (anteprima) |
+| `opaque` | `type`, `repr` abbreviato, attributi pubblici di primo livello |
+
+Regole di codifica:
+- **Contenitori**: si codificano i primi `--preview` elementi (predefinito 100) piu' `len` (F30).
+- **Primitivi in linea**: gli int oltre 2^53 e le stringhe oltre 1.000 caratteri sono troncati, con la lunghezza reale indicata.
+- **Nessun codice utente durante la codifica**: si leggono solo `__dict__` e gli slot tramite descrittore. Niente `getattr` sulle property e niente `repr` sulle istanze di classi utente. Un `__repr__` definito dall'utente potrebbe avere effetti collaterali o generare passi.
+- **Oggetti di libreria**: per numpy e pandas si riconosce il tipo con `type(o).__module__` e il nome del tipo, senza importare le librerie. Le chiamate (`shape`, `ravel()[:n].tolist()`, `iloc[:r, :c]`) sono protette da try: in caso di errore l'oggetto diventa `opaque` con il solo tipo.
+- **Oggetti senza vista dedicata** (torch, sklearn...): diventano `opaque` con `reprlib` limitato a 200 caratteri.
+
+### 4.5 Identita' degli oggetti
+
+Lo stesso oggetto deve avere lo stesso `oid` per tutta la sua vita, e un oggetto nuovo non deve mai ereditare l'`oid` di uno morto. `id()` da solo non basta, perche' CPython riusa gli indirizzi.
+
+Soluzione:
+- Il tracer mantiene una tabella `id(obj) -> (oid, obj)` con riferimenti forti a tutti gli oggetti raggiungibili all'ultimo passo.
+- A ogni passo calcola l'insieme raggiungibile, assegna `oid` crescenti ai nuovi oggetti e rilascia i riferimenti a quelli non piu' raggiungibili.
+- Finche' il tracer tiene un riferimento, l'oggetto non puo' essere liberato e il suo indirizzo non puo' essere riusato. Quindi un nuovo `id` corrisponde sempre a un oggetto nuovo.
+
+Effetto collaterale documentato: `__del__` e le callback dei weakref scattano con un passo di ritardo.
+
+### 4.6 Canale di controllo, output, input
+
+- **All'avvio**:
+  - `ctl_out = os.fdopen(os.dup(1), "w")` diventa il canale verso Rust.
+  - `os.dup2(2, 1)`: l'output scritto a basso livello sul descrittore 1 (estensioni C, `os.write(1, ...)`) finisce su stderr.
+  - Rust inoltra stderr alla console come output grezzo, non legato a un passo.
+- **Output**: `sys.stdout` e `sys.stderr` sono sostituiti da scrittori che salvano ogni testo nella tabella `output` con il numero di passo corrente.
+- **Input**:
+  - `builtins.input` e `sys.stdin` sono sostituiti. Una lettura scrive il prompt nell'output, invia `{"t":"input_request","prompt":...}` su `ctl_out` e resta in attesa di una riga JSON su stdin.
+  - Prima dell'invio il database viene committato, cosi' la UI vede tutti i passi fino alla richiesta.
+- **Messaggi tracer -> Rust** (JSON lines):
+  - `hello` (versione del protocollo, versione di Python)
+  - `progress` (`steps`)
+  - `input_request`
+  - `limit_reached` (`steps`)
+  - `done` (`status`: ok, exception, syntax_error, limit, error; `steps`)
+- **Messaggi Rust -> tracer** (JSON lines su stdin):
+  - `input` (`value`)
+  - `continue` (`limit`)
+  - `stop`
+- **Stop forzato**: Rust termina il processo (kill). Con WAL, i dati gia' committati restano validi.
+
+Limite noto: un programma che legge direttamente dal descrittore 0 (`os.read(0, ...)`) legge il canale di controllo. Viene segnalato in documentazione, non gestito.
+
+### 4.7 Archiviazione
+
+Un file SQLite per esecuzione: `<app_cache>/runs/<run_id>.sqlite`, con `journal_mode=WAL` e `synchronous=OFF`.
+
+```sql
+CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE files(id INTEGER PRIMARY KEY, path TEXT, source TEXT);
+CREATE TABLE steps(
+  idx INTEGER PRIMARY KEY, event INTEGER, file_id INTEGER, line INTEGER,
+  depth INTEGER, call_id INTEGER, keyframe INTEGER, data BLOB);
+CREATE INDEX steps_line ON steps(file_id, line, idx);
+CREATE TABLE output(step INTEGER, stream INTEGER, text TEXT);
+CREATE INDEX output_step ON output(step);
+CREATE TABLE calls(
+  id INTEGER PRIMARY KEY, parent INTEGER, func TEXT, file_id INTEGER,
+  line INTEGER, start_step INTEGER, end_step INTEGER, ret TEXT);
+CREATE INDEX calls_parent ON calls(parent, id);
+CREATE TABLE exceptions(
+  step INTEGER, type TEXT, message TEXT, traceback TEXT, caught INTEGER);
+```
+
+Formato di `steps.data` (JSON compresso con zlib):
+- **Keyframe** ogni 200 passi, e sempre al passo 0: `{"frames": [...], "heap": {...}}` completi.
+- **Delta** negli altri passi: `{"frames": <stack se cambiato>, "fset": {fid: frame cambiato}, "hset": {oid: obj cambiato}, "hdel": [oid]}`.
+
+Rilevazione delle modifiche:
+- Il tracer conserva la codifica JSON dell'ultimo passo per ogni oggetto e frame, e confronta le stringhe.
+- Gli oggetti immutabili (tuple, str, bytes, frozenset, function, class, range) vengono codificati una sola volta per `oid`. Il loro contenuto (riferimenti compresi) non puo' cambiare.
+
+Commit:
+- ogni 250 passi o 100 ms, quale arriva prima;
+- prima di ogni `input_request` e `limit_reached`;
+- alla fine dell'esecuzione.
+
+Dopo ogni commit il tracer invia `progress`: tutti i passi con indice minore di `steps` sono leggibili.
+
+### 4.8 Soglia di passi (F11)
+
+Al raggiungimento di `--limit` il tracer committa, invia `limit_reached` e resta in attesa:
+- con `continue` riprende con la nuova soglia;
+- con `stop` termina con esito `limit`.
+
+Con `--limit 0` non c'e' soglia.
+
+## 5. Rust core
+
+### 5.1 Comandi (invoke)
+
+| Comando | Descrizione |
+|---|---|
+| `start_run(cfg, channel) -> run_id` | Cancella la traccia precedente, avvia il tracer, inoltra gli eventi sul `Channel` |
+| `stop_run(id)` | Kill del processo; esito `stopped` |
+| `send_input(id, value)` / `continue_run(id, limit)` | Scrive sullo stdin del tracer |
+| `get_steps(id, from, to) -> StepBatch` | Righe da `from` a `to` piu' il keyframe precedente e i delta intermedi, payload come JSON grezzo (`RawValue`, nessun doppio parsing) |
+| `get_output(id, upto)` | Output fino al passo `upto`, paginato |
+| `get_timeline(id, buckets)` | Per ogni bucket: profondita' massima, flag di eccezione, output e chiamata |
+| `find_step(id, query)` | Ricerca: prossima o precedente esecuzione di una riga, prossimo breakpoint (insieme di righe), step over (`depth <= d`), step out (`depth < d`) |
+| `get_calls(id, parent, offset, limit)` | Albero delle chiamate caricato a richiesta |
+| `get_exceptions(id)` | Elenco delle eccezioni |
+| `list_interpreters()` | Interprete dell'app, PATH (`python3`, `python`, `py -0p` su Windows), `.venv`/`venv` del progetto, ambienti conda (`conda env list --json`) |
+| `pip_list()` / `pip_install(name)` | Sull'ambiente dell'app, output in streaming sul Channel |
+
+La lettura del database avviene su un pool di connessioni in sola lettura (WAL permette letture concorrenti alla scrittura del tracer). Le query lunghe girano in `spawn_blocking`.
+
+### 5.2 Ambiente Python dell'app
+
+- **Inclusione**: python-build-standalone 3.13 `install_only_stripped` viene scaricato in build da `scripts/fetch-python.mjs` per il target corrente e incluso come risorsa Tauri (`resources/python`).
+- **Ambiente dell'app**: al primo avvio Rust crea un venv in `<app_data>/env` con `python -m venv`. Questo venv e' l'interprete "Stepscope (Python 3.13)" predefinito e la destinazione di `pip_install` (F15). Il venv non sta dentro il bundle, che su AppImage e macOS e' in sola lettura.
+- **Versione minima**: `list_interpreters` interroga ogni candidato con `-c "import sys; print(sys.version_info[:3])"` e scarta quelli sotto la 3.9.
+
+### 5.3 Ciclo di vita
+
+- **Una sola esecuzione attiva per volta.** Una nuova esecuzione o la chiusura della scheda cancellano la traccia precedente.
+- **Pulizia**: all'avvio vengono cancellate le tracce rimaste in `runs/` da sessioni precedenti.
+- **Chiusura dell'app**: kill del processo attivo e cancellazione delle tracce.
+
+## 6. Frontend
+
+### 6.1 Moduli
+
+- **`trace/`**: client dei comandi Rust e ricostruzione dello stato.
+  - Lo stato del passo `n` si ottiene applicando i delta dal keyframe `k <= n` fino a `n`.
+  - Cache LRU di circa 2.000 stati ricostruiti; prefetch asincrono di 200 passi nella direzione di navigazione.
+  - Funzioni pure, testate con vitest.
+- **`viz/`**: layout e rendering di frame e oggetti.
+- **`timeline/`**: cursore, marcatori e fascia della profondita', disegnati su `<canvas>` a partire da `get_timeline` con un bucket per pixel. Riproduzione e controlli.
+- **`editor/`**: Monaco, decorazioni della riga corrente e precedente, breakpoint nel margine, sola lettura durante la visualizzazione, sottolineatura delle eccezioni.
+- **`panels/`**: Console (virtualizzata, campo di input), Albero delle chiamate (virtualizzato, a richiesta), Problemi.
+- **`settings/`**: finestra delle impostazioni salvate con `tauri-plugin-store`, ripristino della sessione (F45).
+- **`i18n/`**: `en.json` e `it.json`.
+
+### 6.2 Layout della visualizzazione
+
+Obiettivo: lo stesso aspetto e la stessa stabilita' di Python Tutor (F34).
+
+1. **Colonna sinistra**: frame dal globale al corrente, uno sotto l'altro. I primitivi sono in linea; i riferimenti mostrano un punto da cui parte la freccia.
+2. **Area destra**: oggetti in righe.
+   - Si visitano le variabili in ordine (frame, poi variabili).
+   - Ogni oggetto non ancora posizionato che e' riferito direttamente da una variabile apre una nuova riga.
+   - Gli oggetti che raggiunge in profondita' si dispongono a destra nella stessa riga.
+3. **Stabilita'**:
+   - Le posizioni sono memorizzate per `oid` per tutta la durata della traccia.
+   - Un oggetto gia' posizionato resta dove si trova finche' esiste.
+   - Un oggetto nuovo occupa il primo posto libero secondo la regola 2.
+4. **Rendering**:
+   - Riquadri come elementi DOM, cosi' testo e selezione sono nativi.
+   - Frecce in un overlay SVG come curve di Bezier, calcolate dalle posizioni misurate con `ResizeObserver`.
+   - Pan e zoom con trasformazione CSS sul contenitore.
+5. **Valori cambiati**: confronto con lo stato del passo precedente (gia' in cache) ed evidenziazione ambra per 600 ms (F31).
+
+Soglia di prestazioni: se il benchmark del punto 8 mostra un rendering oltre i 16 ms per passo con heap grandi, si aggiunge il culling degli oggetti fuori dalla vista, usando le posizioni gia' note. Non si implementa prima della misura.
+
+### 6.3 Tema e stile
+
+- **Token**: variabili CSS per i temi chiaro e scuro, con un solo colore d'accento.
+- **Colori semantici**: rosso per le eccezioni, ambra per i valori cambiati.
+- **Font**: Inter e JetBrains Mono, inclusi nell'app senza rete.
+- **Temi Monaco**: derivati dagli stessi token.
+
+### 6.4 Scorciatoie
+
+| Azione | Tasto |
+|---|---|
+| Esegui / Stop | Ctrl/Cmd+Enter / Esc |
+| Passo avanti / indietro | Freccia destra / sinistra |
+| Step over / Step out | Alt+destra / Shift+Alt+destra |
+| Primo / ultimo passo | Home / End |
+| Riproduci / pausa | Spazio |
+| Prossimo / precedente breakpoint | F8 / Shift+F8 |
+| Vai al passo | Ctrl/Cmd+G |
+
+Le frecce controllano la timeline solo quando il focus non e' nell'editor.
+
+## 7. Distribuzione
+
+- **Bundle**:
+  - Windows: NSIS (x64).
+  - macOS: DMG (aarch64 e x86_64), firma ad hoc (`signingIdentity: "-"`).
+  - Linux: AppImage, deb e rpm (x86_64).
+- **CI** (`ci.yml`, a ogni push):
+  - lint (ruff, eslint, clippy);
+  - pytest su Python 3.9-3.14 x tre sistemi operativi;
+  - cargo test, vitest;
+  - e2e su Linux e Windows.
+- **Release** (`release.yml`, sui tag `v*`):
+  - `tauri-action` su ubuntu-22.04, windows-latest e macos-latest; su macos-latest si costruiscono sia aarch64 sia x86_64 con `--target`;
+  - per ogni target, `fetch-python.mjs` scarica l'archivio Python corrispondente;
+  - la release viene creata come bozza, con `latest.json` per l'updater.
+- **Updater**:
+  - `tauri-plugin-updater` con endpoint `https://github.com/<owner>/stepscope/releases/latest/download/latest.json`;
+  - gli artefatti sono firmati con una chiave minisign gratuita (`tauri signer generate`), con la chiave privata nei secret di GitHub. Questa firma e' separata dalla firma del codice e non costa nulla;
+  - con deb e rpm l'app mostra solo un avviso con il link alla release, perche' il plugin aggiorna solo AppImage, NSIS e app macOS.
+
+## 8. Test
+
+| Livello | Strumento | Casi principali |
+|---|---|---|
+| Tracer | pytest | aliasing e copia; stabilita' degli `oid` e nessun riuso; ricorsione profonda; generatori; eccezioni catturate e non; errori di sintassi; `input()`; output per passo; soglia e ripresa; progetto su piu' file; callback da codice di libreria; oggetti con `__repr__` e `__getattr__` ostili; `__slots__`; numpy e pandas (job con le librerie installate); primitivi in modalita' heap |
+| Formato | pytest + vitest | Una traccia di riferimento generata dal tracer viene ricostruita sia in Python (helper di test) sia in TypeScript, con esito identico |
+| Rust | cargo test | Query su database di esempio; `find_step` per riga, breakpoint, step over e step out; runner con processo reale: input, stop, limit, crash |
+| Frontend | vitest + Testing Library | Ricostruzione e cache; stabilita' del layout tra passi; parita' delle chiavi `en`/`it`; scorciatoie |
+| E2E | WebdriverIO + tauri-driver (Linux, Windows) | Apri esempio, Esegui, naviga, verifica variabile e freccia; Stop su ciclo infinito; `input()` |
+| Prestazioni | `scripts/bench` | Fibonacci ricorsivo (circa 1M passi), costruzione di una lista da 100k elementi, programma con dizionari; misura passi/s, dimensione del database, latenza di `get_steps` e di ricostruzione. I risultati verificano N1, N2 e N5 |
+
+Su macOS l'e2e non e' automatizzato: tauri-driver supporta solo Linux e Windows. La verifica su macOS e' manuale prima di ogni release, con la checklist dei criteri di accettazione del PRD.
+
+## 9. Verifiche iniziali
+
+Ipotesi da confermare all'inizio dello sviluppo, prima di costruire sopra:
+
+1. **Velocita' del tracer (N5)**: benchmark del prototipo `settrace` con delta.
+   - Se e' sotto l'obiettivo, su Python 3.12+ si passa a `sys.monitoring`, mantenendo `settrace` per 3.9-3.11.
+2. **macOS**: un'app firmata ad hoc che include Python nelle risorse puo' avviare `python3` dopo l'approvazione in Privacy e sicurezza, su Apple Silicon e su Intel.
+3. **AppImage**: avvio del Python incluso dal mount in sola lettura e creazione del venv in `<app_data>`.
+4. **Windows**: `os.dup2` e redirezione dei descrittori con l'interprete incluso e con quello di python.org.
+
+## 10. Ordine di implementazione
+
+Una sola release finale (1.0.0); l'ordine interno serve solo a costruire su basi verificate.
+
+1. Tracer, formato e test pytest, benchmark (verifica 9.1).
+2. Scheletro Tauri, runner, lettura della traccia, Python incluso (verifiche 9.2-9.4).
+3. Editor, visualizzazione, timeline, ricostruzione dello stato.
+4. Console, input, albero delle chiamate, problemi, breakpoint, navigazione avanzata.
+5. Interpreti, pacchetti, viste numpy e pandas.
+6. Impostazioni, i18n, temi, esportazione, ripristino della sessione.
+7. CI, release, updater, README con istruzioni di installazione per app non firmate.
+8. E2E, prestazioni, verifica dei criteri di accettazione su tutti e tre i sistemi.
