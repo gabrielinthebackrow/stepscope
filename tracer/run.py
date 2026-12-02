@@ -1,0 +1,98 @@
+"""Stepscope tracer entry point, launched by the Rust core (TDD 4.1).
+
+python -X utf8 -u run.py --db <run.sqlite> --root <dir> --entry <file.py> --limit <N|0>
+       --preview <N> --primitives inline|heap [--show-stdlib] [--exclude <dir>]...
+       [--single-file] -- <user arguments>
+"""
+import argparse
+import os
+import sys
+import traceback
+import types
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+from stepscope_tracer import PROTOCOL_VERSION  # noqa: E402
+from stepscope_tracer.ipc import Channel  # noqa: E402
+from stepscope_tracer.store import Store  # noqa: E402
+from stepscope_tracer.tracer import Tracer  # noqa: E402
+
+
+def parse_args(argv):
+    p = argparse.ArgumentParser(prog="run.py")
+    p.add_argument("--db", required=True)
+    p.add_argument("--root", required=True)
+    p.add_argument("--entry", required=True)
+    p.add_argument("--limit", type=int, default=0)
+    p.add_argument("--preview", type=int, default=100)
+    p.add_argument("--primitives", choices=("inline", "heap"), default="inline")
+    p.add_argument("--show-stdlib", action="store_true")
+    p.add_argument("--exclude", action="append", default=[])
+    p.add_argument("--single-file", action="store_true",
+                   help="trace only the entry file (root is its folder)")
+    p.add_argument("user_args", nargs="*")
+    return p.parse_args(argv)
+
+
+def main():
+    opts = parse_args(sys.argv[1:])
+    # Behave like "python entry.py": its folder is sys.path[0], ours is not importable.
+    sys.path[:] = [os.path.dirname(os.path.abspath(opts.entry))] + [
+        p for p in sys.path[1:] if p != HERE]
+    sys.argv = [opts.entry] + opts.user_args
+
+    chan = Channel()
+    chan.send({"t": "hello", "version": PROTOCOL_VERSION,
+               "python": "%d.%d.%d" % sys.version_info[:3]})
+    tracer = None
+    try:
+        store = Store(opts.db)
+        for key, value in (("protocol", PROTOCOL_VERSION), ("python", sys.version.split()[0]),
+                           ("entry", opts.entry), ("root", opts.root), ("limit", opts.limit),
+                           ("preview", opts.preview), ("primitives", opts.primitives)):
+            store.set_meta(key, value)
+        tracer = Tracer(store, chan, opts)
+        run(tracer, opts)
+    except Exception:
+        if tracer is not None:
+            tracer.fail()
+        sys.settrace(None)
+        traceback.print_exc(file=sys.__stderr__)
+        chan.send({"t": "done", "status": "error", "steps": 0})
+        sys.exit(1)
+
+
+def run(tracer, opts):
+    try:
+        with open(opts.entry, "rb") as f:
+            code = compile(f.read(), opts.entry, "exec")
+    except SyntaxError as e:
+        tracer.finish("syntax_error", line=e.lineno, col=e.offset, message=e.msg)
+        return
+    except ValueError as e:  # source with a NUL byte before Python 3.12
+        tracer.finish("syntax_error", line=None, col=None, message=str(e))
+        return
+
+    # A real module as __main__ keeps pickle, dataclasses and typing working.
+    original_main = sys.modules["__main__"]
+    module = types.ModuleType("__main__")
+    module.__file__ = opts.entry
+    sys.modules["__main__"] = module
+    sys.settrace(tracer.global_trace)
+    try:
+        exec(code, module.__dict__)
+    except SystemExit as exc:
+        sys.settrace(None)
+        tracer.finish_exit(exc)
+    except BaseException as exc:
+        sys.settrace(None)
+        tracer.finish_uncaught(exc)
+    else:
+        sys.settrace(None)
+        tracer.finish("ok")
+    sys.modules["__main__"] = original_main
+
+
+if __name__ == "__main__":
+    main()

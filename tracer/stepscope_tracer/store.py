@@ -1,0 +1,120 @@
+"""SQLite trace storage (TDD 4.7). Rows are buffered and written on commit."""
+import os
+import sqlite3
+import threading
+
+SCHEMA = """
+CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE files(id INTEGER PRIMARY KEY, path TEXT, source TEXT);
+CREATE TABLE steps(
+  idx INTEGER PRIMARY KEY, event INTEGER, file_id INTEGER, line INTEGER,
+  depth INTEGER, call_id INTEGER, keyframe INTEGER, data BLOB);
+CREATE INDEX steps_line ON steps(file_id, line, idx);
+CREATE TABLE output(step INTEGER, stream INTEGER, text TEXT);
+CREATE INDEX output_step ON output(step);
+CREATE TABLE calls(
+  id INTEGER PRIMARY KEY, parent INTEGER, func TEXT, file_id INTEGER,
+  line INTEGER, start_step INTEGER, end_step INTEGER, ret TEXT);
+CREATE INDEX calls_parent ON calls(parent, id);
+CREATE TABLE exceptions(
+  step INTEGER, type TEXT, message TEXT, traceback TEXT, caught INTEGER);
+"""
+
+# Buffer name -> statement. Order matters: calls are inserted before they are ended.
+WRITES = (
+    ("files", "INSERT INTO files VALUES (?,?,?)"),
+    ("steps", "INSERT INTO steps VALUES (?,?,?,?,?,?,?,?)"),
+    ("output", "INSERT INTO output VALUES (?,?,?)"),
+    ("calls", "INSERT INTO calls VALUES (?,?,?,?,?,?,NULL,NULL)"),
+    ("call_ends", "UPDATE calls SET end_step=?, ret=? WHERE id=?"),
+    ("exceptions", "INSERT INTO exceptions(rowid, step, type, message, traceback, caught) VALUES (?,?,?,?,?,0)"),
+    ("caught_updates", "UPDATE exceptions SET caught=? WHERE rowid=?"),
+)
+
+
+def clean(text):
+    """Text SQLite can store: lone surrogates (valid in Python output) are escaped."""
+    try:
+        text.encode("utf-8")
+        return text
+    except UnicodeEncodeError:
+        return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+class Store:
+    """Buffered writer. The lock lets the 100 ms committer thread run next to the tracer."""
+
+    def __init__(self, path):
+        self.lock = threading.RLock()
+        self.step_count = 0
+        self.exception_count = 0
+        for suffix in ("", "-wal", "-shm"):
+            try:
+                os.unlink(path + suffix)
+            except FileNotFoundError:
+                pass
+        self.conn = sqlite3.connect(path, check_same_thread=False)
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA synchronous=OFF")
+        self.conn.executescript(SCHEMA)
+        for name, _ in WRITES:
+            setattr(self, name, [])
+
+    def set_meta(self, key, value):
+        with self.lock:
+            self.conn.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (key, str(value)))
+
+    def add_file(self, file_id, path, source):
+        with self.lock:
+            self.files.append((file_id, path, source))
+
+    def add_step(self, idx, event, file_id, line, depth, call_id, keyframe, data):
+        with self.lock:
+            self.steps.append((idx, event, file_id, line, depth, call_id, keyframe, data))
+            self.step_count += 1
+
+    def add_output(self, step, stream, text):
+        # Coalesce consecutive writes of the same step and stream (print writes twice).
+        text = clean(text)
+        with self.lock:
+            last = self.output[-1] if self.output else None
+            if last is not None and last[0] == step and last[1] == stream:
+                last[2] += text
+            else:
+                self.output.append([step, stream, text])
+
+    def add_call(self, call_id, parent, func, file_id, line, start_step):
+        with self.lock:
+            self.calls.append((call_id, parent, func, file_id, line, start_step))
+
+    def end_call(self, call_id, end_step, ret):
+        with self.lock:
+            self.call_ends.append((end_step, ret, call_id))
+
+    def add_exception(self, step, type_name, message, traceback):
+        """Insert an uncaught-by-default row. Returns its id for set_caught."""
+        with self.lock:
+            self.exception_count += 1
+            self.exceptions.append((self.exception_count, step, type_name, clean(message), clean(traceback)))
+            return self.exception_count
+
+    def set_caught(self, row_ids, value):
+        with self.lock:
+            self.caught_updates.extend((value, r) for r in row_ids)
+
+    def dirty(self):
+        return any(getattr(self, name) for name, _ in WRITES)
+
+    def commit(self):
+        with self.lock:
+            for name, sql in WRITES:
+                rows = getattr(self, name)
+                if rows:
+                    self.conn.executemany(sql, rows)
+                    setattr(self, name, [])
+            self.conn.commit()
+
+    def close(self):
+        with self.lock:
+            self.commit()
+            self.conn.close()

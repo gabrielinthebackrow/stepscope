@@ -1,0 +1,6 @@
+# Lint rule set used by CI (TDD 7): pycodestyle errors and warnings plus pyflakes.
+line-length = 120
+target-version = "py39"
+
+[lint]
+select = ["E", "F", "W"]

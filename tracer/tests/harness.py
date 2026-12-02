@@ -1,0 +1,128 @@
+"""Drives tracer/run.py as a subprocess the way the Rust core does."""
+import json
+import os
+import queue
+import subprocess
+import sys
+import textwrap
+import threading
+
+from reconstruct import Trace
+
+RUN_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "run.py")
+TIMEOUT = 60
+
+
+class Run:
+    """One tracer process: JSON lines on stdin and stdout, stderr collected."""
+
+    def __init__(self, tmp_path, files, entry="main.py", limit=0, preview=100,
+                 primitives="inline", show_stdlib=False, exclude=(), single_file=False,
+                 user_args=()):
+        if isinstance(files, str):
+            files = {entry: files}
+        self.root = os.path.join(str(tmp_path), "proj")
+        for name, source in files.items():
+            path = os.path.join(self.root, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(textwrap.dedent(source).lstrip("\n"))
+        self.entry = os.path.join(self.root, entry)
+        self.db = os.path.join(str(tmp_path), "trace.sqlite")
+        cmd = [sys.executable, "-X", "utf8", "-u", RUN_PY, "--db", self.db, "--root", self.root,
+               "--entry", self.entry, "--limit", str(limit), "--preview", str(preview),
+               "--primitives", primitives]
+        if show_stdlib:
+            cmd.append("--show-stdlib")
+        if single_file:
+            cmd.append("--single-file")
+        for x in exclude:
+            cmd += ["--exclude", x]
+        cmd += ["--"] + list(user_args)
+        self.proc = subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8", cwd=self.root)
+        self.msgs = []
+        self.done = None
+        self.stderr_lines = []
+        self._queue = queue.Queue()
+        self._trace = None
+        threading.Thread(target=self._pump_stdout, daemon=True).start()
+        threading.Thread(target=self._pump_stderr, daemon=True).start()
+
+    def _pump_stdout(self):
+        for line in self.proc.stdout:
+            self._queue.put(json.loads(line))
+        self._queue.put(None)
+
+    def _pump_stderr(self):
+        for line in self.proc.stderr:
+            self.stderr_lines.append(line)
+
+    @property
+    def stderr(self):
+        return "".join(self.stderr_lines)
+
+    def next(self):
+        """Next message from the tracer; None when its stdout is closed."""
+        msg = self._queue.get(timeout=TIMEOUT)
+        if msg is not None:
+            self.msgs.append(msg)
+            if msg["t"] == "done":
+                self.done = msg
+        return msg
+
+    def until(self, kind):
+        """Read messages up to the first one of type kind and return it."""
+        while True:
+            msg = self.next()
+            assert msg is not None, "tracer exited before %r; stderr: %s" % (kind, self.stderr)
+            if msg["t"] == kind:
+                return msg
+
+    def send(self, msg):
+        self.proc.stdin.write(json.dumps(msg) + "\n")
+        self.proc.stdin.flush()
+
+    def drive(self, replies=(), continues=()):
+        """Answer input requests and limit pauses until done. continues: limits, 'stop' ends."""
+        replies, continues = list(replies), list(continues)
+        while self.done is None:
+            msg = self.next()
+            assert msg is not None, "tracer exited without done; stderr: %s" % self.stderr
+            if msg["t"] == "input_request":
+                self.send({"t": "input", "value": replies.pop(0) if replies else None})
+            elif msg["t"] == "limit_reached":
+                nxt = continues.pop(0) if continues else "stop"
+                self.send({"t": "stop"} if nxt == "stop" else {"t": "continue", "limit": nxt})
+        self.proc.wait(timeout=TIMEOUT)
+        return self.done
+
+    def trace(self):
+        if self._trace is None:
+            self._trace = Trace(self.db)
+        return self._trace
+
+    def kill(self):
+        self.proc.kill()
+        self.proc.wait(timeout=TIMEOUT)
+
+    def cleanup(self):
+        if self._trace is not None:
+            self._trace.close()
+        if self.proc.poll() is None:
+            self.proc.kill()
+            self.proc.wait(timeout=TIMEOUT)
+        for stream in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
+            stream.close()
+
+    # ---- state helpers -----------------------------------------------------
+
+    def state_at_line(self, line, nth=0, file_id=0):
+        """State at the nth line event of a source line (before that line runs)."""
+        t = self.trace()
+        steps = t.steps_at(line, "line", file_id)
+        return t.state(steps[nth])
+
+    def step_at_line(self, line, nth=0, file_id=0):
+        return self.trace().steps_at(line, "line", file_id)[nth]

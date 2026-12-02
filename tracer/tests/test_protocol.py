@@ -1,0 +1,217 @@
+"""Process protocol: control channel, output, input, limit, kill."""
+import time
+
+
+
+def test_hello_progress_done_protocol(trace_run):
+    r = trace_run("x = 1\ny = 2\n")
+    kinds = [m["t"] for m in r.msgs]
+    assert kinds[0] == "hello" and kinds[-1] == "done"
+    hello = r.msgs[0]
+    assert hello["version"] == 1 and hello["python"].count(".") == 2
+    assert r.done == {"t": "done", "status": "ok", "steps": r.trace().count()}
+    assert r.msgs[-2] == {"t": "progress", "steps": r.done["steps"]}
+    steps = [m["steps"] for m in r.msgs if m["t"] == "progress"]
+    assert steps == sorted(steps)
+
+
+def test_output_is_stored_per_step(trace_run):
+    r = trace_run("""
+        import sys
+        print("one")
+        print("two", end="")
+        sys.stderr.write("err\\n")
+        print("a", "b", sep="-")
+    """)
+    t = r.trace()
+    s2, s3, s4, s5 = (r.step_at_line(n) for n in (2, 3, 4, 5))
+    # output written while a line runs belongs to the step of that line
+    assert t.output() == [(s2, 1, "one\n"), (s3, 1, "two"), (s4, 2, "err\n"), (s5, 1, "a-b\n")]
+    assert [o[2] for o in t.output(s3)] == ["one\n", "two"]
+
+
+def test_raw_fd_output_goes_to_stderr_not_the_control_channel(trace_run):
+    r = trace_run("""
+        import os
+        os.write(1, b"raw\\n")
+        print("py")
+    """)
+    assert "raw" in r.stderr
+    assert [m["t"] for m in r.msgs][-1] == "done"
+    assert all(m["t"] in ("hello", "progress", "done") for m in r.msgs)
+    assert [o[2] for o in r.trace().output()] == ["py\n"]
+
+
+def test_input_replies(start):
+    r = start("""
+        name = input("name? ")
+        age = int(input())
+        import sys
+        line = sys.stdin.readline()
+        rest = sys.stdin.read()
+        try:
+            input()
+        except EOFError:
+            eof = True
+    """)
+    req = r.until("input_request")
+    assert req["prompt"] == "name? "
+    r.send({"t": "input", "value": "bob"})
+    assert r.until("input_request")["prompt"] == ""
+    r.send({"t": "input", "value": "42"})
+    r.until("input_request")
+    r.send({"t": "input", "value": "third"})
+    r.until("input_request")
+    r.send({"t": "input", "value": "fourth"})
+    r.until("input_request")
+    r.send({"t": "input", "value": None})  # EOF ends read()
+    r.until("input_request")
+    r.send({"t": "input", "value": None})  # input() raises EOFError
+    r.drive()
+    t = r.trace()
+    last = t.state(t.count() - 1)
+    g = last["frames"][0]["vars"]
+    assert g["name"] == {"v": "bob"} and g["age"] == {"v": 42}
+    assert g["line"] == {"v": "third\n"} and g["rest"] == {"v": "fourth\n"}
+    assert g["eof"] == {"v": True}
+    assert t.output()[0][2] == "name? "
+
+
+def test_trace_is_committed_before_an_input_request(start):
+    r = start("""
+        a = 1
+        b = 2
+        input("go")
+        c = 3
+    """)
+    r.until("input_request")
+    progress = [m["steps"] for m in r.msgs if m["t"] == "progress"][-1]
+    assert progress > 0
+    t = r.trace()  # reads the database while the tracer waits for the reply
+    assert t.count() == progress
+    assert t.rows()[-1]["line"] == 3
+    assert t.output() == [(progress - 1, 1, "go")]
+    r.send({"t": "input", "value": "x"})
+    r.drive()
+    assert r.done["status"] == "ok"
+
+
+def test_step_limit_pause_continue_and_stop(start):
+    r = start("""
+        total = 0
+        for i in range(1000):
+            total += i
+    """, limit=50)
+    msg = r.until("limit_reached")
+    assert msg == {"t": "limit_reached", "steps": 50}
+    assert r.trace().count() == 50  # committed before the message
+    r.send({"t": "continue", "limit": 120})
+    assert r.until("limit_reached")["steps"] == 120
+    assert r.trace().count() == 120
+    r.send({"t": "stop"})
+    r.drive()
+    assert r.done == {"t": "done", "status": "limit", "steps": 120}
+    assert r.proc.returncode == 0
+
+
+def test_step_limit_continue_without_limit_runs_to_the_end(trace_run):
+    r = trace_run("for i in range(100):\n    pass\n", limit=30, continues=[0])
+    assert r.done["status"] == "ok"
+    assert r.done["steps"] > 200
+
+
+def test_limit_zero_means_no_limit(trace_run):
+    r = trace_run("for i in range(500):\n    pass\n", limit=0)
+    assert r.done["status"] == "ok"
+
+
+def test_kill_during_infinite_loop_leaves_partial_trace(start):
+    r = start("""
+        n = 0
+        while True:
+            n += 1
+    """)
+    progress = 0
+    deadline = time.time() + 30
+    while progress < 2000 and time.time() < deadline:
+        msg = r.next()
+        if msg["t"] == "progress":
+            progress = msg["steps"]
+    assert progress >= 2000
+    t0 = time.time()
+    r.kill()
+    assert time.time() - t0 < 1
+    t = r.trace()
+    assert t.count() >= progress  # everything announced by progress is readable
+    last = t.count() - 1
+    state = t.state(last)
+    assert state["frames"][0]["vars"]["n"]["v"] >= 1
+    assert [x["idx"] for x in t.rows()] == list(range(t.count()))
+
+
+def test_progress_is_sent_by_time_for_slow_programs(start):
+    r = start("""
+        import time
+        for i in range(3):
+            time.sleep(0.25)
+    """)
+    r.drive()
+    assert len([m for m in r.msgs if m["t"] == "progress"]) >= 3
+
+
+def test_system_exit_is_not_an_error(trace_run):
+    r = trace_run("raise SystemExit(3)\n")
+    assert r.done == {"t": "done", "status": "ok", "steps": r.trace().count(), "exit_code": 3}
+    assert [e["caught"] for e in r.trace().exceptions()] == [1]
+    r = trace_run("import sys\nsys.exit('bye')\n")
+    assert r.done["status"] == "ok" and r.done["exit_code"] == 1
+    assert r.trace().output() == [(r.trace().count() - 1, 2, "bye\n")]
+    assert all(e["caught"] == 1 for e in r.trace().exceptions())
+    r = trace_run("import sys\nsys.exit()\n")
+    assert r.done["exit_code"] == 0 and r.trace().output() == []
+
+
+def test_lone_surrogates_in_output_and_messages(trace_run):
+    r = trace_run("""
+        print("a\\udc80b")
+        raise ValueError("\\ud800")
+    """)
+    t = r.trace()
+    assert r.done["status"] == "exception"
+    assert t.output()[0][2] == "a\\udc80b\n"
+    assert t.exceptions()[-1]["message"] == "\\ud800"
+
+
+def test_commit_happens_every_100ms_even_without_steps(start):
+    r = start("""
+        print("before sleep")
+        import time
+        time.sleep(4)
+    """)
+    t0 = time.time()
+    steps = 0
+    while steps < 3:
+        msg = r.next()
+        if msg["t"] == "progress":
+            steps = msg["steps"]
+    assert time.time() - t0 < 2  # the program is still sleeping
+    assert r.proc.poll() is None
+    t = r.trace()
+    assert t.count() == steps
+    assert t.output()[0][2] == "before sleep\n"
+    r.kill()
+    assert r.trace().count() >= 3
+
+
+def test_nul_byte_source_is_a_syntax_error(start):
+    r = start("x = 1\0\n")
+    r.drive()
+    assert r.done["status"] == "syntax_error" and r.done["steps"] == 0
+
+
+def test_missing_entry_is_an_error_with_a_real_stderr_diagnostic(start):
+    r = start({"other.py": "x = 1\n"}, entry="main.py")
+    r.drive()
+    assert r.done["status"] == "error"
+    assert r.proc.returncode == 1
+    assert "FileNotFoundError" in r.stderr
