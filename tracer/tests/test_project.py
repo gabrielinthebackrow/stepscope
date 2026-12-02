@@ -1,4 +1,7 @@
 """Which files are traced: project root, exclusions, single file, library callbacks."""
+
+import pytest
+
 from reconstruct import deref, var
 
 FILES = {
@@ -45,11 +48,13 @@ def test_excluded_directories_are_not_traced(trace_run):
     files = {
         "main.py": """
             import sys
-            for d in ("venv/lib", "skipme", "site-packages", ".venv/x", "__pycache__"):
+            for d in ("venv/lib", "env", "skipme", "site-packages", ".venv/x", "__pycache__"):
                 sys.path.insert(0, d)
-            import inside_venv, inside_skipme, in_site_packages, in_dot_venv
+            import inside_venv, in_env, in_pycache, inside_skipme, in_site_packages, in_dot_venv
         """,
         "venv/lib/inside_venv.py": "x = 1\n",
+        "env/in_env.py": "v = 5\n",
+        "__pycache__/in_pycache.py": "u = 6\n",
         "skipme/inside_skipme.py": "y = 2\n",
         "site-packages/in_site_packages.py": "z = 3\n",
         ".venv/x/in_dot_venv.py": "w = 4\n",
@@ -98,3 +103,44 @@ def test_library_internals_are_not_traced(trace_run):
     t = r.trace()
     assert [f["path"] for f in t.files()] == [r.entry]
     assert {x["depth"] for x in t.rows()} == {1}
+
+
+def test_entry_in_a_subfolder_is_sys_path_zero(trace_run):
+    r = trace_run({
+        "pkg/main.py": "import sys\nimport helper\nfirst = sys.path[0]\n",
+        "pkg/helper.py": "VALUE = 1\n",
+    }, entry="pkg/main.py")
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    assert deref(t.state(t.count() - 1), var(t.state(t.count() - 1), "first")) == {"v": r.root + "/pkg"}
+
+
+def test_symlink_to_a_file_outside_the_root_is_not_traced(trace_run, tmp_path):
+    outside = tmp_path / "outside.py"
+    outside.write_text("def f():\n    return 1\n")
+    r = trace_run("""
+        import os
+        os.symlink(%r, "linked.py")
+        import linked
+        x = linked.f()
+    """ % str(outside))
+    if "OSError" in r.stderr:
+        pytest.skip("symlinks are not supported")
+    assert r.done["status"] == "ok", r.stderr
+    assert [f["path"] for f in r.trace().files()] == [r.entry]
+    assert {c["func"] for c in r.trace().calls()} == {"<module>"}
+
+
+def test_exclude_given_as_a_path_is_relative_to_the_root(trace_run):
+    r = trace_run({
+        "main.py": """
+            import sys
+            sys.path[:0] = ["sub/dir", "other/dir"]
+            import x, y
+        """,
+        "sub/dir/x.py": "a = 1\n",
+        "other/dir/y.py": "b = 2\n",
+    }, exclude=["sub/dir"])
+    assert r.done["status"] == "ok", r.stderr
+    names = [f["path"].replace(r.root + "/", "") for f in r.trace().files()]
+    assert names == ["main.py", "other/dir/y.py"]

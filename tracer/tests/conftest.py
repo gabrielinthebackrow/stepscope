@@ -14,7 +14,9 @@ def start(tmp_path):
     runs = []
 
     def go(files, **opts):
-        r = Run(tmp_path, files, **opts)
+        home = tmp_path / ("run%d" % len(runs))  # each Run owns its project and database
+        home.mkdir()
+        r = Run(home, files, **opts)
         runs.append(r)
         return r
 

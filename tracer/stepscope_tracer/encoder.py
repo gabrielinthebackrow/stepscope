@@ -7,13 +7,14 @@ class instances are never repr'd.
 import gc
 import inspect
 import json
-import os
+import math
 import sys
 from collections import deque
+from weakref import CallableProxyType, ProxyType, ReferenceType, WeakKeyDictionary
 from itertools import chain, islice
 from operator import is_
 from types import CodeType, FrameType, FunctionType, GeneratorType, MemberDescriptorType, ModuleType
-from types import BuiltinFunctionType, MethodType
+from types import BuiltinFunctionType
 
 from . import viewers
 
@@ -28,18 +29,30 @@ GEN_STATES = {"GEN_CREATED": "created", "GEN_RUNNING": "running",
               "GEN_SUSPENDED": "suspended", "GEN_CLOSED": "finished"}
 CLASS_DICT = type.__dict__["__dict__"]
 UNSET = object()
-SWEEP_ITEMS = 1000   # containers longer than this are not searched for garbage cycles
+SWEEP_ITEMS = 10000  # containers longer than this are not searched when an object leaves the display
 DROP_WORK = 300      # references looked at per step, for objects that just left the display
 SWEEP_WORK = 3000    # same, per periodic check of the retained objects
+SWEEP_WORK_MAX = 2000000  # the most a periodic check looks at, after growing
+SWEEP_ITEMS_MAX = 1000000  # containers longer than this are never searched
 SWEEP_CHUNK = 200    # retained objects checked per periodic check
 SWEEP_RATE = 32      # periodic checks cost at most this many references per step on average
 SWEEP_MIN_WAIT = 8   # steps between periodic checks, at least
 YOUNG_STEPS = 16     # steps a newly retained object is looked at every step
 YOUNG_MAX = 64
-TRACER_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + os.sep
+UNSAFE_STEPS = 32    # steps an opaque object found unsafe is not searched again
+REPR_WORK = 60       # objects looked at to tell whether the repr of a library object is safe
+# Library classes (module, name) whose instances never change after creation: encoded once.
+FROZEN_LIBRARY = frozenset(
+    [("datetime", n) for n in ("date", "datetime", "time", "timedelta", "timezone")]
+    + [("decimal", "Decimal"), ("fractions", "Fraction"), ("uuid", "UUID"), ("builtins", "complex")]
+    + [(m, n) for m in ("pathlib", "pathlib._local")
+       for n in ("PurePath", "PurePosixPath", "PureWindowsPath", "Path", "PosixPath", "WindowsPath")])
 CONTAINERS = (list, tuple, dict, set, frozenset, deque)
 NOT_EXPANDED = (ModuleType, CodeType, BuiltinFunctionType)
+ATOMS = frozenset((str, int, float, bool, bytes, type(None)))  # hold nothing, have no user repr
+STOPS = NOT_EXPANDED + (type, FunctionType, FrameType)
 QUALNAME = type.__dict__["__qualname__"]
+WEAKREFS = (ReferenceType, ProxyType, CallableProxyType)  # their repr looks up __name__ on the referent
 
 
 def _refs(entry):
@@ -50,12 +63,17 @@ def _refs(entry):
 BASE_REFS = _refs((0, []))
 
 
+def too_long(o, limit):
+    t = type(o)
+    return any(issubclass(t, base) and base.__len__(o) > limit for base in CONTAINERS)
+
+
 def is_dunder(name):
     return name.startswith("__") and name.endswith("__")
 
 
 def unexpected(o):
-    return "<%s>" % type(o).__name__
+    return "<%s>" % viewers.name_of(type(o))
 
 
 class Encoder:
@@ -68,22 +86,30 @@ class Encoder:
         # allow_nan=False: a stray NaN raises and the object degrades to opaque.
         self.dumps = json.JSONEncoder(separators=(",", ":"), check_circular=False,
                                       allow_nan=False, default=unexpected).encode
+        self.suspending = None  # frame of a generator that is yielding at this step
         self.next_oid = 0
+        self.unsafe = {}       # id(opaque object) -> steps left without a new search
+        self.near_powers = {}  # id(huge int) -> (the int, its digits), a few
         self.table = {}        # id(obj) -> (oid, obj): every object that got an oid and is still alive
         self.shown = {}        # the entries displayed at the previous step
         self.retained = {}     # alive entries that are not displayed: keep their oid (TDD 4.5)
         self.sweep_wait = SWEEP_MIN_WAIT
+        self.sweep_budget = SWEEP_WORK
         self.young = {}        # id -> age of the entries retained most recently
         self.sweep_queue = []  # ids of retained entries still to check in this round
-        self.ours = {}         # type -> is it defined by the tracer
+        # Per type caches are weak: a class made in a function must stay collectable.
+        self.ours = WeakKeyDictionary()  # type -> is it defined by the tracer
         self.cache = {}        # oid -> (json, child entries) for immutable objects
         self.mcache = {}       # oid -> (fingerprint, json, child entries) for lists, dicts, sets, instances
         self.last = {}         # oid -> json at the previous step
         self.last_frames = {}  # fid -> json at the previous step
         self.last_stack = []
-        self.kinds = {}        # type -> kind
-        self.slots = {}        # type -> [(name, member descriptor)]
-        self.user_types = {}   # class -> bool
+        self.kinds = WeakKeyDictionary()       # type -> kind
+        self.frozen = set()    # library types of FROZEN_LIBRARY seen
+        self.builtin_kinds = {t: self._kind(t) for t in (  # these live forever: a plain dict is faster
+            list, tuple, dict, set, frozenset, deque, int, float, str, bytes, range, FunctionType, GeneratorType)}
+        self.slots = WeakKeyDictionary()       # type -> slot names (a descriptor would keep its type alive)
+        self.user_types = WeakKeyDictionary()  # class -> bool
         self.builders = {
             "prim": self._prim_obj, "bytes": self._bytes, "range": self._range,
             "function": self._function, "generator": self._generator, "class": self._class,
@@ -100,12 +126,12 @@ class Encoder:
     def is_user_type(self, c):
         r = self.user_types.get(c)
         if r is None:
-            module = getattr(c, "__module__", None)
+            module = viewers.module_of(c)
             if module == "__main__":
                 r = True
             else:
-                path = getattr(sys.modules.get(module), "__file__", None) if isinstance(module, str) else None
-                r = isinstance(path, str) and self.is_user_file(path)
+                path = getattr(sys.modules.get(module), "__file__", None) if type(module) is str else None
+                r = type(path) is str and self.is_user_file(path)
             self.user_types[c] = r
         return r
 
@@ -122,6 +148,15 @@ class Encoder:
 
     # ---- values ---------------------------------------------------------
 
+    def _digits_near_power(self, o, a, n):
+        """Digits of a, which is close to 10 ** n. Building 10 ** n is slow: kept per int object."""
+        c = self.near_powers.get(id(o))
+        if c is None or c[0] is not o:
+            if len(self.near_powers) >= 8:
+                del self.near_powers[next(iter(self.near_powers))]
+            c = self.near_powers[id(o)] = (o, n + 1 if a >= 10 ** n else n)
+        return c[1]
+
     def _prim(self, o, t):
         if t is str:
             return {"v": o} if len(o) <= STR_LIMIT else {"v": o[:STR_LIMIT], "len": len(o)}
@@ -131,7 +166,14 @@ class Encoder:
             try:
                 s = str(o)
             except ValueError:  # beyond the interpreter digit limit
-                return {"v": "", "t": "int", "len": int(o.bit_length() * 0.30103) + 1}
+                a = abs(o)
+                x = math.log10(a)
+                n = round(x)
+                if abs(x - n) < 1e-6:  # near a power of ten the float is not exact enough
+                    digits = self._digits_near_power(o, a, n)
+                else:
+                    digits = math.floor(x) + 1
+                return {"v": "", "t": "int", "len": digits + (o < 0)}  # str() counts the sign
             return {"v": s[:STR_LIMIT], "t": "int", "len": len(s)}
         if t is float and o - o != 0:  # nan or inf are not valid JSON numbers
             return {"f": repr(o)}
@@ -185,12 +227,15 @@ class Encoder:
                 return name
         if issubclass(t, type):
             return "class"
-        module = getattr(t, "__module__", None)
-        if isinstance(module, str):
-            if module == "numpy" and t.__name__ == "ndarray":
+        module = viewers.module_of(t)
+        if type(module) is str:
+            name = viewers.name_of(t)
+            if (module, name) in FROZEN_LIBRARY and not self.is_user_type(t):
+                self.frozen.add(t)
+            if module == "numpy" and name == "ndarray":
                 return "ndarray"
-            if (module == "pandas" or module.startswith("pandas.")) and t.__name__ in ("DataFrame", "Series"):
-                return t.__name__.lower()
+            if (module == "pandas" or module.startswith("pandas.")) and name in ("DataFrame", "Series"):
+                return name.lower()
         return "instance" if self.is_user_type(t) else "opaque"
 
     def _fingerprint(self, o, t, kind):
@@ -227,7 +272,7 @@ class Encoder:
         self.kids = []
         fp = None
         try:
-            kind = self.kinds.get(t) or self.kinds.setdefault(t, self._kind(t))
+            kind = self.builtin_kinds.get(t) or self.kinds.get(t) or self.kinds.setdefault(t, self._kind(t))
             fp = self._fingerprint(o, t, kind)
             if fp is not None:
                 m = self.mcache.get(oid)
@@ -241,14 +286,14 @@ class Encoder:
             d = {"k": "opaque", "type": viewers.type_name(t)}
             fp = None
         s = self.dumps(d)
-        if t in IMMUTABLE:
+        if t in IMMUTABLE or t in self.frozen:
             self.cache[oid] = (s, self.kids)
         elif fp is not None:
             self.mcache[oid] = (fp, s, self.kids)
         return s
 
     def _prim_obj(self, o, t, kind):
-        d = {"k": t.__name__}
+        d = {"k": viewers.name_of(t)}
         d.update(self._prim(o, t))
         return d
 
@@ -271,8 +316,13 @@ class Encoder:
                 "params": params, "line": co.co_firstlineno}
 
     def _generator(self, o, t, kind):
-        return {"k": "generator", "name": o.__name__,
-                "state": GEN_STATES[inspect.getgeneratorstate(o)]}
+        # Before 3.13 (and on 3.14) a generator still counts as running at its yield step.
+        frame = o.gi_frame
+        if frame is not None and frame is self.suspending:
+            state = "suspended"
+        else:
+            state = GEN_STATES[inspect.getgeneratorstate(o)]
+        return {"k": "generator", "name": o.__name__, "state": state}
 
     def _container(self, o, t, kind):
         base = BASES[kind]
@@ -289,21 +339,25 @@ class Encoder:
             d = {"k": "list" if kind == "deque" else kind,
                  "items": [self.value(x) for x in items], "len": base.__len__(o)}
         if t is not base or kind == "deque":  # keep the class name and any extra attributes
-            d["cls"] = t.__name__
+            d["cls"] = viewers.name_of(t)
             attrs = self._attrs(o, t)
             if attrs:
                 d["attrs"] = attrs
         return d
 
     def _slot_descriptors(self, t):
-        r = self.slots.get(t)
-        if r is None:
-            r = []
-            for c in reversed(t.__mro__):
-                for name, desc in list(c.__dict__.items()):
-                    if type(desc) is MemberDescriptorType and not is_dunder(name):
-                        r.append((name, desc))
-            self.slots[t] = r
+        names = self.slots.get(t)
+        if names is None:
+            names = self.slots[t] = [
+                name for c in reversed(viewers.MRO_OF.__get__(t)) for name, desc in list(c.__dict__.items())
+                if type(desc) is MemberDescriptorType and not is_dunder(name)]
+        r = []
+        for name in names:
+            for c in viewers.MRO_OF.__get__(t):
+                desc = c.__dict__.get(name)
+                if type(desc) is MemberDescriptorType:
+                    r.append((name, desc))
+                    break
         return r
 
     def _attrs(self, o, t):
@@ -321,7 +375,7 @@ class Encoder:
         return attrs
 
     def _instance(self, o, t, kind):
-        return {"k": "instance", "cls": t.__name__, "attrs": self._attrs(o, t)}
+        return {"k": "instance", "cls": viewers.name_of(t), "attrs": self._attrs(o, t)}
 
     def _class(self, o, t, kind):
         attrs = {}
@@ -329,39 +383,76 @@ class Encoder:
             for k, v in list(CLASS_DICT.__get__(o).items()):
                 if type(k) is str and not is_dunder(k) and type(v) is not MemberDescriptorType:
                     attrs[k] = self.value(v)
-        return {"k": "class", "name": o.__name__,
-                "bases": [b.__name__ for b in o.__bases__ if b is not object], "attrs": attrs}
+        return {"k": "class", "name": viewers.name_of(o),
+                "bases": [viewers.name_of(b) for b in viewers.BASES_OF.__get__(o) if b is not object], "attrs": attrs}
 
     def _opaque(self, o, t, kind):
-        return viewers.opaque(o, t, self.preview)
+        # The search is the costly part. An object found unsafe stays so for a while without
+        # a new search: not showing its repr is harmless. A safe one is searched at every step.
+        key = id(o)
+        left = self.unsafe.get(key)
+        if left:
+            self.unsafe[key] = left - 1
+            return viewers.opaque(o, t, self.preview, False)
+        safe = not self._reaches_user_instance(o)
+        if not safe:
+            self.unsafe[key] = UNSAFE_STEPS
+        return viewers.opaque(o, t, self.preview, safe)
+
+    def _reaches_user_instance(self, o):
+        """Whether repr(o) could run user code: o holds a user instance or a weakref.
+
+        Looks at no more than REPR_WORK references: more than that counts as reaching one.
+        """
+        if issubclass(type(o), WEAKREFS):  # not isinstance: it may look up o.__class__
+            return True
+        seen = {id(o)}
+        todo = [o]
+        stop = {}  # type -> True if the repr of its instances is a dead end, False if not, None: user type
+        get_referents, is_tracked = gc.get_referents, gc.is_tracked
+        while todo:
+            x = todo.pop()
+            if too_long(x, REPR_WORK):
+                return True
+            for r in get_referents(x):
+                t = type(r)
+                if t in ATOMS:
+                    continue
+                dead_end = stop.get(t, 0)
+                if dead_end == 0:
+                    if issubclass(t, WEAKREFS) or self.is_user_type(t):
+                        dead_end = stop[t] = None
+                    else:
+                        dead_end = stop[t] = issubclass(t, STOPS)  # the repr never reaches what these hold
+                if dead_end is None:
+                    return True
+                if dead_end or id(r) in seen:
+                    continue
+                seen.add(id(r))
+                if len(seen) > REPR_WORK:
+                    return True
+                if is_tracked(r):
+                    todo.append(r)
+        return False
 
     def _is_ours(self, o):
         """Objects of the tracer itself (never searched: they reach all of its state)."""
         t = type(o)
         v = self.ours.get(t)
         if v is None:
-            module = CLASS_DICT.__get__(t).get("__module__")
-            v = self.ours[t] = isinstance(module, str) and module.split(".")[0] == "stepscope_tracer"
-        if v:
-            return True
-        if t is MethodType:
-            return self._is_ours(o.__self__) or self._is_ours(o.__func__)
-        if t is FunctionType:
-            return o.__code__.co_filename.startswith(TRACER_DIR)
-        if t is FrameType:
-            return o.f_code.co_filename.startswith(TRACER_DIR)
-        return False
+            module = viewers.module_of(t)
+            v = self.ours[t] = type(module) is str and module.split(".")[0] == "stepscope_tracer"
+        return v
 
-    def _referents(self, o):
+    def _referents(self, o, items):
         """What o references (gc.get_referents runs no user code), or None to not look.
 
         Module level classes and functions are kept alive by their module, so they are not
         followed; neither are globals and the trace function of frames.
         """
         t = type(o)
-        for base in CONTAINERS:
-            if issubclass(t, base) and base.__len__(o) > SWEEP_ITEMS:
-                return None
+        if too_long(o, items):
+            return None
         skip = ()
         if t is FunctionType:
             if "<locals>" not in o.__qualname__:
@@ -369,14 +460,14 @@ class Encoder:
             skip = (o.__globals__, getattr(o, "__builtins__", None))
         elif t is FrameType:
             skip = (o.f_globals, o.f_builtins, o.f_back, o.f_trace)
-        elif isinstance(o, type) and "<locals>" not in QUALNAME.__get__(o):
+        elif issubclass(t, type) and "<locals>" not in QUALNAME.__get__(o):
             return None
         refs = gc.get_referents(o)
         if skip:
             refs = [r for r in refs if not any(r is x for x in skip)]
         return refs
 
-    def _release(self, entries, budget):
+    def _release(self, entries, budget, items):
         """Forget entries that only the tracer keeps alive, garbage cycles among them included.
 
         Graph search over the entries and what they reach, looking at no more than budget
@@ -384,32 +475,42 @@ class Encoder:
         holder is another object of the graph (those references are subtracted). Whatever is
         not reachable from an object with an outside holder is garbage. Whatever was not
         looked at (budget, long containers, tracer objects) only makes objects stay.
-        Returns the number of references looked at.
+        Returns the number of references looked at and whether the search was cut short.
         """
         nodes = {id(e[1]): e for e in entries}
         edges = {}
         todo = list(nodes)
         work = 0
+        cut = False
         while todo and work < budget:
             i = todo.pop()
             try:
-                refs = self._referents(nodes[i][1])
+                refs = self._referents(nodes[i][1], items)
             except Exception:
                 refs = None
             work += 1
             if not refs:
                 continue
+            if len(refs) > budget - work:  # the rest is not looked at: those objects stay
+                refs = refs[:budget - work]
+                cut = True
             work += len(refs)
             ids = edges[i] = []
             for r in refs:
                 j = id(r)
                 if j in nodes:
                     ids.append(j)
-                elif gc.is_tracked(r) and not isinstance(r, NOT_EXPANDED) and not self._is_ours(r):
-                    ids.append(j)
-                    nodes[j] = (0, r)
+                    continue
+                e = self.table.get(j)  # the table's own tuple: its reference is not an outside holder
+                if e is None:
+                    if not gc.is_tracked(r) or issubclass(type(r), NOT_EXPANDED) or self._is_ours(r):
+                        continue
+                    e = (0, r)
+                ids.append(j)
+                nodes[j] = e
+                if not issubclass(type(r), NOT_EXPANDED):
                     todo.append(j)
-            refs = r = None  # temporary references would count as holders
+            refs = r = e = None  # temporary references would count as holders
         outside = {i: _refs(e) - BASE_REFS for i, e in nodes.items()}
         for ids in edges.values():
             for j in ids:
@@ -421,32 +522,69 @@ class Encoder:
                 if j not in seen:
                     seen.add(j)
                     alive.append(j)
+        for i, e in nodes.items():
+            if e[0] and i not in seen:  # garbage that is in the table, in entries or not
+                self.table.pop(i, None)
+                self.retained.pop(i, None)
         for e in entries:
             i = id(e[1])
             if i in seen:
                 self.retained[i] = e
-            else:
-                self.table.pop(i, None)
-                self.retained.pop(i, None)
-        return work
+        return work, cut or bool(todo)
 
     def _free_unheld(self):
         """Forget entries in self.pending that nobody but the tracer references. Returns the rest."""
-        entries = self.pending
+        todo = self.pending
         self.pending = None
-        while True:
-            rest = []
-            for e in entries:
-                if _refs(e) > BASE_REFS:
-                    rest.append(e)
-                else:
-                    i = id(e[1])
-                    self.table.pop(i, None)
-                    self.retained.pop(i, None)
-            e = None
-            if len(rest) == len(entries):
-                return rest
-            entries = rest  # the freed objects released their children: look again
+        known = {id(e[1]): e for e in todo}  # entries that may be freed (a freed one is removed)
+        queued = set(known)
+        rest = {}
+        while todo:
+            e = todo.pop()
+            i = id(e[1])
+            queued.discard(i)
+            if _refs(e) > BASE_REFS:
+                rest[i] = e
+                continue
+            known.pop(i, None)
+            self.table.pop(i, None)
+            self.retained.pop(i, None)
+            kids = self._retained_below(e[1], known)
+            e = None  # the object dies here, and its children are looked at next
+            for k in kids:
+                j = id(k[1])
+                if j not in queued:
+                    queued.add(j)
+                    rest.pop(j, None)
+                    known[j] = k
+                    todo.append(k)
+            kids = k = None
+        return list(rest.values())
+
+    def _retained_below(self, o, known):
+        """Entries (retained or in known) that o holds, directly or through objects that are not entries."""
+        found = []
+        if not self.retained and not known:
+            return found
+        seen = {id(o)}
+        todo = [o]
+        work = 0
+        while todo and work < DROP_WORK:
+            refs = self._referents(todo.pop(), SWEEP_ITEMS) or ()
+            if work:  # what o itself holds is looked at in full: o is being freed, once
+                refs = refs[:DROP_WORK - work]
+            for r in refs:
+                work += 1
+                j = id(r)
+                if j in seen:
+                    continue
+                seen.add(j)
+                e = known.get(j) or self.retained.get(j)
+                if e is not None:
+                    found.append(e)
+                elif gc.is_tracked(r) and not issubclass(type(r), NOT_EXPANDED) and not self._is_ours(r):
+                    todo.append(r)
+        return found
 
     def _recheck_young(self):
         """Whatever held a just retained object (a dead frame, an exception) is often gone a step later."""
@@ -479,6 +617,7 @@ class Encoder:
         for e in dropped:
             self.cache.pop(e[0], None)
             self.mcache.pop(e[0], None)
+            self.unsafe.pop(id(e[1]), None)
         e = None
         self.shown = new
         self.new = None
@@ -487,7 +626,7 @@ class Encoder:
             dropped = None
             rest = self._free_unheld()
             if rest:
-                self._release(rest, DROP_WORK)
+                self._release(rest, DROP_WORK, SWEEP_ITEMS)
                 for e in rest:
                     i = id(e[1])
                     if i in self.retained:
@@ -499,8 +638,20 @@ class Encoder:
         # work a check was, so the cost per step stays bounded.
         self.sweep_wait -= 1
         if self.sweep_wait <= 0 and self.retained:
-            work = self._release(self._next_chunk(), SWEEP_WORK)
+            tracked = len(self.table)
+            work, cut = self._release(self._next_chunk(), self.sweep_budget, SWEEP_ITEMS_MAX)
+            # A structure larger than the budget is searched with a larger one next time.
+            self.sweep_budget = min(self.sweep_budget * 2, SWEEP_WORK_MAX) \
+                if cut and len(self.table) == tracked else SWEEP_WORK
             self.sweep_wait = max(SWEEP_MIN_WAIT, work // SWEEP_RATE)
+
+    def release_all(self):
+        """End of the run: one unbounded release, so that finalizers of dead objects run now."""
+        entries = list(self.retained.values())
+        self.young.clear()
+        if entries:
+            self._release(entries, sys.maxsize, sys.maxsize)
+        entries = None
 
     # ---- snapshot -------------------------------------------------------
 
@@ -558,6 +709,7 @@ class Encoder:
             if hdel:
                 parts.append('"hdel":' + json.dumps(hdel))
             text = "{%s}" % ",".join(parts)
+        self.suspending = None
         self.last_stack = stack
         self.last_frames = dict(frame_json)
         self.last = cur

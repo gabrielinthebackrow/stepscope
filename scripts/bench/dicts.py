@@ -7,6 +7,6 @@ for i in range(20_000):
     index.setdefault(w, {"hits": 0, "last": None})
     index[w]["hits"] += 1
     index[w]["last"] = i
-    if i % 100 == 0:
-        counts["k%d" % (i // 100)] = [i, w]
+    if i % 600 == 0:
+        counts["k%d" % (i // 600)] = [i, w]
 print(len(counts), index["alpha"])

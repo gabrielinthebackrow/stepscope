@@ -3,7 +3,9 @@
 For each small program it runs the real tracer and dumps one JSON file with the files,
 the steps (metadata plus the decoded data payload), output, calls, exceptions and the fully
 reconstructed state of a few steps. The frontend reconstruction must reproduce
-expected_states from steps. Run from the repository root: python scripts/gen_fixtures.py
+expected_states from steps. Some states depend on the interpreter (generator state, exception
+details), so the reference is the bundled CPython 3.13. Run from the repository root:
+uv run --no-project --python 3.13 python scripts/gen_fixtures.py
 """
 import json
 import os

@@ -20,7 +20,8 @@ def test_opaque_objects_for_library_types(trace_run):
     assert ns["attrs"] == {"a": {"v": 1}, "items": {"v": "<list>", "t": "obj"}}
     assert deref(s, var(s, "fr")) == {"k": "opaque", "type": "fractions.Fraction",
                                       "repr": "Fraction(1, 3)", "attrs": {}}
-    assert len(deref(s, var(s, "long"))["repr"]) <= 220
+    long = deref(s, var(s, "long"))["repr"]
+    assert long.startswith("bytearray(b'\\x00") and len(long) == 200
 
 
 def test_numpy_and_pandas_are_detected_by_name_without_importing(trace_run):
@@ -113,3 +114,107 @@ def test_pandas_dataframe_and_series(trace_run):
     assert len(wide["columns"]) == 20
     ts = deref(st, var(st, "ts"))
     assert ts["columns"] == ["when"] and ts["index"] == ["2020-01-01 00:00:00", "2020-01-02 00:00:00"]
+
+
+HOSTILE = """
+    calls = []
+    class Hostile:
+        def __repr__(self):
+            calls.append("repr")
+            return "x"
+        __str__ = __repr__
+        def __getattr__(self, name):
+            calls.append("getattr " + name)
+            raise RuntimeError(name)
+        def __len__(self):
+            calls.append("len")
+            return 0
+        def __getitem__(self, i):
+            calls.append("getitem")
+            raise RuntimeError
+        def __eq__(self, other):
+            calls.append("eq")
+            return True
+        def __hash__(self):
+            calls.append("hash")
+            return 1
+"""
+
+
+def test_hostile_objects_inside_numpy_and_pandas_never_run_user_code(trace_run):
+    pytest.importorskip("numpy")
+    pytest.importorskip("pandas")
+    r = trace_run(HOSTILE + """
+    import numpy as np
+    import pandas as pd
+    arr = np.empty(2, dtype=object)
+    arr[0] = Hostile()
+    arr[1] = Hostile()
+    df = pd.DataFrame({"o": [Hostile(), Hostile()]})
+    n_calls = len(calls)
+    end = 0
+    """)
+    t = r.trace()
+    assert r.done["status"] == "ok", r.stderr
+    s = t.state(t.count() - 1)
+    # whatever numpy and pandas call while the program builds the objects is counted
+    # before the last statement; nothing is added by the encoder afterwards
+    assert deref(s, var(s, "calls"))["len"] == var(s, "n_calls")["v"]
+    assert t.output() == []
+    assert deref(s, var(s, "arr"))["preview"] == ["<Hostile>", "<Hostile>"]
+    assert deref(s, var(s, "df"))["rows"] == [["<Hostile>"], ["<Hostile>"]]
+
+
+def test_hostile_labels_in_pandas_never_run_user_code(trace_run):
+    pytest.importorskip("pandas")
+    pytest.importorskip("numpy")
+    r = trace_run("""
+        import datetime
+        import numpy as np
+        import pandas as pd
+        class Label:
+            def __str__(self):
+                print("SIDE EFFECT str")
+                return "x"
+            __repr__ = __str__
+        class Day(datetime.date):
+            def __str__(self):
+                print("SIDE EFFECT date")
+                return "d"
+        df = pd.DataFrame({Label(): [1, 2]})
+        s = pd.Series([1, 2], name=Label())
+        days = pd.DataFrame({Day(2020, 1, 1): [1]})
+        arr = np.empty(1, dtype=object)
+        arr[0] = Day(2020, 1, 2)
+        mark = 1
+        for i in range(5):
+            mark += i
+    """)
+    t = r.trace()
+    assert r.done["status"] == "ok", r.stderr
+    start = r.step_at_line(18)  # from here on all the objects exist
+    assert [o for o in t.output() if o[0] >= start] == []
+    s = t.state(t.count() - 1)
+    assert deref(s, var(s, "df"))["columns"] == ["<Label>"]
+    assert deref(s, var(s, "s"))["columns"] == ["<Label>"]
+    assert deref(s, var(s, "days"))["columns"] == ["<Day>"]
+    assert deref(s, var(s, "arr"))["preview"] == ["<Day>"]
+
+
+def test_list_subclass_in_a_numpy_scalar_never_runs_user_code(trace_run):
+    pytest.importorskip("numpy")
+    r = trace_run("""
+        import numpy as np
+        class Seq(list):
+            def __iter__(self):
+                print("ITER RAN")
+                return list.__iter__(self)
+        arr = np.empty((), dtype=object)
+        arr[()] = Seq([1, 2])
+        end = 0
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert r.trace().output() == []
+    t = r.trace()
+    s = t.state(t.count() - 1)
+    assert deref(s, var(s, "arr"))["preview"] == "<Seq>"

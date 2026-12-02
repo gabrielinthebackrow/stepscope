@@ -15,13 +15,29 @@ REPR_LIMIT = 200
 
 _repr = reprlib.Repr()
 _repr.maxother = REPR_LIMIT
+CLASS_DICT = type.__dict__["__dict__"]
+# Class metadata through the descriptors of type: a metaclass property or __getattribute__ is bypassed.
+_MODULE = type.__dict__["__module__"]
+_NAME = type.__dict__["__name__"]
+_QUALNAME = type.__dict__["__qualname__"]
+BASES_OF = type.__dict__["__bases__"]
+MRO_OF = type.__dict__["__mro__"]
 EXC_ARGS = BaseException.__dict__["args"]
 _REPR_TYPES = (complex, bytes, datetime.date, datetime.time, datetime.timedelta)
 
 
+def module_of(t):
+    return _MODULE.__get__(t)
+
+
+def name_of(t):
+    return _NAME.__get__(t)
+
+
 def type_name(t):
-    module = getattr(t, "__module__", None)
-    return t.__qualname__ if module in (None, "builtins") else "%s.%s" % (module, t.__qualname__)
+    module = module_of(t)
+    qualname = _QUALNAME.__get__(t)
+    return qualname if module in (None, "builtins") else "%s.%s" % (module, qualname)
 
 
 def instance_dict(o):
@@ -45,6 +61,12 @@ def summary(v):
     return {"v": "<%s>" % type_name(t), "t": "obj"}
 
 
+def _library_type(t):
+    """Whether str() of t is library code: not a class of the user (pandas Timestamp is one)."""
+    module = module_of(t)
+    return type(module) is str and module.split(".")[0] in ("builtins", "datetime", "numpy", "pandas")
+
+
 def scalar(x):
     """JSON-safe cell of a numpy or pandas preview. Never calls str on unknown objects."""
     t = type(x)
@@ -52,31 +74,32 @@ def scalar(x):
         return x
     if t is float:
         return x if math.isfinite(x) else repr(x)
-    if t in (list, tuple):
+    if t in (list, tuple):  # not subclasses: iterating those runs user code
         return [scalar(i) for i in x]
-    if issubclass(t, _REPR_TYPES):
+    if issubclass(t, _REPR_TYPES) and _library_type(t):
         return str(x)
-    return "<%s>" % t.__name__
+    return "<%s>" % name_of(t)
 
 
 def arg_repr(a):
     if a is None or type(a) in (bool, int, float, str):
         return repr(a)[:100]
-    return "<%s>" % type(a).__name__
+    return "<%s>" % name_of(type(a))
 
 
-def opaque(o, t, preview):
+def opaque(o, t, preview, safe_repr):
+    """safe_repr: repr(o) cannot reach user code (reprlib falls back to repr() for library objects)."""
     d = {"k": "opaque", "type": type_name(t)}
-    # NOTE: reprlib falls back to repr(), which runs user code for library objects that
-    # hold user instances (functools.partial). Exceptions and methods are special-cased.
     try:
         if t is MethodType:
             d["repr"] = "<bound method %s>" % o.__func__.__qualname__
         elif issubclass(t, BaseException):
-            d["repr"] = "%s(%s)" % (t.__name__, ", ".join(
+            d["repr"] = "%s(%s)" % (name_of(t), ", ".join(
                 arg_repr(a) for a in EXC_ARGS.__get__(o)))
-        else:
+        elif safe_repr:
             d["repr"] = _repr.repr(o)
+        else:
+            d["repr"] = "<%s>" % name_of(t)
     except Exception:
         d["repr"] = ""
     attrs = {}
@@ -111,7 +134,7 @@ def dataframe(o):
     return {
         "k": "dataframe",
         "shape": [int(n) for n in o.shape],
-        "columns": [str(c) for c in rows.columns],
+        "columns": [str(scalar(c)) for c in rows.columns],
         "dtypes": [str(d) for d in rows.dtypes],
         "index": scalar(rows.index.tolist()),
         "rows": scalar(rows.values.tolist()),
@@ -123,7 +146,7 @@ def series(o):
     return {
         "k": "series",
         "shape": [int(n) for n in o.shape],
-        "columns": [str(o.name) if o.name is not None else ""],
+        "columns": [str(scalar(o.name)) if o.name is not None else ""],
         "dtypes": [str(o.dtype)],
         "index": scalar(head.index.tolist()),
         "rows": [[scalar(v)] for v in head.tolist()],

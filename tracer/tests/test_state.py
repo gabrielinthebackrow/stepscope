@@ -1,7 +1,9 @@
 """State model: heap objects, identity, deltas, primitives."""
 import json
+import time
+import weakref
 
-from reconstruct import deref, var
+from reconstruct import EVENTS, deref, var
 
 
 def test_aliasing_and_copy(trace_run):
@@ -112,6 +114,10 @@ def test_generators(trace_run):
     # every resume is a call event with the generator frame, and yield is a return step
     events = [x["event"] for x in t.rows() if x["depth"] == 2]
     assert events.count(0) == 3 and events.count(2) == 3
+    # at the return step of a yield the generator is already suspended
+    yielded = [x["idx"] for x in t.rows() if x["depth"] == 2 and x["event"] == 2][0]
+    state = t.state(yielded)
+    assert deref(state, var(state, "g", 0))["state"] == "suspended"
 
 
 def test_caught_and_uncaught_exceptions(trace_run):
@@ -135,6 +141,10 @@ def test_caught_and_uncaught_exceptions(trace_run):
     assert last["event"] == 4
     assert uncaught[-1]["step"] == last["idx"]
     assert "Traceback" in uncaught[-1]["traceback"] and "ValueError: bad" in uncaught[-1]["traceback"]
+    traceback = uncaught[-1]["traceback"]
+    assert 'File "%s", line 7, in <module>' % r.entry in traceback
+    assert 'File "%s", line 2, in boom' % r.entry in traceback
+    assert "run.py" not in traceback  # the tracer's own frames are not the program's
     step, stream, text = t.output()[-1]
     assert step == last["idx"] and stream == 2 and "ValueError: bad" in text
     kinds = [x["event"] for x in t.rows()]
@@ -787,8 +797,6 @@ def test_caught_exception_does_not_keep_its_frames_alive(trace_run):
             fail()
         except ValueError:
             pass
-        a = 1
-        b = 2
         print("freed", D.n)
     """)
     assert [o[2] for o in r.trace().output()] == ["freed 1\n"]
@@ -828,3 +836,583 @@ def test_tracer_state_never_keeps_garbage_cycles_alive(trace_run):
     """)
     assert r.done["status"] == "ok", r.stderr
     assert [o[2] for o in r.trace().output()] == ["collected 50\n"]
+
+
+def test_caught_exception_bound_to_a_name_is_freed_at_once(trace_run):
+    r = trace_run("""
+        class R:
+            n = 0
+            def __del__(self):
+                R.n += 1
+        def g():
+            r = R()
+            raise ValueError("x")
+        try:
+            g()
+        except ValueError as e:
+            print("caught", e)
+        print("module", R.n)
+        def h():
+            try:
+                g()
+            except ValueError as e:
+                err = e
+                del err
+            print("function", R.n)
+        h()
+    """)
+    assert [o[2] for o in r.trace().output()] == ["caught x\n", "module 1\n", "function 2\n"]
+
+
+def test_local_classes_and_what_they_reach_are_collected(trace_run):
+    r = trace_run("""
+        import gc
+        import weakref
+        class Big:
+            n = 0
+            def __del__(self):
+                Big.n += 1
+        refs = []
+        def make():
+            big = Big()
+            class Holder:
+                def get(self):
+                    return big
+            refs.append(weakref.ref(Holder))
+            return Holder()
+        for i in range(30):
+            make()
+        for i in range(2000):
+            pass
+        gc.collect()
+        print(Big.n, sum(1 for x in refs if x() is not None))
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert [o[2] for o in r.trace().output()] == ["30 0\n"]
+
+
+def test_opaque_objects_never_run_user_code(trace_run):
+    r = trace_run("""
+        import functools
+        import types
+        calls = []
+        class Hostile:
+            def __repr__(self):
+                calls.append("repr")
+                print("SIDE EFFECT")
+                return "x"
+        ns = types.SimpleNamespace(k=Hostile())
+        p = functools.partial(print, Hostile())
+        inner = types.SimpleNamespace(box=[Hostile()])
+        end = 0
+    """)
+    t = r.trace()
+    assert r.done["status"] == "ok", r.stderr
+    last = t.state(t.count() - 1)
+    assert deref(last, var(last, "calls"))["items"] == []
+    assert t.output() == []
+    assert deref(last, var(last, "ns"))["k"] == "opaque"
+
+
+def test_garbage_cycles_through_long_containers_are_released(trace_run):
+    r = trace_run("""
+        import gc
+        class Node:
+            deleted = 0
+            def __init__(self):
+                self.items = [0] * 2000
+                self.items.append(self)
+            def __del__(self):
+                Node.deleted += 1
+        for i in range(20):
+            Node()
+        for i in range(3000):
+            pass
+        gc.collect()
+        print("deleted", Node.deleted)
+    """)
+    assert [o[2] for o in r.trace().output()] == ["deleted 20\n"]
+
+
+def test_objects_nothing_references_any_more_are_released_at_the_next_step(trace_run):
+    r = trace_run("""
+        class Rec:
+            n = 0
+            def __del__(self):
+                Rec.n += 1
+        recs = [Rec() for i in range(300)]
+        for r in recs:
+            pass
+        r = None
+        recs = None
+        print("list", Rec.n)
+        Rec.n = 0
+        def gen():
+            local = [Rec()]
+            yield local
+        keep = [Rec() for i in range(300)]
+        g = gen()
+        next(g)
+        for i in range(40):
+            pass
+        del g
+        print("generator", Rec.n)
+    """, preview=400)
+    assert [o[2] for o in r.trace().output()] == ["list 300\n", "generator 1\n"]
+
+
+def test_deltas_hold_only_what_changed(trace_run):
+    r = trace_run("""
+        def f():
+            y = 1
+            y = 2
+            return y
+        data = [1, 2, 3]
+        x = 0
+        for i in range(3):
+            x = i
+        f()
+        tmp = [9]
+        del tmp
+        end = 0
+    """)
+    t = r.trace()
+    assert t.count() < 200
+    data_oid = str(var(r.state_at_line(6), "data")["r"])
+    tmp_oid = var(r.state_at_line(11), "tmp")["r"]
+    deltas = [t.data(i) for i in range(1, t.count())]
+    after_first = r.step_at_line(6) + 1  # data is first sent by the step that follows its assignment
+    assert all(data_oid not in t.data(i).get("hset", {}) for i in range(after_first, t.count()))
+    call = [c for c in t.calls() if c["func"] == "f"][0]
+    rows = {x["idx"]: x for x in t.rows()}
+    for i in range(1, t.count()):
+        d, row = t.data(i), rows[i]
+        in_f = row["call_id"] == call["id"] and row["event"] == EVENTS["line"]
+        if in_f:
+            assert set(d.get("fset", {})) == {str(call["id"])}, i
+        if row["depth"] == rows[i - 1]["depth"] and row["call_id"] == rows[i - 1]["call_id"]:
+            assert "frames" not in d, i  # same stack as the previous step
+    assert [d["hdel"] for d in deltas if "hdel" in d] == [[tmp_oid]]
+
+
+def test_huge_int_length_is_exact(trace_run):
+    r = trace_run("""
+        big = 10 ** 5000 - 1
+        neg = -(10 ** 5000)
+        other = 3 ** 10000
+        near = 10 ** 5000 + 7
+        end = 0
+    """)
+    s = r.state_at_line(5)
+    assert var(s, "big")["len"] == 5000 and var(s, "big")["t"] == "int"
+    assert var(s, "neg")["len"] == 5002 and var(s, "neg")["t"] == "int"
+    assert var(s, "other")["len"] == 4772  # not a power of ten: floor(10000 * log10(3)) + 1
+    assert var(s, "near")["len"] == 5001
+
+
+def test_call_event_shows_the_arguments(trace_run):
+    r = trace_run("""
+        def f(a, b):
+            return a
+        f(3, "x")
+    """)
+    t = r.trace()
+    call = [c for c in t.calls() if c["func"] == "f"][0]
+    step = [x["idx"] for x in t.rows() if x["event"] == 0 and x["call_id"] == call["id"]][0]
+    frame = t.state(step)["frames"][-1]
+    assert frame["name"] == "f" and frame["vars"] == {"a": {"v": 3}, "b": {"v": "x"}}
+
+
+def test_locals_of_a_returned_function_are_released_at_the_next_step(trace_run):
+    r = trace_run("""
+        class D:
+            n = 0
+            def __del__(self):
+                D.n += 1
+        def f(a, b):
+            big = D()
+            return a
+        f(3, "x")
+        print("freed", D.n)
+    """)
+    assert [o[2] for o in r.trace().output()] == ["freed 1\n"]
+
+
+def test_weakrefs_never_run_user_code(trace_run):
+    r = trace_run("""
+        import weakref
+        class H:
+            @property
+            def __name__(self):
+                print("SIDE EFFECT")
+                return "h"
+        h = H()
+        w = weakref.ref(h)
+        p = weakref.proxy(h)
+        def f():
+            pass
+        c = weakref.proxy(f)
+        end = 0
+    """)
+    t = r.trace()
+    assert r.done["status"] == "ok", r.stderr
+    assert t.output() == []
+    last = t.state(t.count() - 1)
+    reprs = [deref(last, var(last, name))["repr"] for name in ("w", "p", "c")]
+    # only the type name, which differs between versions (weakref, weakproxy on 3.9)
+    types = (weakref.ReferenceType, weakref.ProxyType, weakref.CallableProxyType)
+    assert reprs == ["<%s>" % t.__name__ for t in types]
+    assert all("0x" not in x for x in reprs)
+
+
+def test_opaque_object_holding_a_long_list_is_not_repred(trace_run):
+    r = trace_run("""
+        import types
+        ns = types.SimpleNamespace(data=list(range(5000)))
+        end = 0
+    """)
+    t = r.trace()
+    last = t.state(t.count() - 1)
+    assert deref(last, var(last, "ns"))["repr"] == "<SimpleNamespace>"
+
+
+def test_a_long_dropped_chain_is_freed_in_linear_time(trace_run):
+    r = trace_run("""
+        class Node:
+            n = 0
+            def __del__(self):
+                Node.n += 1
+        # not traced: exec code is not a user file, and Node has no traced __init__
+        exec("h = None\\nfor i in range(20000):\\n    n = Node()\\n    n.next = h\\n    h = n\\nn = None")
+        h = None
+        print("freed", Node.n)
+    """)
+    start = time.perf_counter()
+    r.drive()
+    assert time.perf_counter() - start < 3  # quadratic freeing needs about 10 s
+    assert r.done["status"] == "ok", r.stderr
+    assert [o[2] for o in r.trace().output()] == ["freed 20000\n"]
+
+
+def test_objects_held_by_a_hidden_holder_are_released_by_the_periodic_check(trace_run):
+    r = trace_run("""
+        import types
+        class Rec:
+            n = 0
+            def __del__(self):
+                Rec.n += 1
+        pool = [Rec() for i in range(1000)]
+        hold = types.SimpleNamespace(items=pool)
+        del pool
+        for i in range(500):
+            pass
+        hold.items = None
+        for i in range(3000):
+            pass
+        print("freed", Rec.n)
+    """, preview=1000)
+    assert [o[2] for o in r.trace().output()] == ["freed 1000\n"]
+
+
+def test_tracer_objects_are_not_searched_for_garbage(trace_run):
+    r = trace_run("""
+        import gc
+        import sys
+        class Cycle:
+            n = 0
+            def __init__(self, thing):
+                self.me = self
+                self.thing = thing
+            def __del__(self):
+                Cycle.n += 1
+        for i in range(20):
+            Cycle(sys.stdout.write)  # bound method of a tracer object
+        for i in range(20):
+            Cycle(sys.getrecursionlimit)  # function defined by the tracer
+        for i in range(20):
+            Cycle(sys._getframe(1))  # frame of the tracer's run.py
+        gc.collect()
+        print("collected", Cycle.n)
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert [o[2] for o in r.trace().output()] == ["collected 60\n"]
+
+
+def test_garbage_cycles_larger_than_one_sweep_chunk_are_released(trace_run):
+    r = trace_run("""
+        import gc
+        class Node:
+            deleted = 0
+            def __init__(self):
+                self.prev = self.next = None
+            def __del__(self):
+                Node.deleted += 1
+        head = tail = Node()
+        for i in range(400):
+            n = Node()
+            n.prev = tail
+            tail.next = n
+            tail = n
+        head = tail = n = None
+        for i in range(3000):
+            pass
+        gc.collect()
+        print("deleted", Node.deleted)
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert [o[2] for o in r.trace().output()] == ["deleted 401\n"]
+
+
+def test_objects_that_intercept_class_never_run_user_code(trace_run):
+    r = trace_run("""
+        import gc
+        import types
+        class Bad:
+            def __getattribute__(self, name):
+                if name == "__dict__":
+                    return object.__getattribute__(self, name)
+                print("GETATTRIBUTE", name)
+                raise RuntimeError(name)
+        class Cycle:
+            def __init__(self):
+                self.me = self
+                self.bad = Bad()
+        keep = types.SimpleNamespace(h=types.SimpleNamespace(x=Bad()), cycle=Cycle())
+        for i in range(100):
+            pass
+        keep.h = None
+        keep.cycle = None
+        for i in range(100):
+            pass
+        gc.collect()
+        end = 0
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert r.trace().output() == []
+
+
+def test_class_metadata_is_read_without_running_metaclass_code(trace_run):
+    r = trace_run("""
+        class Meta(type):
+            def __getattribute__(cls, name):
+                if name in ("__module__", "__name__", "__qualname__", "__bases__", "__mro__"):
+                    print("META RAN", name)
+                return type.__getattribute__(cls, name)
+        class Props(type):
+            @property
+            def __module__(cls):
+                print("USER PROPERTY RAN")
+                return "x"
+            @property
+            def __name__(cls):
+                print("USER NAME RAN")
+                return "x"
+        class C(metaclass=Meta):
+            pass
+        class D(metaclass=Props):
+            pass
+        c = C()
+        d = D()
+        keep = [C(), C(), D()]
+        for i in range(40):
+            pass
+        end = 0
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert r.trace().output() == []
+
+
+def test_opaque_objects_show_their_current_state_at_every_step(trace_run):
+    r = trace_run("""
+        import array
+        import types
+        ba = bytearray(b"abc")
+        arr = array.array("i", [1, 2])
+        ns = types.SimpleNamespace(a=1, items=[1])
+        ba[0] = 65
+        arr.append(3)
+        ns.a = 2
+        ns.items.append(2)
+        x = 1
+        y = 2
+    """)
+    t = r.trace()
+    last = t.state(t.count() - 1)
+    assert deref(last, var(last, "ba"))["repr"] == "bytearray(b'Abc')"
+    assert deref(last, var(last, "arr"))["repr"] == "array('i', [1, 2, 3])"
+    ns = deref(last, var(last, "ns"))
+    assert ns["attrs"]["a"] == {"v": 2} and "items=[1, 2]" in ns["repr"]
+    # the step right after each change already shows it
+    after = t.state(t.steps_at(8, "line")[0])
+    assert deref(after, var(after, "ba"))["repr"] == "bytearray(b'Abc')"
+
+
+def test_hostile_objects_reached_before_any_user_instance_never_run_user_code(trace_run):
+    r = trace_run("""
+        import types
+        class Bad:
+            def __getattribute__(self, name):
+                if name == "__dict__":
+                    return object.__getattribute__(self, name)
+                print("GETATTRIBUTE", name)
+                raise RuntimeError(name)
+        glob = Bad()
+        ns = types.SimpleNamespace(x=Bad())
+        for i in range(50):
+            pass
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert r.trace().output() == []
+
+
+HIDDEN_HOLDER = """
+    import types
+    class Rec:
+        n = 0
+        def __del__(self):
+            Rec.n += 1
+    pool = [Rec() for i in range(1000)]
+    hold = types.SimpleNamespace(items=pool)
+    del pool
+    %s
+    hold.items = None
+    print("freed", Rec.n)
+"""
+
+
+def test_a_holder_that_dies_soon_after_retention_frees_its_objects_at_once(trace_run):
+    r = trace_run(HIDDEN_HOLDER % "a = 1\n    b = 2", preview=1000)
+    assert [o[2] for o in r.trace().output()] == ["freed 1000\n"]
+
+
+def test_a_holder_that_dies_after_the_young_window_is_found_by_the_periodic_sweep_later(trace_run):
+    # the 16 steps of rechecks are over: the objects wait for the periodic sweep (TDD 4.5)
+    r = trace_run(HIDDEN_HOLDER % "for i in range(12):\n        pass", preview=1000)
+    freed = int(r.trace().output()[0][2].split()[1])
+    assert freed < 1000
+
+
+def test_objects_are_released_within_the_documented_delay_among_other_retained_data(trace_run):
+    r = trace_run("""
+        import types
+        class Rec:
+            n = 0
+            def __del__(self):
+                Rec.n += 1
+        pool = [Rec() for i in range(1000)]
+        others = [[0] * 100 for i in range(1000)]
+        hold = types.SimpleNamespace(pool=pool, others=others)
+        pool = others = None
+        for i in range(50):
+            pass
+        hold.pool = None
+        for i in range(1500):  # 3000 steps: the release needs 1400-2800 after the drop (TDD 4.5)
+            pass
+        print("freed", Rec.n)
+    """, preview=1000)
+    assert [o[2] for o in r.trace().output()] == ["freed 1000\n"]
+
+
+def test_heap_holds_only_objects_reachable_from_the_frames(trace_run):
+    r = trace_run("""
+        import types
+        a = [1, 2]
+        ns = types.SimpleNamespace(data=a)
+        del a
+        end = 0
+    """)
+    t = r.trace()
+    last = t.state(t.count() - 1)
+    assert set(last["heap"]) == {str(var(last, "ns")["r"])}
+
+
+def test_opaque_objects_never_run_user_code_after_construction(trace_run):
+    def run(repr_body):
+        return trace_run("""
+            import types
+            calls = []
+            class Hostile:
+                def __repr__(self):
+                    %s
+                    return "x"
+            ns = types.SimpleNamespace(a=1, items=[], data=[1])
+            ns.k = Hostile()
+            ns.items.append(Hostile())
+            ns.data.append(Hostile())
+            ns.a = Hostile()
+            for i in range(60):
+                pass
+        """ % repr_body)
+
+    loud = run('calls.append("repr"); print("USER REPR RAN")')
+    quiet = run("pass")
+    assert loud.done["status"] == "ok", loud.stderr
+    assert loud.trace().output() == []
+    # a program whose repr did run would have more steps than one where it is silent
+    assert loud.trace().count() == quiet.trace().count()
+    t = loud.trace()
+    last = t.state(t.count() - 1)
+    assert deref(last, var(last, "calls"))["items"] == []
+
+
+def test_an_opaque_object_that_loses_its_user_instance_shows_its_repr_again(trace_run):
+    r = trace_run("""
+        import types
+        class User:
+            def __repr__(self):
+                return "USER"
+        ns = types.SimpleNamespace(a=[User()])
+        ns.a = [1, 2]
+        for i in range(40):
+            pass
+        end = 0
+    """)
+    t = r.trace()
+    start = t.steps_at(7, "line")[0]  # ns.a was just replaced
+    shown = [i for i in range(start, t.count())
+             if "a=[1, 2]" in deref(t.state(i), var(t.state(i), "ns")).get("repr", "")]
+    # TDD 4.5: searched again every 32 steps
+    assert shown and shown[0] - start <= 33
+
+
+def test_finalizers_of_dead_hidden_objects_run_before_the_end_of_the_trace(trace_run):
+    r = trace_run("""
+        class Node:
+            def __init__(self):
+                self.v = 1
+            def __del__(self):
+                print("del")
+        def build():
+            global nodes
+            nodes = [Node() for i in range(150)]
+            for n in nodes:
+                pass
+        build()
+        for i in range(30):
+            pass
+        nodes.clear()
+        print("cleared")
+    """, preview=100)
+    assert r.done["status"] == "ok", r.stderr
+    out = "".join(o[2] for o in r.trace().output())
+    assert out.count("del") == 150
+    assert out.endswith("cleared\n") or "cleared" in out
+
+
+def test_function_qualnames(trace_run):
+    r = trace_run("""
+        def outer():
+            def inner():
+                pass
+            return inner
+        class K:
+            def method(self):
+                pass
+        f = outer()
+        m = K.method
+        end = 0
+    """)
+    t = r.trace()
+    last = t.state(t.count() - 1)
+    assert deref(last, var(last, "f"))["qualname"] == "outer.<locals>.inner"
+    assert deref(last, var(last, "m"))["qualname"] == "K.method"

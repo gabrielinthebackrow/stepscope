@@ -1,4 +1,5 @@
 """Process protocol: control channel, output, input, limit, kill."""
+import sqlite3
 import time
 
 
@@ -215,3 +216,52 @@ def test_missing_entry_is_an_error_with_a_real_stderr_diagnostic(start):
     assert r.done["status"] == "error"
     assert r.proc.returncode == 1
     assert "FileNotFoundError" in r.stderr
+
+
+def test_database_is_in_wal_mode(trace_run):
+    r = trace_run("x = 1\n")
+    mode = sqlite3.connect(r.db).execute("PRAGMA journal_mode").fetchone()[0]
+    assert mode == "wal"
+
+
+def test_database_connection_is_not_synchronous(tmp_path):
+    import os
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    from stepscope_tracer.store import Store
+    store = Store(str(tmp_path / "t.sqlite"))
+    try:
+        assert store.conn.execute("PRAGMA synchronous").fetchone()[0] == 0  # OFF (TDD 4.7)
+    finally:
+        store.close()
+
+
+def test_commits_every_250_steps_without_waiting_for_the_timer(trace_run):
+    r = trace_run("""
+        x = 0
+        for i in range(5000):
+            x += i
+    """)
+    steps = [m["steps"] for m in r.msgs if m["t"] == "progress"]
+    assert r.done["steps"] >= 10000
+    assert len(steps) >= 2
+    assert all(b - a <= 250 for a, b in zip([0] + steps, steps))
+
+
+def test_database_schema(trace_run):
+    r = trace_run("x = 1\n")
+    db = sqlite3.connect(r.db)
+    columns = {name: [c[1] for c in db.execute("PRAGMA table_info(%s)" % name)]
+               for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert columns == {
+        "meta": ["key", "value"],
+        "files": ["id", "path", "source"],
+        "steps": ["idx", "event", "file_id", "line", "depth", "call_id", "keyframe", "data"],
+        "output": ["step", "stream", "text"],
+        "calls": ["id", "parent", "func", "file_id", "line", "start_step", "end_step", "ret"],
+        "exceptions": ["step", "type", "message", "traceback", "caught"],
+    }
+    names = db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%'")
+    indexes = {name: [c[2] for c in db.execute("PRAGMA index_info(%s)" % name)] for (name,) in names.fetchall()}
+    assert indexes == {"steps_line": ["file_id", "line", "idx"], "output_step": ["step"],
+                       "calls_parent": ["parent", "id"]}

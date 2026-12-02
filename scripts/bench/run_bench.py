@@ -1,7 +1,8 @@
 """Run the tracer on each benchmark program with several interpreters.
 
 Usage: python scripts/bench/run_bench.py
-Prints steps/s, total time and database size per program and interpreter.
+Prints steps/s, total time and database size per program and interpreter. Exits with 1 if
+the bundled Python 3.13 is below N5 (10,000 steps/s) on any program.
 """
 import json
 import os
@@ -13,14 +14,19 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUN_PY = os.path.join(HERE, "..", "..", "tracer", "run.py")
-PROGRAMS = ("fib.py", "list100k.py", "dicts.py", "objects.py", "retained.py")
+MIN_STEPS_PER_SECOND = 10000  # N5, bundled Python 3.13 only
+PROGRAMS = ("fib.py", "list100k.py", "dicts.py", "objects.py", "retained.py", "bigint.py", "library.py", "opaque.py")
 
 
 def interpreters():
     found = [("system", shutil.which("python3") or sys.executable)]
-    out = subprocess.run(["uv", "python", "find", "3.13"], capture_output=True, text=True)
-    if out.returncode == 0:
-        found.append(("uv 3.13", out.stdout.strip()))
+    try:
+        out = subprocess.run(["uv", "python", "find", "3.13"], capture_output=True, text=True)
+    except FileNotFoundError:
+        sys.exit("uv not found: Python 3.13 is needed to check N5")
+    if out.returncode != 0:
+        sys.exit("Python 3.13 not found by uv: N5 cannot be checked")
+    found.append(("uv 3.13", out.stdout.strip()))
     return found
 
 
@@ -51,6 +57,7 @@ def run_one(python, program, workdir):
 
 def main():
     workdir = tempfile.mkdtemp(prefix="stepscope-bench-")
+    slow = []
     try:
         print("%-14s %-10s %10s %9s %9s %10s" % ("interpreter", "program", "steps", "time s", "steps/s", "db MB"))
         for name, python in interpreters():
@@ -59,8 +66,12 @@ def main():
                 print("%-14s %-10s %10d %9.2f %9.0f %10.1f" % (
                     "%s %s" % (name, version(python)), program, steps, elapsed,
                     steps / elapsed, size / 1e6))
+                if name == "uv 3.13" and steps / elapsed < MIN_STEPS_PER_SECOND:
+                    slow.append(program)
     finally:
         shutil.rmtree(workdir)
+    if slow:
+        sys.exit("below %d steps/s on 3.13: %s" % (MIN_STEPS_PER_SECOND, ", ".join(slow)))
 
 
 if __name__ == "__main__":

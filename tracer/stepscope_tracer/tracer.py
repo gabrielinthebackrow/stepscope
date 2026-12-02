@@ -57,7 +57,7 @@ def brief(o):
         elif t is str:
             s = repr(o[:100])
         else:
-            s = "<%s>" % t.__name__
+            s = "<%s>" % viewers.name_of(t)
     except ValueError:  # huge int
         s = "<int>"
     return s[:100]
@@ -70,7 +70,7 @@ def traceback_text(tb, t, message):
         co = tb.tb_frame.f_code
         lines.append('  File "%s", line %d, in %s\n' % (co.co_filename, tb.tb_lineno, co.co_name))
         tb = tb.tb_next
-    lines.append("%s: %s\n" % (t.__name__, message))
+    lines.append("%s: %s\n" % (viewers.name_of(t), message))
     return "".join(lines)
 
 
@@ -205,8 +205,15 @@ class Tracer:
                 entry.raised = False
                 if self.chain:  # raised in a callee, caught by library code
                     self._resolve_chain()
-                if entry.exc is not None and sys.getrefcount(entry.exc) <= EXC_REFS:
-                    entry.exc = None  # dead: do not keep a caught exception and its frames alive
+                if entry.exc is not None:
+                    # Dead: do not keep a caught exception and its frames alive. The encoder
+                    # table may hold it as well (it once was in a variable), and on 3.11 and 3.12
+                    # the f_locals dict of the frame still holds the variables deleted since
+                    # the last step until it is read again.
+                    frame.f_locals.get("")
+                    refs = EXC_REFS + (id(entry.exc) in self.enc.table)
+                    if sys.getrefcount(entry.exc) <= refs:
+                        entry.exc = None
                 if entry.rows and not entry.handled:  # provisionally caught; a re-raise undoes it
                     self._mark(entry.rows, 1)
                     entry.handled = True
@@ -274,6 +281,9 @@ class Tracer:
         entry.rows = []
         entry.exc = None
         self.store.end_call(entry.fid, self.n, text)
+        if frame.f_code.co_flags & inspect.CO_GENERATOR and not entry.raised and frame.f_lasti >= 0 \
+                and frame.f_code.co_code[frame.f_lasti] not in RETURN_OPS:
+            self.enc.suspending = frame
         try:
             self._record(EV_RETURN, ret)
         finally:
@@ -304,7 +314,7 @@ class Tracer:
             if self.chain and self.chain_exc is not exc:
                 self._resolve_chain()
             message = self._message(exc)
-            row = self.store.add_exception(self.n, t.__name__, message, traceback_text(tb, t, message))
+            row = self.store.add_exception(self.n, viewers.name_of(t), message, traceback_text(tb, t, message))
             entry.rows = self.chain + [row]  # absorb the rows that propagated into this frame
             self._clear_chain()
             entry.exc = exc
@@ -328,7 +338,7 @@ class Tracer:
         try:
             args = viewers.EXC_ARGS.__get__(exc)
             if all(type(a) in PRIMITIVES for a in args):
-                for c in type(exc).__mro__:
+                for c in viewers.MRO_OF.__get__(type(exc)):
                     f = c.__dict__.get("__str__")
                     if f is not None and not self.enc.is_user_type(c):
                         return f(exc)
@@ -408,7 +418,7 @@ class Tracer:
         text = "".join(traceback.format_exception(type(exc), exc, tb))
         self.stack = [self.main]
         self._record(EV_UNCAUGHT)
-        self.store.add_exception(self.n - 1, type(exc).__name__, self._message(exc), text)
+        self.store.add_exception(self.n - 1, viewers.name_of(type(exc)), self._message(exc), text)
         sys.stderr.write(text)
         self.finish("exception")
 
@@ -427,6 +437,10 @@ class Tracer:
         self.finish("ok", exit_code=code)
 
     def finish(self, status, **extra):
+        try:
+            self.enc.release_all()
+        except Exception:
+            pass
         self._stop.set()
         if threading.current_thread() is not self._committer:
             self._committer.join()

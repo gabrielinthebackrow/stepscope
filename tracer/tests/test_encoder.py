@@ -1,8 +1,10 @@
 """Delta encoding checked against full keyframes, without a subprocess."""
+import gc
 import json
 import os
 import random
 import sys
+import time
 import zlib
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -41,6 +43,8 @@ def test_random_mutations_deltas_equal_keyframes():
         ret = step if step % 11 == 0 else NO_RET
         frames = frames_for(variables, depth)
         text = delta_enc.snapshot(frames, ret, step == 0)
+        full_enc.cache.clear()  # the reference must not share the caches under test
+        full_enc.mcache.clear()
         full = json.loads(full_enc.snapshot(frames, ret, True))
         data = json.loads(text)
         if step == 0:
@@ -52,3 +56,106 @@ def test_random_mutations_deltas_equal_keyframes():
         assert [by_fid[str(fid)] for fid in stack] == full["frames"], step
         assert heap == full["heap"], step
         zlib.compress(text.encode("ascii"))  # payload is ASCII
+
+
+class Node:
+    deleted = 0
+
+    def __init__(self):
+        self.prev = self.next = None
+
+    def __del__(self):
+        Node.deleted += 1
+
+
+def doubly_linked(n):
+    nodes = [Node() for _ in range(n)]
+    for a, b in zip(nodes, nodes[1:]):
+        a.next, b.prev = b, a
+    return nodes[0]
+
+
+def test_garbage_cycles_larger_than_one_chunk_or_budget_are_released():
+    for n in (400, 3000):
+        Node.deleted = 0
+        enc = Encoder(100, False, False, lambda path: True)
+        head = doubly_linked(n)
+        for _ in range(3):
+            enc.snapshot(frames_for({"head": head}, 1), NO_RET, False)
+        head = None
+        for _ in range(4000):
+            enc.snapshot(frames_for({}, 1), NO_RET, False)
+        gc.collect()
+        assert Node.deleted == n, n
+
+
+def test_one_snapshot_does_a_bounded_amount_of_sweep_work():
+    enc = Encoder(600, False, False, lambda path: True)
+    keep = [[0] * 9000 for _ in range(500)]
+    enc.snapshot(frames_for({"lists": keep}, 1), NO_RET, False)
+    slowest = total = 0
+    for _ in range(10000):
+        start = time.perf_counter()
+        enc.snapshot(frames_for({"n": 1}, 1), NO_RET, False)
+        took = time.perf_counter() - start
+        slowest, total = max(slowest, took), total + took
+    assert len(keep) == 500
+    # measured: 3 ms with the work limits, 270 ms without them
+    assert slowest < 0.05 and total < 3
+
+
+def test_snapshot_cost_stays_bounded_with_many_retained_objects():
+    enc = Encoder(50000, False, False, lambda path: True)
+    keep = [[i] for i in range(50000)]
+    enc.snapshot(frames_for({"lists": keep}, 1), NO_RET, False)
+    enc.snapshot(frames_for({"n": 1}, 1), NO_RET, False)  # the step that hides them: linear, once
+    slowest = 0
+    for _ in range(3000):
+        start = time.perf_counter()
+        enc.snapshot(frames_for({"n": 1}, 1), NO_RET, False)
+        slowest = max(slowest, time.perf_counter() - start)
+    assert len(keep) == 50000
+    # measured: 2 ms with the chunk limit, tens of ms without it
+    assert slowest < 0.02
+
+
+def test_sweep_work_stays_bounded_when_objects_point_back_at_a_long_container():
+    enc = Encoder(100, False, False, lambda path: True)
+    graph = Graph()
+    graph.nodes = [Member(graph) for _ in range(9000)]
+    total = 0
+    for _ in range(600):
+        member = Member(graph)  # shown for a step, then only the long list holds it
+        graph.nodes.append(member)
+        start = time.perf_counter()
+        enc.snapshot(frames_for({"g": graph, "m": member}, 1), NO_RET, False)
+        member = None
+        enc.snapshot(frames_for({"g": graph}, 1), NO_RET, False)
+        total += time.perf_counter() - start
+    # measured: 0.3 s with the work limits, 10 s without them
+    assert total < 3
+
+
+class Graph:
+    pass
+
+
+def test_garbage_cycles_beyond_the_first_work_limit_and_through_long_lists_are_released():
+    Node.deleted = 0
+    enc = Encoder(100, False, False, lambda path: True)
+    head = doubly_linked(12000)
+    graph = Graph()
+    graph.nodes = [Member(graph) for _ in range(12000)]  # a list longer than SWEEP_ITEMS
+    for _ in range(3):
+        enc.snapshot(frames_for({"head": head, "g": graph}, 1), NO_RET, False)
+    head = graph = None
+    for _ in range(12000):
+        enc.snapshot(frames_for({}, 1), NO_RET, False)
+    gc.collect()
+    assert Node.deleted == 12000
+    assert not [o for o in gc.get_objects() if type(o) is Member]
+
+
+class Member:
+    def __init__(self, graph):
+        self.graph = graph
