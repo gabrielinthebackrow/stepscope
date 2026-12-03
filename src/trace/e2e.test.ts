@@ -133,13 +133,18 @@ describe("states after the first keyframe", () => {
   test("a StateStore fed by the Rust batches returns the same states", async () => {
     const p = dump.long;
     const full = replay(p);
+    // Answers any range from the full batch, as get_steps does: from the keyframe at or before `from`.
     const store = new StateStore(async (from, to) => {
-      const i = p.indexes.indexOf(from);
-      const batch = p.picks[i];
-      if (i < 0 || !batch || to !== from + 1) throw new Error(`unexpected fetch ${from}:${to}`);
-      return batch;
+      const kf = p.steps.steps.findLast((x) => x.keyframe && x.idx <= from);
+      if (!kf) throw new Error(`no keyframe for ${from}`);
+      return { keyframe_idx: kf.idx, steps: p.steps.steps.slice(kf.idx, to) };
     });
-    for (const n of p.indexes) expect((await store.get(n)).state).toEqual(full[n]?.state);
+    store.steps = p.steps.steps.length;
+    for (const n of p.indexes) {
+      const pair = await store.pair(n, 1);
+      expect(pair?.[0].state).toEqual(full[n]?.state);
+      expect(pair?.[1]?.state ?? null).toEqual(n > 0 ? (full[n - 1]?.state ?? null) : null);
+    }
   });
 });
 

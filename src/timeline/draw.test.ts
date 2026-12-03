@@ -13,10 +13,11 @@ const bucket = (b: Partial<TimelineBucket> = {}): TimelineBucket => ({
   ...b,
 });
 
-function render(buckets: TimelineBucket[], steps: number, cur: number | null, width = 100, breakpoints: number[] = []) {
+/** `readable` is the step count of now: more than `steps` when the timeline reply is older. */
+function render(buckets: TimelineBucket[], steps: number, cur: number | null, width = 100, readable = steps) {
   const { ctx, ops } = recorder();
   const timeline: Timeline = { steps, buckets };
-  draw({ ctx, width, colors, timeline, cur, breakpoints });
+  draw({ ctx, width, colors, timeline, steps: readable, cur });
   return ops;
 }
 const rects = (ops: Op[]): Op[] => ops.filter((o) => o.op === "fillRect");
@@ -45,7 +46,7 @@ describe("stepAt", () => {
 describe("draw", () => {
   test("draws nothing but the baseline without a timeline", () => {
     const { ctx, ops } = recorder();
-    draw({ ctx, width: 100, colors, timeline: null, cur: null, breakpoints: [] });
+    draw({ ctx, width: 100, colors, timeline: null, steps: 0, cur: null });
     expect(rects(ops)).toHaveLength(1);
     expect(rects(ops)[0]).toMatchObject({ args: [0, STRIP_H - 1, 100, 1], fill: "BORDER" });
   });
@@ -66,12 +67,20 @@ describe("draw", () => {
     expect(call).toEqual([25, 50]);
   });
 
-  test("breakpoints are triangles at the step position", () => {
-    const ops = render([bucket(), bucket()], 10, null, 100, [4]);
+  test("a bucket with a breakpoint hit gets a triangle at its middle", () => {
+    const ops = render([bucket(), bucket({ breakpoint: true }), bucket({ breakpoint: false }), bucket()], 4, null);
     const moves = ops.filter((o) => o.op === "moveTo");
     expect(moves).toHaveLength(1);
-    expect(moves[0]?.args[0]).toBeCloseTo(45 - 4);
+    expect(moves[0]?.args[0]).toBeCloseTo(37.5 - 4);
     expect(moves[0]?.fill).toBe("ACCENT");
+  });
+
+  test("a timeline older than the run covers only its part of the strip, on the scale of the cursor", () => {
+    // 2 steps were readable when the reply was made, 4 are now: its buckets fill the left half
+    const ops = render([bucket({ exception: true }), bucket({ breakpoint: true })], 2, 3, 100, 4);
+    expect(rects(ops).find((o) => o.fill === "DANGER")?.args).toEqual([0, 0, 25, STRIP_H - 1]);
+    expect(ops.find((o) => o.op === "moveTo")?.args[0]).toBeCloseTo(37.5 - 4);
+    expect(rects(ops).find((o) => o.args[3] === HEIGHT)?.args[0]).toBeCloseTo(87.5 - 1);
   });
 
   test("the depth band is as tall as max_depth over the deepest bucket", () => {

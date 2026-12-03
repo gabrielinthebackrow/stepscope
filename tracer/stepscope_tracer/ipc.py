@@ -51,6 +51,9 @@ class Writer(io.TextIOBase):
     def reconfigure(self, **kwargs):
         pass
 
+    def fileno(self):
+        return self._stream  # as the native stream
+
 
 def decode(b):
     try:
@@ -111,6 +114,9 @@ class Stdin(io.TextIOBase):
 
     def readable(self):
         return True
+
+    def reconfigure(self, **kwargs):
+        pass
 
     def _fill(self):
         value = self._ask(self.prompt)  # an EOF is not remembered: the next read asks again
@@ -227,12 +233,20 @@ class Channel:
         stdin = sys.stdin = sys.__stdin__ = Stdin(self.ask)
         native_input = builtins.input
 
+        def flush_stdout():
+            try:
+                sys.stdout.flush()
+            except Exception:
+                pass
+
         def stepscope_input(prompt=""):
             if sys.stdin is not stdin:  # the program replaced it: input() reads from that one
                 return native_input(prompt)
             prompt = str(prompt)
+            flush_stdout()  # as the native input(): what a reassigned stdout holds is recorded now
             if prompt:
                 sys.stdout.write(prompt)
+            flush_stdout()
             stdin.prompt = prompt
             try:
                 line = stdin.readline()

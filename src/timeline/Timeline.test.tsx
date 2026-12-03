@@ -3,25 +3,37 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "@/i18n";
 import { GoToDialog } from "@/components/GoToDialog";
-import { discardTrace, goTo, stopPlay, toggleBreakpoint } from "@/controller";
+import { discardTrace, goTo, run, stopPlay, toggleBreakpoint } from "@/controller";
 import { holdReplies, resetApp, startFixtureRun, type Backend } from "@/test-support";
+import { startRun } from "@/trace/client";
 import { recorder, type Op } from "@/test-canvas";
 import { useApp } from "@/store";
 import { Timeline } from "./Timeline";
 
 const WIDTH = 400;
+/** Width the strip has now: a test changes it and calls `resize`. */
+let width = WIDTH;
+const observers = new Set<() => void>();
+const resize = (to: number): Promise<void> =>
+  act(async () => {
+    width = to;
+    observers.forEach((cb) => cb());
+  });
 const cur = (): number | null => useApp.getState().cur;
 
 beforeAll(() => {
-  Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => WIDTH });
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => width });
   vi.stubGlobal(
     "ResizeObserver",
     class {
       constructor(private cb: () => void) {}
       observe(): void {
+        observers.add(this.cb);
         this.cb();
       }
-      disconnect(): void {}
+      disconnect(): void {
+        observers.delete(this.cb);
+      }
     },
   );
   window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })) as never;
@@ -31,6 +43,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   resetApp();
+  width = WIDTH;
   vi.useFakeTimers();
 });
 afterEach(() => {
@@ -68,42 +81,178 @@ describe("timeline refresh", () => {
   });
 });
 
-describe("breakpoint markers of a live run (F17, F8)", () => {
-  const queries = (b: Backend): number[] =>
-    b.log.filter((l) => l.cmd === "find_step" && (l.args.query as { kind: string }).kind === "breakpoint").map((l) => (l.args.query as { from: number }).from);
+describe("breakpoint markers come with the timeline (F17, F8)", () => {
+  const timelineArgs = (b: Backend): Record<string, unknown>[] => b.log.filter((l) => l.cmd === "get_timeline").map((l) => l.args);
+  const findCalls = (b: Backend): number => b.log.filter((l) => l.cmd === "find_step").length;
+  const flagged = (): number[] => (useApp.getState().timeline?.buckets ?? []).flatMap((x, i) => (x.breakpoint ? [i] : []));
   const hitsUpTo = (b: Backend, n: number): number[] =>
     b.trace.fx.steps.filter((s) => s.event === 1 && s.line === 9 && s.idx < n).map((s) => s.idx);
 
-  test("new steps are searched again: a hit beyond the first readable steps is found", async () => {
+  test("the breakpoints ride on get_timeline and no find_step scan runs", async () => {
     render(<Timeline />);
     const b = await startFixtureRun("recursion", { live: true, readable: 30 });
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(timelineArgs(b).at(-1)).toEqual({ runId: 1, buckets: WIDTH });
     toggleBreakpoint("t1", 9);
     await act(() => vi.advanceTimersByTimeAsync(300));
-    const early = hitsUpTo(b, 30);
-    expect(early.length).toBeGreaterThan(0);
-    expect(queries(b).slice(-(early.length + 1))).toEqual([0, ...early]);
-
-    const before = queries(b).length;
-    await emit(b, 100);
-    await act(() => vi.advanceTimersByTimeAsync(300));
-    const later = hitsUpTo(b, 100);
-    expect(later.some((h) => h >= 30)).toBe(true);
-    expect(queries(b).slice(before)).toEqual([0, ...later]);
+    expect(timelineArgs(b).at(-1)).toEqual({ runId: 1, buckets: WIDTH, breakpoints: [{ file_id: 0, line: 9 }] });
+    expect(flagged()).toEqual(hitsUpTo(b, 30));
+    expect(findCalls(b)).toBe(0);
   });
 
-  test("ten progress events within 200 ms cause one search", async () => {
+  test("a hot breakpoint is flagged all along a long trace, not only at its first hits", async () => {
+    render(<Timeline />);
+    const b = await startFixtureRun("recursion", { live: true, readable: 30 });
+    toggleBreakpoint("t1", 9);
+    await emit(b, 294);
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    const hits = hitsUpTo(b, 294);
+    expect(hits.length).toBeGreaterThan(5);
+    expect(flagged()).toEqual(hits); // 294 steps over 400 pixels: one bucket per step
+    expect(findCalls(b)).toBe(0);
+  });
+
+  test("removing the last breakpoint drops the argument and the markers", async () => {
     render(<Timeline />);
     const b = await startFixtureRun("recursion", { live: true, readable: 30 });
     toggleBreakpoint("t1", 9);
     await act(() => vi.advanceTimersByTimeAsync(300));
-    const before = queries(b).length;
-    for (let i = 1; i <= 10; i++) {
-      await emit(b, 30 + i);
-      await act(() => vi.advanceTimersByTimeAsync(10));
-    }
-    expect(queries(b).length).toBe(before);
+    expect(flagged().length).toBeGreaterThan(0);
+    toggleBreakpoint("t1", 9);
     await act(() => vi.advanceTimersByTimeAsync(300));
-    expect(queries(b).slice(before)).toEqual([0, ...hitsUpTo(b, 40)]);
+    expect(timelineArgs(b).at(-1)).toEqual({ runId: 1, buckets: WIDTH });
+    expect(flagged()).toEqual([]);
+  });
+
+  test("a reply for a breakpoint set that was replaced meanwhile is ignored, the newest set is asked for", async () => {
+    render(<Timeline />);
+    const b = await startFixtureRun("recursion", { live: true, readable: 30 });
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    toggleBreakpoint("t1", 9);
+    const h = holdReplies((c) => c === "get_timeline");
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(h.held).toHaveLength(1);
+    toggleBreakpoint("t1", 9); // off again while the request for the first set is in flight
+    toggleBreakpoint("t1", 2);
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(h.held).toHaveLength(1); // one request at a time
+    await act(async () => h.release());
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(timelineArgs(b).at(-1)).toMatchObject({ breakpoints: [{ file_id: 0, line: 2 }] });
+    const line2 = b.trace.fx.steps.filter((s) => s.event === 1 && s.line === 2 && s.idx < 30).length;
+    expect(line2).toBeGreaterThan(0);
+    expect(flagged().length).toBeGreaterThan(0);
+    expect(flagged().length).toBeLessThanOrEqual(line2);
+    expect(findCalls(b)).toBe(0);
+  });
+});
+
+describe("timeline requests are ordered (review frontend#7, integration#7)", () => {
+  test("a reply that is older than the final trace never replaces it, and the scrubber covers the whole run", async () => {
+    render(<Timeline />);
+    const b = await startFixtureRun("recursion", { live: true, readable: 100 });
+    const h = holdReplies((c) => c === "get_timeline");
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(h.held).toHaveLength(1);
+    expect(h.held[0]?.args).toMatchObject({ buckets: WIDTH });
+    // the run finishes while the 100-step answer is still on its way
+    await act(async () => {
+      b.trace.n = 294;
+      b.emit({ t: "progress", steps: 294 });
+      b.emit({ t: "done", status: "ok", steps: 294 });
+    });
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(h.held).toHaveLength(1); // still only the one request
+    // the pointer is at the right edge: the scale is the run's, not that of the old reply
+    await act(async () => fireEvent.pointerDown(screen.getByLabelText("Timeline"), { clientX: WIDTH - 1, pointerId: 1 }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(cur()).toBe(293);
+    await act(async () => h.release());
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(useApp.getState().timeline?.steps).toBe(294);
+    await act(async () => fireEvent.pointerDown(screen.getByLabelText("Timeline"), { clientX: 0, pointerId: 1 }));
+    await act(async () => fireEvent.pointerDown(screen.getByLabelText("Timeline"), { clientX: WIDTH - 1, pointerId: 1 }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(cur()).toBe(293);
+  });
+
+  test("the right edge is the last step of the run while the stored timeline is still an older reply (review frontend#7)", async () => {
+    render(<Timeline />);
+    const b = await startFixtureRun("recursion", { live: true, readable: 100 });
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(useApp.getState().timeline?.steps).toBe(100); // the stale reply is stored
+    const h = holdReplies((c) => c === "get_timeline");
+    await act(async () => {
+      b.trace.n = 294;
+      b.emit({ t: "progress", steps: 294 });
+    });
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(h.held).toHaveLength(1); // the refresh that would store 294 has not answered
+    expect(useApp.getState().timeline?.steps).toBe(100);
+    await act(async () => fireEvent.pointerDown(screen.getByLabelText("Timeline"), { clientX: WIDTH - 1, pointerId: 1 }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(cur()).toBe(293);
+    await act(async () => h.release());
+  });
+
+  test("progress while a request is in flight waits for it, then one more request covers the new steps", async () => {
+    render(<Timeline />);
+    const b = await startFixtureRun("recursion", { live: true, readable: 20 });
+    const h = holdReplies((c) => c === "get_timeline");
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(h.held).toHaveLength(1);
+    for (let i = 1; i <= 10; i++) {
+      await emit(b, 20 + i * 5);
+      await act(() => vi.advanceTimersByTimeAsync(250));
+    }
+    expect(h.held).toHaveLength(1);
+    await act(async () => h.release());
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(useApp.getState().timeline?.steps).toBe(70);
+    expect(b.log.filter((l) => l.cmd === "get_timeline")).toHaveLength(2); // the 20-step answer, then the trailing request
+  });
+});
+
+describe("a reply that no longer answers what is asked is not used (review frontend#7)", () => {
+  test("a width change while a request is in flight: the old reply is dropped, the new width is asked for", async () => {
+    width = 250;
+    render(<Timeline />);
+    const b = await startFixtureRun("recursion"); // 294 steps: 250 buckets at this width
+    const h = holdReplies((c) => c === "get_timeline");
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(h.held).toHaveLength(1);
+    expect(h.held[0]?.args).toMatchObject({ buckets: 250 });
+    await resize(120);
+    await act(async () => h.release());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(useApp.getState().timeline).toBeNull(); // the 250-bucket answer was not stored
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(b.log.filter((l) => l.cmd === "get_timeline").at(-1)?.args).toMatchObject({ buckets: 120 });
+    expect(useApp.getState().timeline?.buckets).toHaveLength(120);
+  });
+
+  test("a new run while a request of the old one is in flight: its reply is dropped, the new run is asked for", async () => {
+    render(<Timeline />);
+    const b = await startFixtureRun("recursion");
+    const h = holdReplies((c) => c === "get_timeline");
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(h.held[0]?.args).toMatchObject({ runId: 1 });
+    vi.mocked(startRun).mockImplementation(async (_cfg, onEvent) => {
+      b.emit = onEvent;
+      return 2;
+    });
+    await act(() => run());
+    await act(async () => {
+      b.emit({ t: "progress", steps: 294 });
+      b.emit({ t: "done", status: "ok", steps: 294 });
+    });
+    await act(async () => h.release());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(useApp.getState().run?.id).toBe(2);
+    expect(useApp.getState().timeline).toBeNull(); // run 1's answer was not stored under run 2
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(b.log.filter((l) => l.cmd === "get_timeline").at(-1)?.args).toMatchObject({ runId: 2 });
+    expect(useApp.getState().timeline?.steps).toBe(294);
   });
 });
 
@@ -115,25 +264,6 @@ describe("failures of the current run are reported", () => {
     await act(() => vi.advanceTimersByTimeAsync(300));
     expect(h.held).toHaveLength(1);
     await act(async () => h.release(true));
-    expect(useApp.getState().error).toBe("unknown run");
-  });
-
-  test("a failing breakpoint search, on the breakpoint change and on new steps", async () => {
-    render(<Timeline />);
-    const b = await startFixtureRun("recursion", { live: true, readable: 30 });
-    const h = holdReplies((c) => c === "find_step");
-    toggleBreakpoint("t1", 9);
-    await act(() => vi.advanceTimersByTimeAsync(300));
-    expect(h.held.length).toBeGreaterThan(0);
-    await act(async () => h.release(true));
-    expect(useApp.getState().error).toBe("unknown run");
-
-    useApp.setState({ error: null });
-    const g = holdReplies((c) => c === "find_step");
-    await emit(b, 60);
-    await act(() => vi.advanceTimersByTimeAsync(300));
-    expect(g.held.length).toBeGreaterThan(0);
-    await act(async () => g.release(true));
     expect(useApp.getState().error).toBe("unknown run");
   });
 });
@@ -150,19 +280,6 @@ describe("failures of a discarded run", () => {
     await act(() => vi.advanceTimersByTimeAsync(300));
     expect(useApp.getState().error).toBeNull();
     expect(useApp.getState().timeline).toBeNull();
-  });
-
-  test("a breakpoint search that fails after the run was discarded is not reported", async () => {
-    render(<Timeline />);
-    await startFixtureRun("recursion", { live: true, readable: 30 });
-    toggleBreakpoint("t1", 9);
-    const h = holdReplies((c) => c === "find_step");
-    await act(() => vi.advanceTimersByTimeAsync(300));
-    expect(h.held.length).toBeGreaterThan(0);
-    await act(() => discardTrace());
-    await act(async () => h.release(true));
-    await act(() => vi.advanceTimersByTimeAsync(300));
-    expect(useApp.getState().error).toBeNull();
   });
 });
 
@@ -312,6 +429,24 @@ describe("scrubber", () => {
     await act(async () => fireEvent.pointerMove(canvas(), { clientX: 0, pointerId: 1 }));
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(cur()).toBe(293);
+  });
+
+  test("a drag over cold steps sends at most one get_steps per pointer move, and the last move wins", async () => {
+    render(<Timeline />);
+    const b = await startFixtureRun("recursion");
+    const h = holdReplies((c, a) => c === "get_steps" && (a.to as number) - (a.from as number) === 2);
+    const before = b.log.length;
+    await act(async () => fireEvent.pointerDown(canvas(), { clientX: 100, pointerId: 1 }));
+    for (let x = 110; x <= 390; x += 10) await act(async () => fireEvent.pointerMove(canvas(), { clientX: x, pointerId: 1 }));
+    const moves = 1 + 29;
+    const sent = b.log.slice(before).filter((l) => l.cmd === "get_steps" && (l.args.to as number) - (l.args.from as number) === 2);
+    expect(sent.length).toBeLessThanOrEqual(1); // the first one is in flight, the others wait and collapse
+    await act(async () => h.release());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    const all = b.log.slice(before).filter((l) => l.cmd === "get_steps" && (l.args.to as number) - (l.args.from as number) === 2);
+    expect(all.length).toBeLessThanOrEqual(2);
+    expect(all.length).toBeLessThan(moves);
+    expect(cur()).toBe(Math.floor((390 / WIDTH) * 294));
   });
 
   test("moving without pressing does nothing", async () => {

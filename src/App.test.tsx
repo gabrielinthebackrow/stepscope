@@ -446,6 +446,88 @@ describe("closing the window with unsaved tabs (review integration#2)", () => {
   });
 });
 
+describe("minor dialog fixes (review fA-1, fA-2, fA-3)", () => {
+  const dirty = { id: "d", path: "/p/d.py", name: "d.py", text: "mine", dirty: true, rev: 1, disk: "old" };
+
+  test("the conflict dialog of a dirty tab focuses Cancel, not Reload from disk", async () => {
+    useApp.setState({ tabs: [dirty], activeId: "d", conflict: "d" });
+    render(<App />);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Cancel" }));
+  });
+
+  test("the conflict dialog of a clean tab keeps Reload from disk as the default", async () => {
+    useApp.setState({ tabs: [{ ...dirty, dirty: false }], activeId: "d", conflict: "d" });
+    render(<App />);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Reload from disk" }));
+  });
+
+  test("a window destroy that fails is reported, not left as an unhandled rejection", async () => {
+    useApp.setState({ tabs: [dirty], activeId: "d", quitting: true });
+    vi.mocked(getCurrentWindow().destroy).mockRejectedValueOnce(new Error("window is gone"));
+    render(<App />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Don't save" })));
+    await vi.waitFor(() => expect(useApp.getState().error).toBe("window is gone"));
+  });
+
+  test("with two dialogs open one Escape closes only the topmost", async () => {
+    useApp.setState({ tabs: [dirty], activeId: "d", goToOpen: true });
+    render(<App />);
+    await act(async () => useApp.setState({ quitting: true }));
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    await act(async () => fireEvent.keyDown(document.body, { key: "Escape" }));
+    expect(useApp.getState()).toMatchObject({ quitting: false, goToOpen: true });
+    await act(async () => fireEvent.keyDown(document.body, { key: "Escape" }));
+    expect(useApp.getState().goToOpen).toBe(false);
+  });
+});
+
+describe("modal stack, second round", () => {
+  const dirty = { id: "d", path: "/p/d.py", name: "d.py", text: "mine", dirty: true, rev: 1, disk: "mine" };
+  const both = async (): Promise<HTMLElement> => {
+    useApp.setState({ tabs: [dirty], activeId: "d", goToOpen: true });
+    render(<App />);
+    await act(async () => useApp.setState({ quitting: true }));
+    return screen.getByRole("alertdialog");
+  };
+
+  test("Save all with a window that cannot be destroyed reports the error", async () => {
+    useApp.setState({ tabs: [dirty], activeId: "d", quitting: true });
+    vi.mocked(readTextFile).mockResolvedValue("mine");
+    vi.mocked(getCurrentWindow().destroy).mockRejectedValueOnce(new Error("window is gone"));
+    render(<App />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save all" })));
+    await vi.waitFor(() => expect(useApp.getState().error).toBe("window is gone"));
+  });
+
+  test("Tab and Shift+Tab are handled by the topmost dialog only", async () => {
+    const top = await both();
+    const buttons = within(top).getAllByRole("button");
+    const first = buttons[0] as HTMLElement;
+    const middle = buttons[1] as HTMLElement;
+    const last = buttons.at(-1) as HTMLElement;
+    middle.focus();
+    expect(fireEvent.keyDown(middle, { key: "Tab", cancelable: true })).toBe(true);
+    expect(fireEvent.keyDown(middle, { key: "Tab", shiftKey: true, cancelable: true })).toBe(true);
+    last.focus();
+    expect(fireEvent.keyDown(last, { key: "Tab", cancelable: true })).toBe(false);
+    expect(document.activeElement).toBe(first);
+    expect(fireEvent.keyDown(first, { key: "Tab", shiftKey: true, cancelable: true })).toBe(false);
+    expect(document.activeElement).toBe(last);
+    expect(top.contains(document.activeElement)).toBe(true);
+  });
+
+  test("a key that another handler already prevented closes no dialog", async () => {
+    await both();
+    const stop = (e: Event): void => e.preventDefault();
+    window.addEventListener("keydown", stop, true);
+    await act(async () => fireEvent.keyDown(document.body, { key: "Escape", cancelable: true }));
+    window.removeEventListener("keydown", stop, true);
+    expect(useApp.getState()).toMatchObject({ quitting: true, goToOpen: true });
+  });
+});
+
 describe("recent files (review frontend#18)", () => {
   test("a recent entry that cannot be read reopens the picker at its location and opens the chosen file", async () => {
     useApp.setState({ recent: ["/mnt/usb/a.py"], tabs: [{ id: "a", path: null, name: "a.py", text: "", dirty: false, rev: 0, disk: null }], activeId: "a" });

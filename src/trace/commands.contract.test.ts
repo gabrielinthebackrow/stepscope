@@ -18,7 +18,7 @@ const ARGS: { [C in keyof Commands]: Record<keyof Commands[C]["args"], true> } =
   continue_run: { runId: true, limit: true },
   get_steps: { runId: true, from: true, to: true },
   get_output: { runId: true, upto: true, offset: true, limit: true },
-  get_timeline: { runId: true, buckets: true },
+  get_timeline: { runId: true, buckets: true, breakpoints: true },
   find_step: { runId: true, query: true },
   get_calls: { runId: true, parent: true, offset: true, limit: true },
   get_exceptions: { runId: true },

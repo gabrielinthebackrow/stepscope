@@ -391,14 +391,6 @@ describe("navigation", () => {
     ctl.toggleBreakpoint("a", 3);
     expect(useApp.getState().breakpoints.a).toEqual([1]);
   });
-
-  test("breakpointHits lists the steps that hit a breakpoint", async () => {
-    const b = await startFixtureRun("recursion");
-    ctl.toggleBreakpoint("t1", 2);
-    const hits = await ctl.breakpointHits();
-    const expected = b.trace.fx.steps.filter((s) => s.event === 1 && s.line === 2).map((s) => s.idx);
-    expect(hits).toEqual(expected);
-  });
 });
 
 describe("replies that arrive late", () => {
@@ -497,6 +489,150 @@ describe("replies that arrive late", () => {
   });
 });
 
+describe("navigation work is bounded (review frontend#8, frontend#9, integration#7)", () => {
+  /** The get_steps calls that load a step and its predecessor, as opposed to the prefetches. */
+  const pairs = (b: Awaited<ReturnType<typeof startFixtureRun>>): number[][] =>
+    b.log.filter((l) => l.cmd === "get_steps" && (l.args.to as number) - (l.args.from as number) === 2).map((l) => [l.args.from as number, l.args.to as number]);
+
+  test("a cache miss loads the step and the one before it with one get_steps call", async () => {
+    const b = await startFixtureRun("recursion");
+    await ctl.goTo(250);
+    const calls = b.log.filter((l) => l.cmd === "get_steps").map((l) => [l.args.from, l.args.to]);
+    expect(calls).toContainEqual([249, 251]);
+    expect(calls).not.toContainEqual([250, 251]);
+    expect(calls).not.toContainEqual([249, 250]);
+    expect(useApp.getState().prev?.meta.idx).toBe(249);
+  });
+
+  test("a burst of seeks loads only the first and the newest target", async () => {
+    const b = await startFixtureRun("recursion");
+    const h = holdReplies((c, a) => c === "get_steps" && (a.to as number) - (a.from as number) === 2);
+    const all = [210, 220, 230, 240, 250].map((n) => ctl.goTo(n));
+    await vi.waitFor(() => expect(h.held).toHaveLength(1));
+    h.release();
+    await Promise.all(all);
+    expect(pairs(b)).toEqual([
+      [209, 211],
+      [249, 251],
+    ]);
+    expect(cur()).toBe(250);
+  });
+
+  test("a seek to a cached step is shown at once while an older miss is still loading", async () => {
+    await startFixtureRun("recursion");
+    const h = holdReplies((c, a) => c === "get_steps" && a.to === 251);
+    const slow = ctl.goTo(250);
+    await vi.waitFor(() => expect(h.held).toHaveLength(1));
+    await ctl.goTo(20);
+    expect(cur()).toBe(20);
+    h.release();
+    await slow;
+    expect(cur()).toBe(20);
+  });
+
+  test("a late step over does not undo a newer seek", async () => {
+    await startFixtureRun("recursion");
+    await ctl.goTo(10);
+    const h = holdReplies((c) => c === "find_step");
+    const over = ctl.stepOver();
+    await vi.waitFor(() => expect(h.held).toHaveLength(1));
+    await ctl.goTo(200);
+    h.release();
+    await over;
+    expect(cur()).toBe(200);
+  });
+
+  test("a late line jump and a late breakpoint jump do not undo a newer seek", async () => {
+    await startFixtureRun("recursion");
+    ctl.toggleBreakpoint("t1", 2);
+    await ctl.goTo(10);
+    const h = holdReplies((c) => c === "find_step");
+    const jumps = [ctl.jumpToLine(2, "next"), ctl.jumpBreakpoint("next"), ctl.stepOut()];
+    await vi.waitFor(() => expect(h.held).toHaveLength(3));
+    await ctl.goTo(150);
+    h.release();
+    await Promise.all(jumps);
+    expect(cur()).toBe(150);
+  });
+
+  test("the newest of two finds wins even when the older one answers last", async () => {
+    await startFixtureRun("recursion");
+    await ctl.goTo(4);
+    const h = holdReplies((c) => c === "find_step");
+    const first = ctl.stepOver();
+    const second = ctl.stepOut();
+    await vi.waitFor(() => expect(h.held).toHaveLength(2));
+    h.held[1]?.ok();
+    await second;
+    const winner = cur();
+    h.held[0]?.ok();
+    await first;
+    expect(cur()).toBe(winner);
+  });
+
+  test("pausing and playing again while a step is loading leaves one playback chain", async () => {
+    vi.useFakeTimers();
+    await startFixtureRun("recursion");
+    // Steps 1..200 are cached by the prefetch of step 0. Hold what starts at 200, the prefetch that step 199 triggers included.
+    const h = holdReplies((c, a) => c === "get_steps" && (a.from as number) >= 200);
+    await ctl.goTo(199);
+    ctl.togglePlay();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cur()).toBe(200);
+    await vi.advanceTimersByTimeAsync(200); // the next tick asks for the missing step 201
+    await vi.waitFor(() => expect(h.held.length).toBeGreaterThan(1));
+    ctl.togglePlay(); // pause
+    ctl.togglePlay(); // play again, still waiting
+    h.release();
+    await vi.advanceTimersByTimeAsync(0);
+    const at = cur() ?? 0;
+    await vi.advanceTimersByTimeAsync(1000);
+    // one chain at 1x: one step every 200 ms
+    expect((cur() ?? 0) - at).toBeLessThanOrEqual(5);
+    expect((cur() ?? 0) - at).toBeGreaterThanOrEqual(4);
+    ctl.togglePlay();
+  });
+
+  test("pausing while a step is loading stops the chain: no tick follows", async () => {
+    vi.useFakeTimers();
+    await startFixtureRun("recursion");
+    const h = holdReplies((c, a) => c === "get_steps" && (a.from as number) >= 200);
+    await ctl.goTo(199);
+    ctl.togglePlay();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(200);
+    await vi.waitFor(() => expect(h.held.length).toBeGreaterThan(1));
+    ctl.togglePlay(); // pause
+    const at = cur();
+    h.release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cur()).toBe(at); // the step that was loading when the user paused is not shown
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(cur()).toBe(at);
+    expect(useApp.getState().playing).toBe(false);
+  });
+});
+
+describe("the first step of a live run", () => {
+  test("progress that comes faster than a get_steps round trip does not starve step 0 (review frontend#8)", async () => {
+    vi.useFakeTimers();
+    const b = backendFor("recursion", 30);
+    const answer = vi.mocked(command).getMockImplementation() as (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+    vi.mocked(command).mockImplementation(((cmd: string, args: Record<string, unknown>) =>
+      cmd === "get_steps" ? new Promise((r) => setTimeout(() => r(answer(cmd, args)), 15)) : answer(cmd, args)) as never);
+    useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: "x" }], activeId: "t1" });
+    vi.mocked(readTextFile).mockResolvedValue("x");
+    await ctl.run();
+    // a progress event every 8 ms for 200 ms: the load of step 0 takes 15 ms
+    for (let i = 0; i < 25; i++) {
+      b.emit({ t: "progress", steps: 30 });
+      await vi.advanceTimersByTimeAsync(8);
+    }
+    expect(cur()).toBe(0);
+    expect(b.log.filter((l) => l.cmd === "get_steps" && l.args.from === 0 && l.args.to === 1).length).toBeLessThanOrEqual(2);
+  });
+});
+
 describe("playback", () => {
   test("advances one step every 1000 / (5 * speed) ms", async () => {
     vi.useFakeTimers();
@@ -515,6 +651,40 @@ describe("playback", () => {
     expect(useApp.getState().playing).toBe(false);
     await vi.advanceTimersByTimeAsync(1000);
     expect(cur()).toBe(5);
+  });
+
+  test("a seek to a cold step during playback wins, and playback continues from it (review frontend#9)", async () => {
+    vi.useFakeTimers();
+    await startFixtureRun("recursion");
+    ctl.setSpeed(10);
+    ctl.togglePlay();
+    await vi.advanceTimersByTimeAsync(0);
+    const h = holdReplies((c, a) => c === "get_steps" && (a.to as number) - (a.from as number) === 2);
+    const seek = ctl.goTo(250);
+    await vi.advanceTimersByTimeAsync(500); // several ticks while the load is out
+    expect(useApp.getState().playing).toBe(true);
+    await act(async () => h.release());
+    await seek;
+    expect(cur()).toBeGreaterThanOrEqual(250);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(cur()).toBeGreaterThan(250);
+  });
+
+  test("a step over during playback is not lost to a tick", async () => {
+    vi.useFakeTimers();
+    await startFixtureRun("recursion");
+    await ctl.goTo(10);
+    ctl.setSpeed(10);
+    ctl.togglePlay();
+    await vi.advanceTimersByTimeAsync(0);
+    const h = holdReplies((c) => c === "find_step");
+    const over = ctl.stepOver();
+    await vi.advanceTimersByTimeAsync(500);
+    const stalled = cur();
+    expect(stalled).toBeLessThan(20); // playback waited for the answer
+    await act(async () => h.release());
+    await over;
+    expect(cur()).toBeGreaterThan(stalled ?? 0);
   });
 
   test("a finished run stops at the last step", async () => {
@@ -887,5 +1057,77 @@ describe("breakpoints follow the text (review frontend#6)", () => {
     useApp.setState({ breakpoints: { t1: [3] } });
     ctl.moveBreakpoints("t1", [5, 4, 5]);
     expect(useApp.getState().breakpoints.t1).toEqual([4, 5]);
+  });
+});
+
+describe("minor fixes of the run/save/close code (review fA-4, fA-5)", () => {
+  const clean = { id: "t1", path: "/p/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: "x" };
+
+  test("Run of a clean tab whose file is gone recreates it from the buffer", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [clean], activeId: "t1" });
+    vi.mocked(readTextFile).mockRejectedValue("failed to open file at path: /p/main.py with error: No such file or directory (os error 2)");
+    await ctl.run();
+    expect(writeTextFile).toHaveBeenCalledWith("/p/main.py", "x");
+    expect(startRun).toHaveBeenCalled();
+  });
+
+  test("Run of a clean tab whose file cannot be read for another reason reports it, writes nothing and does not start", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [clean], activeId: "t1" });
+    vi.mocked(readTextFile).mockRejectedValue("failed to open file at path: /p/main.py with error: Permission denied (os error 13)");
+    await ctl.run();
+    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(startRun).not.toHaveBeenCalled();
+    expect(useApp.getState().error).toBe("failed to open file at path: /p/main.py with error: Permission denied (os error 13)");
+  });
+
+  /** Run 1 is live; the next Run waits in get_app_interpreter. */
+  async function secondRunWaitingForInterpreter(fail = false): Promise<{ b: Awaited<ReturnType<typeof startFixtureRun>>; release: () => void; second: Promise<void> }> {
+    const b = await startFixtureRun("recursion", { live: true });
+    const impl = vi.mocked(command).getMockImplementation() as (...a: unknown[]) => Promise<unknown>;
+    const gate = held<void>();
+    vi.mocked(command).mockImplementation(((cmd: string, args: unknown) =>
+      cmd === "get_app_interpreter"
+        ? gate.promise.then(() => (fail ? Promise.reject(new Error("no interpreter")) : impl(cmd, args)))
+        : impl(cmd, args)) as never);
+    const second = ctl.run();
+    await vi.waitFor(() => expect(useApp.getState().starting).toBe("t1"));
+    return { b, release: () => gate.resolve(), second };
+  }
+
+  test("a Run cancelled before start_run closes the previous run, which the UI no longer shows", async () => {
+    const { b, release, second } = await secondRunWaitingForInterpreter();
+    expect(useApp.getState().run).toBeNull();
+    await ctl.stop();
+    release();
+    await second;
+    expect(closes(b)).toEqual([1]);
+    expect(startRun).toHaveBeenCalledTimes(1);
+  });
+
+  test("a get_app_interpreter that fails closes the previous run too", async () => {
+    const { b, release, second } = await secondRunWaitingForInterpreter(true);
+    release();
+    await second;
+    expect(closes(b)).toEqual([1]);
+    expect(useApp.getState().error).toBe("no interpreter");
+  });
+
+  test("a start_run that fails closes the previous run too, and the error is shown", async () => {
+    const { b, release, second } = await secondRunWaitingForInterpreter();
+    vi.mocked(startRun).mockRejectedValueOnce(new Error("cfg.root must be absolute"));
+    release();
+    await second;
+    expect(closes(b)).toEqual([1]);
+    expect(useApp.getState().error).toBe("cfg.root must be absolute");
+  });
+
+  test("a Run that replaces the previous run does not close it itself: start_run retires it", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    vi.mocked(startRun).mockImplementationOnce(async () => 2);
+    await ctl.run();
+    expect(useApp.getState().run?.id).toBe(2);
+    expect(closes(b)).toEqual([]);
   });
 });

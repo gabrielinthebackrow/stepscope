@@ -1,4 +1,13 @@
 """Outcome (caught or not) of each raise occurrence in the exceptions table (F38)."""
+import os
+import signal
+import sys
+
+import pytest
+
+
+def printed_err(r):
+    return "".join(text for _, stream, text in r.trace().output() if stream == 2)
 
 
 def outcomes(trace):
@@ -150,3 +159,71 @@ def test_raise_e_after_an_inner_caught_exception_escapes(trace_run):
     """)
     assert r.done["status"] == "exception"
     assert outcomes(r.trace()) == {"ValueError": [1, 0, 0, 0], "ZeroDivisionError": [1]}
+
+
+def test_an_uncaught_exception_whose_context_raises_still_ends_the_run(trace_run):
+    r = trace_run("""
+        class E(Exception):
+            @property
+            def __context__(self):
+                raise RuntimeError("no context")
+        raise E("boom")
+    """)
+    assert r.done["status"] == "exception", r.stderr
+    row = r.trace().exceptions()[-1]
+    assert row["type"] == "E" and row["message"] == "boom"
+    assert 'line 5, in <module>' in row["traceback"] and "boom" in row["traceback"]
+    assert "boom" in printed_err(r)
+
+
+def test_an_uncaught_traceback_at_eof_shows_only_program_frames(trace_run):
+    r = trace_run("""
+        x = 1
+        input("go? ")
+    """)
+    assert r.done["status"] == "exception", r.stderr
+    text = r.trace().exceptions()[-1]["traceback"]
+    assert "EOFError" in text and "stepscope_tracer" not in text
+    assert "stepscope_tracer" not in printed_err(r) and 'line 2, in <module>' in printed_err(r)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX signals")
+def test_an_uncaught_traceback_after_sigint_at_a_pause_shows_only_program_frames(start):
+    r = start("while True:\n    pass\n", limit=50)
+    assert r.until("limit_reached")["steps"] == 50
+    r.proc.send_signal(signal.SIGINT)
+    assert r.until("done")["status"] == "exception"
+    text = r.trace().exceptions()[-1]["traceback"]
+    assert "KeyboardInterrupt" in text and "stepscope_tracer" not in text
+    assert "stepscope_tracer" not in printed_err(r)
+    files = [line.split('"')[1] for line in text.splitlines() if line.startswith("  File ")]
+    assert set(files) == {r.entry}  # no threading.py frame under the module frame
+    r.proc.wait(timeout=30)
+
+
+def test_an_uncaught_chained_traceback_after_eof_shows_only_program_frames(trace_run):
+    r = trace_run("""
+        try:
+            input("go? ")
+        except EOFError:
+            raise ValueError("no input")
+    """)
+    assert r.done["status"] == "exception", r.stderr
+    text = r.trace().exceptions()[-1]["traceback"]
+    assert "During handling" in text and "EOFError" in text and "ValueError" in text
+    assert "stepscope_tracer" not in text and "stepscope_tracer" not in printed_err(r)
+
+
+def test_print_diagnostic_survives_an_exception_that_cannot_be_formatted(capsys):
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    from stepscope_tracer.tracer import print_diagnostic
+
+    class E(Exception):
+        @property
+        def __context__(self):
+            raise RuntimeError("no context")
+
+    try:
+        raise E("boom")
+    except E:
+        print_diagnostic()

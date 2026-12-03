@@ -35,7 +35,7 @@ export function backendFor(name: string, readable?: number): Backend {
   const handlers = {
     get_steps: (a: Commands["get_steps"]["args"]) => trace.getSteps(a.from, a.to),
     get_output: (a: Commands["get_output"]["args"]) => trace.getOutput(a.upto, a.offset, a.limit),
-    get_timeline: (a: Commands["get_timeline"]["args"]) => trace.getTimeline(a.buckets),
+    get_timeline: (a: Commands["get_timeline"]["args"]) => trace.getTimeline(a.buckets, a.breakpoints),
     find_step: (a: Commands["find_step"]["args"]) => trace.findStep(a.query),
     get_calls: (a: Commands["get_calls"]["args"]) => trace.getCalls(a.parent, a.offset, a.limit),
     get_exceptions: () => trace.getExceptions(),
@@ -71,7 +71,7 @@ export async function startFixtureRun(name: string, opts: { live?: boolean; read
     tabs: files.map((f, i) => ({ id: `t${i + 1}`, path: f.path, name: f.path.split("/").at(-1) ?? f.path, text: f.source, dirty: false, rev: 0, disk: f.source })),
     activeId: "t1",
   });
-  vi.mocked(readTextFile).mockImplementation(async (p) => files.find((f) => f.path === p)?.source ?? Promise.reject("no such file"));
+  vi.mocked(readTextFile).mockImplementation(async (p) => files.find((f) => f.path === p)?.source ?? Promise.reject("failed to open file at path: /p/x.py with error: No such file or directory (os error 2)"));
   await run();
   const steps = backend.trace.n;
   backend.emit({ t: "progress", steps });
@@ -90,7 +90,7 @@ export function resetApp(): void {
   useApp.setState({ ...initialApp, layout: new Map() }, true);
   vi.clearAllMocks();
   // no file on disk unless a test says so
-  vi.mocked(readTextFile).mockReset().mockRejectedValue("no such file");
+  vi.mocked(readTextFile).mockReset().mockRejectedValue("failed to open file at path: /p/x.py with error: No such file or directory (os error 2)");
 }
 
 export interface Held {
@@ -103,7 +103,7 @@ export interface Held {
 }
 
 /**
- * From now on, the calls of `command` that match are not answered until a test says so.
+ * From now on, the calls of `command` that match are not answered until a test says so (the answer is the one the backend gave at call time).
  * `release()` answers them all (a rejection with the Rust message of an unknown run when `fail`).
  */
 export function holdReplies(match: (cmd: string, args: Record<string, unknown>) => boolean): {
@@ -114,8 +114,11 @@ export function holdReplies(match: (cmd: string, args: Record<string, unknown>) 
   const held: Held[] = [];
   vi.mocked(command).mockImplementation(((cmd: string, args: Record<string, unknown>) => {
     if (!match(cmd, args)) return impl(cmd, args);
+    // The backend answers when the call is made, the answer just arrives late: what was true then is what the UI gets.
+    const answer = impl(cmd, args);
+    answer.catch(() => undefined);
     return new Promise((resolve, reject) =>
-      held.push({ cmd, args, ok: () => resolve(impl(cmd, args)), fail: (m = "unknown run") => reject(m) }),
+      held.push({ cmd, args, ok: () => resolve(answer), fail: (m = "unknown run") => reject(m) }),
     );
   }) as never);
   return {

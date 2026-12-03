@@ -60,7 +60,7 @@ stepscope/
 | Editor | monaco-editor via @monaco-editor/react, caricato in locale (no CDN) | Stesso editor di VS Code; funziona offline |
 | Pannelli | react-resizable-panels | Separatori trascinabili |
 | Stato UI | Zustand | Semplice, senza boilerplate |
-| Liste lunghe | @tanstack/react-virtual | Albero delle chiamate e console con milioni di righe |
+| Liste lunghe | @tanstack/react-virtual | Albero delle chiamate (passo 4, da aggiungere con il pannello). La console usa una finestra propria |
 | i18n | i18next + react-i18next | Standard de facto |
 | Esportazione | html-to-image | PNG e SVG del canvas |
 | Rust | rusqlite (feature bundled), flate2, serde_json, tokio | Lettura traccia e gestione processi |
@@ -107,7 +107,7 @@ Ogni evento registrato e' un passo:
 | `line` | prima dell'esecuzione di una riga | |
 | `return` | uscita dalla funzione | valore di ritorno |
 | `exception` | eccezione sollevata in un frame utente | tipo, messaggio |
-| `uncaught` | passo finale se il programma termina con un'eccezione | traceback completo |
+| `uncaught` | passo finale se il programma termina con un'eccezione | traceback completo, senza i frame del tracer; se `traceback.format_exception` fallisce si usa il traceback del tracer |
 
 La profondita' (`depth`) e' il numero di frame utente nello stack, frame globale incluso. Conta le chiamate: il frame di scope di modulo (i globali del modulo di una funzione che non e' quello di ingresso, mostrato sotto la funzione) compare in `frames` ma non in `depth`, e non e' una riga di `calls`.
 
@@ -152,7 +152,7 @@ Soluzione:
 - A ogni passo calcola l'insieme raggiungibile, assegna `oid` crescenti ai nuovi oggetti e rilascia i riferimenti a quelli non piu' raggiungibili.
 - Finche' il tracer tiene un riferimento, l'oggetto non puo' essere liberato e il suo indirizzo non puo' essere riusato. Quindi un nuovo `id` corrisponde sempre a un oggetto nuovo.
 
-Effetto collaterale documentato: `__del__` e le callback dei weakref scattano con un passo di ritardo. Il ritardo vale quando a tenere l'oggetto era un oggetto della tabella appena liberato (contenitore, istanza, generatore, eccezione) o un frame appena morto. Se a tenerlo era qualcos'altro che muore piu' tardi, l'oggetto viene liberato da un controllo periodico a costo limitato per passo: il ritardo cresce con il numero di oggetti trattenuti (misurato: circa 150 passi con 1.000 oggetti). I cicli di garbage sono liberati con un limite di lavoro per controllo che raddoppia a ogni controllo fallito, fino a 2.000.000 di riferimenti; i contenitori oltre 10.000 elementi sono esaminati solo dal controllo periodico (fino a 1.000.000). Con altri oggetti trattenuti il ritardo cresce: misurato da circa 1.400 a 2.800 passi con 1.000 oggetti da liberare e 1.000 liste da 100 interi trattenute. A fine esecuzione un ultimo rilascio senza limite di lavoro libera gli oggetti trattenuti solo dal tracer, cosi' i `__del__` degli oggetti morti girano e il loro output finisce nella traccia. Un oggetto senza vista dedicata mostra il `repr` solo se la ricerca limitata (60 oggetti) non trova istanze utente ne' weakref, a ogni passo; se le trova, la ricerca si ripete ogni 32 passi e nel frattempo si mostra solo il tipo. Lo stesso vale per un oggetto che contiene piu' di 60 oggetti, dati semplici compresi (un `SimpleNamespace` con una lista di 5.000 interi mostra solo il tipo). Gli oggetti immutabili di libreria (`Path`, `Fraction`, `Decimal`, `date`, `datetime`, `time`, `timedelta`, `UUID`, `complex`) sono codificati una volta sola. I metadati delle classi (`__module__`, `__name__`, `__qualname__`, `__bases__`) si leggono dai descrittori di `type`: nessun codice di metaclasse gira durante la codifica.
+Effetto collaterale documentato: `__del__` e le callback dei weakref scattano con un passo di ritardo. Il ritardo vale quando a tenere l'oggetto era un oggetto della tabella appena liberato (contenitore, istanza, generatore, eccezione) o un frame appena morto. Se a tenerlo era qualcos'altro che muore piu' tardi, l'oggetto viene liberato da un controllo periodico a costo limitato per passo: il ritardo cresce con il numero di oggetti trattenuti (misurato: circa 150 passi con 1.000 oggetti). I cicli di garbage sono liberati con un limite di lavoro per controllo che raddoppia a ogni controllo fallito, fino a 2.000.000 di riferimenti; i contenitori oltre 10.000 elementi sono esaminati solo dal controllo periodico (fino a 1.000.000). Con altri oggetti trattenuti il ritardo cresce: misurato da circa 1.400 a 2.800 passi con 1.000 oggetti da liberare e 1.000 liste da 100 interi trattenute. A fine esecuzione un ultimo rilascio senza limite di lavoro libera gli oggetti trattenuti solo dal tracer, cosi' i `__del__` degli oggetti morti girano e il loro output finisce nella traccia. Un oggetto senza vista dedicata mostra il `repr` solo se la ricerca limitata (60 oggetti) non trova istanze utente, weakref, `datetime` o `time` con un `tzinfo` diverso da `timezone` o `ZoneInfo` (anche pytz e dateutil) ne' array numpy di tipo object (la ricerca scende anche nei contenitori non tracciati dal GC), a ogni passo; se le trova, la ricerca si ripete ogni 32 passi e nel frattempo si mostra solo il tipo. Lo stesso vale per un oggetto che contiene piu' di 60 oggetti, dati semplici compresi (un `SimpleNamespace` con una lista di 5.000 interi mostra solo il tipo). Gli oggetti immutabili di libreria (`Path`, `Fraction`, `Decimal`, `date`, `datetime`, `time`, `timedelta`, `UUID`, `complex`) sono codificati una volta sola. I metadati delle classi (`__module__`, `__name__`, `__qualname__`, `__bases__`) si leggono dai descrittori di `type`: nessun codice di metaclasse gira durante la codifica.
 
 ### 4.6 Canale di controllo, output, input
 
@@ -163,6 +163,7 @@ Effetto collaterale documentato: `__del__` e le callback dei weakref scattano co
 - **Output**: `sys.stdout` e `sys.stderr` sono sostituiti da scrittori che salvano ogni testo nella tabella `output` con il numero di passo corrente.
 - **Input**:
   - `builtins.input` e `sys.stdin` sono sostituiti. Una lettura scrive il prompt nell'output, invia `{"t":"input_request","prompt":...}` su `ctl_out` e resta in attesa di una riga JSON su stdin.
+  - Come l'`input()` nativo, `input()` svuota `sys.stdout` prima del prompt e prima della richiesta (anche uno stdout riassegnato), cosi' il testo va al passo dell'input. Le sostituzioni hanno `reconfigure()` senza effetto; `sys.stdout.fileno()` e `sys.stderr.fileno()` danno 1 e 2, mentre `sys.stdin.fileno()` solleva `io.UnsupportedOperation`: il descrittore 0 e' il canale di controllo da Rust e `sys.stdin` non lo rivela. Un accesso diretto al descrittore (`open(0)`, `os.read(0, n)`) non e' protetto (vedi known-issues).
   - Prima dell'invio il database viene committato, cosi' la UI vede tutti i passi fino alla richiesta.
 - **Messaggi tracer -> Rust** (JSON lines):
   - `hello` (versione del protocollo, versione di Python)
@@ -265,21 +266,32 @@ La lettura del database avviene su un pool di connessioni in sola lettura (WAL p
 - **`trace/`**: client dei comandi Rust e ricostruzione dello stato.
   - Lo stato del passo `n` si ottiene applicando i delta dal keyframe `k <= n` fino a `n`.
   - Cache LRU di circa 2.000 stati ricostruiti; prefetch asincrono di 200 passi nella direzione di navigazione.
+  - Lavoro limitato durante la navigazione veloce (trascinamento sulla timeline):
+    - Un passo e il precedente (serve all'evidenziazione dei valori cambiati) arrivano da una sola chiamata `get_steps` `[n-1, n+1)`, perche' condividono il keyframe.
+    - Un passo in cache si mostra subito. Un passo non in cache aspetta il suo turno: si carica una sola richiesta alla volta e, tra quelle in attesa, solo l'ultima intenzione. Un passo piu' vecchio della richiesta in volo non viene mai caricato.
+    - Una sola prefetch alla volta. Una risposta arrivata dopo che il cursore si e' allontanato (o dopo una nuova intenzione) non viene ricostruita ne' messa in cache.
+    - Ogni intenzione di navigazione (salto, passo successivo, step over, step out, riga, breakpoint) prende un numero di generazione prima della richiesta: una risposta di una generazione vecchia non sposta il cursore.
+    - La riproduzione ha una generazione propria, ricontrollata dopo ogni attesa e prima di programmare il tick successivo: pausa e ripresa non lasciano due catene attive. La pausa annulla anche il passo che la riproduzione sta ancora caricando (se nessuna intenzione piu' recente l'ha sostituito): il cursore non si muove dopo la pausa.
   - Funzioni pure, testate con vitest.
 - **`viz/`**: layout e rendering di frame e oggetti.
 - **`timeline/`**: cursore, marcatori e fascia della profondita', disegnati su `<canvas>` a partire da `get_timeline` con un bucket per pixel. Riproduzione e controlli.
+  - Una sola richiesta `get_timeline` alla volta, al massimo ogni 200 ms. La risposta si usa solo se corrisponde ancora all'esecuzione, alla larghezza e ai breakpoint di adesso, e una richiesta finale parte se nel frattempo sono arrivati passi. Cursore e scrubber usano la stessa scala (i passi leggibili di adesso): una risposta in ritardo copre solo la sua parte della fascia.
+  - I marcatori dei breakpoint sono il flag `breakpoint` dei bucket (argomento `breakpoints` di `get_timeline`), non una scansione con `find_step`: un ciclo molto eseguito e' coperto su tutta l'esecuzione.
 - **`editor/`**: Monaco, decorazioni della riga corrente e precedente, breakpoint nel margine, sola lettura durante la visualizzazione, sottolineatura delle eccezioni.
   - I breakpoint seguono il testo: la posizione delle decorazioni di Monaco e' la fonte, e a ogni modifica il negozio le rilegge. Le decorazioni non crescono scrivendo ai loro bordi (`NeverGrowsWhenTypingAtEdges`, Invio a colonna 1 le sposta con il codice), e la sostituzione dell'intero testo (ricarica da disco, anche con l'editor in sola lettura) non e' un movimento: le righe restano com'erano, limitate al nuovo numero di righe, e i glifi sono ridisegnati da esse.
   - Ricaricare da disco la scheda a cui appartiene una traccia scarta prima la traccia (F6: traccia e testo mostrano lo stesso programma).
   - L'eccezione non catturata e' sottolineata dove e' stata sollevata (prima riga del gruppo di righe `exceptions` non catturate con lo stesso tipo e messaggio), non nella riga del chiamante dell'ultimo passo.
 - **File e finestra** (`controller.ts`, `components/`):
   - Ogni scheda ricorda il testo letto o scritto per ultimo (`disk`) e un numero di revisione (`rev`). Un salvataggio azzera `dirty` solo se non ci sono state modifiche dopo il testo scritto, e i salvataggi di una scheda sono in serie.
-  - Esegui non riscrive una scheda pulita. Se il file su disco e' diverso da `disk`, ne' Esegui ne' Salva lo sovrascrivono: la finestra di conflitto offre Ricarica, Sovrascrivi, Salva con nome, Annulla.
-  - Un avvio in corso (`start_run` senza risposta) appartiene alla scheda del programma: Stop, chiusura della scheda o scarto lo annullano, e l'id che torna dopo viene chiuso con `close_run`.
-  - La chiusura della finestra con schede non salvate e' intercettata (`onCloseRequested`): Salva tutto, Non salvare o Annulla. Se un salvataggio fallisce la finestra resta aperta. Serve il permesso `core:window:allow-destroy`.
+  - Esegui non riscrive una scheda pulita, salvo per ricreare un file che non esiste piu'; ogni altro errore di lettura viene mostrato e non si avvia nulla. Se il file su disco e' diverso da `disk`, ne' Esegui ne' Salva lo sovrascrivono: la finestra di conflitto offre Ricarica, Sovrascrivi, Salva con nome, Annulla.
+  - Un avvio in corso (`start_run` senza risposta) appartiene alla scheda del programma: Stop, chiusura della scheda o scarto lo annullano, e l'id che torna dopo viene chiuso con `close_run`. Esegui toglie la corsa precedente dall'interfaccia ma ne tiene l'id: se l'avvio viene annullato prima di `start_run`, o `start_run` fallisce, la chiude con `close_run`.
+  - La chiusura della finestra con schede non salvate e' intercettata (`onCloseRequested`): Salva tutto, Non salvare o Annulla. Se un salvataggio fallisce la finestra resta aperta. Un errore di `destroy` viene mostrato. Nella finestra di conflitto di una scheda modificata il focus iniziale e' su Annulla (Ricarica scarterebbe le modifiche). Serve il permesso `core:window:allow-destroy`.
   - Un file recente fuori da `$HOME` non e' piu' leggibile dopo il riavvio (il permesso del selettore dura una sessione): il selettore si riapre nella sua cartella.
-  - Le finestre di dialogo sono modali (`Modal`): Esc annulla, Tab resta dentro, il resto dell'app e' `inert` e senza scorciatoie, il focus torna dov'era.
-- **`panels/`**: Console (virtualizzata, campo di input), Albero delle chiamate (virtualizzato, a richiesta), Problemi.
+  - Le finestre di dialogo sono modali (`Modal`): solo la piu' recente gestisce Esc e Tab (pila di modali), Esc annulla, Tab resta dentro, il resto dell'app e' `inert` e senza scorciatoie, il focus torna dov'era.
+- **`panels/`**: Console (finestra scorrevole, campo di input), Albero delle chiamate (virtualizzato, a richiesta), Problemi.
+  - Console: le righe logiche nascono dai caratteri di newline, non dai confini dei chunk (`print('A', end='')` seguito da `print('B')` e' la riga `AB`). Il testo non terminato continua nel chunk e nella pagina successivi, la finestra comincia all'inizio di una riga (la parte della riga che sta nelle pagine prima della finestra e' riportata: si cercano all'indietro, fino a 50 pagine, e si caricano se mancano), e ogni tratto di testo conserva passo e stream (colore, evidenziazione).
+  - Console: non si dispone mai l'intero flusso (un elemento alto milioni di righe supera il limite di scorrimento del browser, circa 33 milioni di px in Chromium). Si mostra una finestra di 25 pagine da 200 chunk (5.000 chunk: un output ordinario di mille `print` sta intero e la barra di scorrimento raggiunge ogni riga) che scorre sul flusso quando l'utente arriva a un bordo, tenendo ferma la riga sotto il bordo superiore; la pagina oltre ciascun bordo e' caricata in anticipo. La cache delle pagine ha un budget di 4 milioni di caratteri (le pagine vicine alla finestra non si tolgono). Se la finestra non riempie il pannello (righe corte fatte di molti chunk, `print(c, end='')`) non puo' scorrere e nessun evento di scorrimento la sposterebbe: cresce di una pagina alla volta, quando la pagina accanto e' arrivata, finche' non supera l'altezza del pannello.
+  - Console: una pagina letta a un passo successivo contiene anche output del futuro. Si mostrano solo i chunk con `step <= upto` del passo attuale subito, e finche' il conteggio non e' arrivato e non c'e' nulla da mostrare compare "Caricamento".
 - **`settings/`**: finestra delle impostazioni salvate con `tauri-plugin-store`, ripristino della sessione (F45).
 - **`i18n/`**: `en.json` e `it.json`.
 
@@ -288,21 +300,23 @@ La lettura del database avviene su un pool di connessioni in sola lettura (WAL p
 Obiettivo: lo stesso aspetto e la stessa stabilita' di Python Tutor (F34).
 
 1. **Colonna sinistra**: frame dal globale al corrente, uno sotto l'altro. I primitivi sono in linea; i riferimenti mostrano un punto da cui parte la freccia.
-2. **Area destra**: oggetti in righe.
-   - Si visitano le variabili in ordine (frame, poi variabili).
-   - Ogni oggetto non ancora posizionato che e' riferito direttamente da una variabile apre una nuova riga.
-   - Gli oggetti che raggiunge in profondita' si dispongono a destra nella stessa riga.
+2. **Area destra**: oggetti su una griglia di celle di 48 x 28 px, 32 colonne (1.536 px al massimo).
+   - Una scheda occupa un rettangolo di celle (`slot`) grande quanto il suo contenuto: la stima (`viz/size.ts`) parte dal solo contenuto, senza misurare il DOM, ed e' tarata in Chromium sugli oggetti delle fixture (non sotto-stima mai di piu' del margine di 16 x 12 px tra schede). Una scheda mostra tutto il contenuto, fino al limite dell'anteprima (F30): non ha una barra di scorrimento propria.
+   - Una sequenza (lista, tupla, insieme) riserva un po' di spazio per crescere a destra: almeno 240 px, oppure una volta e mezza la sua larghezza se e' piu' larga. Un `append` normale non urta l'oggetto accanto; se supera lo spazio riservato si sposta la sequenza, mai il vicino.
+   - Si visitano le variabili in ordine (frame, poi variabili). Ogni oggetto non ancora posizionato che e' riferito direttamente da una variabile apre una riga nuova nella colonna 0 (come Python Tutor): le variabili si impilano verso il basso. Quando la corsia raggiunge 36 righe (circa 1.000 px, una dozzina di liste piccole), la variabile successiva apre una corsia a destra di tutto cio' che e' gia' posizionato e le seguenti si impilano in quella corsia, finche' non e' piena a sua volta. Fino a una corsia (heap piccolo) nessuna freccia attraversa schede altrui.
+   - Gli oggetti che raggiunge in profondita' prendono il primo posto libero dopo il padre: a destra nella stessa riga e, finite le colonne, sulle righe sotto. Una struttura annidata non diventa una riga lunga chilometri e un heap tipico occupa poche righe.
 3. **Stabilita'**:
-   - Le posizioni sono memorizzate per `oid` per tutta la durata della traccia.
-   - Un oggetto gia' posizionato resta dove si trova finche' esiste.
+   - Le posizioni sono memorizzate per `oid` per tutta la durata della traccia (angolo e dimensione dello slot; la dimensione non diminuisce).
+   - Un oggetto gia' posizionato resta dove si trova finche' esiste. Se chiede piu' spazio lo prende dove e' libero; se qualcosa lo blocca si sposta lui, mai un altro (e tiene lo spazio chiesto).
    - Un oggetto nuovo occupa il primo posto libero secondo la regola 2.
+   - I pixel dipendono solo dallo slot (`x = colonna * 48`, `y = riga * 28`): un oggetto che muore o cresce senza urtare nessuno non sposta nessun altro, e tornare a un passo gia' visto da' lo stesso disegno. Lo slot di un oggetto nuovo dipende da quelli presenti e da quelli ricordati, quindi puo' dipendere dai passi visitati prima.
 4. **Rendering**:
    - Riquadri come elementi DOM, cosi' testo e selezione sono nativi.
    - Frecce in un overlay SVG come curve di Bezier, calcolate dalle posizioni misurate con `ResizeObserver`.
    - Pan e zoom con trasformazione CSS sul contenitore.
 5. **Valori cambiati**: confronto con lo stato del passo precedente (gia' in cache) ed evidenziazione ambra per 600 ms (F31).
 
-Soglia di prestazioni: se il benchmark del punto 8 mostra un rendering oltre i 16 ms per passo con heap grandi, si aggiunge il culling degli oggetti fuori dalla vista, usando le posizioni gia' note. Non si implementa prima della misura.
+Culling: lo slot di ogni oggetto e' noto senza misurare. Nel DOM ci sono solo gli oggetti i cui slot toccano il viewport (piu' un margine di 300 px) e gli oggetti che ne riferiscono uno presente (cosi' ogni punto visibile ha la sua freccia). Una freccia verso una scheda fuori dal DOM finisce sul suo slot (posizione e stima di dimensione); senza dimensione nota del viewport si disegnano tutti. Non esiste una misura delle schede per il layout. Lo zoom minimo e' 5% e Adatta alla finestra lo raggiunge se serve: 621 oggetti (20 liste da 30 istanze) stanno nella finestra a circa l'8%, senza schede sovrapposte. `npm run browser-check` misura nel bundle di produzione (Chromium senza interfaccia) il passo in cache (key press fino al layout, p95 sotto 16 ms: N2, anche con i 621 oggetti in vista: le schede non cambiate non si ridisegnano, le frecce si misurano solo se qualcosa che le muove e' cambiato e il lampo ambra anima l'opacita' di un pseudo-elemento, perche' animare `background-color` faceva ricalcolare lo stile di tutto l'heap a ogni frame), le chiamate `get_steps` di un trascinamento, la console con 2.000.004 chunk (ultima riga raggiunta, DOM limitato) e con mille righe stampate (la prima riga con un solo trascinamento), i 621 oggetti un heap ordinario (schede intere, nessuna sovrapposizione) e da 5 a 12 variabili piccole (zoom da 80% a 50%, nessuna freccia sopra una scheda altrui).
 
 ### 6.3 Tema e stile
 

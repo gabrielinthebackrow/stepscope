@@ -35,7 +35,7 @@ function InlineView({ v }: { v: InlineValue }) {
 
 export function ValueView({ value, changed, sel }: { value: Value; changed?: boolean; sel?: string }) {
   const { flash } = useContext(VizContext);
-  const cls = cn("rounded px-0.5", changed && flash);
+  const cls = cn("inline-block max-w-full rounded px-0.5 align-top", changed && flash);
   if ("r" in value) return <span className={cls}><RefDot oid={value.r} sel={sel} /></span>;
   if ("f" in value) return <span className={cls}>{value.f}</span>;
   return <span className={cls}><InlineView v={value} /></span>;

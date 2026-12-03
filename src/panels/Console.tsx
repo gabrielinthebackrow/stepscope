@@ -1,12 +1,12 @@
 // Console tab: program output up to the current step, the current step's output highlighted (F36).
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { reportFor } from "@/controller";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/store";
 import { command } from "@/trace/client";
 import type { OutputChunk } from "@/trace/types";
+import { buildLines, lineStart, type Piece } from "./lines";
 
 /**
  * Output is tagged with the last step recorded when it was written, so it appears after that step's
@@ -18,14 +18,61 @@ function visibleUpto(cur: number, steps: number, finished: boolean): number {
   return finished && cur === steps - 1 ? cur : cur - 1;
 }
 
-/** Chunks per `get_output` page: only the pages around the visible rows are fetched. */
+/** Chunks per `get_output` page. */
 const PAGE = 200;
-const ROW = 20;
+/**
+ * Pages in the DOM at once: 5,000 chunks, so an ordinary output (a thousand `print` lines, two chunks each) is laid
+ * out whole and the scrollbar reaches every line. The whole stream is never laid out: a stream of millions of chunks
+ * is taller than a browser can scroll (Chromium stops near 33 million px). The window slides over it as the user
+ * scrolls, and the page next to each end is fetched ahead. Short lines made of many chunks (`print(c, end="")`) may not
+ * fill the panel: the window then grows, a page at a time, until it overflows.
+ */
+export const WINDOW = 25;
+/** Pages searched backwards for the start of the line a window opens in: a longer line is cut at this many pages. */
+const MAX_CARRY = 50;
+/** Characters of output kept in the page cache, not counting the pages near the window. */
+const CACHE_CHARS = 4_000_000;
+/** Distance from an end of the scroll area (px) at which the window slides. */
+const EDGE = 80;
 
 interface Page {
   chunks: OutputChunk[];
   /** Chunk count when the page was fetched: a short page is stale once more chunks exist. */
   total: number;
+  chars: number;
+}
+type Cache = { runId: number; pages: Map<number, Page> };
+
+/** Drops the pages farthest from `near` while the cache is over budget, keeping the ones around it. */
+function trim(pages: Map<number, Page>, near: number): void {
+  let chars = 0;
+  for (const p of pages.values()) chars += p.chars;
+  while (chars > CACHE_CHARS) {
+    let far = -1;
+    for (const k of pages.keys()) if (far < 0 || Math.abs(k - near) > Math.abs(far - near)) far = k;
+    if (Math.abs(far - near) <= WINDOW + 1) return;
+    chars -= pages.get(far)?.chars ?? 0;
+    pages.delete(far);
+  }
+}
+
+/** The chunks of `before` that were written by step `upto`. */
+const written = (pages: Map<number, Page> | null, p: number, upto: number): Piece[] =>
+  (pages?.get(p)?.chunks ?? []).flatMap((chunk, i) => (chunk.step <= upto ? [{ at: p * PAGE + i, chunk }] : []));
+
+/**
+ * What the line a window opens in wrote before the window: the pages before it are searched backwards for the last
+ * newline. `need` is the page that is not here yet and may hold the rest of the line.
+ */
+function carryBack(pages: Map<number, Page> | null, first: number, upto: number): { pieces: Piece[]; need: number | null } {
+  let pieces: Piece[] = [];
+  for (let p = first - 1; p >= Math.max(0, first - MAX_CARRY); p--) {
+    if (!pages?.has(p)) return { pieces, need: p };
+    const here = written(pages, p, upto);
+    pieces = [...lineStart(here), ...pieces];
+    if (here.some((h) => h.chunk.text.includes("\n"))) break;
+  }
+  return { pieces, need: null };
 }
 
 export function Console() {
@@ -39,12 +86,25 @@ export function Console() {
   const upto = cur === null ? -1 : visibleUpto(cur, steps, finished);
   const scroller = useRef<HTMLDivElement>(null);
   const inflight = useRef(new Set<string>());
+  /** Line under the top edge before the window slides: put back at the same place afterwards. */
+  const anchor = useRef<{ key: string; top: number } | null>(null);
   // The chunk count up to `upto` (a one-chunk query: no page is downloaded for it) and the pages loaded so far.
   const [counted, setCounted] = useState<{ runId: number; upto: number; total: number } | null>(null);
-  const [cache, setCache] = useState<{ runId: number; pages: Map<number, Page> } | null>(null);
+  const [cache, setCache] = useState<Cache | null>(null);
+  // Where the user slid the window to. It is valid for one step and count only: a new step follows the output again.
+  const [slid, setSlid] = useState<{ at: string; first: number } | null>(null);
+  // Pages added to the window because it did not fill the panel. Valid for one step and count only, like `slid`.
+  const [grown, setGrown] = useState<{ at: string; n: number } | null>(null);
+
+  const ready = runId !== undefined && counted?.runId === runId && counted.upto === upto;
   // The previous count of the same run stays until the new one arrives: no blank frame on a step change.
   const total = runId !== undefined && counted?.runId === runId && upto >= 0 ? counted.total : 0;
   const pages = runId !== undefined && cache?.runId === runId ? cache.pages : null;
+  const pageCount = Math.ceil(total / PAGE);
+  const at = `${runId}:${cur}:${total}`;
+  const length = WINDOW + (grown?.at === at ? grown.n : 0);
+  const first = slid?.at === at ? slid.first : Math.max(0, pageCount - length);
+  const last = Math.min(first + length, pageCount);
 
   useEffect(() => {
     if (runId === undefined || upto < 0) return;
@@ -57,21 +117,16 @@ export function Console() {
     };
   }, [runId, upto]);
 
-  // The virtualizer's functions are not memoized, and nothing here passes them to memoized children.
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const virtual = useVirtualizer({
-    count: total,
-    getScrollElement: () => scroller.current,
-    estimateSize: () => ROW,
-    overscan: 12,
-  });
-  const items = virtual.getVirtualItems();
+  // The text the first line of the window wrote in the pages before it, and the page to fetch if the line goes on past
+  // the pages that are here.
+  const carry = useMemo(() => carryBack(pages, first, upto), [pages, first, upto]);
 
-  // Fetch the pages of the visible rows that are missing (or short and stale).
-  const wanted = [...new Set(items.map((i) => Math.floor(i.index / PAGE)))].join(",");
+  // Fetch the pages of the window, and the page beyond each end, that are missing (or short and stale).
   useEffect(() => {
-    if (runId === undefined || upto < 0 || total === 0 || wanted === "") return;
-    for (const p of wanted.split(",").map(Number)) {
+    if (runId === undefined || upto < 0 || total === 0) return;
+    const wanted = [...(carry.need === null ? [] : [carry.need])];
+    for (let p = Math.max(0, first - 1); p < Math.min(last + 1, pageCount); p++) wanted.push(p);
+    for (const p of wanted) {
       const have = pages?.get(p);
       if (have && (have.chunks.length === PAGE || total <= have.total)) continue;
       const key = `${runId}:${p}`;
@@ -80,47 +135,103 @@ export function Console() {
       command("get_output", { runId, upto, offset: p * PAGE, limit: PAGE })
         .then((page) => {
           if (useApp.getState().run?.id !== runId) return;
+          const chars = page.chunks.reduce((n, c) => n + c.text.length, 0);
           setCache((c) => {
-            const keep = c?.runId === runId ? c.pages : new Map<number, Page>();
-            return { runId, pages: new Map(keep).set(p, { chunks: page.chunks, total: page.total }) };
+            const next = new Map(c?.runId === runId ? c.pages : []);
+            next.set(p, { chunks: page.chunks, total: page.total, chars });
+            trim(next, p);
+            return { runId, pages: next };
           });
         })
         .catch((e) => reportFor(runId, e))
         .finally(() => inflight.current.delete(key));
     }
-  }, [runId, upto, total, wanted, pages]);
+  }, [runId, upto, total, first, last, pageCount, pages, carry.need]);
 
-  // Follow the output (F36): the chunks of the current step are the last ones.
-  const scrollTo = virtual.scrollToIndex;
-  useEffect(() => {
-    if (total > 0) scrollTo(total - 1, { align: "end" });
-  }, [total, cur, scrollTo]);
+  // Only what the program had written at this step: a page fetched at a later step also holds the output of the future.
+  // The window starts at the beginning of a line: what the line wrote in the page before it is carried over.
+  const lines = useMemo(() => {
+    const upToNow = (p: number): Piece[] => written(pages, p, upto);
+    const pieces: Piece[] = [...carry.pieces];
+    for (let p = first; p < last; p++) pieces.push(...upToNow(p));
+    return buildLines(pieces);
+  }, [pages, first, last, upto, carry]);
+  const failing = useMemo(() => new Set(exceptions?.map((e) => e.step)), [exceptions]);
 
-  const empty = total === 0 && raw === "";
+  // Follow the output (F36), or put the line that was at the top back after the window slid.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const a = anchor.current;
+    const line = a && [...el.querySelectorAll<HTMLElement>("[data-line]")].find((l) => l.dataset.line === a.key);
+    if (a && line) {
+      anchor.current = null;
+      el.scrollTop += line.getBoundingClientRect().top - el.getBoundingClientRect().top - a.top;
+    } else if (slid?.at !== at) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [lines, slid, at]);
+
+  // A window that does not overflow cannot be scrolled, so no scroll event would ever slide it: grow it instead.
+  // Measuring after the render and growing before paint is the canonical use of a layout effect.
+  const grow = useCallback((): void => {
+    const el = scroller.current;
+    if (!el || total === 0 || el.clientHeight === 0 || el.scrollHeight > el.clientHeight + EDGE) return;
+    const more = last < pageCount;
+    if (!more && first === 0) return;
+    if (more ? !pages?.has(last) : !pages?.has(first - 1)) return; // it is fetched ahead: this runs again when it is here
+    if (!more && slid?.at === at) setSlid({ at, first: first - 1 });
+    setGrown((g) => ({ at, n: (g?.at === at ? g.n : 0) + 1 }));
+  }, [total, first, last, pageCount, pages, slid, at]);
+  useLayoutEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- it reacts to what the render laid out
+    grow();
+  });
+
+  /** Slides the window one page when the user reaches an end, if the page it brings in is already here. */
+  const onScroll = (): void => {
+    const el = scroller.current;
+    if (!el || total === 0) return;
+    const up = el.scrollTop < EDGE && first > 0 && pages?.has(first - 1);
+    const down = el.scrollHeight - el.scrollTop - el.clientHeight < EDGE && last < pageCount && pages?.has(last);
+    if (!up && !down) return;
+    const box = el.getBoundingClientRect();
+    const rows = [...el.querySelectorAll<HTMLElement>("[data-line]")];
+    // The second visible line: the first one can change its key when a page is added before it.
+    const seen = rows.filter((r) => r.getBoundingClientRect().top >= box.top);
+    const keep = seen[1] ?? seen[0] ?? rows[0];
+    if (keep?.dataset.line) anchor.current = { key: keep.dataset.line, top: keep.getBoundingClientRect().top - box.top };
+    setSlid({ at, first: up ? first - 1 : first + 1 });
+  };
+
+  const empty = total === 0 && raw === "" && (upto < 0 || ready);
+  const loading = upto >= 0 && lines.length === 0 && !empty;
   return (
-    <div ref={scroller} data-testid="console" className="h-full overflow-auto bg-surface px-3 py-2 font-mono text-[12px] leading-5">
+    <div
+      ref={scroller}
+      data-testid="console"
+      className="h-full overflow-auto bg-surface px-3 py-2 font-mono text-[12px] leading-5"
+      onScroll={onScroll}
+    >
       {empty && <span className="font-sans text-muted">{t("console.empty")}</span>}
-      <div className="relative w-full" style={{ height: virtual.getTotalSize() }}>
-        {items.map((row) => {
-          const c = pages?.get(Math.floor(row.index / PAGE))?.chunks[row.index % PAGE];
-          return (
-            <div
-              key={row.key}
-              data-index={row.index}
-              ref={virtual.measureElement}
+      {loading && raw === "" && <span className="font-sans text-muted">{t("console.loading")}</span>}
+      {lines.map((line) => (
+        <div key={line.key} data-line={line.key} className="min-h-5 whitespace-pre-wrap">
+          {line.spans.map((s, i) => (
+            <span
+              key={i}
+              data-step={s.step}
               className={cn(
-                "absolute top-0 left-0 w-full min-h-5 whitespace-pre-wrap",
                 // Red is reserved for exceptions (PRD 8.2): other stderr text is only set apart.
-                c?.stream === 2 && (exceptions?.some((e) => e.step === c.step) ? "text-danger" : "text-muted italic"),
-                c !== undefined && c.step >= (cur ?? 0) - 1 && "rounded-sm bg-accent-soft",
+                s.stream === 2 && (failing.has(s.step) ? "text-danger" : "text-muted italic"),
+                s.step >= (cur ?? 0) - 1 && "rounded-sm bg-accent-soft",
               )}
-              style={{ transform: `translateY(${row.start}px)` }}
             >
-              {c?.text}
-            </div>
-          );
-        })}
-      </div>
+              {s.text}
+            </span>
+          ))}
+        </div>
+      ))}
       {raw !== "" && (
         <>
           <div className="mt-2 mb-0.5 font-sans text-[10.5px] font-medium tracking-wide text-muted uppercase">

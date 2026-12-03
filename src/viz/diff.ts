@@ -1,7 +1,17 @@
 // Changed values between two consecutive steps (F31).
 import type { Frame, HeapObject, Oid, State, Value } from "@/trace/types";
 
-const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a) === JSON.stringify(b);
+/** Structural equality of decoded JSON. Numbers compare with `Object.is`: 0.0 and -0.0 differ, which JSON.stringify would hide. */
+export function same(a: unknown, b: unknown): boolean {
+  if (typeof a === "number" || typeof b === "number") return Object.is(a, b);
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const x = a as Record<string, unknown>;
+  const y = b as Record<string, unknown>;
+  const keys = Object.keys(x);
+  return keys.length === Object.keys(y).length && keys.every((k) => k in y && same(x[k], y[k]));
+}
 
 export function valueChanged(prev: Value | undefined, cur: Value): boolean {
   return prev !== undefined && !same(prev, cur);
@@ -16,8 +26,7 @@ export function itemChanged(prev: Value[] | undefined, i: number, v: Value, inde
 /** A dict entry matched by its key (the JSON of the key Value), so deleting an entry does not flash the later ones. */
 export function entryChanged(prev: [Value, Value][] | undefined, key: Value, v: Value): boolean {
   if (prev === undefined) return false;
-  const k = JSON.stringify(key);
-  const old = prev.find(([pk]) => JSON.stringify(pk) === k);
+  const old = prev.find(([pk]) => same(pk, key));
   return old === undefined || !same(old[1], v);
 }
 

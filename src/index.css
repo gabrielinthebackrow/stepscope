@@ -164,25 +164,55 @@ button {
     @apply bg-accent-soft;
   }
 
-  /* Changed values flash amber for 600 ms (F31). Two names so that two consecutive steps restart it. */
+  /*
+   * Changed values flash amber for 600 ms (F31). Two names so that two consecutive steps restart it. The fill is a
+   * pseudo-element that fades out: animating `background-color` of the element itself made the browser recompute the
+   * style of the whole heap at every frame (10 ms a step with 621 cards, N2).
+   */
+  .flash-a,
+  .flash-b {
+    @apply relative isolate;
+  }
+  .flash-a::before,
+  .flash-b::before {
+    content: "";
+    @apply pointer-events-none absolute -z-10;
+    inset: 0;
+    border-radius: inherit;
+    background-color: color-mix(in oklch, var(--changed) 55%, transparent);
+  }
   .flash-a {
     animation: flash-a 600ms ease-out;
   }
   .flash-b {
     animation: flash-b 600ms ease-out;
   }
+  .flash-a::before {
+    animation: flash-fill-a 600ms ease-out forwards;
+  }
+  .flash-b::before {
+    animation: flash-fill-b 600ms ease-out forwards;
+  }
 }
 
 @keyframes flash-a {
   from {
-    background-color: color-mix(in oklch, var(--changed) 55%, transparent);
     box-shadow: 0 0 0 2px var(--changed);
   }
 }
 @keyframes flash-b {
   from {
-    background-color: color-mix(in oklch, var(--changed) 55%, transparent);
     box-shadow: 0 0 0 2px var(--changed);
+  }
+}
+@keyframes flash-fill-a {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes flash-fill-b {
+  to {
+    opacity: 0;
   }
 }
 

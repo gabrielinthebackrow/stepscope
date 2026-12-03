@@ -11,6 +11,7 @@ import type {
   OutputPage,
   RunEvent,
   RunId,
+  SourceLine,
   StepBatch,
   StepRecord,
   Timeline,
@@ -46,7 +47,7 @@ export class FixtureTrace {
     return { chunks, total: all.length };
   }
 
-  getTimeline(buckets: number): Timeline {
+  getTimeline(buckets: number, breakpoints?: SourceLine[]): Timeline {
     if (buckets === 0) fail("buckets must be > 0");
     const n = this.n;
     if (n === 0) return { steps: 0, buckets: [] };
@@ -54,7 +55,8 @@ export class FixtureTrace {
     const withOutput = new Set(this.fx.output.map((o) => o.step));
     const out: Timeline["buckets"] = [];
     for (let i = 0; i < m; i++) {
-      const b = { max_depth: 0, exception: false, output: false, call: false };
+      const b: Timeline["buckets"][number] = { max_depth: 0, exception: false, output: false, call: false };
+      if (breakpoints) b.breakpoint = false;
       for (let s = Math.floor((i * n) / m); s < Math.floor(((i + 1) * n) / m); s++) {
         const st = this.fx.steps[s];
         if (!st) continue;
@@ -62,6 +64,7 @@ export class FixtureTrace {
         b.exception ||= st.event === 3 || st.event === 4;
         b.call ||= st.event === 0;
         b.output ||= withOutput.has(s);
+        if (breakpoints && st.event === 1 && breakpoints.some((p) => p.file_id === st.file_id && p.line === st.line)) b.breakpoint = true;
       }
       out.push(b);
     }
@@ -178,7 +181,7 @@ export function createMockBackend(): Backend {
     continue_run: () => Promise.reject("continue_run is not available in the dev mock"),
     get_steps: async ({ runId, from, to }) => current(runId).getSteps(from, to),
     get_output: async ({ runId, upto, offset, limit }) => current(runId).getOutput(upto, offset, limit),
-    get_timeline: async ({ runId, buckets }) => current(runId).getTimeline(buckets),
+    get_timeline: async ({ runId, buckets, breakpoints }) => current(runId).getTimeline(buckets, breakpoints),
     find_step: async ({ runId, query }) => current(runId).findStep(query),
     get_calls: async ({ runId, parent, offset, limit }) => current(runId).getCalls(parent, offset, limit),
     get_exceptions: async ({ runId }) => current(runId).getExceptions(),
@@ -186,5 +189,10 @@ export function createMockBackend(): Backend {
     get_app_interpreter: async () => "/usr/bin/python3",
   };
 
-  return (cmd, args) => handlers[cmd](args as never) as never;
+  // Calls per command, for scripts/browser-check.mjs.
+  const calls: Record<string, number> = ((window as { __calls?: Record<string, number> }).__calls ??= {});
+  return (cmd, args) => {
+    calls[cmd] = (calls[cmd] ?? 0) + 1;
+    return handlers[cmd](args as never) as never;
+  };
 }

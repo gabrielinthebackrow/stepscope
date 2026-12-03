@@ -75,7 +75,7 @@ callbacks run one step late; a `finally` block after an exception is read as a c
 
 ```
 uv run --no-project --python 3.13 --with pytest python -m pytest -q tracer/tests
-uv run --no-project --python 3.13 --with pytest --with numpy --with pandas python -m pytest -q tracer/tests
+uv run --no-project --python 3.13 --with pytest --with numpy --with pandas --with pytz --with python-dateutil python -m pytest -q tracer/tests
 ```
 
 The tests start `run.py` as a subprocess and speak the protocol over pipes. Reference traces for

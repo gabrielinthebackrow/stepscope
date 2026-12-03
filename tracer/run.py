@@ -7,7 +7,6 @@ python -X utf8 -u run.py --db <run.sqlite> --root <dir> --entry <file.py> --limi
 import argparse
 import os
 import sys
-import traceback
 import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -16,7 +15,7 @@ sys.path.insert(0, HERE)
 from stepscope_tracer import PROTOCOL_VERSION  # noqa: E402
 from stepscope_tracer.ipc import Channel  # noqa: E402
 from stepscope_tracer.store import Store  # noqa: E402
-from stepscope_tracer.tracer import Tracer  # noqa: E402
+from stepscope_tracer.tracer import Tracer, print_diagnostic  # noqa: E402
 
 
 def parse_args(argv):
@@ -58,7 +57,7 @@ def main():
         if tracer is not None:
             tracer.fail()
         sys.settrace(None)
-        traceback.print_exc(file=sys.__stderr__)
+        print_diagnostic()
         chan.send({"t": "done", "status": "error", "steps": 0})
         sys.exit(1)
 

@@ -143,6 +143,7 @@ export const TIMELINE_BUCKET: KeyTable<TimelineBucket> = {
   exception: "required",
   output: "required",
   call: "required",
+  breakpoint: "optional",
 };
 export const CALLS_PAGE: KeyTable<CallsPage> = { calls: "required", total: "required" };
 export const OUTPUT_PAGE: KeyTable<OutputPage> = { chunks: "required", total: "required" };

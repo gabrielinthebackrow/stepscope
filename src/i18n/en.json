@@ -90,6 +90,7 @@
   "console": {
     "title": "Console",
     "empty": "The program output appears here.",
+    "loading": "Loading output...",
     "tracerOutput": "Tracer output"
   },
   "conflictDialog": {

@@ -28,20 +28,21 @@ export interface DrawArgs {
   width: number;
   colors: Colors;
   timeline: Timeline | null;
+  /** Readable steps now: the scale of the cursor. The timeline can lag behind it and then covers only its part. */
+  steps: number;
   /** Current step, or null. */
   cur: number | null;
-  /** Steps that hit a breakpoint. */
-  breakpoints: number[];
 }
 
-export function draw({ ctx, width, colors, timeline, cur, breakpoints }: DrawArgs): void {
+export function draw({ ctx, width, colors, timeline, steps: readable, cur }: DrawArgs): void {
   ctx.clearRect(0, 0, width, HEIGHT);
   ctx.fillStyle = colors.border;
   ctx.fillRect(0, STRIP_H - 1, width, 1);
   if (!timeline || timeline.steps === 0) return;
-  const { steps, buckets } = timeline;
+  const { buckets } = timeline;
+  const steps = Math.max(readable, timeline.steps);
   const n = buckets.length;
-  const bw = width / n;
+  const bw = (width * (timeline.steps / steps)) / n;
   const maxDepth = Math.max(1, ...buckets.map((b) => b.max_depth));
   const curX = cur === null ? -1 : ((cur + 0.5) / steps) * width;
 
@@ -64,8 +65,9 @@ export function draw({ ctx, width, colors, timeline, cur, breakpoints }: DrawArg
   });
 
   ctx.fillStyle = colors.accent;
-  for (const step of breakpoints) {
-    const x = ((step + 0.5) / steps) * width;
+  for (const [i, b] of buckets.entries()) {
+    if (!b.breakpoint) continue;
+    const x = (i + 0.5) * bw;
     ctx.beginPath();
     ctx.moveTo(x - 4, 0);
     ctx.lineTo(x + 4, 0);

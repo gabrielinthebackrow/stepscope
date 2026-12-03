@@ -22,10 +22,11 @@ export function ConflictDialog() {
       <h2 id="conflict-title" className="mb-1 text-[13px] font-semibold">{t("conflictDialog.title")}</h2>
       <p className="mb-3 text-[12px] text-muted">{t("conflictDialog.message", { name: tab.name })}</p>
       <div className="flex justify-end gap-2">
-        <button className="btn" onClick={cancel}>{t("conflictDialog.cancel")}</button>
+        {/* Reload throws the unsaved edits away: with a dirty tab the default is the harmless choice. */}
+        <button className={tab.dirty ? "btn btn-primary" : "btn"} autoFocus={tab.dirty} onClick={cancel}>{t("conflictDialog.cancel")}</button>
         <button className="btn" onClick={saveThen(true, false)}>{t("conflictDialog.saveAs")}</button>
         <button className="btn" onClick={saveThen(false, true)}>{t("conflictDialog.overwrite")}</button>
-        <button className="btn btn-primary" autoFocus onClick={() => void reloadTab(id)}>{t("conflictDialog.reload")}</button>
+        <button className={tab.dirty ? "btn" : "btn btn-primary"} autoFocus={!tab.dirty} onClick={() => void reloadTab(id)}>{t("conflictDialog.reload")}</button>
       </div>
     </Modal>
   );

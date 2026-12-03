@@ -2,13 +2,59 @@
 import { ChevronLeft, ChevronRight, CornerDownRight, CornerUpLeft, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { breakpointHits, first, goTo, last, reportFor, setSpeed, stepBy, stepOut, stepOver, togglePlay } from "@/controller";
+import { breakpointLines, first, goTo, last, reportFor, setSpeed, stepBy, stepOut, stepOver, togglePlay } from "@/controller";
 import { useApp } from "@/store";
 import { command } from "@/trace/client";
+import type { SourceLine } from "@/trace/types";
 import { draw, HEIGHT, readColors, stepAt } from "./draw";
 
 const SPEEDS = [0.5, 1, 2, 5, 10];
 const REFRESH_MS = 200;
+
+/**
+ * Keeps `timeline` of the store current: one bucket per pixel, with the breakpoint flags (F8, F17). One request at a
+ * time, started at most every REFRESH_MS. A reply is used only if it still answers what is asked now (run, width,
+ * breakpoints), and a trailing request follows when that changed or steps arrived meanwhile.
+ */
+function timelineRefresher(): { ask: (width: number) => void; stop: () => void } {
+  let busy = false;
+  let width = 0; // pixels of the strip as of the last `ask`
+  let timer: number | undefined;
+  const wanted = (): { id: number; buckets: number; breakpoints: SourceLine[]; steps: number } | null => {
+    const r = useApp.getState().run;
+    const buckets = width;
+    return r && r.steps > 0 && buckets > 0 ? { id: r.id, buckets, breakpoints: breakpointLines(), steps: r.steps } : null;
+  };
+  type Want = NonNullable<ReturnType<typeof wanted>>;
+  const same = (a: Want, b: Want): boolean =>
+    a.id === b.id && a.buckets === b.buckets && JSON.stringify(a.breakpoints) === JSON.stringify(b.breakpoints);
+  const ask = (w: number): void => {
+    width = w;
+    if (busy || timer !== undefined) return;
+    timer = window.setTimeout(() => {
+      timer = undefined;
+      const req = wanted();
+      if (!req) return;
+      busy = true;
+      const { id, buckets, breakpoints } = req;
+      command("get_timeline", { runId: id, buckets, ...(breakpoints.length > 0 && { breakpoints }) })
+        .then((tl) => {
+          const now = wanted();
+          if (now && same(req, now)) useApp.setState({ timeline: tl });
+          return now !== null && (!same(req, now) || tl.steps < now.steps);
+        })
+        .catch((e) => {
+          reportFor(id, e);
+          return false;
+        })
+        .then((again) => {
+          busy = false;
+          if (again) ask(width);
+        });
+    }, REFRESH_MS);
+  };
+  return { ask, stop: () => clearTimeout(timer) };
+}
 
 export function Timeline() {
   const { t, i18n } = useTranslation();
@@ -21,7 +67,6 @@ export function Timeline() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
-  const [hits, setHits] = useState<number[]>([]);
   const [scheme, setScheme] = useState(0);
   const dragging = useRef(false);
 
@@ -45,46 +90,12 @@ export function Timeline() {
     return () => mq.removeEventListener("change", on);
   }, []);
 
-  // One bucket per pixel. Refreshed at most every REFRESH_MS while the run grows (F8).
-  const wait = useRef<number | undefined>(undefined);
-  useEffect(() => {
-    if (runId === undefined || width < 1 || steps === 0) return;
-    if (wait.current !== undefined) return;
-    wait.current = window.setTimeout(() => {
-      wait.current = undefined;
-      const r = useApp.getState().run;
-      if (!r) return;
-      command("get_timeline", { runId: r.id, buckets: width })
-        .then((tl) => useApp.setState((s) => (s.run?.id === r.id ? { timeline: tl } : s)))
-        .catch((e) => reportFor(r.id, e));
-    }, REFRESH_MS);
-  }, [runId, steps, width]);
-  useEffect(() => () => clearTimeout(wait.current), []);
-
+  const [refresher] = useState(timelineRefresher);
   const fileCount = run?.files.length ?? 0;
   useEffect(() => {
-    if (runId === undefined) return;
-    let stale = false;
-    breakpointHits()
-      .then((h) => !stale && setHits(h))
-      .catch((e) => reportFor(runId, e));
-    return () => {
-      stale = true;
-    };
-  }, [runId, breakpoints, fileCount, done]);
-
-  // The hits of a live run: new steps can hit a breakpoint, so look again, at most every REFRESH_MS.
-  const hitWait = useRef<number | undefined>(undefined);
-  useEffect(() => {
-    if (runId === undefined || steps === 0 || hitWait.current !== undefined) return;
-    hitWait.current = window.setTimeout(() => {
-      hitWait.current = undefined;
-      breakpointHits()
-        .then((h) => useApp.getState().run?.id === runId && setHits(h))
-        .catch((e) => reportFor(runId, e));
-    }, REFRESH_MS);
-  }, [runId, steps]);
-  useEffect(() => () => clearTimeout(hitWait.current), []);
+    if (runId !== undefined && width >= 1 && steps > 0) refresher.ask(width);
+  }, [refresher, runId, steps, width, breakpoints, fileCount, done]);
+  useEffect(() => refresher.stop, [refresher]);
 
   useEffect(() => {
     const c = canvas.current;
@@ -99,16 +110,15 @@ export function Timeline() {
       width,
       colors: readColors(c),
       timeline: runId === undefined ? null : timeline,
+      steps,
       cur,
-      breakpoints: runId === undefined ? [] : hits,
     });
-  }, [width, timeline, cur, hits, runId, scheme]);
+  }, [width, timeline, cur, steps, runId, scheme]);
 
   const scrub = (e: PointerEvent<HTMLCanvasElement>): void => {
-    const total = timeline?.steps ?? steps;
-    if (total === 0) return;
+    if (steps === 0) return;
     const x = e.clientX - e.currentTarget.getBoundingClientRect().x;
-    void goTo(stepAt(x, width, total));
+    void goTo(stepAt(x, width, steps));
   };
 
   const live = run !== null && steps > 0;

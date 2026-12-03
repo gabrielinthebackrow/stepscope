@@ -7,6 +7,7 @@ import { fixtures } from "@/trace/fixtures";
 import { FixtureTrace } from "@/trace/mock";
 import { reconstruct, type Snapshot } from "@/trace/reconstruct";
 import type { Frame, HeapObject, State, Value } from "@/trace/types";
+import { extent, GAP_X, layout, slotXY, UNIT_H, UNIT_W } from "./layout";
 import { Viz } from "./Viz";
 
 beforeAll(() => {
@@ -407,17 +408,15 @@ describe("selection (F33)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// jsdom has no layout: these tests give elements sizes and rectangles through stubs.
+// jsdom has no layout: these tests give the world, the viewport and rectangles through stubs.
 // ---------------------------------------------------------------------------
 
 interface Stub {
-  /** Size of the box of an object, by oid. */
-  size: (oid: number) => { w: number; h: number };
   world: { w: number; h: number };
   viewport: { w: number; h: number };
   rect: (el: Element) => { x: number; y: number; width: number; height: number } | null;
 }
-let stub: Stub = { size: () => ({ w: 0, h: 0 }), world: { w: 0, h: 0 }, viewport: { w: 0, h: 0 }, rect: () => null };
+let stub: Stub = { world: { w: 0, h: 0 }, viewport: { w: 0, h: 0 }, rect: () => null };
 const proto = HTMLElement.prototype;
 const originals = {
   ow: Object.getOwnPropertyDescriptor(proto, "offsetWidth"),
@@ -427,10 +426,6 @@ const originals = {
   rect: Element.prototype.getBoundingClientRect,
 };
 
-function slotOid(el: HTMLElement): number | null {
-  const box = el.dataset.slot !== undefined ? el.querySelector<HTMLElement>("[data-oid]") : null;
-  return box ? Number(box.dataset.oid) : null;
-}
 const isWorld = (el: HTMLElement): boolean => el.style.transform.includes("scale");
 const isViewport = (el: HTMLElement): boolean => el.classList.contains("dot-grid");
 
@@ -438,15 +433,13 @@ beforeAll(() => {
   Object.defineProperty(proto, "offsetWidth", {
     configurable: true,
     get(this: HTMLElement) {
-      const oid = slotOid(this);
-      return oid !== null ? stub.size(oid).w : isWorld(this) ? stub.world.w : 0;
+      return isWorld(this) ? stub.world.w : 0;
     },
   });
   Object.defineProperty(proto, "offsetHeight", {
     configurable: true,
     get(this: HTMLElement) {
-      const oid = slotOid(this);
-      return oid !== null ? stub.size(oid).h : isWorld(this) ? stub.world.h : 0;
+      return isWorld(this) ? stub.world.h : 0;
     },
   });
   Object.defineProperty(proto, "clientWidth", { configurable: true, get(this: HTMLElement) { return isViewport(this) ? stub.viewport.w : 0; } });
@@ -457,7 +450,7 @@ beforeAll(() => {
   };
 });
 afterEach(() => {
-  stub = { size: () => ({ w: 0, h: 0 }), world: { w: 0, h: 0 }, viewport: { w: 0, h: 0 }, rect: () => null };
+  stub = { world: { w: 0, h: 0 }, viewport: { w: 0, h: 0 }, rect: () => null };
 });
 afterAll(() => {
   for (const [k, d] of [["offsetWidth", originals.ow], ["offsetHeight", originals.oh], ["clientWidth", originals.cw], ["clientHeight", originals.ch]] as const) {
@@ -484,18 +477,27 @@ const settleFrame = (): Promise<void> => act(async () => void (await new Promise
 const moveTo = (state: State, idx: number): Promise<void> =>
   act(async () => useApp.setState((s) => ({ prev: s.snap, snap: snap(state, idx), cur: idx, seq: s.seq + 1 })));
 
-describe("stable positions (F34)", () => {
+const slotOf = (oid: number) => {
+  const slot = useApp.getState().layout.get(oid);
+  if (!slot) throw new Error(`no slot ${oid}`);
+  return slot;
+};
+
+describe("stable positions (F34, review frontend#13)", () => {
   const a = list(1);
   const three = (names: string[]): State => ({
     frames: [frame(Object.fromEntries(names.map((n) => [n, { r: n.charCodeAt(0) - 96 }])))],
     heap: Object.fromEntries(names.map((n) => [String(n.charCodeAt(0) - 96), a])),
   });
+  const cell = (c: HTMLElement, oid: number): { left: number; top: number } => {
+    const p = pos(c, oid);
+    return { left: px(p.left), top: px(p.top) };
+  };
 
   test("a surviving object is drawn at the same pixel position when another one dies", async () => {
-    stub.size = (oid) => ({ w: 100 + oid * 10, h: [0, 40, 120, 60][oid] ?? 0 });
     const { container } = show(snap(three(["a", "b", "c"]), 0));
     const before = [1, 2, 3].map((o) => pos(container, o));
-    expect(new Set(before.map((p) => p.top)).size).toBe(3);
+    expect(new Set(before.map((p) => `${p.left},${p.top}`)).size).toBe(3);
     await moveTo(three(["b", "c"]), 1);
     expect(pos(container, 2)).toEqual(before[1]);
     expect(pos(container, 3)).toEqual(before[2]);
@@ -503,80 +505,241 @@ describe("stable positions (F34)", () => {
     expect(pos(container, 3)).toEqual(before[2]);
   });
 
-  test("a wide object in the first column dying does not pull the objects of the next column left", async () => {
-    // 1 and 3 are roots (rows 0 and 1); 2 is reached from 1 (row 0, col 1); 4 from 3 (row 1, col 1)
-    const chain = (alive: number[]): State => {
-      const heap: Record<string, HeapObject> = {
-        "1": { k: "list", items: [{ r: 2 }], len: 1 },
-        "2": a,
-        "3": { k: "list", items: [{ r: 4 }], len: 1 },
-        "4": a,
-      };
-      const roots = alive.filter((o) => o % 2 === 1);
-      return {
-        frames: [frame(Object.fromEntries(roots.map((o) => [`v${o}`, { r: o }])))],
-        heap: Object.fromEntries(alive.map((o) => [String(o), heap[String(o)] as HeapObject])),
-      };
-    };
-    stub.size = (oid) => (oid === 1 ? { w: 400, h: 50 } : { w: 120, h: 50 });
-    const { container } = show(snap(chain([1, 2, 3, 4]), 0));
-    const before = { 2: pos(container, 2), 3: pos(container, 3), 4: pos(container, 4) };
-    expect(px(before[2].left)).toBeGreaterThan(400);
-    await moveTo(chain([2, 3, 4]), 1);
-    expect(pos(container, 2)).toEqual(before[2]);
-    expect(pos(container, 4)).toEqual(before[4]);
-    expect(pos(container, 3)).toEqual(before[3]);
+  test("a position is the corner of the slot and depends on nothing else", () => {
+    const { container } = show(snap(three(["a", "b", "c"]), 0));
+    for (const oid of [1, 2, 3]) {
+      const { x, y } = slotXY(slotOf(oid));
+      expect(cell(container, oid)).toEqual({ left: x, top: y });
+    }
   });
 
-  test("a wide object that appears in another row does not move the objects of the existing rows", async () => {
-    const link = (to: number): HeapObject => ({ k: "list", items: [{ r: to }], len: 1 });
-    const people: State = {
-      frames: [frame({ people: { r: 1 } })],
-      heap: { "1": link(2), "2": link(3), "3": a },
-    };
-    // matrix: a new root in a new row, with wide objects in the same columns
-    const withMatrix: State = {
-      frames: [frame({ people: { r: 1 }, matrix: { r: 4 } })],
-      heap: { ...people.heap, "4": link(5), "5": link(6), "6": a },
-    };
-    stub.size = (oid) => ({ w: oid >= 4 ? 400 : 120, h: 50 });
-    const { container } = show(snap(people, 0));
-    const before = [1, 2, 3].map((o) => pos(container, o));
-    await moveTo(withMatrix, 1);
-    expect([1, 2, 3].map((o) => pos(container, o))).toEqual(before);
-    // the new row is placed below, with room for its wide objects
-    expect(px(pos(container, 4).top)).toBeGreaterThan(px(before[0]?.top ?? "0"));
-    expect(px(pos(container, 6).left)).toBeGreaterThanOrEqual(800);
-    await moveTo(people, 2);
-    expect([1, 2, 3].map((o) => pos(container, o))).toEqual(before);
-  });
-
-  test("a small growth of a neighbour does not move the objects after it, a big one moves them without overlap", async () => {
-    const row = (): State => ({
-      frames: [frame({ a: { r: 1 } })],
-      heap: { "1": { k: "list", items: [{ r: 2 }], len: 1 }, "2": { k: "list", items: [{ r: 3 }], len: 1 }, "3": a },
+  test("growing one object moves no other object, and going back to a step gives the same layout (the review's a and b)", async () => {
+    const two = (n: number): State => ({
+      frames: [frame({ a: { r: 1 }, b: { r: 2 } })],
+      heap: {
+        "1": { k: "list", items: Array.from({ length: n }, (_, i) => ({ v: i })), len: n },
+        "2": { k: "list", items: [{ v: 0 }], len: 1 },
+      },
     });
-    let w2 = 130;
-    stub.size = (oid) => ({ w: oid === 2 ? w2 : 100, h: 40 });
-    const { container } = show(snap(row(), 0));
-    const third = pos(container, 3);
-    w2 = 146.5; // the finding: 130 to 146.5 px
-    await moveTo(row(), 1);
-    expect(pos(container, 3)).toEqual(third);
-    w2 = 400;
-    await moveTo(row(), 2);
-    expect(px(pos(container, 3).left)).toBeGreaterThanOrEqual(px(pos(container, 2).left) + 400);
+    const { container } = show(snap(two(3), 0));
+    const b0 = cell(container, 2);
+    await moveTo(two(60), 1);
+    expect(cell(container, 2)).toEqual(b0);
+    const grown = cell(container, 1);
+    await moveTo(two(3), 2);
+    expect(cell(container, 2)).toEqual(b0);
+    expect(cell(container, 1)).toEqual(grown);
   });
 
-  test("the object area is as large as the objects, and a new run starts from scratch", async () => {
-    stub.size = () => ({ w: 100, h: 40 });
+  test("a card has all its room: no scroll box and no height limit, the area is as big as the slots", () => {
+    const tall: State = {
+      frames: [frame({ a: { r: 1 } })],
+      heap: { "1": { k: "list", items: Array.from({ length: 100 }, (_, i) => ({ v: i })), len: 100 } },
+    };
+    const { container } = show(snap(tall, 0));
+    const slot = box(container, 1).parentElement as HTMLElement;
+    expect(slot.className).not.toContain("overflow");
+    expect(slot.style.maxHeight).toBe("");
+    expect(slot.style.width).toBe("");
+    expect(container.querySelectorAll('[data-oid="1"] .viz-cell')).toHaveLength(100);
+    const area = extent(useApp.getState().layout.values());
+    const heapArea = slot.parentElement as HTMLElement;
+    expect([px(heapArea.style.width), px(heapArea.style.height)]).toEqual([area.width, area.height]);
+    expect(area.height).toBeGreaterThan(300);
+  });
+
+  test("the object area follows the slots in use, and a new run starts from scratch", async () => {
     const { container } = show(snap(three(["a", "b"]), 0));
     const heapArea = box(container, 1).parentElement?.parentElement as HTMLElement;
-    expect(px(heapArea.style.width)).toBe(100);
-    expect(px(heapArea.style.height)).toBe(40 + 20 + 24 + 40);
+    const area = extent(useApp.getState().layout.values());
+    expect([px(heapArea.style.width), px(heapArea.style.height)]).toEqual([area.width, area.height]);
     useApp.setState({ run: { id: 2, files: [] } as never, snap: snap(three(["b"]), 0), layout: new Map() });
     await act(async () => undefined);
     expect(pos(container, 2).top).toBe("0px");
+  });
+});
+
+describe("arrows follow their dots (F25, review frontend#13)", () => {
+  const at = (items: Value[]): State => ({
+    frames: [frame({ a: { r: 1 } })],
+    heap: { "1": { k: "list", items, len: items.length }, "2": list(2) },
+  });
+  /** Dot of item `i` at x = 100 + 40 i, a card of a fixed size: moving a reference inside it changes no size. */
+  const place = (): void => {
+    stub.world = { w: 800, h: 400 };
+    stub.rect = (el) => {
+      if (el.hasAttribute("data-to") && el.closest("[data-oid]")) {
+        const cell = el.closest(".viz-cell") as HTMLElement;
+        const index = [...(cell.parentElement as HTMLElement).querySelectorAll(".viz-cell")].indexOf(cell);
+        return { x: 100 + 40 * index, y: 50, width: 1, height: 1 };
+      }
+      if (el.hasAttribute("data-oid")) return { x: 400, y: 100, width: 82, height: 30 };
+      return null;
+    };
+  };
+  const itemArrowStart = (c: HTMLElement): string => {
+    const arrows = [...c.querySelectorAll("path.arrow")].map((p) => p.getAttribute("d") ?? "");
+    const start = arrows.map((d) => /^M([-\d.]+),/.exec(d)?.[1]).find((x) => x === "100.5" || x === "140.5");
+    if (!start) throw new Error(`no item arrow in ${arrows.join(" | ")}`);
+    return start;
+  };
+
+  test("a reference that moves inside a card of the same size moves the start of its arrow", async () => {
+    place();
+    const { container } = showState(at([{ r: 2 }, { v: 0 }]));
+    await act(async () => undefined);
+    expect(itemArrowStart(container)).toBe("100.5");
+    await moveTo(at([{ v: 0 }, { r: 2 }]), 2);
+    expect(itemArrowStart(container)).toBe("140.5");
+    await moveTo(at([{ r: 2 }, { v: 0 }]), 1);
+    expect(itemArrowStart(container)).toBe("100.5");
+  });
+
+  test("an attribute that changes from a reference to None and back moves its arrow", async () => {
+    place();
+    const node = (left: Value, right: Value): State => ({
+      frames: [frame({ a: { r: 1 } })],
+      heap: { "1": { k: "instance", cls: "Node", attrs: { left, right } }, "2": list(2) },
+    });
+    stub.rect = (el) => {
+      if (el.hasAttribute("data-to") && el.closest("[data-oid]")) {
+        const row = el.closest("tr") as Element;
+        const index = ([...(row.parentElement as HTMLElement).querySelectorAll("tr")] as Element[]).indexOf(row);
+        return { x: 100, y: 50 + 30 * index, width: 1, height: 1 };
+      }
+      return el.hasAttribute("data-oid") ? { x: 400, y: 100, width: 82, height: 60 } : null;
+    };
+    const startY = (c: HTMLElement): string | undefined =>
+      [...c.querySelectorAll("path.arrow")].map((p) => /^M100\.5,([-\d.]+)/.exec(p.getAttribute("d") ?? "")?.[1]).find(Boolean);
+    const { container } = showState(node({ r: 2 }, { v: null }));
+    await act(async () => undefined);
+    expect(startY(container)).toBe("50.5");
+    await moveTo(node({ v: null }, { r: 2 }), 2);
+    expect(startY(container)).toBe("80.5");
+  });
+
+  test("a card that grows moves its dots, and the resize observer measures the arrows again", async () => {
+    const watchers = new Set<() => void>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private cb: () => void) {}
+        observe(): void {
+          watchers.add(this.cb);
+        }
+        disconnect(): void {
+          watchers.delete(this.cb);
+        }
+      },
+    );
+    try {
+      let shift = 0;
+      stub.world = { w: 800, h: 400 };
+      stub.rect = (el) => {
+        if (el.hasAttribute("data-to") && el.closest("[data-oid]")) return { x: 100 + shift, y: 50, width: 1, height: 1 };
+        if (el.hasAttribute("data-oid")) return { x: 400, y: 100, width: 82 + shift, height: 30 };
+        return null;
+      };
+      const { container } = showState(at([{ r: 2 }, { v: 0 }]));
+      await act(async () => undefined);
+      expect(itemArrowStart(container)).toBe("100.5");
+      shift = 40; // the card grew (a value got wider): the same step, the dot is elsewhere
+      await act(async () => watchers.forEach((cb) => cb()));
+      expect(itemArrowStart(container)).toBe("140.5");
+    } finally {
+      vi.stubGlobal("ResizeObserver", class { observe(): void {} disconnect(): void {} });
+    }
+  });
+});
+
+describe("a big heap draws only what is in view (review frontend#13)", () => {
+  // 400 variables, each a list of 60 items of its own (wide and tall: a few of them per row)
+  const many = (): State => ({
+    frames: [frame(Object.fromEntries(Array.from({ length: 400 }, (_, i) => [`v${i}`, { r: i + 1 }])))],
+    heap: Object.fromEntries(Array.from({ length: 400 }, (_, i) => [String(i + 1), list(60, ...Array.from({ length: 60 }, (_, k) => ({ v: k })))])),
+  });
+  const drawn = (c: HTMLElement): number[] => [...c.querySelectorAll<HTMLElement>("[data-oid]")].map((b) => Number(b.dataset.oid));
+  const worldHeight = (): number => extent(layout(many(), new Map()).values()).height;
+
+  test("only the cells in the viewport and a margin are in the DOM, and their arrows", async () => {
+    stub.viewport = { w: 800, h: 500 };
+    stub.world = { w: 600, h: worldHeight() };
+    const { container } = show(snap(many(), 0));
+    await settleFrame();
+    const shown = drawn(container);
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown.length).toBeLessThan(400);
+    expect(shown).toContain(1);
+    expect(shown).not.toContain(400);
+    // one arrow per dot that is drawn: the ones to cards that are not drawn end at their slot
+    expect(container.querySelectorAll("path.arrow")).toHaveLength(container.querySelectorAll("[data-to]").length);
+  });
+
+  test("panning brings the next cards in and takes the far ones out", async () => {
+    stub.viewport = { w: 800, h: 500 };
+    stub.world = { w: 600, h: worldHeight() };
+    const { container } = show(snap(many(), 0));
+    await settleFrame();
+    useApp.setState({ selected: null });
+    const viewport = container.firstElementChild as HTMLElement;
+    const down = slotXY(slotOf(300)).y;
+    // the first automatic fit zoomed out: pan far down
+    await act(async () => {
+      fireEvent.pointerDown(viewport, { button: 0, clientX: 0, clientY: 0, pointerId: 1 });
+      fireEvent.pointerMove(viewport, { clientX: 0, clientY: -transform(container).k * down, pointerId: 1 });
+      fireEvent.pointerUp(viewport, { pointerId: 1 });
+    });
+    const shown = drawn(container);
+    expect(shown).not.toContain(1);
+    expect(shown).toContain(300);
+    expect(shown.length).toBeLessThan(400);
+  });
+
+  const chain = (n: number): State => ({
+    frames: [frame({ head: { r: 1 }, tail: { r: n } })],
+    heap: Object.fromEntries(
+      Array.from({ length: n }, (_, i) => [String(i + 1), { k: "instance", cls: "Node", attrs: { val: { v: i }, next: i + 1 < n ? { r: i + 2 } : { v: null } } }]),
+    ) as State["heap"],
+  });
+
+  test("a visible dot whose target is not drawn still has its arrow, to where the target is (review frontend#13)", async () => {
+    stub.viewport = { w: 800, h: 500 };
+    stub.world = { w: 100, h: 50 }; // fits: 100%
+    stub.rect = (el) => ((el as HTMLElement).hasAttribute("data-heap") ? { x: 352, y: 10, width: 1, height: 1 } : null);
+    const { container } = show(snap(chain(100), 0));
+    await settleFrame();
+    expect(transform(container).k).toBe(1);
+    expect(drawn(container)).not.toContain(100); // the tail node is past the viewport
+    const dots = [...container.querySelectorAll<HTMLElement>("[data-to]")];
+    const tail = dots.findIndex((d) => d.dataset.to === "100");
+    expect(tail).toBeGreaterThanOrEqual(0);
+    const paths = [...container.querySelectorAll("path.arrow")];
+    expect(paths).toHaveLength(dots.length);
+    const nums = (paths[tail]?.getAttribute("d") ?? "").match(/-?[\d.]+/g)?.map(Number) ?? [];
+    const slot = slotOf(100);
+    // the left edge of the slot of node 100, a little below its top
+    expect(nums.at(-2)).toBe(352 + slotXY(slot).x - 1);
+    expect(nums.at(-1)).toBe(10 + slotXY(slot).y + 16);
+  });
+
+  test("an object that refers to one in view is drawn, so that its arrow has a start", async () => {
+    // 100 variables, each a list that refers to the first list: they stack down the column, most out of view
+    const state: State = {
+      frames: [frame(Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`v${i}`, { r: i + 1 }])))],
+      heap: Object.fromEntries(Array.from({ length: 100 }, (_, i) => [String(i + 1), i === 0 ? list(1) : list(i + 1, { r: 1 })])),
+    };
+    stub.viewport = { w: 800, h: 500 };
+    stub.world = { w: 100, h: 50 };
+    const { container } = show(snap(state, 0));
+    await settleFrame();
+    expect(drawn(container)).toContain(100);
+    expect(drawn(container)).toContain(1);
+    expect(container.querySelectorAll("path.arrow")).toHaveLength(container.querySelectorAll("[data-to]").length);
+  });
+
+  test("without a known viewport every object is drawn", () => {
+    const { container } = show(snap(many(), 0));
+    expect(drawn(container)).toHaveLength(400);
   });
 });
 
@@ -601,7 +764,7 @@ describe("zoom and pan (F33)", () => {
     for (let i = 0; i < 20; i++) await act(async () => fireEvent.click(screen.getByRole("button", { name: "Zoom in" })));
     expect(label(container)).toBe("250%");
     for (let i = 0; i < 30; i++) await act(async () => fireEvent.click(screen.getByRole("button", { name: "Zoom out" })));
-    expect(label(container)).toBe("15%");
+    expect(label(container)).toBe("5%");
   });
 
   test("zooming with the buttons keeps the center of the viewport still", async () => {
@@ -635,6 +798,34 @@ describe("zoom and pan (F33)", () => {
     expect(label(container)).toBe("54%");
   });
 
+  test("fit puts every card of a 20 x 30 grid of objects (621) inside the viewport (review frontend#13)", async () => {
+    const heap: State["heap"] = { "1": { k: "list", items: Array.from({ length: 20 }, (_, i) => ({ r: 2 + i })), len: 20 } };
+    let oid = 22;
+    for (let i = 0; i < 20; i++) {
+      heap[String(2 + i)] = { k: "list", items: Array.from({ length: 30 }, () => ({ r: oid++ })), len: 30 };
+    }
+    for (let o = 22; o < oid; o++) heap[String(o)] = { k: "instance", cls: "Cell", attrs: { v: { v: o } } };
+    const grid: State = { frames: [frame({ grid: { r: 1 } })], heap };
+    const area = extent(layout(grid, new Map()).values());
+    // frames (w-64) + gap-24 on the left of the object area
+    stub.world = { w: 352 + area.width, h: area.height };
+    stub.viewport = { w: 1000, h: 800 };
+    const { container } = show(snap(grid, 0));
+    await settleFrame();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Fit to window" })));
+    const t = transform(container);
+    expect(t.k).toBeGreaterThan(0.05);
+    for (const s of useApp.getState().layout.values()) {
+      const left = t.x + (352 + s.col * UNIT_W) * t.k;
+      const right = t.x + (352 + (s.col + s.w) * UNIT_W - GAP_X) * t.k;
+      const top = t.y + s.row * UNIT_H * t.k;
+      expect(left).toBeGreaterThanOrEqual(0);
+      expect(right).toBeLessThanOrEqual(1000);
+      expect(top).toBeGreaterThanOrEqual(0);
+      expect(top).toBeLessThanOrEqual(800);
+    }
+  });
+
   test("fit never enlarges a small world beyond 100%", async () => {
     stub.world = { w: 100, h: 50 };
     stub.viewport = { w: 600, h: 400 };
@@ -658,7 +849,7 @@ describe("zoom and pan (F33)", () => {
     // the point under the pointer stays under the pointer
     expect((200 - t.x) / t.k).toBeCloseTo((200 - v.x) / v.k);
     await act(async () => void fireEvent.wheel(viewport, { deltaY: 100000, clientX: 0, clientY: 0 }));
-    expect(label(container)).toBe("15%");
+    expect(label(container)).toBe("5%");
   });
 
   test("a drag on the background moves the world, a drag that starts on a box or a variable does not", async () => {

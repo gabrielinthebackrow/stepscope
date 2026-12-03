@@ -19,6 +19,7 @@ COMMIT_STEPS = 250
 COMMIT_SECONDS = 0.1
 EXC_TRACEBACK = BaseException.__dict__["__traceback__"]
 EXC_CONTEXT = BaseException.__dict__["__context__"]
+EXC_CAUSE = BaseException.__dict__["__cause__"]
 PRIMITIVES = frozenset(id(t) for t in (type(None), bool, int, float, str))
 
 
@@ -90,6 +91,28 @@ def scrub_limit_error(tb):
             tb.tb_next = None
             return
         tb = callee
+
+
+def scrub_own_frames(tb, is_user_file):
+    """Unlink from a traceback what the tracer added: its own frames (the input replacement, the
+    limit pause) and the library frames they called. Program frames after them stay (a __str__
+    called from the prompt). The first frame is never ours: it is the program's."""
+    inside = False
+    while tb.tb_next is not None:
+        filename = tb.tb_next.tb_frame.f_code.co_filename
+        inside = inside or filename.startswith(PACKAGE_DIR)
+        if inside and not is_user_file(filename):
+            tb.tb_next = tb.tb_next.tb_next
+        else:
+            tb = tb.tb_next
+
+
+def print_diagnostic():
+    """The current exception on the real stderr; formatting it may run program code that raises."""
+    try:
+        traceback.print_exc(file=sys.__stderr__)
+    except Exception:
+        pass
 
 
 class Held:
@@ -546,11 +569,11 @@ class Tracer:
     def fail(self):
         """Internal error: diagnostic on the real stderr, done with status error, exit 1."""
         sys.settrace(None)
-        traceback.print_exc(file=sys.__stderr__)
+        print_diagnostic()
         try:
             self.finish("error")
         except Exception:
-            traceback.print_exc(file=sys.__stderr__)
+            print_diagnostic()
             try:
                 self.chan.send({"t": "done", "status": "error", "steps": self.n})
             except Exception:
@@ -563,7 +586,20 @@ class Tracer:
         self.limit = 0  # the program is over: no pause (a KeyboardInterrupt at a pause ends up here)
         tb = EXC_TRACEBACK.__get__(exc)  # not exc.__traceback__: a program property would run
         tb = tb.tb_next or tb  # skip the exec frame
-        text = "".join(traceback.format_exception(type(exc), exc, tb))
+        chain, todo = {id(exc)}, [exc]  # the chained exceptions are formatted too
+        while todo:
+            e = todo.pop()
+            if e is not exc and EXC_TRACEBACK.__get__(e) is not None:
+                scrub_own_frames(EXC_TRACEBACK.__get__(e), self.is_user_file)
+            for link in (EXC_CAUSE.__get__(e), EXC_CONTEXT.__get__(e)):
+                if link is not None and id(link) not in chain:
+                    chain.add(id(link))
+                    todo.append(link)
+        scrub_own_frames(tb, self.is_user_file)
+        try:
+            text = "".join(traceback.format_exception(type(exc), exc, tb))
+        except Exception:  # a program property raised while the chain was formatted
+            text = traceback_text(tb, type(exc), self._message(exc))
         self.stack = [self.main]
         self._record(EV_UNCAUGHT)
         self.store.add_exception(self.n - 1, viewers.name_of(type(exc)), self._message(exc), text)
@@ -597,7 +633,7 @@ class Tracer:
             try:
                 self.run_shutdown_work()
             except Exception:
-                traceback.print_exc(file=sys.__stderr__)
+                print_diagnostic()
         for stream in (sys.stdout, sys.stderr):  # what the program installed (a TextIOWrapper): as CPython at exit
             try:
                 stream.flush()

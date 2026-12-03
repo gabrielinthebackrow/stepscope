@@ -3,34 +3,36 @@ import { Maximize, ZoomIn, ZoomOut } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useApp } from "@/store";
+import type { HeapObject } from "@/trace/types";
 import { VizContext, type VizCtx } from "./context";
 import { diffStates } from "./diff";
 import { Frames } from "./Frames";
-import { layout, ratchet, type Tracks } from "./layout";
+import { childRefs, extent, layout, slotXY, UNIT_H, UNIT_W } from "./layout";
 import { ObjectBox } from "./objects";
+import { estimate } from "./size";
 
 interface View {
   x: number;
   y: number;
   k: number;
 }
-/** Offsets of the grid tracks of one run, and the size of the object area they make. */
-interface Geometry extends Tracks {
-  runId: number | null;
-  width: number;
-  height: number;
-}
 interface Arrow {
   d: string;
   active: boolean;
 }
 
-const NO_GEOMETRY: Geometry = { runId: null, x: [], y: [], width: 0, height: 0 };
-
-const MIN_ZOOM = 0.15;
+const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 2.5;
 const PAD = 32;
 const GRID = 22;
+/** Left edge of the object area in the world: the frame column (w-64) and the gap-24 after it. */
+const HEAP_X = 256 + 96;
+/** Objects this far (world px) outside the viewport are still drawn, so arrows and short pans have their ends. */
+const MARGIN = 300;
+
+/** Where the references of an object sit inside its card: its structure with every plain value reduced to a dot. */
+const where = (obj: HeapObject): string =>
+  JSON.stringify(obj, (_, v: unknown) => (typeof v === "object" && v !== null && !Array.isArray(v) && !("r" in v) && "v" in v ? "." : v));
 
 const clampZoom = (k: number): number => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, k));
 
@@ -63,8 +65,7 @@ export function Viz() {
   const selected = useApp((s) => s.selected);
   const viewport = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
-  const heap = useRef<HTMLDivElement>(null);
-  const [geo, setGeo] = useState<Geometry>(NO_GEOMETRY);
+  const [size, setSize] = useState({ w: 0, h: 0 });
   const [view, setView] = useState<View>({ x: PAD, y: PAD, k: 1 });
   const [arrows, setArrows] = useState<Arrow[]>([]);
   const fittedRun = useRef<number | null>(null);
@@ -72,6 +73,41 @@ export function Viz() {
   // The layout memory belongs to the run: positions are kept for the whole trace (F34).
   const slots = useMemo(() => (snap ? layout(snap.state, memory) : null), [snap, memory]);
   const changes = useMemo(() => diffStates(prev?.state ?? null, snap?.state ?? { frames: [], heap: {} }), [prev, snap]);
+
+  // The cells in view, with a margin: only their objects are in the DOM. An unknown viewport size shows all of them.
+  // The range is named by a key, so that panning inside one cell changes nothing.
+  let rangeKey = "all";
+  if (size.w > 0 && size.h > 0) {
+    const left = -view.x / view.k - HEAP_X - MARGIN;
+    const right = (size.w - view.x) / view.k - HEAP_X + MARGIN;
+    const top = -view.y / view.k - MARGIN;
+    const bottom = (size.h - view.y) / view.k + MARGIN;
+    rangeKey = [left / UNIT_W, right / UNIT_W, top / UNIT_H, bottom / UNIT_H].map(Math.floor).join(",");
+  }
+  const range = useMemo(() => {
+    if (rangeKey === "all") return null;
+    const [c0 = 0, c1 = 0, r0 = 0, r1 = 0] = rangeKey.split(",").map(Number);
+    return { c0, c1, r0, r1 };
+  }, [rangeKey]);
+
+  // Objects in the DOM: those whose slot touches the range, and those that refer to one of them (their dots are the
+  // start of arrows that end in view). An arrow to an object that is not drawn ends at its slot (see `measure`).
+  const shown = useMemo(() => {
+    if (!range || !slots || !snap) return null;
+    const inRange = new Set<number>();
+    for (const [oid, s] of slots) {
+      if (s.col + s.w > range.c0 && s.col <= range.c1 && s.row + s.h > range.r0 && s.row <= range.r1) inRange.add(oid);
+    }
+    const out = new Set(inRange);
+    for (const [oid, obj] of Object.entries(snap.state.heap)) {
+      if (!out.has(Number(oid)) && childRefs(obj).some((c) => inRange.has(c))) out.add(Number(oid));
+    }
+    return out;
+  }, [range, slots, snap]);
+  const geometry = useRef({ slots, heap: snap?.state.heap });
+  useLayoutEffect(() => {
+    geometry.current = { slots, heap: snap?.state.heap };
+  });
 
   const selectedOid = useMemo(() => {
     const v = snap?.state.frames.find((f) => f.fid === selected?.fid)?.vars[selected?.name ?? ""];
@@ -109,60 +145,87 @@ export function Viz() {
   const measure = useCallback(() => {
     const w = world.current;
     if (!w) return;
-    const area = heap.current;
-    if (area) {
-      const id = useApp.getState().run?.id ?? null;
-      const widths: number[][] = [];
-      const heights: number[] = [];
-      const cells = [...area.querySelectorAll<HTMLElement>("[data-slot]")].map((el) => ({
-        row: Number(el.dataset.row),
-        col: Number(el.dataset.col),
-        w: el.offsetWidth,
-        h: el.offsetHeight,
-      }));
-      for (const c of cells) {
-        const row = (widths[c.row] ??= []);
-        row[c.col] = Math.max(row[c.col] ?? 0, c.w);
-        heights[c.row] = Math.max(heights[c.row] ?? 0, c.h);
-      }
-      setGeo((prev) => {
-        const base = prev.runId === id ? prev : { ...NO_GEOMETRY, runId: id };
-        const tracks = ratchet(base, widths, heights);
-        const width = Math.max(0, ...cells.map((c) => (tracks.x[c.row]?.[c.col] ?? 0) + c.w));
-        const height = Math.max(0, ...cells.map((c) => (tracks.y[c.row] ?? 0) + c.h));
-        if (base === prev && tracks === prev && width === prev.width && height === prev.height) return prev;
-        return { runId: id, x: tracks.x, y: tracks.y, width, height };
-      });
-    }
     const wr = w.getBoundingClientRect();
     const scale = wr.width / w.offsetWidth || 1;
     const rel = (el: Element): DOMRect => {
       const r = el.getBoundingClientRect();
       return new DOMRect((r.x - wr.x) / scale, (r.y - wr.y) / scale, r.width / scale, r.height / scale);
     };
+    const origin = w.querySelector("[data-heap]");
+    const heapAt = origin ? rel(origin) : new DOMRect();
     const boxes = new Map<string, Element>();
     w.querySelectorAll("[data-oid]").forEach((b) => boxes.set((b as HTMLElement).dataset.oid ?? "", b));
     const key = useApp.getState().selected;
     const selKey = key ? `${key.fid}:${key.name}` : null;
     const out: Arrow[] = [];
     w.querySelectorAll<HTMLElement>("[data-to]").forEach((dot) => {
-      const box = boxes.get(dot.dataset.to ?? "");
-      if (!box) return;
-      const own = box.contains(dot);
-      out.push({ d: arrowPath(rel(dot), rel(box), own), active: selKey !== null && dot.dataset.sel === selKey });
+      const oid = dot.dataset.to ?? "";
+      const box = boxes.get(oid);
+      let to: DOMRect;
+      if (box) {
+        to = rel(box);
+      } else {
+        // Not in the DOM (out of view): the arrow ends at where its card is, from its slot and its estimated size.
+        const slot = geometry.current.slots?.get(Number(oid));
+        const obj = geometry.current.heap?.[oid];
+        if (!slot || !obj) return; // no such object
+        const { x, y } = slotXY(slot);
+        const px = estimate(obj);
+        to = new DOMRect(heapAt.x + x, heapAt.y + y, px.w, px.h);
+      }
+      const own = dot.closest("[data-oid]") === box;
+      const from = rel(dot);
+      out.push({ d: arrowPath(from, to, own), active: selKey !== null && dot.dataset.sel === selKey });
     });
-    setArrows(out.sort((a, b) => Number(a.active) - Number(b.active)));
+    out.sort((a, b) => Number(a.active) - Number(b.active));
+    // The same arrows again (most steps move none): keep the state, so React does not draw 600 paths for nothing.
+    setArrows((old) => (old.length === out.length && old.every((o, i) => o.d === out[i]?.d && o.active === out[i]?.active) ? old : out));
+  }, []);
+
+  useLayoutEffect(() => {
+    const vp = viewport.current;
+    if (!vp) return;
+    const read = (): void => setSize({ w: vp.clientWidth, h: vp.clientHeight });
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(vp);
+    return () => ro.disconnect();
   }, []);
 
   // Measuring after each render and setting state before paint is the canonical use of a layout effect.
+  // The cards on screen. Both effects below run again only when this changes, not at every step.
+  const boxKey = useMemo(() => {
+    const cards = shown ? [...shown].sort((a, b) => a - b) : Object.keys(snap?.state.heap ?? {});
+    return `${snap?.state.frames.map((f) => f.fid).join(",")}|${cards.join(",")}`;
+  }, [shown, snap]);
+  // Reading the position of 600 dots forces a layout, which is most of the cost of a step: it is done only when
+  // something that moves an arrow changed. A size change (a value that gets wider) is reported by the observer below.
+  const shape = useMemo(() => {
+    if (!snap) return "";
+    const refs = snap.state.frames.map((f) => `${f.fid}:${Object.entries(f.vars).map(([n, v]) => `${n}=${"r" in v ? v.r : ""}`).join(",")}`);
+    const cards = Object.entries(snap.state.heap).map(([oid, obj]) => {
+      const at = slots?.get(Number(oid));
+      return `${oid}@${at?.row},${at?.col}>${where(obj)}`;
+    });
+    // An object with references that changed is measured again: a value that gets wider moves the dots after it.
+    const moved = [...changes.objects].some((o) => {
+      const obj = snap.state.heap[String(o)];
+      return obj !== undefined && childRefs(obj).length > 0;
+    });
+    return `${refs.join(";")}|${cards.join(";")}|${moved ? seq : ""}`;
+  }, [snap, slots, changes, seq]);
   useLayoutEffect(() => {
     measure();
+  }, [measure, shape, selected, boxKey]);
+
+  // A resize observer follows the size of the cards and frames (one that grows moves the dots in it).
+  useLayoutEffect(() => {
     const w = world.current;
     if (!w) return;
     const ro = new ResizeObserver(measure);
     w.querySelectorAll("[data-oid], .viz-frame").forEach((el) => ro.observe(el));
     return () => ro.disconnect();
-  }, [measure, snap, slots, selected, geo]);
+  }, [measure, boxKey]);
 
   // Wheel zoom around the cursor. React wheel handlers are passive, so this one is native.
   useEffect(() => {
@@ -214,15 +277,15 @@ export function Viz() {
     });
   };
 
-  // Objects are placed at the pixel offsets of their remembered slot (F34).
-  const tracks = geo.runId === runId ? geo : NO_GEOMETRY;
-  const size = GRID * view.k;
+  // Objects are drawn at the corner of their remembered slot (F34).
+  const area = useMemo(() => extent(slots?.values() ?? []), [slots]);
+  const grid = GRID * view.k;
 
   return (
     <div
       ref={viewport}
       className="dot-grid relative h-full touch-none overflow-hidden bg-background"
-      style={{ backgroundSize: `${size}px ${size}px`, backgroundPosition: `${view.x}px ${view.y}px` }}
+      style={{ backgroundSize: `${grid}px ${grid}px`, backgroundPosition: `${view.x}px ${view.y}px` }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -235,19 +298,20 @@ export function Viz() {
             style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`, transformOrigin: "0 0" }}
           >
             <Frames frames={snap.state.frames} />
-            <div ref={heap} className="relative shrink-0" style={{ width: tracks.width, height: tracks.height }}>
+            <div className="relative shrink-0" data-heap style={{ width: area.width, height: area.height }}>
               {Object.entries(snap.state.heap).map(([oid, obj]) => {
-                const s = slots.get(Number(oid)) ?? { row: 0, col: 0 };
+                const s = slots.get(Number(oid)) ?? { row: 0, col: 0, w: 1, h: 1 };
+                if (shown && !shown.has(Number(oid))) return null;
+                const { x, y } = slotXY(s);
                 return (
-                  <div
-                    key={oid}
-                    className="absolute w-max"
-                    data-slot
-                    data-row={s.row}
-                    data-col={s.col}
-                    style={{ left: tracks.x[s.row]?.[s.col] ?? 0, top: tracks.y[s.row] ?? 0 }}
-                  >
-                    <ObjectBox oid={Number(oid)} obj={obj} />
+                  <div key={oid} className="absolute" data-slot style={{ left: x, top: y, contain: "layout style" }}>
+                    <ObjectBox
+                      oid={Number(oid)}
+                      obj={obj}
+                      prev={prev?.state.heap[oid]}
+                      flash={changes.objects.has(Number(oid)) ? ctx.flash : ""}
+                      selected={selectedOid === Number(oid)}
+                    />
                   </div>
                 );
               })}

@@ -1,5 +1,9 @@
 """stdin, stdout and input() behave like the native streams (review findings tracer#4, rust#6)."""
 
+import pytest
+
+from reconstruct import var
+
 
 def printed(r):
     return "".join(text for _, stream, text in r.trace().output() if stream == 1)
@@ -184,3 +188,62 @@ def test_readlines_reads_to_eof_and_asks_no_more(trace_run):
     assert r.done["status"] == "ok", r.stderr
     assert printed(r) == "['a\\n', 'b\\n']\n"
     assert len(requests(r)) == 3
+
+
+def test_input_flushes_a_reassigned_stdout_like_the_native_one(trace_run):
+    r = trace_run("""
+        import io, sys
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+        print("before")
+        input("name? ")
+        x = 1
+    """, replies=["Ada"])
+    assert r.done["status"] == "ok", r.stderr
+    step = r.step_at_line(4)
+    out = r.trace().output()
+    assert {o[0] for o in out} == {step} and "".join(o[2] for o in out) == "before\nname? "
+
+
+def test_stdio_replacements_reconfigure_and_stdout_has_a_file_descriptor(trace_run):
+    r = trace_run("""
+        import sys
+        sys.stdin.reconfigure(encoding="utf-8")
+        print(sys.stdout.fileno(), sys.stderr.fileno())
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert printed(r) == "1 2\n"
+
+
+def test_stdin_never_hands_out_the_control_pipe_descriptor(trace_run):
+    r = trace_run("""
+        import io, sys
+        try:
+            sys.stdin = io.open(sys.stdin.fileno(), "r", encoding="utf-8")
+        except io.UnsupportedOperation:
+            print("unsupported")
+        print(input("name? "))
+    """, replies=["Ada"])
+    assert r.done["status"] == "ok", r.stderr
+    assert printed(r) == "unsupported\nname? Ada\n"
+
+
+FLUSHES = {
+    "no flush": "",
+    "flush raises": "def flush(self):\n                raise OSError('closed')",
+}
+
+
+@pytest.mark.parametrize("flush", FLUSHES.values(), ids=FLUSHES.keys())
+def test_input_ignores_a_stdout_that_cannot_be_flushed(trace_run, flush):
+    r = trace_run("""
+        import sys
+        class W:
+            def write(self, s):
+                pass
+            %s
+        sys.stdout = W()
+        v = input("x? ")
+    """ % flush, replies=["a"])
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    assert var(t.state(t.count() - 1), "v") == {"v": "a"}

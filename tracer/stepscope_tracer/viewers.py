@@ -115,6 +115,12 @@ def tz_safe(x):
     return zoneinfo is not None and type(tz) is zoneinfo.ZoneInfo
 
 
+def holds_objects(x):
+    """Whether x is a numpy array of objects: its repr calls the repr of each element."""
+    numpy = sys.modules.get("numpy")
+    return numpy is not None and issubclass(type(x), numpy.ndarray) and x.dtype.hasobject
+
+
 def library_method(f):
     """Whether f, a special method found in a class, is C code or Python code of the library."""
     if type(f) is FunctionType:

@@ -303,3 +303,71 @@ def test_function_cards_follow_a_rename_and_a_code_reassignment(trace_run):
     assert add["name"] == "add" and add["qualname"] == "add"
     one = deref(last, var(last, "one"))
     assert one["params"] == ["a", "b"] and one["line"] == 12
+
+
+def test_a_library_object_holding_a_datetime_with_a_custom_tzinfo_is_not_formatted(trace_run):
+    r = trace_run("""
+        import datetime, types
+        class TZ(datetime.tzinfo):
+            def utcoffset(self, dt):
+                return datetime.timedelta(0)
+            def dst(self, dt):
+                return None
+            def __repr__(self):
+                print("TZREPR")
+                return "TZ"
+        box = types.SimpleNamespace(d=datetime.datetime(2020, 1, 1, tzinfo=TZ()))
+        for i in range(3):
+            pass
+        print("done")
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert printed(r) == ["done\n"]
+    t = r.trace()
+    last = t.state(t.count() - 1)
+    assert deref(last, var(last, "box"))["repr"] == "<SimpleNamespace>"
+
+
+def test_a_library_object_holding_a_numpy_object_array_is_not_formatted(trace_run):
+    pytest.importorskip("numpy")
+    r = trace_run("""
+        import types
+        import numpy as np
+        class U:
+            def __repr__(self):
+                print("UREPR")
+                return "U"
+        arr = np.empty(1, dtype=object)
+        arr[0] = U()
+        box = types.SimpleNamespace(a=arr)
+        for i in range(3):
+            pass
+        print("done")
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert printed(r) == ["done\n"]
+    t = r.trace()
+    last = t.state(t.count() - 1)
+    assert deref(last, var(last, "box"))["repr"] == "<SimpleNamespace>"
+
+
+LIBRARY_TZ = {
+    "pytz": ("pytz", 'pytz.timezone("Europe/Rome")'),
+    "dateutil": ("dateutil.tz", "dateutil.tz.tzutc()"),
+}
+
+
+@pytest.mark.parametrize("module,tz", LIBRARY_TZ.values(), ids=LIBRARY_TZ.keys())
+def test_a_library_object_holding_a_datetime_with_a_library_tzinfo_is_hidden_too(trace_run, module, tz):
+    pytest.importorskip(module)
+    r = trace_run("""
+        import datetime, types
+        import %s
+        box = types.SimpleNamespace(d=datetime.datetime(2020, 1, 1, tzinfo=%s))
+        for i in range(3):
+            pass
+    """ % (module, tz))
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    last = t.state(t.count() - 1)
+    assert deref(last, var(last, "box"))["repr"] == "<SimpleNamespace>"

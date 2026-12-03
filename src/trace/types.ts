@@ -232,6 +232,8 @@ export interface TimelineBucket {
   output: boolean;
   /** Some step in the bucket has event 0. */
   call: boolean;
+  /** A line event at one of the requested breakpoints falls in the bucket. Present only when `breakpoints` was sent. */
+  breakpoint?: boolean;
 }
 export interface Timeline {
   /** Readable steps when the query ran. */
@@ -396,7 +398,8 @@ export interface Commands {
     args: { runId: RunId; upto: number; offset: number; limit: number };
     result: OutputPage;
   };
-  get_timeline: { args: { runId: RunId; buckets: number }; result: Timeline };
+  /** `breakpoints` adds the per-bucket `breakpoint` flag; leave it out to skip that scan. */
+  get_timeline: { args: { runId: RunId; buckets: number; breakpoints?: SourceLine[] }; result: Timeline };
   find_step: { args: { runId: RunId; query: FindQuery }; result: number | null };
   /** Children of `parent`, by id. `limit` is capped at 10000. */
   get_calls: {

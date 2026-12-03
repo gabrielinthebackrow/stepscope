@@ -1,0 +1,400 @@
+// Browser checks of the production bundle (PRD N2, review frontend#8, #12, #13). jsdom has no layout and no real
+// scroll limit, so these cannot be unit tests. `npm run browser-check` builds `vite build --mode bench` (minified, like a
+// release, with the dev mock backend and the fixtures), serves it, and drives headless Chromium:
+//   1. a cached step takes under 16 ms from key press to layout (N2);
+//   2. dragging over the timeline asks the backend for no more steps than the pointer moved (frontend#8);
+//   3. the console of a 2,000,004-chunk output reaches its last line and stays far below the 33,554,432 px limit of
+//      the browser, with a bounded DOM (frontend#12);
+//   4. a heap of 621 objects fits the window with every card inside it (frontend#13).
+// Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
+// one that `npx playwright-core install chromium` downloads.
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { homedir, tmpdir } from "node:os";
+import { dirname, extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff": "font/woff", ".woff2": "font/woff2", ".json": "application/json" };
+const failures = [];
+const check = (ok, what) => {
+  console.log(`${ok ? "ok  " : "FAIL"} ${what}`);
+  if (!ok) failures.push(what);
+};
+
+function chromePath() {
+  const base = process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), ".cache", "ms-playwright");
+  if (!existsSync(base)) return undefined;
+  const dir = readdirSync(base).find((d) => d.startsWith("chromium_headless_shell-"));
+  const exe = dir && join(base, dir, "chrome-headless-shell-linux64", "chrome-headless-shell");
+  return exe && existsSync(exe) ? exe : undefined;
+}
+
+function serve(dist) {
+  const server = createServer((req, res) => {
+    const path = normalize(new URL(req.url, "http://x").pathname).replace(/^(\.\.[/\\])+/, "");
+    const file = join(dist, path === "/" ? "index.html" : path);
+    if (!file.startsWith(dist) || !existsSync(file)) return void res.writeHead(404).end();
+    res.writeHead(200, { "content-type": MIME[extname(file)] ?? "application/octet-stream" }).end(readFileSync(file));
+  });
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({ server, url: `http://127.0.0.1:${server.address().port}` })));
+}
+
+/** Page function: how many pairs of cards overlap (by more than 2 px), and the zoom the window shows. */
+const overlaps = () => {
+  const cards = [...document.querySelectorAll("[data-oid]")].map((c) => c.getBoundingClientRect());
+  let n = 0;
+  for (let i = 0; i < cards.length; i++) {
+    for (let j = i + 1; j < cards.length; j++) {
+      const a = cards[i];
+      const b = cards[j];
+      if (a.left < b.right - 2 && b.left < a.right - 2 && a.top < b.bottom - 2 && b.top < a.bottom - 2) n++;
+    }
+  }
+  return { n, zoom: document.querySelector(".font-mono.w-10")?.textContent, cards: cards.length };
+};
+
+/** A page whose only step has this state (the fixture `class_instances` is replaced). */
+async function openState(browser, url, stateJs) {
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  page.on("pageerror", (e) => console.log("page error:", e.message));
+  await page.route(/\/assets\/class_instances-[^/]*\.js$/, (route) => {
+    const original = new URL(route.request().url()).pathname;
+    route.fulfill({
+      contentType: "text/javascript",
+      body: `import fx from "${original}?original";
+        const made = (() => { ${stateJs} })();
+        const states = made.states ?? [made];
+        const steps = states.map((data, idx) => ({ idx, event: 1, file_id: 0, line: 1, depth: 1, call_id: 1, keyframe: 1, data }));
+        export default { ...fx, steps, output: [], calls: [], exceptions: [], messages: [{ t: "done", status: "ok", steps: steps.length }], expected_states: {} };`,
+    });
+  });
+  await page.goto(`${url}/?fixture=class_instances`);
+  await page.getByRole("button", { name: /^Run/ }).first().click();
+  await page.waitForSelector("[data-oid]", { timeout: 30000 });
+  await page.waitForTimeout(1500);
+  return page;
+}
+
+const percentile = (xs, p) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * p))];
+
+/** Opens the app on a fixture, runs it, and waits until the run is done and step 0 is shown. */
+async function open(browser, url, fixture, size = { width: 1400, height: 900 }) {
+  const page = await browser.newPage({ viewport: size });
+  page.on("pageerror", (e) => console.log("page error:", e.message));
+  await page.goto(`${url}/?fixture=${fixture}`);
+  await page.getByRole("button", { name: /^Run/ }).first().click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Timeline"]') !== null);
+  await page.waitForTimeout(1500); // the mock delivers the steps in 6 chunks, 150 ms apart
+  return page;
+}
+
+const dist = mkdtempSync(join(tmpdir(), "stepscope-bench-"));
+let server;
+let browser;
+try {
+  execFileSync("npx", ["vite", "build", "--mode", "bench", "--outDir", dist, "--logLevel", "error"], { cwd: ROOT, stdio: "inherit" });
+  const served = await serve(dist);
+  server = served.server;
+  browser = await chromium.launch({ executablePath: chromePath() });
+
+  // 1. A cached step.
+  {
+    const page = await open(browser, served.url, "recursion");
+    const result = await page.evaluate(async () => {
+      const key = (k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+      // A message queued now runs after the render React scheduled for the key press, without the 4 ms of a timer.
+      const settle = () =>
+        new Promise((r) => {
+          const c = new MessageChannel();
+          c.port1.onmessage = r;
+          c.port2.postMessage(0);
+        });
+      key("Home");
+      await new Promise((r) => setTimeout(r, 100));
+      for (let i = 0; i < 280; i++) { // a first pass fills the cache
+        key("ArrowRight");
+        await settle();
+      }
+      key("Home");
+      await new Promise((r) => setTimeout(r, 200));
+      const out = [];
+      let renders = 0;
+      const seen = new MutationObserver(() => renders++);
+      seen.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+      for (let i = 0; i < 280; i++) {
+        const t0 = performance.now();
+        key("ArrowRight");
+        await settle();
+        void document.body.offsetHeight; // the layout of what React changed
+        out.push(performance.now() - t0);
+        await new Promise((r) => setTimeout(r, 0)); // lets the observer report
+      }
+      seen.disconnect();
+      return { out, renders };
+    });
+    const times = result.out;
+    check(result.renders >= 280, `every key press changed the page (${result.renders} DOM updates for 280 presses)`);
+    const p95 = percentile(times, 0.95);
+    console.log(`     cached step, key press to layout: p50 ${percentile(times, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms, max ${Math.max(...times).toFixed(1)} ms`);
+    check(p95 < 16, "N2: a cached step updates in under 16 ms (p95)");
+    await page.close();
+  }
+
+  // 1b. N2 at the reference heap of TDD 6.2: 621 objects (20 lists of 30 instances) all in view, one variable changes per step.
+  {
+    const page = await openState(
+      browser,
+      served.url,
+      `const base = () => {
+         const heap = { "1": { k: "list", items: Array.from({ length: 20 }, (_, i) => ({ r: 2 + i })), len: 20 } };
+         let oid = 22;
+         for (let i = 0; i < 20; i++) heap[String(2 + i)] = { k: "list", items: Array.from({ length: 30 }, () => ({ r: oid++ })), len: 30 };
+         for (let o = 22; o < oid; o++) heap[String(o)] = { k: "instance", cls: "Cell", attrs: { v: { v: o } } };
+         return heap;
+       };
+       const heap = base();
+       const states = Array.from({ length: 120 }, (_, n) => ({
+         frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { grid: { r: 1 }, n: { v: n } } }],
+         heap,
+       }));
+       return { states };`,
+    );
+    const result = await page.evaluate(async () => {
+      const key = (k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+      const settle = () =>
+        new Promise((r) => {
+          const c = new MessageChannel();
+          c.port1.onmessage = r;
+          c.port2.postMessage(0);
+        });
+      key("Home");
+      await new Promise((r) => setTimeout(r, 200));
+      for (let i = 0; i < 100; i++) { // a first pass fills the cache
+        key("ArrowRight");
+        await settle();
+      }
+      key("Home");
+      await new Promise((r) => setTimeout(r, 300));
+      const out = [];
+      for (let i = 0; i < 100; i++) {
+        const t0 = performance.now();
+        key("ArrowRight");
+        await settle();
+        void document.body.offsetHeight;
+        out.push(performance.now() - t0);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      return { out, cards: document.querySelectorAll("[data-oid]").length, step: document.body.textContent.includes("101 / 120") };
+    });
+    const p95 = percentile(result.out, 0.95);
+    console.log(`     621 objects, cached step, key press to layout: p50 ${percentile(result.out, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms (${result.cards} cards, step shown: ${result.step})`);
+    check(result.cards === 621 && result.step, "the 621 object grid is in view and the steps advanced");
+    check(p95 < 16, "N2: a cached step updates in under 16 ms (p95) with 621 objects in view");
+    await page.close();
+  }
+
+  // 2. A drag over the timeline.
+  {
+    const page = await open(browser, served.url, "recursion");
+    const box = await page.locator('[aria-label="Timeline"]').boundingBox();
+    const moves = 132;
+    const before = await page.evaluate(() => window.__calls?.get_steps ?? 0);
+    await page.mouse.move(box.x + 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2, { steps: moves });
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    const calls = (await page.evaluate(() => window.__calls?.get_steps ?? 0)) - before;
+    console.log(`     get_steps calls during a drag of ${moves} pointer moves: ${calls}`);
+    check(calls <= moves, "a drag asks for no more steps than the pointer moved");
+    await page.close();
+  }
+
+  // 3. The console of a 2,000,004 chunk output: the fixture module of `exception` is replaced by one with that output.
+  {
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    page.on("pageerror", (e) => console.log("page error:", e.message));
+    await page.route(/\/assets\/exception-[^/]*\.js$/, (route) => {
+      const original = new URL(route.request().url()).pathname;
+      route.fulfill({
+        contentType: "text/javascript",
+        body: `import fx from "${original}?original";
+          const output = Array.from({ length: 2000004 }, (_, i) => ({ step: 1, stream: 1, text: "line " + i + "\\n" }));
+          export default { ...fx, output };`,
+      });
+    });
+    await page.goto(`${served.url}/?fixture=exception`);
+    await page.getByRole("button", { name: /^Run/ }).first().click();
+    await page.waitForFunction(() => document.querySelector('[aria-label="Timeline"]') !== null);
+    await page.waitForTimeout(1500);
+    await page.keyboard.press("End");
+    const last = page.locator('[data-testid="console"] [data-line]').last();
+    await last.waitFor({ timeout: 30000 });
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="console"] [data-line]')].at(-1)?.textContent === "line 2000003", null, { timeout: 30000 });
+    const m = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="console"]');
+      return { scrollHeight: el.scrollHeight, lines: el.querySelectorAll("[data-line]").length, nodes: el.querySelectorAll("*").length };
+    });
+    console.log(`     console: ${m.lines} lines in the DOM, ${m.nodes} nodes, scrollHeight ${m.scrollHeight} px`);
+    check(m.scrollHeight < 33_554_432 / 10 && m.lines <= 25 * 200 + 40, "the console of 2,000,004 chunks reaches its last line with a bounded DOM");
+    const inside = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="console"]').getBoundingClientRect();
+      const row = [...document.querySelectorAll('[data-testid="console"] [data-line]')].at(-1).getBoundingClientRect();
+      return row.top >= el.top - 1 && row.bottom <= el.bottom + 1;
+    });
+    check(inside, "after End the last line is inside the console box (follow to latest)");
+    // and back up: the window slides to earlier pages
+    const firstLine = () => page.evaluate(() => Number(document.querySelector('[data-testid="console"] [data-line]').textContent.slice(5)));
+    const start = await firstLine();
+    // the line under the top edge of the console and its distance from it
+    const anchor = () =>
+      page.evaluate(() => {
+        const top = document.querySelector('[data-testid="console"]').getBoundingClientRect().top;
+        const row = [...document.querySelectorAll('[data-testid="console"] [data-line]')].find((r) => r.getBoundingClientRect().bottom > top + 1);
+        return { line: Number(row.textContent.slice(5)), offset: row.getBoundingClientRect().top - top };
+      });
+    let moved = 0;
+    for (let i = 0; i < 20; i++) {
+      await page.evaluate(() => { document.querySelector('[data-testid="console"]').scrollTop = 0; });
+      const before = await anchor();
+      await page.waitForTimeout(60);
+      const after = await anchor();
+      // a slide keeps the line under the top edge in place: it is the same line, within a row of the same offset
+      if (after.line !== before.line && Math.abs(after.line - before.line) > 3) moved++;
+    }
+    const end = await firstLine();
+    check(end < start, `scrolling up slides the window to earlier output (first line ${start} -> ${end})`);
+    check(moved === 0, `a slide keeps the line under the top edge in place (${moved} jumps)`);
+    await page.close();
+  }
+
+  // 3b. An ordinary output, a thousand `print('line')` calls (two chunks each): one drag of the scrollbar reaches the top.
+  {
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    page.on("pageerror", (e) => console.log("page error:", e.message));
+    await page.route(/\/assets\/exception-[^/]*\.js$/, (route) => {
+      const original = new URL(route.request().url()).pathname;
+      route.fulfill({
+        contentType: "text/javascript",
+        body: `import fx from "${original}?original";
+          const output = Array.from({ length: 2000 }, (_, i) => ({ step: 1, stream: 1, text: i % 2 === 0 ? "line " + i / 2 : "\\n" }));
+          export default { ...fx, output };`,
+      });
+    });
+    await page.goto(`${served.url}/?fixture=exception`);
+    await page.getByRole("button", { name: /^Run/ }).first().click();
+    await page.waitForFunction(() => document.querySelector('[aria-label="Timeline"]') !== null);
+    await page.waitForTimeout(1500);
+    await page.keyboard.press("End");
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="console"] [data-line]')].at(-1)?.textContent === "line 999", null, { timeout: 30000 });
+    await page.evaluate(() => { document.querySelector('[data-testid="console"]').scrollTop = 0; });
+    await page.waitForTimeout(300);
+    const top = await page.evaluate(() => document.querySelector('[data-testid="console"] [data-line]').textContent);
+    check(top === "line 0", `one drag of the scrollbar reaches the first of 1,000 printed lines (top is "${top}")`);
+    await page.close();
+  }
+
+  // 4. A heap of 621 objects fits the window, without overlapping cards.
+  {
+    const page = await openState(
+      browser,
+      served.url,
+      `const heap = { "1": { k: "list", items: Array.from({ length: 20 }, (_, i) => ({ r: 2 + i })), len: 20 } };
+       let oid = 22;
+       for (let i = 0; i < 20; i++) heap[String(2 + i)] = { k: "list", items: Array.from({ length: 30 }, () => ({ r: oid++ })), len: 30 };
+       for (let o = 22; o < oid; o++) heap[String(o)] = { k: "instance", cls: "Cell", attrs: { v: { v: o } } };
+       return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { grid: { r: 1 } } }], heap };`,
+    );
+    const r = await page.evaluate(() => {
+      const vp = document.querySelector(".dot-grid").getBoundingClientRect();
+      const cards = [...document.querySelectorAll("[data-oid]")].map((c) => c.getBoundingClientRect());
+      return { inside: cards.filter((c) => c.left >= vp.left - 1 && c.right <= vp.right + 1 && c.top >= vp.top - 1 && c.bottom <= vp.bottom + 1).length };
+    });
+    const o = await page.evaluate(overlaps);
+    console.log(`     621 objects: ${o.cards} cards drawn at ${o.zoom}, ${r.inside} of them inside the viewport, ${o.n} overlapping pairs`);
+    check(o.cards === 621 && r.inside === o.cards, "all 621 cards lie inside the window after the first fit");
+    check(o.n === 0, "no two of the 621 cards overlap");
+    await page.close();
+  }
+
+  // 5. An ordinary heap: ten small lists, a list of 100, a dict of 15, long strings. Whole cards, readable zoom, no overlap.
+  {
+    const page = await openState(
+      browser,
+      served.url,
+      `const heap = {};
+       const vars = {};
+       for (let i = 1; i <= 10; i++) { vars["v" + i] = { r: i }; heap[String(i)] = { k: "list", items: [{ v: i }, { v: i + 1 }], len: 2 }; }
+       vars.big = { r: 11 }; heap["11"] = { k: "list", items: Array.from({ length: 100 }, (_, i) => ({ v: i })), len: 100 };
+       vars.d = { r: 12 }; heap["12"] = { k: "dict", entries: Array.from({ length: 15 }, (_, i) => [{ v: String(i) }, { v: String(i).repeat(3) }]), len: 15 };
+       vars.s = { r: 13 }; heap["13"] = { k: "list", items: Array.from({ length: 6 }, () => ({ v: "word ".repeat(30) })), len: 6 };
+       return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars }], heap };`,
+    );
+    const o = await page.evaluate(overlaps);
+    const shown = await page.evaluate(() => ({
+      cells: document.querySelectorAll('[data-oid="11"] .viz-cell').length,
+      rows: document.querySelectorAll('[data-oid="12"] tr').length,
+      scrolls: [...document.querySelectorAll("[data-slot], [data-oid]")].filter((e) => e.scrollHeight > e.clientHeight + 1 && getComputedStyle(e).overflowY !== "visible").length,
+    }));
+    console.log(`     ordinary heap: ${o.cards} cards at ${o.zoom}, ${o.n} overlapping pairs; list of 100 shows ${shown.cells} items, dict ${shown.rows} rows`);
+    check(shown.cells === 100 && shown.rows === 15 && shown.scrolls === 0, "cards show their whole content (the first 100 items, every dict row), none scrolls inside");
+    check(o.n === 0, "no two cards overlap");
+    check(Number.parseInt(o.zoom, 10) >= 40, "Fit leaves the ordinary heap at a readable zoom (at least 40%)");
+    await page.close();
+  }
+  // 6. A handful of small variables: a readable zoom, and no arrow runs over a card that is not its own.
+  const crossingsOf = () =>
+    document.querySelectorAll("path.arrow").length === 0
+      ? { n: -1, arrows: 0 }
+      : (() => {
+          const cards = [...document.querySelectorAll("[data-oid]")].map((c) => c.getBoundingClientRect());
+          const inside = (r, x, y, m) => x > r.left + m && x < r.right - m && y > r.top + m && y < r.bottom - m;
+          let n = 0;
+          const paths = [...document.querySelectorAll("path.arrow")];
+          for (const path of paths) {
+            const m = path.getScreenCTM();
+            const len = path.getTotalLength();
+            const at = (l) => {
+              const pt = path.getPointAtLength(l);
+              return { x: m.a * pt.x + m.c * pt.y + m.e, y: m.b * pt.x + m.d * pt.y + m.f };
+            };
+            const own = cards.filter((r) => inside(r, at(0).x, at(0).y, -2) || inside(r, at(len).x, at(len).y, -6));
+            for (let l = 8; l < len - 8; l += 4) {
+              const q = at(l);
+              if (cards.some((r) => !own.includes(r) && inside(r, q.x, q.y, 3))) {
+                n++;
+                break;
+              }
+            }
+          }
+          return { n, arrows: paths.length };
+        })();
+  // [number of variables, least zoom in %]: five to ten two-item lists, and a dozen
+  for (const [count, least] of [[5, 80], [7, 80], [8, 70], [10, 60], [12, 50]]) {
+    const page = await openState(
+      browser,
+      served.url,
+      `const names = Array.from({ length: ${count} }, (_, i) => "v" + i);
+       const heap = Object.fromEntries(names.map((_, i) => [String(i + 1), { k: "list", items: [{ v: i }, { v: i + 1 }], len: 2 }]));
+       const vars = Object.fromEntries(names.map((n, i) => [n, { r: i + 1 }]));
+       return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars }], heap };`,
+    );
+    const o = await page.evaluate(overlaps);
+    const crossings = await page.evaluate(crossingsOf);
+    console.log(`     ${count} small variables: ${o.cards} cards at ${o.zoom}, ${crossings.arrows} arrows, ${crossings.n} cross a card`);
+    check(Number.parseInt(o.zoom, 10) >= least, `Fit leaves ${count} small variables at a readable zoom (at least ${least}%)`);
+    check(crossings.arrows === count && crossings.n === 0, `no arrow of ${count} small variables runs over a card that is not its own`);
+    await page.close();
+  }
+} finally {
+  await browser?.close();
+  server?.close();
+  rmSync(dist, { recursive: true, force: true });
+}
+if (failures.length > 0) {
+  console.error(`${failures.length} check(s) failed`);
+  process.exit(1);
+}

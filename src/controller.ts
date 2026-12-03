@@ -5,6 +5,7 @@ import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import i18n from "@/i18n";
 import { activeTab, fileIdOf, isLive, useApp, type RunInfo, type Tab } from "@/store";
 import { command, inTauri, isMock, startRun } from "@/trace/client";
+import type { Snapshot } from "@/trace/reconstruct";
 import { StateStore } from "@/trace/states";
 import type { FindQuery, RunConfig, RunEvent, RunId, SourceLine } from "@/trace/types";
 
@@ -23,8 +24,6 @@ print(fact(5))
 `;
 /** Steps per second at speed 1x. */
 export const BASE_RATE = 5;
-/** Upper bound on breakpoint markers asked from the backend. */
-const MAX_BREAKPOINT_HITS = 500;
 /** Container preview size of the run configuration (PRD F30 default). */
 const PREVIEW = 100;
 
@@ -218,7 +217,13 @@ export async function saveAllAndQuit(): Promise<void> {
   if (!get().tabs.some((t) => t.dirty)) await quit();
 }
 
-export const quit = (): Promise<void> => getCurrentWindow().destroy();
+export async function quit(): Promise<void> {
+  try {
+    await getCurrentWindow().destroy();
+  } catch (e) {
+    report(e);
+  }
+}
 
 /** The window asks to close: true if it may, false after opening the dialog for the unsaved tabs. */
 export function requestQuit(): boolean {
@@ -249,31 +254,12 @@ export function moveBreakpoints(tabId: string, lines: number[]): void {
 }
 
 /** Breakpoints of every tab that the current trace knows, as `file_id:line`. */
-function breakpointLines(): SourceLine[] {
+export function breakpointLines(): SourceLine[] {
   const { tabs, breakpoints, run } = get();
   return tabs.flatMap((t) => {
     const file_id = fileIdOf(run, t.path);
     return file_id === undefined ? [] : (breakpoints[t.id] ?? []).map((line) => ({ file_id, line }));
   });
-}
-
-/** Steps that hit a breakpoint, for the timeline markers (at most MAX_BREAKPOINT_HITS). */
-export async function breakpointHits(): Promise<number[]> {
-  const { run } = get();
-  const breakpoints = breakpointLines();
-  if (!run || breakpoints.length === 0 || run.steps === 0) return [];
-  const hits: number[] = [];
-  let from = 0; // step 0 is a call event, never a line hit
-  while (hits.length < MAX_BREAKPOINT_HITS) {
-    const next = await command("find_step", {
-      runId: run.id,
-      query: { kind: "breakpoint", direction: "next", breakpoints, from },
-    });
-    if (next === null) break;
-    hits.push(next);
-    from = next;
-  }
-  return hits;
 }
 
 // ---------------------------------------------------------------------------
@@ -321,7 +307,7 @@ function onEvent(id: RunId, e: RunEvent): void {
     case "progress":
       if (states) states.steps = e.steps;
       patchRun(id, { steps: e.steps, status: "running" });
-      if (get().cur === null && e.steps > 0) void goTo(0);
+      if (get().cur === null && e.steps > 0) showFirst();
       void refreshMeta(id);
       break;
     case "input_request":
@@ -334,7 +320,7 @@ function onEvent(id: RunId, e: RunEvent): void {
     case "done":
       if (states) states.steps = e.steps;
       patchRun(id, { status: "done", done: e, steps: e.steps });
-      if (get().cur === null && e.steps > 0) void goTo(0);
+      if (get().cur === null && e.steps > 0) showFirst();
       void refreshMeta(id);
       break;
     case "raw_output":
@@ -350,7 +336,13 @@ function onEvent(id: RunId, e: RunEvent): void {
 async function prepareEntry(tab: Tab): Promise<string | null> {
   if (tab.dirty || tab.path === null) return saveTab(tab.id);
   // A clean tab is not rewritten: the file may have changed since it was read.
-  const onDisk = await readDisk(tab.path);
+  let onDisk: string | null = null;
+  try {
+    onDisk = await readTextFile(tab.path);
+  } catch (e) {
+    // Only a missing file is recreated (ENOENT, or ERROR_PATH_NOT_FOUND on Windows); any other failure must not overwrite it.
+    if (!/\(os error [23]\)/.test(String(e))) throw e;
+  }
   if (onDisk === tab.disk) return tab.path;
   if (onDisk === null) return saveTab(tab.id, false, true); // the file is gone: recreate it
   set({ conflict: tab.id });
@@ -361,6 +353,12 @@ export async function run(): Promise<void> {
   const tab = activeTab(get());
   if (!tab) return;
   let mine: number | null = null;
+  let previous: RunId | undefined;
+  // Closes the previous run once, whichever way the launch ends.
+  const closePrevious = (): void => {
+    if (previous !== undefined) void command("close_run", { runId: previous }).catch(() => undefined);
+    previous = undefined;
+  };
   try {
     let entry = tab.path ?? "";
     let source = tab.text;
@@ -378,10 +376,12 @@ export async function run(): Promise<void> {
     mine = launch;
     states = null;
     navToken++;
+    // The UI drops the previous run now, but Rust retires it only when start_run accepts the new one.
+    previous = get().run?.id;
     set({ run: null, cur: null, snap: null, prev: null, timeline: null, layout: new Map(), selected: null, editWarning: false, error: null, starting: tab.id });
     // NOTE: interpreter discovery (F14) arrives with TDD step 5: until then the app environment runs everything.
     const interpreter = await command("get_app_interpreter", {});
-    if (launch !== epoch) return;
+    if (launch !== epoch) return closePrevious();
     const cfg: RunConfig = {
       interpreter,
       entry,
@@ -401,6 +401,9 @@ export async function run(): Promise<void> {
       if (launch !== epoch) return;
       if (id === null) early.push(e);
       else onEvent(id, e);
+    }).catch((e: unknown) => {
+      closePrevious();
+      throw e;
     });
     if (launch !== epoch) {
       // Cancelled while starting (Stop, tab closed, discard, newer Run): close the run it created. A newer run
@@ -414,6 +417,7 @@ export async function run(): Promise<void> {
     set({ starting: null, run: { id, entryTab: tab.id, source, status: "running", steps: 0, done: null, raw: "", files: [], exceptions: [] } });
     for (const e of early) onEvent(id, e);
   } catch (e) {
+    closePrevious();
     if (mine === null || mine === epoch) {
       if (mine !== null) set({ starting: null });
       report(e);
@@ -454,39 +458,92 @@ export async function discardTrace(): Promise<void> {
 // Navigation (F16-F22)
 // ---------------------------------------------------------------------------
 
-export async function goTo(n: number): Promise<void> {
+/** The newest seek that needs the backend, waiting for the one in flight: older ones are never loaded. */
+let pendingSeek: { target: number; dir: 1 | -1; token: number } | null = null;
+/** The seek being loaded now. */
+let loading: { target: number; token: number } | null = null;
+let draining = false;
+let drained: Promise<void> = Promise.resolve();
+
+function show(target: number, snap: Snapshot, prev: Snapshot | null): void {
+  set((s) => ({ cur: target, snap, prev, seq: s.seq + 1 }));
+  const tab = get().tabs.find((t) => t.path !== null && fileIdOf(get().run, t.path) === snap.meta.file_id);
+  if (tab && tab.id !== get().activeId) set({ activeId: tab.id });
+}
+
+/** Loads the pending seeks one at a time, skipping every one that a newer intent replaced. */
+async function drain(): Promise<void> {
+  try {
+    for (let w = pendingSeek; w; w = pendingSeek) {
+      pendingSeek = null;
+      const store = states;
+      if (w.token !== navToken || !store) continue;
+      loading = w;
+      try {
+        const pair = await store.pair(w.target, w.dir, () => w.token === navToken);
+        if (pair && w.token === navToken) show(w.target, pair[0], pair[1]);
+      } catch (e) {
+        if (w.token === navToken) report(e);
+      } finally {
+        loading = null;
+      }
+    }
+  } finally {
+    draining = false;
+  }
+}
+
+/**
+ * Shows step 0 of a run that has none shown yet, on `progress` and `done`. A load of step 0 that is still the newest
+ * intent is left to finish: `progress` can come faster than a round trip, and asking again would discard every load.
+ */
+function showFirst(): void {
+  if ([loading, pendingSeek].some((s) => s?.target === 0 && s.token === navToken)) return;
+  void goTo(0);
+}
+
+/** Shows step `n`. A cached step is shown at once; a miss waits its turn and only the newest intent is loaded. */
+export function goTo(n: number): Promise<void> {
   const { run: current, cur } = get();
-  if (!current || !states || current.steps === 0) return;
+  if (!current || !states || current.steps === 0) return Promise.resolve();
   const target = Math.min(Math.max(Math.trunc(n), 0), current.steps - 1);
   const dir = target >= (cur ?? 0) ? 1 : -1;
   const token = ++navToken;
-  try {
-    const [snap, prev] = await Promise.all([
-      states.get(target, dir),
-      target > 0 ? states.get(target - 1, dir) : Promise.resolve(null),
-    ]);
-    if (token !== navToken) return;
-    set((s) => ({ cur: target, snap, prev, seq: s.seq + 1 }));
-    const tab = get().tabs.find((t) => t.path !== null && fileIdOf(get().run, t.path) === snap.meta.file_id);
-    if (tab && tab.id !== get().activeId) set({ activeId: tab.id });
-  } catch (e) {
-    if (token === navToken) report(e);
+  const hit = states.peek(target, dir);
+  if (hit) {
+    pendingSeek = null;
+    show(target, hit[0], hit[1]);
+    return Promise.resolve();
   }
+  pendingSeek = { target, dir, token };
+  if (!draining) {
+    draining = true;
+    drained = drain();
+  }
+  return drained;
 }
 
 export const stepBy = (delta: number): Promise<void> => goTo((get().cur ?? 0) + delta);
 export const first = (): Promise<void> => goTo(0);
 export const last = (): Promise<void> => goTo((get().run?.steps ?? 1) - 1);
 
+/** Searches (step over, line jumps...) that have not answered yet. */
+let finds = 0;
+
+/** A search for a step to go to. Like a seek it takes the navigation token first, so a newer intent wins over its late answer. */
 async function findAndGo(query: (from: number) => FindQuery): Promise<void> {
   const { run: current, cur } = get();
   if (!current || cur === null) return;
+  const token = ++navToken;
+  finds++;
   try {
     const found = await command("find_step", { runId: current.id, query: query(cur) });
-    if (get().run?.id !== current.id) return;
+    if (token !== navToken || get().run?.id !== current.id) return;
     if (found !== null) await goTo(found);
   } catch (e) {
-    reportFor(current.id, e);
+    if (token === navToken) reportFor(current.id, e);
+  } finally {
+    finds--;
   }
 }
 
@@ -511,8 +568,20 @@ export function jumpToLine(line: number, direction: "next" | "prev"): Promise<vo
 // ---------------------------------------------------------------------------
 
 let playTimer: number | undefined;
+/** Names the playback chain that may still act: every pause or restart starts a new one. */
+let playGen = 0;
+/** Navigation token of the seek that playback asked for last. */
+let playToken = 0;
+
+/** A navigation of the user (not playback's own seek) is waiting or loading: playback leaves the cursor to it. */
+function userNavigating(): boolean {
+  return finds > 0 || [pendingSeek, loading].some((s) => s !== null && s.token !== playToken);
+}
 
 export function stopPlay(): void {
+  playGen++;
+  // A step that playback is still loading is not shown after the pause (unless a newer intent replaced it).
+  if (navToken === playToken) navToken++;
   clearTimeout(playTimer);
   set({ playing: false });
 }
@@ -522,13 +591,16 @@ export function togglePlay(): void {
   const { run: current, cur } = get();
   if (!current || current.steps === 0) return;
   set({ playing: true });
+  const gen = ++playGen;
   const tick = async (): Promise<void> => {
-    const { run: r, cur: c, speed, playing } = get();
-    if (!playing || !r) return;
+    const { run: r, cur: c, speed } = get();
+    if (gen !== playGen || !r) return;
     if (c !== null && c >= r.steps - 1) {
       if (r.status === "done") return stopPlay();
-    } else {
+    } else if (!userNavigating()) {
+      playToken = navToken + 1; // goTo takes this token
       await goTo((c ?? -1) + 1);
+      if (gen !== playGen) return;
     }
     playTimer = window.setTimeout(() => void tick(), 1000 / (BASE_RATE * speed));
   };

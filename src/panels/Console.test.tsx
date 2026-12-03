@@ -1,98 +1,95 @@
 import { act, render } from "@testing-library/react";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "@/i18n";
-import { discardTrace, goTo } from "@/controller";
+import { discardTrace, goTo, run } from "@/controller";
 import { holdReplies, resetApp, startFixtureRun } from "@/test-support";
 import { useApp } from "@/store";
-import { command } from "@/trace/client";
-import { Console } from "./Console";
+import { command, startRun } from "@/trace/client";
+import type { OutputChunk } from "@/trace/types";
+import { Console, WINDOW } from "./Console";
 
 beforeEach(() => resetApp());
 
-// jsdom has no layout: give the virtualized list a 400px viewport and 20px rows.
+// jsdom has no layout: give the scroll area a 400px viewport and a 5000px content.
 const saved = {
-  offsetHeight: Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight"),
   clientHeight: Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight"),
   scrollHeight: Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight"),
 };
 beforeAll(() => {
-  Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
-    configurable: true,
-    get: (): number => 20,
-  });
   Object.defineProperty(Element.prototype, "clientHeight", { configurable: true, get: (): number => 400 });
-  Object.defineProperty(Element.prototype, "scrollHeight", {
-    configurable: true,
-    get(this: Element): number {
-      return Number.parseInt((this.firstElementChild as HTMLElement | null)?.style.height ?? "0", 10) || 400;
-    },
-  });
-  // jsdom does not scroll: scrollTo moves scrollTop and fires the scroll event the virtualizer listens to.
-  Element.prototype.scrollTo = function (this: Element, o?: ScrollToOptions | number) {
-    Object.defineProperty(this, "scrollTop", { configurable: true, writable: true, value: typeof o === "object" ? (o.top ?? 0) : 0 });
-    this.dispatchEvent(new Event("scroll"));
-  } as never;
+  Object.defineProperty(Element.prototype, "scrollHeight", { configurable: true, get: (): number => 5000 });
 });
 afterAll(() => {
-  if (saved.offsetHeight) Object.defineProperty(HTMLElement.prototype, "offsetHeight", saved.offsetHeight);
   if (saved.scrollHeight) Object.defineProperty(Element.prototype, "scrollHeight", saved.scrollHeight);
   if (saved.clientHeight) Object.defineProperty(Element.prototype, "clientHeight", saved.clientHeight);
 });
 
-const spans = (c: HTMLElement): HTMLElement[] => [...c.querySelectorAll<HTMLElement>("[data-index]")];
+const lines = (c: HTMLElement): HTMLElement[] => [...c.querySelectorAll<HTMLElement>("[data-line]")];
+const texts = (c: HTMLElement): string[] => lines(c).map((l) => l.textContent ?? "");
 const settle = (): Promise<void> => act(async () => void (await vi.waitFor(() => undefined)));
+
+/** Answers get_output from a stream of chunks (a count query has limit 1). */
+function serve(total: number, chunk: (i: number) => OutputChunk): void {
+  vi.mocked(command).mockImplementation((async (cmd: string, args: { offset: number; limit: number; upto: number }) => {
+    if (cmd !== "get_output") return null;
+    const all = Math.min(total, args.upto >= 0 ? total : 0);
+    const n = Math.max(0, Math.min(args.limit, all - args.offset));
+    return { total: all, chunks: Array.from({ length: n }, (_, i) => chunk(args.offset + i)) };
+  }) as never);
+}
 
 describe("console (F36)", () => {
   test("shows what the program wrote before the current step: chunks with step < cur", async () => {
     const b = await startFixtureRun("exception");
     const { container } = render(<Console />);
     await settle();
-    expect(spans(container)).toHaveLength(0);
+    expect(lines(container)).toHaveLength(0);
     expect(container.textContent).toContain("The program output appears here.");
 
     // The chunk of step 11 is written after step 11: it is not there yet at step 11
     await act(() => goTo(11));
     await settle();
-    expect(spans(container)).toHaveLength(0);
+    expect(lines(container)).toHaveLength(0);
     expect(b.log.filter((l) => l.cmd === "get_output").every((l) => (l.args.upto as number) < 11)).toBe(true);
 
     await act(() => goTo(12));
-    await vi.waitFor(() => expect(spans(container)).toHaveLength(1));
+    await vi.waitFor(() => expect(texts(container)).toEqual(["caught list index out of range"]));
     const sent = b.log.filter((l) => l.cmd === "get_output" && l.args.upto === 11).map((l) => l.args);
     expect(sent).toEqual([
       { runId: 1, upto: 11, offset: 0, limit: 1 },
       { runId: 1, upto: 11, offset: 0, limit: 200 },
     ]);
-    expect(spans(container)[0]?.textContent).toBe("caught list index out of range\n");
 
     await act(() => goTo(10));
-    await vi.waitFor(() => expect(spans(container)).toHaveLength(0));
+    await vi.waitFor(() => expect(lines(container)).toHaveLength(0));
   });
 
   test("the output of the line just executed (step cur - 1) is highlighted, and only that", async () => {
     await startFixtureRun("exception");
     const { container } = render(<Console />);
+    const lit = (): boolean => (container.querySelector("[data-step]")?.className ?? "").includes("bg-accent-soft");
     await act(() => goTo(12));
-    await vi.waitFor(() => expect(spans(container)).toHaveLength(1));
-    expect(spans(container)[0]?.className).toContain("bg-accent-soft");
+    await vi.waitFor(() => expect(lines(container)).toHaveLength(1));
+    expect(lit()).toBe(true);
     await act(() => goTo(13));
-    await vi.waitFor(() => expect(spans(container)[0]?.className).not.toContain("bg-accent-soft"));
+    await vi.waitFor(() => expect(lit()).toBe(false));
     await act(() => goTo(11));
-    await vi.waitFor(() => expect(spans(container)).toHaveLength(0));
+    await vi.waitFor(() => expect(lines(container)).toHaveLength(0));
     await act(() => goTo(12));
-    await vi.waitFor(() => expect(spans(container)[0]?.className).toContain("bg-accent-soft"));
+    await vi.waitFor(() => expect(lit()).toBe(true));
   });
 
   test("the last step of a finished run also shows the chunks tagged with it (the traceback), highlighted", async () => {
     await startFixtureRun("exception");
     const { container } = render(<Console />);
     await act(() => goTo(18));
-    await vi.waitFor(() => expect(spans(container)).toHaveLength(1));
+    await vi.waitFor(() => expect(lines(container)).toHaveLength(1));
     await act(() => goTo(19));
-    await vi.waitFor(() => expect(spans(container)).toHaveLength(2));
-    const [out, err] = spans(container);
+    await vi.waitFor(() => expect(container.textContent).toContain("Traceback"));
+    const spans = [...container.querySelectorAll<HTMLElement>("[data-step]")];
+    const out = spans[0];
+    const err = spans.find((x) => x.textContent?.includes("Traceback"));
     expect(out?.className).not.toContain("bg-accent-soft");
-    expect(err?.textContent).toContain("Traceback");
     expect(err?.className).toContain("bg-accent-soft");
     expect(err?.className).toContain("text-danger");
   });
@@ -103,58 +100,267 @@ describe("console (F36)", () => {
     await act(() => goTo(19));
     await settle();
     expect(b.log.findLast((l) => l.cmd === "get_output")?.args).toMatchObject({ upto: 18 });
-    expect(spans(container)).toHaveLength(1);
+    expect(lines(container)).toHaveLength(1);
   });
 
   test("stderr that is not an exception is not red", async () => {
     await startFixtureRun("exception");
     const { container } = render(<Console />);
     await act(() => goTo(19));
-    await vi.waitFor(() => expect(spans(container)).toHaveLength(2));
+    await vi.waitFor(() => expect(container.textContent).toContain("Traceback"));
     useApp.setState((s) => ({ run: s.run && { ...s.run, exceptions: [] } }));
-    await vi.waitFor(() => expect(spans(container)[1]?.className).not.toContain("text-danger"));
-    expect(spans(container)[1]?.className).toContain("italic");
-  });
-
-  test("follows the output: scrolls to the last chunk when the step changes", async () => {
-    await startFixtureRun("exception");
-    const { container } = render(<Console />);
-    await act(() => goTo(12));
-    await vi.waitFor(() => expect(spans(container)).toHaveLength(1));
-    const scroller = container.querySelector<HTMLElement>("[data-testid=console]");
-    expect(scroller).not.toBeNull();
-    expect(spans(container)[0]?.textContent).toBe("caught list index out of range\n");
+    const err = (): HTMLElement | undefined => [...container.querySelectorAll<HTMLElement>("[data-step]")].find((x) => x.textContent?.includes("Traceback"));
+    await vi.waitFor(() => expect(err()?.className).not.toContain("text-danger"));
+    expect(err()?.className).toContain("italic");
   });
 
   test("the raw tracer output section appears only when there is some", async () => {
     await startFixtureRun("exception");
     const { container } = render(<Console />);
     await act(() => goTo(12));
-    await vi.waitFor(() => expect(spans(container)).toHaveLength(1));
+    await vi.waitFor(() => expect(lines(container)).toHaveLength(1));
     expect(container.textContent).not.toContain("Tracer output");
     await act(async () => useApp.setState((s) => ({ run: s.run && { ...s.run, raw: "tracer says hi" } })));
     expect(container.textContent).toContain("Tracer output");
     expect(container.querySelector("pre")?.textContent).toBe("tracer says hi");
   });
+});
 
-  test("a long output is virtualized: it counts with a one-chunk query and fetches only the visible pages", async () => {
+describe("lines follow newline characters, not chunks (review frontend#11)", () => {
+  test("print('A', end='') then print('B') shows AB on one line", async () => {
     await startFixtureRun("exception");
-    const total = 2_000_000;
-    vi.mocked(command).mockImplementation((async (cmd: string, args: { offset: number; limit: number }) => {
-      if (cmd !== "get_output") return null;
-      const n = Math.max(0, Math.min(args.limit, total - args.offset));
-      return { total, chunks: Array.from({ length: n }, (_, i) => ({ step: 1, stream: 1, text: `line ${args.offset + i}\n` })) };
-    }) as never);
+    serve(2, (i) => (i === 0 ? { step: 5, stream: 1, text: "A" } : { step: 6, stream: 1, text: "B\n" }));
     const { container } = render(<Console />);
     await act(() => goTo(12));
-    // The end of the output is in view: the last line is shown, the first one never was fetched.
-    await vi.waitFor(() => expect(container.textContent).toContain(`line ${total - 1}`));
+    await vi.waitFor(() => expect(texts(container)).toEqual(["AB"]));
+    // the spans keep their step: only the last executed line's text is highlighted
+    const spans = [...container.querySelectorAll<HTMLElement>("[data-step]")];
+    expect(spans.map((x) => x.dataset.step)).toEqual(["5", "6"]);
+    expect(spans.map((x) => x.className.includes("bg-accent-soft"))).toEqual([false, false]);
+  });
+
+  test("a line that continues on the next page is joined, and the next line starts after its newline", async () => {
+    await startFixtureRun("exception");
+    // 201 chunks: the first 200 have no newline, the last one ends the line
+    serve(201, (i) => ({ step: 1, stream: 1, text: i < 200 ? "x" : "end\nnext\n" }));
+    const { container } = render(<Console />);
+    await act(() => goTo(12));
+    await vi.waitFor(() => expect(texts(container)).toEqual(["x".repeat(200) + "end", "next"]));
+  });
+
+  test("a window that opens inside a line that began many pages before shows the whole line (review frontend#11)", async () => {
+    await startFixtureRun("exception");
+    // 1,000 chunks of 'x' without a newline, then the newline: five pages
+    serve(1001, (i) => ({ step: 1, stream: 1, text: i < 1000 ? "x" : "\n" }));
+    const { container } = render(<Console />);
+    await act(() => goTo(12));
+    await vi.waitFor(() => expect(texts(container)).toEqual(["x".repeat(1000)]));
+  });
+
+  test("the carried line is whole when the window is far from where the line began", async () => {
+    await startFixtureRun("exception");
+    const pagesBefore = WINDOW + 3;
+    const n = pagesBefore * 200 + 50; // a line of n chunks, ended by the last chunk
+    serve(n + 1, (i) => ({ step: 1, stream: 1, text: i < n ? "x" : "\n" }));
+    const { container } = render(<Console />);
+    await act(() => goTo(12));
+    await vi.waitFor(() => expect(texts(container)).toEqual(["x".repeat(n)]));
+  });
+
+  test("stdout and stderr text in one line keep their own style", async () => {
+    await startFixtureRun("exception");
+    serve(2, (i) => (i === 0 ? { step: 3, stream: 1, text: "out " } : { step: 4, stream: 2, text: "err\n" }));
+    const { container } = render(<Console />);
+    await act(() => goTo(12));
+    await vi.waitFor(() => expect(texts(container)).toEqual(["out err"]));
+    const [out, err] = [...container.querySelectorAll<HTMLElement>("[data-step]")];
+    expect(out?.className).not.toContain("italic");
+    expect(err?.className).toContain("italic");
+  });
+});
+
+describe("a very long output (review frontend#12)", () => {
+  const total = 2_000_004; // 400,000 px at 20px a line... the real console ran into the 33 million px limit
+  const text = (i: number): OutputChunk => ({ step: 1, stream: 1, text: `line ${i}\n` });
+
+  test("the end is reachable: a bounded window shows the last lines, with no tall element", async () => {
+    await startFixtureRun("exception");
+    serve(total, text);
+    const { container } = render(<Console />);
+    await act(() => goTo(12));
+    await vi.waitFor(() => expect(texts(container).at(-1)).toBe(`line ${total - 1}`));
     const calls = vi.mocked(command).mock.calls.filter((c) => c[0] === "get_output").map((c) => c[1] as { offset: number; limit: number });
     expect(calls[0]).toMatchObject({ offset: 0, limit: 1 });
     expect(calls.every((c) => c.limit <= 200)).toBe(true);
-    expect(calls.length).toBeLessThan(10);
+    expect(calls.length).toBeLessThan(WINDOW + 8);
+    expect(lines(container).length).toBeLessThanOrEqual(WINDOW * 200);
+    // no element is sized by the number of chunks
+    const heights = [...container.querySelectorAll<HTMLElement>("*")].map((el) => Number.parseFloat(el.style.height || "0"));
+    expect(Math.max(...heights)).toBeLessThan(100_000);
     expect(container.textContent).not.toContain("line 0\n");
-    expect(spans(container).length).toBeLessThan(60);
+  });
+
+  test("scrolling to the top slides the window to the earlier pages, which stay bounded", async () => {
+    await startFixtureRun("exception");
+    serve(total, text);
+    const { container } = render(<Console />);
+    await act(() => goTo(12));
+    await vi.waitFor(() => expect(texts(container).at(-1)).toBe(`line ${total - 1}`));
+    const el = container.querySelector<HTMLElement>("[data-testid=console]") as HTMLElement;
+    const firstShown = Number(texts(container)[0]?.slice(5));
+    const pages = Math.ceil(total / 200); // 10,001: the last page holds 4 chunks
+    expect(firstShown).toBe((pages - WINDOW) * 200);
+    Object.defineProperty(el, "scrollTop", { configurable: true, writable: true, value: 0 });
+    await act(async () => void el.dispatchEvent(new Event("scroll")));
+    await vi.waitFor(() => expect(Number(texts(container)[0]?.slice(5))).toBe((pages - WINDOW - 1) * 200));
+    expect(lines(container).length).toBeLessThanOrEqual(WINDOW * 200);
+    expect(texts(container).at(-1)).toBe(`line ${(pages - 1) * 200 - 1}`);
+    // and back down
+    Object.defineProperty(el, "scrollTop", { configurable: true, writable: true, value: 5000 - 400 });
+    await act(async () => void el.dispatchEvent(new Event("scroll")));
+    await vi.waitFor(() => expect(texts(container).at(-1)).toBe(`line ${total - 1}`));
+  });
+
+  test("the page cache has a byte budget: pages far from the window are dropped", async () => {
+    await startFixtureRun("exception");
+    // a step n has n * 5,000 chunks of 200 characters: every step is a window far from the last one
+    const big = "x".repeat(200);
+    vi.mocked(command).mockImplementation((async (cmd: string, args: { offset: number; limit: number; upto: number }) => {
+      if (cmd !== "get_output") return null;
+      const all = (args.upto + 1) * WINDOW * 200;
+      const n = Math.max(0, Math.min(args.limit, all - args.offset));
+      return { total: all, chunks: Array.from({ length: n }, () => ({ step: 1, stream: 1, text: big })) };
+    }) as never);
+    const { container } = render(<Console />);
+    const pageCalls = (): number => vi.mocked(command).mock.calls.filter((c) => c[0] === "get_output" && (c[1] as { limit: number }).limit === 200).length;
+    for (let n = 2; n <= 7; n++) {
+      await act(() => goTo(n));
+      await vi.waitFor(() => expect(container.querySelectorAll("[data-line]").length).toBeGreaterThan(0));
+      await settle();
+    }
+    // the window of the step just visited is still cached, the first one was dropped long ago
+    let mark = pageCalls();
+    await act(() => goTo(7));
+    await settle();
+    expect(pageCalls()).toBe(mark);
+    mark = pageCalls();
+    await act(() => goTo(2));
+    await settle();
+    expect(pageCalls()).toBeGreaterThan(mark);
+    expect(container.querySelectorAll("[data-line]").length).toBeGreaterThan(0);
+    expect(useApp.getState().error).toBeNull();
+  }, 20_000);
+});
+
+/**
+ * jsdom has no scrolling: `scrollTop` keeps what is written to it, and rows are 20 px lines from the top of the
+ * content, in a 400 px scroller at the top of the page. `sets` records every write.
+ */
+function fakeScroll(): { sets: number[]; restore: () => void } {
+  const top = new WeakMap<Element, number>();
+  const sets: number[] = [];
+  const realTop = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
+  const realRect = Element.prototype.getBoundingClientRect;
+  Object.defineProperty(Element.prototype, "scrollTop", {
+    configurable: true,
+    get(this: Element): number {
+      return top.get(this) ?? 0;
+    },
+    set(this: Element, v: number) {
+      top.set(this, v);
+      sets.push(v);
+    },
+  });
+  const box = (t: number, h: number): DOMRect => ({ top: t, bottom: t + h, left: 0, right: 100, x: 0, y: t, width: 100, height: h, toJSON: () => ({}) });
+  Element.prototype.getBoundingClientRect = function (this: Element): DOMRect {
+    if (this.getAttribute("data-testid") === "console") return box(0, 400);
+    const scroller = this.closest("[data-testid=console]");
+    if (scroller && this.hasAttribute("data-line")) {
+      // one chunk is one line in these tests, and its key starts with the chunk index: no scan over the rows
+      const index = Number.parseInt(this.getAttribute("data-line") ?? "0", 10) - Number.parseInt(scroller.querySelector("[data-line]")?.getAttribute("data-line") ?? "0", 10);
+      return box(index * 20 - (top.get(scroller) ?? 0), 20);
+    }
+    return realRect.call(this);
+  };
+  return {
+    sets,
+    restore: () => {
+      if (realTop) Object.defineProperty(Element.prototype, "scrollTop", realTop);
+      Element.prototype.getBoundingClientRect = realRect;
+    },
+  };
+}
+
+describe("scrolling follows the output and holds its place (review frontend#12)", () => {
+  const total = 2_000_004;
+  const text = (i: number): OutputChunk => ({ step: 1, stream: 1, text: `line ${i}\n` });
+
+  test("after the last page is drawn the scroller is put at its end, so the last lines are the ones in view", async () => {
+    await startFixtureRun("exception");
+    serve(total, text);
+    const scroll = fakeScroll();
+    try {
+      const { container } = render(<Console />);
+      await act(() => goTo(12));
+      await vi.waitFor(() => expect(texts(container).at(-1)).toBe(`line ${total - 1}`));
+      expect(scroll.sets.at(-1)).toBe(5000); // scrollHeight
+    } finally {
+      scroll.restore();
+    }
+  });
+
+  test("a window that slides to the earlier output keeps the line under the top edge where it was", async () => {
+    await startFixtureRun("exception");
+    serve(total, text);
+    const scroll = fakeScroll();
+    try {
+      const { container } = render(<Console />);
+      await act(() => goTo(12));
+      await vi.waitFor(() => expect(texts(container).at(-1)).toBe(`line ${total - 1}`));
+      const el = container.querySelector<HTMLElement>("[data-testid=console]") as HTMLElement;
+      el.scrollTop = 0; // the user scrolled to the top
+      const before = lines(container)[1] as HTMLElement; // the second visible line is the anchor
+      const key = before.dataset.line;
+      const offset = (): number => (container.querySelector(`[data-line="${key}"]`) as HTMLElement).getBoundingClientRect().top - el.getBoundingClientRect().top;
+      expect(offset()).toBe(20);
+      const firstBefore = texts(container)[0];
+      await act(async () => void el.dispatchEvent(new Event("scroll")));
+      await vi.waitFor(() => expect(texts(container)[0]).not.toBe(firstBefore));
+      // a page of 200 lines came in above: the anchor moved 4,000 px down, and the scroll followed it
+      expect(offset()).toBe(20);
+      expect(el.scrollTop).toBe(4000);
+    } finally {
+      scroll.restore();
+    }
+  });
+});
+
+describe("a window that does not fill the panel (review frontend#12)", () => {
+  // for r in range(40): for c in range(300): print('.', end=''); print()  -> 301 chunks a line, 12,040 chunks
+  const char = (i: number): OutputChunk => ({ step: 1, stream: 1, text: i % 301 === 300 ? "\n" : "." });
+
+  test("the window grows until it overflows, starts at a line boundary, and reaches the last line", async () => {
+    await startFixtureRun("exception");
+    serve(40 * 301, char);
+    // the content is as tall as its lines now: 20px each, in a 400px panel
+    const real = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight");
+    Object.defineProperty(Element.prototype, "scrollHeight", {
+      configurable: true,
+      get(this: Element): number {
+        return this.getAttribute("data-testid") === "console" ? this.querySelectorAll("[data-line]").length * 20 : 0;
+      },
+    });
+    try {
+      const { container } = render(<Console />);
+      await act(() => goTo(12));
+      await vi.waitFor(() => expect(lines(container).length).toBeGreaterThan(400 / 20));
+      // 25 pages are 16 lines: the window grew past that, and every line is whole
+      expect(lines(container).length).toBeLessThan(40);
+      expect(texts(container).every((t) => t === ".".repeat(300))).toBe(true);
+      expect(lines(container).at(-1)?.dataset.line).toBe(`${40 * 301 - 1 - 300}:0`);
+    } finally {
+      if (real) Object.defineProperty(Element.prototype, "scrollHeight", real);
+    }
   });
 });
 
@@ -163,15 +369,61 @@ describe("step changes", () => {
     await startFixtureRun("exception");
     const { container } = render(<Console />);
     await act(() => goTo(13));
-    await vi.waitFor(() => expect(spans(container)).toHaveLength(1));
+    await vi.waitFor(() => expect(lines(container)).toHaveLength(1));
     const h = holdReplies((c) => c === "get_output");
     await act(() => goTo(14));
     await vi.waitFor(() => expect(h.held.length).toBeGreaterThan(0));
-    expect(spans(container)).toHaveLength(1);
+    expect(lines(container)).toHaveLength(1);
     expect(container.textContent).not.toContain("The program output appears here.");
     await act(async () => h.release());
     await settle();
-    expect(spans(container)).toHaveLength(1);
+    expect(lines(container)).toHaveLength(1);
+  });
+
+  test("a rewind never shows the output of steps after the new one, not even while the count is pending (review frontend#15)", async () => {
+    await startFixtureRun("exception");
+    const { container } = render(<Console />);
+    await act(() => goTo(19));
+    await vi.waitFor(() => expect(container.textContent).toContain("Traceback"));
+    const h = holdReplies((c) => c === "get_output");
+    await act(() => goTo(13)); // upto 12: the traceback (step 19) and nothing else of the later steps may stay
+    await vi.waitFor(() => expect(h.held.length).toBeGreaterThan(0));
+    expect(container.textContent).not.toContain("Traceback");
+    await act(() => goTo(5)); // upto 4: nothing was written yet
+    await settle();
+    expect(container.textContent).not.toContain("Traceback");
+    expect(container.textContent).not.toContain("caught list index");
+    expect(container.textContent).toContain("Loading output");
+    await act(async () => h.release());
+    await settle();
+    expect(container.textContent).not.toContain("Traceback");
+    expect(container.textContent).toContain("The program output appears here.");
+  });
+});
+
+describe("a new run", () => {
+  test("shows nothing of the previous run's output while its own first get_output is pending", async () => {
+    const b = await startFixtureRun("exception");
+    const { container } = render(<Console />);
+    await act(() => goTo(12));
+    await vi.waitFor(() => expect(texts(container)).toEqual(["caught list index out of range"]));
+    vi.mocked(startRun).mockImplementation(async (_cfg, onEvent) => {
+      b.emit = onEvent;
+      return 2;
+    });
+    await act(() => run());
+    await act(async () => {
+      b.emit({ t: "progress", steps: 20 });
+      b.emit({ t: "done", status: "ok", steps: 20 });
+    });
+    await vi.waitFor(() => expect(useApp.getState().cur).toBe(0));
+    const h = holdReplies((c) => c === "get_output");
+    await act(() => goTo(12));
+    await vi.waitFor(() => expect(h.held.length).toBeGreaterThan(0));
+    expect(container.textContent).not.toContain("caught list index");
+    expect(lines(container)).toHaveLength(0);
+    await act(async () => h.release());
+    await settle();
   });
 });
 
@@ -222,6 +474,6 @@ describe("late replies", () => {
     await act(async () => pending.get("11:1")?.(count(5))); // late: must not change the count
     await settle();
     expect(container.textContent).toContain("answer of step 13");
-    expect(spans(container)).toHaveLength(1);
+    expect(lines(container)).toHaveLength(1);
   });
 });

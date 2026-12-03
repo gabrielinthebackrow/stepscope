@@ -2,6 +2,9 @@
 // While one is open the app shortcuts are off (App.tsx) and the page behind is inert.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+/** Open modals, oldest first: only the last one handles the keyboard. */
+const stack: unknown[] = [];
+
 interface Props {
   onCancel: () => void;
   labelledBy: string;
@@ -17,7 +20,14 @@ export function Modal({ onCancel, labelledBy, role = "alertdialog", className, c
   useEffect(() => () => (opener instanceof HTMLElement ? opener.focus() : undefined), [opener]);
 
   useEffect(() => {
+    stack.push(box);
+    return () => void stack.splice(stack.indexOf(box), 1);
+  }, []);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
+      // A key another modal already handled (it ran first, and may have unmounted since) is not handled twice.
+      if (e.defaultPrevented || stack.at(-1) !== box) return;
       if (e.key === "Escape") {
         e.preventDefault();
         onCancel();

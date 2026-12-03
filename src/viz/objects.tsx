@@ -1,5 +1,5 @@
 // One renderer per HeapObject kind (F26-F30).
-import { useContext, type ReactNode } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import type {
@@ -14,8 +14,9 @@ import type {
   SequenceObject,
   Value,
 } from "@/trace/types";
-import { VizContext } from "./context";
-import { attrChanged, entryChanged, itemChanged } from "./diff";
+import { VizContext, type VizCtx } from "./context";
+import { attrChanged, entryChanged, itemChanged, same } from "./diff";
+import { BOX_MAX_W } from "./size";
 import { CellView, ValueView } from "./values";
 
 function Head({ label, chips = [] }: { label: ReactNode; chips?: (string | number)[] }) {
@@ -298,16 +299,39 @@ function Body({ obj, prev }: { obj: HeapObject; prev?: HeapObject }) {
   }
 }
 
-export function ObjectBox({ oid, obj }: { oid: Oid; obj: HeapObject }) {
-  const { prev, changes, flash, selectedOid } = useContext(VizContext);
-  const prevObj = prev?.heap[String(oid)];
-  return (
-    <div
-      className={cn("viz-box w-max", changes.objects.has(oid) && flash)}
-      data-oid={oid}
-      data-selected={selectedOid === oid}
-    >
-      <Body obj={obj} prev={prevObj} />
-    </div>
-  );
+interface BoxProps {
+  oid: Oid;
+  obj: HeapObject;
+  /** The object at the previous step: only read (and compared) when `flash` is set. */
+  prev: HeapObject | undefined;
+  /** The flash class when the object changed at this step, else an empty string. */
+  flash: string;
+  selected: boolean;
 }
+
+/**
+ * A card does not depend on the rest of the scene: it draws again only when its own content, its flash or its
+ * selection change, so a step that changes one variable does not rebuild the other 600 cards (N2).
+ */
+export const ObjectBox = memo(
+  function ObjectBox({ oid, obj, prev, flash, selected }: BoxProps) {
+    // The items read the flash class from the context: the card gives them its own, which only changes with `flash`.
+    const ctx = useMemo<VizCtx>(
+      () => ({ prev: null, changes: { vars: new Set(), objects: new Set() }, flash, selected: null, selectedOid: null, select: () => undefined }),
+      [flash],
+    );
+    return (
+      <VizContext.Provider value={ctx}>
+        <div
+          className={cn("viz-box w-max", flash)}
+          data-oid={oid}
+          data-selected={selected}
+          style={obj.k === "ndarray" || obj.k === "dataframe" || obj.k === "series" ? undefined : { maxWidth: BOX_MAX_W }}
+        >
+          <Body obj={obj} prev={prev} />
+        </div>
+      </VizContext.Provider>
+    );
+  },
+  (a, b) => a.oid === b.oid && a.flash === b.flash && a.selected === b.selected && (a.obj === b.obj || same(a.obj, b.obj)) && (b.flash === "" || a.prev === b.prev || same(a.prev, b.prev)),
+);

@@ -435,12 +435,15 @@ class Encoder:
                         dead_end = stop[id(t)] = issubclass(t, STOPS)  # the repr never reaches what these hold
                 if dead_end is None:
                     return True
+                # Not GC tracked, so never expanded: what these hold is looked at here.
+                if not viewers.tz_safe(r) or viewers.holds_objects(r):
+                    return True
                 if dead_end or id(r) in seen:
                     continue
                 seen.add(id(r))
                 if len(seen) > REPR_WORK:
                     return True
-                if is_tracked(r):
+                if is_tracked(r) or issubclass(t, CONTAINERS):  # an untracked one may hold a datetime
                     todo.append(r)
         return False
 
