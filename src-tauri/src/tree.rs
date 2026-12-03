@@ -61,7 +61,7 @@ mod imp {
     #[cfg(target_os = "linux")]
     fn members(tag: &str) -> std::collections::HashSet<i32> {
         use std::collections::{HashMap, HashSet};
-        let needle = format!("{}={tag}\0", super::TAG_VAR).into_bytes();
+        let needle = format!("{}={tag}", super::TAG_VAR).into_bytes();
         let mut children: HashMap<i32, Vec<i32>> = HashMap::new();
         let mut found = HashSet::new();
         let Ok(entries) = std::fs::read_dir("/proc") else {
@@ -86,7 +86,7 @@ mod imp {
                 }
             }
             let environ = std::fs::read(entry.path().join("environ")).unwrap_or_default();
-            if environ.windows(needle.len()).any(|w| w == needle) {
+            if environ.split(|b| *b == 0).any(|entry| entry == needle) {
                 found.insert(pid);
             }
         }

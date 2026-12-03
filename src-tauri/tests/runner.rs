@@ -1366,3 +1366,76 @@ async fn concurrent_timeline_requests_match_a_sequential_one() {
         assert_eq!(task.await.unwrap(), sequential);
     }
 }
+
+#[tokio::test]
+async fn a_database_that_cannot_be_created_ends_as_a_storage_error() {
+    // The tracer reports the failure before any step exists, then ends with `done`, or dies.
+    let storage = "send(t='storage_error', steps=0, message='disk I/O error')\n";
+    for tail in [
+        "send(t='done', status='error', steps=0)\n",
+        // A wrong count in `done` cannot make missing steps readable.
+        "send(t='done', status='error', steps=5)\n",
+        "os._exit(1)\n",
+        // A `done` that claims success cannot hide the failure.
+        "send(t='done', status='ok', steps=5)\n",
+    ] {
+        let (_h, _id, mut events) = run_fake(&format!("hello()\n{storage}{tail}")).await;
+        let done = events.done().await;
+        assert_eq!(
+            (status_of(&done), steps_of(&done)),
+            ("error", 0),
+            "{tail}: {:?}",
+            events.seen
+        );
+        let errors: Vec<_> = events
+            .seen
+            .iter()
+            .filter(
+                |e| matches!(e, RunEvent::Error { message } if message.contains("disk I/O error")),
+            )
+            .collect();
+        assert_eq!(errors.len(), 1, "{tail}: {:?}", events.seen);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn stop_spares_a_process_whose_environment_only_contains_the_marker() {
+    let h = Harness::new();
+    // The program reports its own run's tag, so parallel tests cannot supply another one.
+    let (id, mut events) = h
+        .run_source(
+            "import os, time\nopen('tag', 'w').write(os.environ['STEPSCOPE_RUN'])\nwhile True:\n    time.sleep(0.01)\n",
+        )
+        .await;
+    let tag = wait_for_file(&h.root().join("tag")).await;
+    events.until(is_progress).await;
+    let value = format!("x{}={tag}", stepscope_lib::tree::TAG_VAR);
+    // Same text as the real entry, but as the tail of another variable.
+    let mut sibling = std::process::Command::new("sleep")
+        .arg("300")
+        .env("OTHER", &value)
+        .spawn()
+        .unwrap();
+    // Same text as the real entry plus a suffix, as its own entry.
+    let mut suffixed = std::process::Command::new("sleep")
+        .arg("300")
+        .env(stepscope_lib::tree::TAG_VAR, format!("{tag}-x"))
+        .spawn()
+        .unwrap();
+    h.runner.get(id).unwrap().stop().await;
+    assert_eq!(status_of(&events.done().await), "stopped");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        sibling.try_wait().unwrap().is_none(),
+        "the sibling was killed"
+    );
+    assert!(
+        suffixed.try_wait().unwrap().is_none(),
+        "the suffixed sibling was killed"
+    );
+    sibling.kill().unwrap();
+    sibling.wait().unwrap();
+    suffixed.kill().unwrap();
+    suffixed.wait().unwrap();
+}

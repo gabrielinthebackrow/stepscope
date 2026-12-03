@@ -231,7 +231,7 @@ impl Run {
         if let RunEvent::Done { status, steps, .. } = &mut done {
             *steps = committed.unwrap_or(*steps);
             st.readable = *steps;
-            if st.storage_error && status == "crashed" {
+            if st.storage_error && (status == "crashed" || status == "ok") {
                 *status = "error".into();
             }
         }
@@ -365,7 +365,7 @@ impl Run {
                 let field = |k: &str| msg.get(k).cloned();
                 let status: String = msg["status"].as_str().unwrap_or("error").into();
                 // After an error the tracer's count can include steps that were not written.
-                let steps = if status == "error" {
+                let steps = if status == "error" || st.storage_error {
                     st.readable
                 } else {
                     steps
