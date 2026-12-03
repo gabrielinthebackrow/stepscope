@@ -3,11 +3,11 @@ import { Maximize, ZoomIn, ZoomOut } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useApp } from "@/store";
-import type { HeapObject } from "@/trace/types";
+import type { HeapObject, State } from "@/trace/types";
 import { VizContext, type VizCtx } from "./context";
 import { diffStates } from "./diff";
 import { Frames } from "./Frames";
-import { childRefs, extent, layout, slotXY, UNIT_H, UNIT_W } from "./layout";
+import { childRefs, extent, GAP_X, layout, rootRefs, slotXY, UNIT_H, UNIT_W, type Memory, type Slot } from "./layout";
 import { ObjectBox } from "./objects";
 import { estimate } from "./size";
 
@@ -31,16 +31,56 @@ const HEAP_X = 256 + 96;
 const MARGIN = 300;
 
 /** Where the references of an object sit inside its card: its structure with every plain value reduced to a dot. */
-const where = (obj: HeapObject): string =>
-  JSON.stringify(obj, (_, v: unknown) => (typeof v === "object" && v !== null && !Array.isArray(v) && !("r" in v) && "v" in v ? "." : v));
+const wheres = new WeakMap<HeapObject, string>();
+const where = (obj: HeapObject): string => {
+  let known = wheres.get(obj);
+  if (known === undefined) {
+    known = JSON.stringify(obj, (_, v: unknown) => (typeof v === "object" && v !== null && !Array.isArray(v) && !("r" in v) && "v" in v ? "." : v));
+    wheres.set(obj, known);
+  }
+  return known;
+};
+
+const NO_OBJECTS = new Set<number>();
+
+/** The last layout made: a step that changes only variables (the same heap, the same objects they refer to) has the same one. */
+/** The same objects under the same oids (a keyframe copies the index, not the objects). */
+function sameHeap(a: State["heap"], b: State["heap"]): boolean {
+  if (a === b) return true;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
+}
+
+let lastLayout: { memory: Memory; heap: State["heap"]; roots: string; slots: Map<number, Slot> } | null = null;
+function layoutOf(state: State, memory: Memory): Map<number, Slot> {
+  const roots = rootRefs(state).join(",");
+  if (lastLayout && lastLayout.memory === memory && sameHeap(lastLayout.heap, state.heap) && lastLayout.roots === roots) return lastLayout.slots;
+  const slots = layout(state, memory);
+  lastLayout = { memory, heap: state.heap, roots, slots };
+  return slots;
+}
 
 const clampZoom = (k: number): number => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, k));
 
-/** Bezier from a reference dot to the left edge of its object (or around, for a cycle). */
-function arrowPath(from: DOMRect, to: DOMRect, own: boolean): string {
+/**
+ * Path from a reference dot to the left edge of its object (or around, for a cycle). From an instance or class to
+ * another card, when a free line exists (`corridor`, x of a vertical line, see `corridorOf`), it is orthogonal: sideways
+ * out of the dot to that line, along it to the row of the target, sideways into the target from the side where the line
+ * is. Otherwise, and for an arrow to a card that is wholly on the left of its own card, it is a Bezier.
+ */
+function arrowPath(from: DOMRect, to: DOMRect, own: boolean, src: DOMRect | undefined, corridor: number | undefined): string {
   const x1 = from.x + from.width / 2;
   const y1 = from.y + from.height / 2;
   const ty = to.y + Math.min(16, to.height / 2);
+  if (!own && src && corridor !== undefined && to.x + to.width > src.x) {
+    const onRight = corridor > to.x + to.width / 2;
+    const x2 = onRight ? to.x + to.width + 1 : to.x - 1;
+    const r = Math.min(6, Math.abs(ty - y1) / 2);
+    const s = Math.sign(ty - y1);
+    const sx = Math.sign(corridor - x1);
+    const ex = Math.sign(x2 - corridor);
+    return `M${x1},${y1} H${corridor - sx * r} Q${corridor},${y1} ${corridor},${y1 + s * r} V${ty - s * r} Q${corridor},${ty} ${corridor + ex * r},${ty} H${x2}`;
+  }
   if (own) {
     const x2 = to.x + to.width / 2;
     return `M${x1},${y1} C${x1 + 60},${y1 - 50} ${x2 + 60},${to.y - 50} ${x2},${to.y - 1}`;
@@ -71,7 +111,7 @@ export function Viz() {
   const fittedRun = useRef<number | null>(null);
 
   // The layout memory belongs to the run: positions are kept for the whole trace (F34).
-  const slots = useMemo(() => (snap ? layout(snap.state, memory) : null), [snap, memory]);
+  const slots = useMemo(() => (snap ? layoutOf(snap.state, memory) : null), [snap, memory]);
   const changes = useMemo(() => diffStates(prev?.state ?? null, snap?.state ?? { frames: [], heap: {} }), [prev, snap]);
 
   // The cells in view, with a margin: only their objects are in the DOM. An unknown viewport size shows all of them.
@@ -92,18 +132,19 @@ export function Viz() {
 
   // Objects in the DOM: those whose slot touches the range, and those that refer to one of them (their dots are the
   // start of arrows that end in view). An arrow to an object that is not drawn ends at its slot (see `measure`).
+  const heap = snap?.state.heap;
   const shown = useMemo(() => {
-    if (!range || !slots || !snap) return null;
+    if (!range || !slots || !heap) return null;
     const inRange = new Set<number>();
     for (const [oid, s] of slots) {
       if (s.col + s.w > range.c0 && s.col <= range.c1 && s.row + s.h > range.r0 && s.row <= range.r1) inRange.add(oid);
     }
     const out = new Set(inRange);
-    for (const [oid, obj] of Object.entries(snap.state.heap)) {
+    for (const [oid, obj] of Object.entries(heap)) {
       if (!out.has(Number(oid)) && childRefs(obj).some((c) => inRange.has(c))) out.add(Number(oid));
     }
     return out;
-  }, [range, slots, snap]);
+  }, [range, slots, heap]);
   const geometry = useRef({ slots, heap: snap?.state.heap });
   useLayoutEffect(() => {
     geometry.current = { slots, heap: snap?.state.heap };
@@ -157,6 +198,35 @@ export function Viz() {
     w.querySelectorAll("[data-oid]").forEach((b) => boxes.set((b as HTMLElement).dataset.oid ?? "", b));
     const key = useApp.getState().selected;
     const selKey = key ? `${key.fid}:${key.name}` : null;
+    // x of the vertical line of an orthogonal arrow between two cards of the grid: a line between grid columns that no card
+    // runs across between the rows of the two, with no card on the rows where the arrow leaves the source and enters the
+    // target between those cards and the line. The nearest such line to the source. None: the arrow stays a curve.
+    const corridorOf = (a: number, b: number, x0: number): number | undefined => {
+      const all = geometry.current.slots;
+      const sa = all?.get(a);
+      const sb = all?.get(b);
+      if (!all || !sa || !sb) return undefined;
+      const top = Math.min(sa.row, sb.row);
+      const bottom = Math.max(sa.row + sa.h, sb.row + 1);
+      const near = [...all].filter(([o, s]) => o !== a && o !== b && s.row < bottom && s.row + s.h > top).map(([, s]) => s);
+      if (near.length > 200) return undefined;
+      // On which side of a card a line is, and what is between them on the rows where the arrow touches that card.
+      const reaches = (card: typeof sa, r0: number, r1: number, line: number): boolean => {
+        const [lo, hi] = line >= card.col + card.w ? [card.col + card.w, line] : [line, card.col];
+        return near.every((s) => s.row >= r1 || s.row + s.h <= r0 || s.col >= hi || s.col + s.w <= lo);
+      };
+      const outside = (card: typeof sa, line: number): boolean => line >= card.col + card.w || line <= card.col;
+      const clear = (line: number): boolean =>
+        outside(sa, line) &&
+        outside(sb, line) &&
+        near.every((s) => s.col >= line || s.col + s.w <= line) &&
+        reaches(sa, sa.row, sa.row + sa.h, line) &&
+        reaches(sb, sb.row, sb.row + 1, line);
+      const lines = new Set([sa.col, sa.col + sa.w, sb.col, sb.col + sb.w, ...near.flatMap((s) => [s.col, s.col + s.w])]);
+      const away = (line: number): number => Math.min(Math.abs(line - sa.col), Math.abs(line - sa.col - sa.w));
+      const line = [...lines].sort((p, q) => away(p) - away(q) || q - p).find(clear);
+      return line === undefined ? undefined : x0 + line * UNIT_W - GAP_X / 2;
+    };
     const out: Arrow[] = [];
     w.querySelectorAll<HTMLElement>("[data-to]").forEach((dot) => {
       const oid = dot.dataset.to ?? "";
@@ -173,9 +243,12 @@ export function Viz() {
         const px = estimate(obj);
         to = new DOMRect(heapAt.x + x, heapAt.y + y, px.w, px.h);
       }
-      const own = dot.closest("[data-oid]") === box;
+      const card = dot.closest<HTMLElement>("[data-oid]");
       const from = rel(dot);
-      out.push({ d: arrowPath(from, to, own), active: selKey !== null && dot.dataset.sel === selKey });
+      // Only the children of an instance or a class have a free gap on their left (TDD 6.2); items of a sequence do not.
+      const kind = card ? geometry.current.heap?.[card.dataset.oid ?? ""]?.k : undefined;
+      const column = card && (kind === "instance" || kind === "class") ? rel(card) : undefined;
+      out.push({ d: arrowPath(from, to, card === box, column, column ? corridorOf(Number(card?.dataset.oid), Number(oid), heapAt.x) : undefined), active: selKey !== null && dot.dataset.sel === selKey });
     });
     out.sort((a, b) => Number(a.active) - Number(b.active));
     // The same arrows again (most steps move none): keep the state, so React does not draw 600 paths for nothing.
@@ -194,10 +267,11 @@ export function Viz() {
 
   // Measuring after each render and setting state before paint is the canonical use of a layout effect.
   // The cards on screen. Both effects below run again only when this changes, not at every step.
+  const fids = snap?.state.frames.map((f) => f.fid).join(",");
   const boxKey = useMemo(() => {
-    const cards = shown ? [...shown].sort((a, b) => a - b) : Object.keys(snap?.state.heap ?? {});
-    return `${snap?.state.frames.map((f) => f.fid).join(",")}|${cards.join(",")}`;
-  }, [shown, snap]);
+    const cards = shown ? [...shown].sort((a, b) => a - b) : Object.keys(heap ?? {});
+    return `${fids}|${cards.join(",")}`;
+  }, [shown, heap, fids]);
   // Reading the position of 600 dots forces a layout, which is most of the cost of a step: it is done only when
   // something that moves an arrow changed. A size change (a value that gets wider) is reported by the observer below.
   const shape = useMemo(() => {
@@ -281,6 +355,32 @@ export function Viz() {
   const area = useMemo(() => extent(slots?.values() ?? []), [slots]);
   const grid = GRID * view.k;
 
+  // The cards. A step that changes no object and moves no card (the same heap, only variables changed) keeps them as they were.
+  const objectsChanged = changes.objects.size > 0;
+  const flashed = objectsChanged ? changes.objects : NO_OBJECTS;
+  const flashClass = objectsChanged ? ctx.flash : "";
+  const prevHeap = objectsChanged ? prev?.state.heap : undefined;
+  const cards = useMemo(
+    () =>
+      Object.entries(heap ?? {}).map(([oid, obj]) => {
+        const s = slots?.get(Number(oid)) ?? { row: 0, col: 0, w: 1, h: 1 };
+        if (shown && !shown.has(Number(oid))) return null;
+        const { x, y } = slotXY(s);
+        return (
+          <div key={oid} className="absolute" data-slot style={{ left: x, top: y, contain: "layout style" }}>
+            <ObjectBox
+              oid={Number(oid)}
+              obj={obj}
+              prev={prevHeap?.[oid]}
+              flash={flashed.has(Number(oid)) ? flashClass : ""}
+              selected={selectedOid === Number(oid)}
+            />
+          </div>
+        );
+      }),
+    [heap, slots, shown, prevHeap, flashed, flashClass, selectedOid],
+  );
+
   return (
     <div
       ref={viewport}
@@ -291,30 +391,18 @@ export function Viz() {
       onPointerUp={onPointerUp}
     >
       {snap && slots ? (
-        <VizContext.Provider value={ctx}>
+        <>
           <div
             ref={world}
             className="absolute top-0 left-0 flex items-start gap-24"
             style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`, transformOrigin: "0 0" }}
           >
-            <Frames frames={snap.state.frames} />
+            {/* Only the frames read this context: the cards have their own (ObjectBox), so a step does not walk all of them. */}
+            <VizContext.Provider value={ctx}>
+              <Frames frames={snap.state.frames} />
+            </VizContext.Provider>
             <div className="relative shrink-0" data-heap style={{ width: area.width, height: area.height }}>
-              {Object.entries(snap.state.heap).map(([oid, obj]) => {
-                const s = slots.get(Number(oid)) ?? { row: 0, col: 0, w: 1, h: 1 };
-                if (shown && !shown.has(Number(oid))) return null;
-                const { x, y } = slotXY(s);
-                return (
-                  <div key={oid} className="absolute" data-slot style={{ left: x, top: y, contain: "layout style" }}>
-                    <ObjectBox
-                      oid={Number(oid)}
-                      obj={obj}
-                      prev={prev?.state.heap[oid]}
-                      flash={changes.objects.has(Number(oid)) ? ctx.flash : ""}
-                      selected={selectedOid === Number(oid)}
-                    />
-                  </div>
-                );
-              })}
+              {cards}
             </div>
             <svg className="pointer-events-none absolute top-0 left-0 size-px overflow-visible" aria-hidden>
               <defs>
@@ -345,7 +433,7 @@ export function Viz() {
               ))}
             </svg>
           </div>
-        </VizContext.Provider>
+        </>
       ) : (
         <div className="absolute inset-0 flex items-center justify-center text-[13px] text-muted">{t("viz.empty")}</div>
       )}

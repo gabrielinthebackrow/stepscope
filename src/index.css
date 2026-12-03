@@ -107,6 +107,10 @@ button {
     @apply rounded-lg border border-border bg-surface font-mono text-[12px] select-text;
     box-shadow: var(--shadow);
   }
+  /* A card the user opened (the attributes of an opaque object) is bigger than the room it was given: it is drawn over its neighbours until it is closed. */
+  [data-slot]:has(details[open]) {
+    z-index: 1;
+  }
   .viz-box[data-selected="true"] {
     @apply border-accent;
     box-shadow: 0 0 0 3px var(--accent-soft);

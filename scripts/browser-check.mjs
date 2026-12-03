@@ -5,7 +5,11 @@
 //   2. dragging over the timeline asks the backend for no more steps than the pointer moved (frontend#8);
 //   3. the console of a 2,000,004-chunk output reaches its last line and stays far below the 33,554,432 px limit of
 //      the browser, with a bounded DOM (frontend#12);
-//   4. a heap of 621 objects fits the window with every card inside it (frontend#13).
+//   4. a heap of 621 objects fits the window with every card inside it (frontend#13);
+//   5-6. an ordinary heap and a few small variables: whole cards, readable zoom, no overlap, no arrow over a card;
+//   7. linked lists and trees of instances: no overlap, no arrow over a card (but `cur` into a chain, deferred);
+//   8. an opened attribute list is drawn over its neighbours;
+//   9. a card that moved to grow returns to its place at a step seen before.
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -193,6 +197,53 @@ try {
     console.log(`     621 objects, cached step, key press to layout: p50 ${percentile(result.out, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms (${result.cards} cards, step shown: ${result.step})`);
     check(result.cards === 621 && result.step, "the 621 object grid is in view and the steps advanced");
     check(p95 < 16, "N2: a cached step updates in under 16 ms (p95) with 621 objects in view");
+    await page.close();
+  }
+
+  // 1b2. N2 with one list of 3,000 objects (its items wrap over many rows): a cached step that is shown again.
+  {
+    const page = await openState(
+      browser,
+      served.url,
+      `const heap = { "1": { k: "list", items: Array.from({ length: 3000 }, (_, i) => ({ r: i + 2 })), len: 3000 } };
+       for (let o = 2; o <= 3001; o++) heap[String(o)] = { k: "dict", entries: [[{ v: "a" }, { v: o }]], len: 1 };
+       const states = Array.from({ length: 120 }, (_, n) => ({
+         frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { xs: { r: 1 }, n: { v: n } } }],
+         heap,
+       }));
+       return { states };`,
+    );
+    const result = await page.evaluate(async () => {
+      const key = (k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+      const settle = () =>
+        new Promise((r) => {
+          const c = new MessageChannel();
+          c.port1.onmessage = r;
+          c.port2.postMessage(0);
+        });
+      key("Home");
+      await new Promise((r) => setTimeout(r, 200));
+      for (let i = 0; i < 100; i++) { // a first pass fills the cache
+        key("ArrowRight");
+        await settle();
+      }
+      key("Home");
+      await new Promise((r) => setTimeout(r, 300));
+      const out = [];
+      for (let i = 0; i < 100; i++) {
+        const t0 = performance.now();
+        key("ArrowRight");
+        await settle();
+        void document.body.offsetHeight;
+        out.push(performance.now() - t0);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      return { out, step: document.body.textContent.includes("101 / 120") };
+    });
+    const p95 = percentile(result.out, 0.95);
+    console.log(`     3,000 objects in one list, cached step, key press to layout: p50 ${percentile(result.out, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms (step shown: ${result.step})`);
+    check(result.step, "the steps advanced with 3,000 objects");
+    check(p95 < 16, "N2: a cached step updates in under 16 ms (p95) with a list of 3,000 objects");
     await page.close();
   }
 
@@ -449,6 +500,7 @@ try {
           const cards = [...document.querySelectorAll("[data-oid]")].map((c) => c.getBoundingClientRect());
           const inside = (r, x, y, m) => x > r.left + m && x < r.right - m && y > r.top + m && y < r.bottom - m;
           let n = 0;
+          const bad = [];
           const paths = [...document.querySelectorAll("path.arrow")];
           for (const path of paths) {
             const m = path.getScreenCTM();
@@ -462,11 +514,12 @@ try {
               const q = at(l);
               if (cards.some((r) => !own.includes(r) && inside(r, q.x, q.y, 3))) {
                 n++;
+                bad.push(path.getAttribute("d"));
                 break;
               }
             }
           }
-          return { n, arrows: paths.length };
+          return { n, arrows: paths.length, bad };
         })();
   // [number of variables, least zoom in %]: five to ten two-item lists, and a dozen
   for (const [count, least] of [[5, 80], [7, 80], [8, 70], [10, 60], [12, 50]]) {
@@ -483,6 +536,192 @@ try {
     console.log(`     ${count} small variables: ${o.cards} cards at ${o.zoom}, ${crossings.arrows} arrows, ${crossings.n} cross a card`);
     check(Number.parseInt(o.zoom, 10) >= least, `Fit leaves ${count} small variables at a readable zoom (at least ${least}%)`);
     check(crossings.arrows === count && crossings.n === 0, `no arrow of ${count} small variables runs over a card that is not its own`);
+    await page.close();
+  }
+
+  // 7. Linked lists and trees of instances: nothing overlaps and no arrow runs over a card that is not its own.
+  // (Not covered, see docs/plan-next-steps.md step 8: an arrow from a variable into the middle of a chain still crosses
+  // the nodes before it, and Fit shows these structures whole but small.)
+  const treeJs = (depth) =>
+    `const heap = {};
+     const total = 2 ** ${depth} - 1;
+     for (let o = 1; o <= total; o++) heap[String(o)] = { k: "instance", cls: "T", attrs: o < 2 ** ${depth - 1} ? { left: { r: 2 * o }, right: { r: 2 * o + 1 } } : { left: { v: null }, right: { v: null } } };
+     return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { root: { r: 1 } } }], heap };`;
+  // Trees whose nodes have strings of different widths (a search tree of names): a wide node reaches into the column
+  // of the children of the node above it. `kids[i]` are the children of node i + 1, `len[i]` the length of its value.
+  const namedTreeJs = (kids, len) =>
+    `const kids = ${JSON.stringify(kids)}, len = ${JSON.stringify(len)};
+     const heap = {};
+     kids.forEach((k, i) => { heap[String(i + 1)] = { k: "instance", cls: "T", attrs: { val: { v: "x".repeat(len[i]) }, ...Object.fromEntries(k.map((c, j) => ["c" + j, { r: c }])) } }; });
+     return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { root: { r: 1 } } }], heap };`;
+  const complete = (n) => Array.from({ length: n }, (_, i) => [2 * i + 2, 2 * i + 3].filter((c) => c <= n));
+  const wide = (n, node) => complete(n).map((_, i) => (i + 1 === node ? 20 : 3));
+  const listJs = (extraVars) =>
+    `const heap = {};
+     for (let o = 1; o <= 15; o++) heap[String(o)] = { k: "instance", cls: "Node", attrs: { val: { v: o }, next: o < 15 ? { r: o + 1 } : { v: null } } };
+     return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { head: { r: 1 }${extraVars} } }], heap };`;
+  const studentsJs = `const heap = { "1": { k: "list", items: [{ r: 2 }, { r: 3 }, { r: 4 }], len: 3 } };
+     for (let o = 2; o <= 4; o++) heap[String(o)] = { k: "instance", cls: "Student", attrs: { name: { v: "s" + o }, grade: { v: o } } };
+     return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { students: { r: 1 } } }], heap };`;
+  for (const [what, js, arrows, allowed] of [
+    ["a list of 3 instances (its item arrows stay Bezier curves, as before)", studentsJs, 4, 2],
+    ["a linked list of 15 nodes", listJs(""), 15, 0],
+    ["a linked list of 15 nodes with `cur` into the middle", listJs(", cur: { r: 8 }"), 16, 1],
+    ["a binary tree of depth 3 with a wide node", namedTreeJs(complete(7), wide(7, 3)), 7, 0],
+    ["a binary tree of depth 4 with a wide node", namedTreeJs(complete(15), wide(15, 3)), 15, 0],
+    ["a tree with a wide card under a node that has children", namedTreeJs([[2, 3, 6], [4, 7], [5], [], [], [], []], [1, 1, 1, 40, 1, 40, 40]), 7, 0],
+    ["a binary tree of depth 2", treeJs(2), 3, 0],
+    ["a binary tree of depth 3", treeJs(3), 7, 0],
+    ["a binary tree of depth 4", treeJs(4), 15, 0],
+  ]) {
+    const page = await openState(browser, served.url, js);
+    const o = await page.evaluate(overlaps);
+    const crossings = await page.evaluate(crossingsOf);
+    console.log(`     ${what}: ${o.cards} cards at ${o.zoom}, ${crossings.arrows} arrows, ${crossings.n} cross a card`);
+    check(o.n === 0, `no two cards of ${what} overlap`);
+    if (what.startsWith("a list of 3")) {
+      // Items of a sequence share the list's row: an orthogonal route would run through the cards between (TDD 6.2).
+      const d = await page.evaluate(() => [...document.querySelectorAll("path.arrow")].map((p) => p.getAttribute("d")));
+      check(d.every((x) => !/ H.* V/.test(x ?? "")), "no arrow of a list of instances is an orthogonal route");
+    }
+    check(crossings.arrows === arrows && crossings.n <= allowed, `at most ${allowed} arrow(s) of ${what} run over a card that is not their own`);
+    await page.close();
+  }
+
+  // 7b. The same structures as a user steps through them from step 0: every node first shows through a variable (`self`,
+  // `n = Node(i)`), is placed in the lane of the variables and keeps its place when it is linked (F34). The arrows between
+  // the stacked nodes go down the gap beside their column and cross no card.
+  {
+    const node = `(cls, attrs) => ({ k: "instance", cls, attrs })`;
+    const listStates = `const mk = ${node};
+       const states = [];
+       const heapOf = (n, linked) => Object.fromEntries(Array.from({ length: n }, (_, i) => [String(i + 1), mk("Node", { val: { v: i + 1 }, next: i + 1 < linked ? { r: i + 2 } : { v: null } })]));
+       for (let i = 1; i <= 15; i++) {
+         const vars = { head: { r: 1 }, n: { r: i }, ...(i > 1 ? { tail: { r: i - 1 } } : {}) };
+         states.push({ frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars }], heap: heapOf(i, i - 1) });
+         states.push({ frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars }], heap: heapOf(i, i) });
+       }
+       states.push({ frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { head: { r: 1 } } }], heap: heapOf(15, 15) });
+       return { states };`;
+    const bstStates = `const mk = ${node};
+       const names = ["mario", "anna", "zoe", "bruno", "carla", "luca", "piero"];
+       const parent = [null, [1, "left"], [1, "right"], [2, "right"], [4, "right"], [3, "left"], [6, "right"]];
+       const heapOf = (n, linked) => {
+         const heap = {};
+         for (let o = 1; o <= n; o++) heap[String(o)] = mk("Node", { key: { v: names[o - 1] }, left: { v: null }, right: { v: null } });
+         for (let o = 2; o <= linked; o++) { const [p, side] = parent[o - 1]; heap[String(p)].attrs[side] = { r: o }; }
+         return heap;
+       };
+       const states = [];
+       for (let i = 1; i <= 7; i++) {
+         const vars = { root: { r: 1 }, ...(i > 1 ? { n: { r: i } } : {}) };
+         states.push({ frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars }], heap: heapOf(i, i - 1) });
+         states.push({ frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars }], heap: heapOf(i, i) });
+       }
+       states.push({ frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { root: { r: 1 } } }], heap: heapOf(7, 7) });
+       return { states };`;
+    // A linked list class: the class cards (with their method cards beside them) and 8 nodes appended through `__init__`.
+    const classListStates = `const mk = ${node};
+       const methods = ["__init__", "append", "prepend", "find", "remove", "show"];
+       const base = { "1": { k: "class", name: "Node", bases: [], attrs: { __init__: { r: 100 } } }, "2": { k: "class", name: "LinkedList", bases: [], attrs: Object.fromEntries(methods.map((m, i) => [m, { r: 200 + i }])) }, "100": { k: "function", name: "__init__", qualname: "Node.__init__", params: ["self", "val"], line: 1 } };
+       methods.forEach((m, i) => { base[String(200 + i)] = { k: "function", name: m, qualname: "LinkedList." + m, params: ["self"], line: 2 }; });
+       const heapOf = (n, linked) => {
+         const heap = { ...base, "3": mk("LinkedList", { head: linked > 0 ? { r: 4 } : { v: null } }) };
+         for (let i = 1; i <= n; i++) heap[String(3 + i)] = mk("Node", { val: { v: i }, next: i < linked ? { r: 4 + i } : { v: null } });
+         return heap;
+       };
+       const mod = { fid: 1, name: "<module>", file_id: 0, line: 1, vars: { Node: { r: 1 }, LinkedList: { r: 2 }, ll: { r: 3 } } };
+       const states = [{ frames: [mod], heap: heapOf(0, 0) }];
+       for (let i = 1; i <= 8; i++) {
+         states.push({ frames: [mod, { fid: 2, name: "__init__", file_id: 0, line: 1, vars: { self: { r: 3 + i } } }], heap: heapOf(i, i - 1) });
+         states.push({ frames: [mod], heap: heapOf(i, i) });
+       }
+       return { states };`;
+    for (const [what, js, cards, arrows] of [
+      ["a linked list of 15 nodes built with n = Node(i); tail.next = n, stepped from step 0", listStates, 15, 15],
+      ["a binary tree of 7 names built by insert, stepped from step 0", bstStates, 7, 7],
+      ["a linked list class with method cards and 8 nodes appended through __init__, stepped from step 0", classListStates, 18, 18],
+    ]) {
+      const page = await openState(browser, served.url, js);
+      const steps = await page.evaluate((js) => new Function(js)().states.length, js);
+      for (let i = 1; i < steps; i++) {
+        await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
+        await page.waitForTimeout(30);
+      }
+      await page.getByRole("button", { name: "Fit to window" }).click();
+      await page.waitForTimeout(400);
+      const o = await page.evaluate(overlaps);
+      const crossings = await page.evaluate(crossingsOf);
+      console.log(`     ${what}: ${o.cards} cards at ${o.zoom}, ${crossings.arrows} arrows, ${crossings.n} cross a card`);
+      for (const d of crossings.bad ?? []) console.log(`       crossing: ${d}`);
+      check(o.cards === cards && o.n === 0, `no two cards of ${what} overlap`);
+      check(crossings.arrows === arrows && crossings.n === 0, `no arrow of ${what} runs over a card that is not its own`);
+      await page.close();
+    }
+  }
+
+  // 8. An opened attribute list (F29) is drawn over the cards near it: every row is on top, none is covered.
+  {
+    const page = await openState(
+      browser,
+      served.url,
+      `const attrs = Object.fromEntries(Array.from({ length: 7 }, (_, i) => ["field" + i, { v: i }]));
+       const heap = { "1": { k: "opaque", type: "SimpleNamespace", attrs }, "2": { k: "list", items: [{ v: 1 }, { v: 2 }], len: 2 } };
+       return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { ns: { r: 1 }, xs: { r: 2 } } }], heap };`,
+    );
+    await page.locator('[data-oid="1"] summary').click();
+    await page.waitForTimeout(200);
+    const rows = await page.evaluate(() => {
+      const own = document.querySelector('[data-oid="1"]');
+      const tds = [...own.querySelectorAll("tr td:first-child")];
+      const covered = tds.filter((td) => {
+        const r = td.getBoundingClientRect();
+        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("[data-oid]") !== own;
+      });
+      return { rows: tds.length, covered: covered.length };
+    });
+    console.log(`     opened SimpleNamespace next to a list: ${rows.rows} attribute rows, ${rows.covered} covered`);
+    check(rows.rows === 7 && rows.covered === 0, "no attribute row of an opened opaque object is covered by another card");
+    // Closed again, it stops covering: its slot is no longer raised and the list beside it is on top where they meet.
+    await page.locator('[data-oid="1"] summary').click();
+    await page.waitForTimeout(200);
+    const closed = await page.evaluate(() => {
+      const zIndex = getComputedStyle(document.querySelector('[data-oid="1"]').closest("[data-slot]")).zIndex;
+      const list = document.querySelector('[data-oid="2"]');
+      const r = list.getBoundingClientRect();
+      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("[data-oid]");
+      return { zIndex, listOnTop: top === list };
+    });
+    console.log(`     closed again: z-index ${closed.zIndex}, the list is on top: ${closed.listOnTop}`);
+    check(closed.zIndex !== "1" && closed.listOnTop, "a closed opaque card is not drawn over its neighbours any more");
+    await page.close();
+  }
+
+  // 9. Going back to a step shows a card where it was: it grew and moved at the next step (a card below blocked it).
+  {
+    const page = await openState(
+      browser,
+      served.url,
+      `const frames = [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { a: { r: 1 }, b: { r: 2 } } }];
+       const two = (n) => ({ frames, heap: { "1": { k: "list", items: Array.from({ length: n }, (_, i) => ({ v: i })), len: n }, "2": { k: "list", items: [{ v: 0 }], len: 1 } } });
+       return { states: [two(3), two(60), two(3)] };`,
+    );
+    const key = (k) => page.evaluate((k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })), k);
+    const top = async () => {
+      await page.waitForTimeout(200);
+      return page.evaluate(() => {
+        const slot = document.querySelector('[data-oid="1"]').closest("[data-slot]");
+        return slot.style.top;
+      });
+    };
+    await key("Home");
+    const first = await top();
+    await key("ArrowRight");
+    const grown = await top();
+    await key("ArrowRight");
+    const back = await top();
+    console.log(`     card top: ${first} at step 0, ${grown} grown, ${back} when it shrinks again`);
+    check(grown !== first && back === first, "a card that moved to grow returns to its place when its step is shown again");
     await page.close();
   }
 } finally {

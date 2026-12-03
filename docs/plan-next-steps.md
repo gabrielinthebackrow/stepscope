@@ -100,3 +100,26 @@ Findings from the independent review of commit 8b9a8ab (gpt-6.2-sol) that belong
   - Problem: A 2,000-entry cache does not bound retained bytes. Snapshots copy the whole heap index when a single object changes, and layout separately retains each visited object ID for the entire run.
   - Evidence: In a controlled Chromium test with 1,400 live objects and one changed object per delta, filling the exact 2,000-entry StateStore increased retained JS heap by about 99 MB after forced GC. This measured the cache independently of DOM/rendering memory.
   - Fix: Budget the cache by bytes, share heap index structure across snapshots or retain keyframes plus compact patches, and bound or compact historical slot metadata. Add a long-trace memory regression test.
+- **frontend (Fit readability and arrows from variables)**
+  - Problem: Fit only scales the whole heap. A tall or wide heap is shown whole but cannot be read: the 621-object grid at 8%, a 15-node linked list at 30%, a depth-4 tree at 21%. An arrow from a variable that points into the middle of an instance chain still crosses the nodes before it.
+  - Fix: let Fit keep a readable minimum zoom (or fit to width or height and pan), or pack root lanes to the window's proportions once, at the start of a run. Positions must not depend on the window size within a run (F34). Route arrows from variables to non-lane objects so they enter from above the target's row when that corridor is free. Add the 621 grid, the 15-node list with `cur`, and the depth-4 tree to browser-check, with a minimum zoom and 0 crossings.
+
+## Graph layout: status and open items
+
+The "Sol2 graph" phase (run 19ad5902) stopped after 6 review rounds without passing. The work is committed as WIP: instance chains and trees laid out one column per level, orthogonal arrows routed through a free vertical line, cards returning to remembered slots on rewind, opaque `<details>` drawn on top while open, browser-check scenes for linked list, tree, OOP linked list with method cards, expanded attributes, rewind and a 3,000-object list. The gate (typecheck, lint, vitest, build, browser-check) passes.
+
+Blocking findings of round 6, fixed by the developer afterwards but **not re-reviewed** (start the next round by verifying them):
+- `src/viz/Viz.tsx` `corridorOf` with `src/viz/layout.ts` (class-children column rule): nodes stacked through `self` in `__init__` next to the method cards of a class had arrows running through the method column. Now the corridor is a vertical line that no card crosses between the two rows; browser-check 7b has the OOP linked list (Node, LinkedList with 6 methods, 8 nodes) with 0 crossings.
+- `src/viz/layout.test.ts`: no test that the older object keeps a remembered place (visit A at S, then B takes S while A is dead, then both alive). Test added.
+- `src/viz/layout.ts` `firstFree`: placing N object items of one sequence was O(N^2) (3,000 dict items 1.3 s). Now each item searches from the previous one; test with 3,000 dict items under 250 ms and a browser-check N2 scene with 3,000 objects (p95 10.8 ms). Viz.tsx also gained caches (sizes per object, `where`, memoized card list, layout reuse when only variables change): review these for stale-cache bugs.
+
+Minor findings of round 6, open:
+- `src/viz/layout.ts:150-160`, `docs/known-issues.md` ("A grown card may jump once"): a container whose size swings across its home size (14, 18, 14, 18 items with a list below) jumps on every forward step. Retitle the entry and state the case, or limit bouncing.
+- `src/viz/layout.ts:173-178`: the third reservation loop runs over every cell of every present object each step, even with one remembered slot. Skip single-slot objects; 16 dicts growing together cost 11-23 ms per step.
+- `src/viz/layout.ts:191-193, 222`: `lineRows(c, to, -1)` leaves keys at count 0 and `free()` tests `lines.has(...)`, so rolled-back column attempts keep blocking placements. Delete the key at 0 or use a Set.
+- `scripts/browser-check.mjs` section 9 and `src/viz/Viz.test.tsx:525-535`: the rewind check steps forward to an equal state; also step back with ArrowLeft/Home and assert `top` and `left`.
+- `src/viz/layout.ts:186-229`: arrow routes are reserved only within one `layout()` call; objects created later can be placed over earlier routes (2 of 3,436 tree arrows). Note it in TDD 6.2 / known-issues or remember route cells.
+- `docs/TDD.md:312` and the culling paragraph: two malformed sentences.
+- Tests missing: sequence growth factor 1.5 and no growth room for dicts (`layout.ts` `span`); culling MARGIN (card 200 px outside is in the DOM, 400 px is not); cells between a parent and its arrow line stay reserved (`inColumn`); exact x of the own-column corridor; browser-check section 8 checks only the first cell of each attribute row.
+- `scripts/browser-check.mjs`: the retargeted-arrow N2 check (p95 9-14 ms against 16) is a single 100-step run; repeat and take the median.
+- Layout memory keeps one entry per object ever placed (200,000 objects about 80 MB); decide whether to bound it (see also the step 8 memory item above).

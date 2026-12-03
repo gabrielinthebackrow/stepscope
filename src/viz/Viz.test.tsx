@@ -478,7 +478,7 @@ const moveTo = (state: State, idx: number): Promise<void> =>
   act(async () => useApp.setState((s) => ({ prev: s.snap, snap: snap(state, idx), cur: idx, seq: s.seq + 1 })));
 
 const slotOf = (oid: number) => {
-  const slot = useApp.getState().layout.get(oid);
+  const slot = useApp.getState().layout.get(oid)?.at(-1);
   if (!slot) throw new Error(`no slot ${oid}`);
   return slot;
 };
@@ -513,7 +513,7 @@ describe("stable positions (F34, review frontend#13)", () => {
     }
   });
 
-  test("growing one object moves no other object, and going back to a step gives the same layout (the review's a and b)", async () => {
+  test("growing one object moves no other object, and going back to a step gives the same layout, the card included (the review's a, b and c)", async () => {
     const two = (n: number): State => ({
       frames: [frame({ a: { r: 1 }, b: { r: 2 } })],
       heap: {
@@ -522,12 +522,16 @@ describe("stable positions (F34, review frontend#13)", () => {
       },
     });
     const { container } = show(snap(two(3), 0));
+    const a0 = cell(container, 1);
     const b0 = cell(container, 2);
     await moveTo(two(60), 1);
     expect(cell(container, 2)).toEqual(b0);
     const grown = cell(container, 1);
+    expect(grown).not.toEqual(a0); // blocked by the card below: it moved
     await moveTo(two(3), 2);
     expect(cell(container, 2)).toEqual(b0);
+    expect(cell(container, 1)).toEqual(a0);
+    await moveTo(two(60), 3);
     expect(cell(container, 1)).toEqual(grown);
   });
 
@@ -542,7 +546,7 @@ describe("stable positions (F34, review frontend#13)", () => {
     expect(slot.style.maxHeight).toBe("");
     expect(slot.style.width).toBe("");
     expect(container.querySelectorAll('[data-oid="1"] .viz-cell')).toHaveLength(100);
-    const area = extent(useApp.getState().layout.values());
+    const area = extent([...useApp.getState().layout.values()].flat());
     const heapArea = slot.parentElement as HTMLElement;
     expect([px(heapArea.style.width), px(heapArea.style.height)]).toEqual([area.width, area.height]);
     expect(area.height).toBeGreaterThan(300);
@@ -551,7 +555,7 @@ describe("stable positions (F34, review frontend#13)", () => {
   test("the object area follows the slots in use, and a new run starts from scratch", async () => {
     const { container } = show(snap(three(["a", "b"]), 0));
     const heapArea = box(container, 1).parentElement?.parentElement as HTMLElement;
-    const area = extent(useApp.getState().layout.values());
+    const area = extent([...useApp.getState().layout.values()].flat());
     expect([px(heapArea.style.width), px(heapArea.style.height)]).toEqual([area.width, area.height]);
     useApp.setState({ run: { id: 2, files: [] } as never, snap: snap(three(["b"]), 0), layout: new Map() });
     await act(async () => undefined);
@@ -593,6 +597,106 @@ describe("arrows follow their dots (F25, review frontend#13)", () => {
     expect(itemArrowStart(container)).toBe("140.5");
     await moveTo(at([{ r: 2 }, { v: 0 }]), 1);
     expect(itemArrowStart(container)).toBe("100.5");
+  });
+
+  const orthogonal = (oid: number): string => {
+    const slot = slotOf(oid);
+    const x = (slot.col + slot.w) * UNIT_W - GAP_X / 2;
+    return `M100.5,50.5 H${x - 6} Q${x},50.5 ${x},56.5 V209 Q${x},215 ${x + 6},215 H299`;
+  };
+
+  test("an arrow to a card on the right of its own card leaves sideways and goes down in the gap between the two", async () => {
+    stub.world = { w: 800, h: 400 };
+    stub.rect = (el) => {
+      if (el.hasAttribute("data-to") && el.closest("[data-oid]")) return { x: 100, y: 50, width: 1, height: 1 };
+      if (el.getAttribute("data-oid") === "1") return { x: 50, y: 40, width: 80, height: 60 };
+      if (el.getAttribute("data-oid") === "2") return { x: 300, y: 200, width: 82, height: 30 };
+      return null;
+    };
+    const node: State = {
+      frames: [frame({ a: { r: 1 } })],
+      heap: { "1": { k: "instance", cls: "Node", attrs: { next: { r: 2 } } }, "2": { k: "instance", cls: "Node", attrs: { next: { v: null } } } },
+    };
+    const { container } = showState(node);
+    await act(async () => undefined);
+    const inner = [...container.querySelectorAll<SVGPathElement>("path.arrow")].map((p) => p.getAttribute("d") ?? "").find((d) => d.startsWith("M100.5,50.5"));
+    // the line is the gap right of the card in the grid (the stubbed rects only place the dot and the target)
+    expect(inner).toBe(orthogonal(1));
+  });
+
+  test("the same from a class", async () => {
+    stub.world = { w: 800, h: 400 };
+    stub.rect = (el) => {
+      if (el.hasAttribute("data-to") && el.closest("[data-oid]")) return { x: 100, y: 50, width: 1, height: 1 };
+      if (el.getAttribute("data-oid") === "1") return { x: 50, y: 40, width: 80, height: 60 };
+      if (el.getAttribute("data-oid") === "2") return { x: 300, y: 200, width: 82, height: 30 };
+      return null;
+    };
+    const node: State = {
+      frames: [frame({ a: { r: 1 } })],
+      heap: { "1": { k: "class", name: "A", bases: [], attrs: { next: { r: 2 } } }, "2": { k: "class", name: "B", bases: [], attrs: { next: { v: null } } } },
+    };
+    const { container } = showState(node);
+    await act(async () => undefined);
+    const inner = [...container.querySelectorAll<SVGPathElement>("path.arrow")].map((p) => p.getAttribute("d") ?? "").find((d) => d.startsWith("M100.5,50.5"));
+    expect(inner).toBe(orthogonal(1));
+  });
+
+  test("an arrow from an instance back to a card on its left is a curve, not an orthogonal route", async () => {
+    stub.world = { w: 800, h: 400 };
+    stub.rect = (el) => {
+      if (el.hasAttribute("data-to") && el.closest("[data-oid]")) return { x: 320, y: 210, width: 1, height: 1 };
+      if (el.getAttribute("data-oid") === "1") return { x: 50, y: 40, width: 80, height: 60 };
+      if (el.getAttribute("data-oid") === "2") return { x: 300, y: 200, width: 82, height: 30 };
+      return null;
+    };
+    const node: State = {
+      frames: [frame({ a: { r: 2 } })],
+      heap: { "1": { k: "instance", cls: "Node", attrs: { next: { v: null } } }, "2": { k: "instance", cls: "Node", attrs: { prev: { r: 1 } } } },
+    };
+    const { container } = showState(node);
+    await act(async () => undefined);
+    const inner = [...container.querySelectorAll<SVGPathElement>("path.arrow")].map((p) => p.getAttribute("d") ?? "").find((d) => d.startsWith("M320.5,210.5"));
+    expect(inner).toMatch(/^M\S+ C/);
+    expect(inner).not.toMatch(/ [HV]/);
+  });
+
+  test("an arrow between two nodes one under the other goes down the gap right of their column and enters from the right", async () => {
+    stub.world = { w: 800, h: 600 };
+    stub.rect = (el) => {
+      if (el.hasAttribute("data-to") && el.closest("[data-oid]")) return { x: 100, y: 50, width: 1, height: 1 };
+      if (el.getAttribute("data-oid") === "1") return { x: 0, y: 0, width: 80, height: 60 };
+      if (el.getAttribute("data-oid") === "2") return { x: 0, y: 200, width: 82, height: 30 };
+      return null;
+    };
+    const node: State = {
+      frames: [frame({ a: { r: 1 }, b: { r: 2 } })],
+      heap: { "1": { k: "instance", cls: "Node", attrs: { next: { r: 2 } } }, "2": { k: "instance", cls: "Node", attrs: { next: { v: null } } } },
+    };
+    const { container } = showState(node);
+    await act(async () => undefined);
+    const d = [...container.querySelectorAll<SVGPathElement>("path.arrow")].map((p) => p.getAttribute("d") ?? "").find((x) => x.startsWith("M100.5,50.5"));
+    const m = /^M100\.5,50\.5 H(\S+) Q(\S+),50\.5 \S+ V(\S+) Q\S+ (\S+),215 H83$/.exec(d ?? "");
+    expect(m, d).not.toBeNull();
+    expect(Number(m?.[2])).toBeGreaterThan(82); // right of both cards
+  });
+
+  test("an arrow from an item of a list to a card on its right stays a curve (the gap right of a list is not kept free)", async () => {
+    stub.world = { w: 800, h: 400 };
+    stub.rect = (el) => {
+      if (el.hasAttribute("data-to") && el.closest("[data-oid]")) return { x: 100, y: 50, width: 1, height: 1 };
+      if (el.getAttribute("data-oid") === "1") return { x: 50, y: 40, width: 80, height: 60 };
+      if (el.getAttribute("data-oid") === "2") return { x: 300, y: 200, width: 82, height: 30 };
+      return null;
+    };
+    const items: State = {
+      frames: [frame({ a: { r: 1 } })],
+      heap: { "1": { k: "list", items: [{ r: 2 }], len: 1 }, "2": { k: "instance", cls: "Node", attrs: { next: { v: null } } } },
+    };
+    const { container } = showState(items);
+    await act(async () => undefined);
+    const inner = [...container.querySelectorAll<SVGPathElement>("path.arrow")].map((p) => p.getAttribute("d") ?? "").find((d) => d.startsWith("M100.5,50.5"));
+    expect(inner).toMatch(/^M100\.5,50\.5 C/);
   });
 
   test("an attribute that changes from a reference to None and back moves its arrow", async () => {
@@ -815,7 +919,7 @@ describe("zoom and pan (F33)", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Fit to window" })));
     const t = transform(container);
     expect(t.k).toBeGreaterThan(0.05);
-    for (const s of useApp.getState().layout.values()) {
+    for (const s of [...useApp.getState().layout.values()].flat()) {
       const left = t.x + (352 + s.col * UNIT_W) * t.k;
       const right = t.x + (352 + (s.col + s.w) * UNIT_W - GAP_X) * t.k;
       const top = t.y + s.row * UNIT_H * t.k;
