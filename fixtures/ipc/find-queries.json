@@ -1,0 +1,24 @@
+{
+  "line_next": { "kind": "line", "direction": "next", "file_id": 0, "line": 2, "from": 8 },
+  "line_prev": { "kind": "line", "direction": "prev", "file_id": 0, "line": 2, "from": 8 },
+  "breakpoint_next": {
+    "kind": "breakpoint",
+    "direction": "next",
+    "breakpoints": [
+      { "file_id": 0, "line": 4 },
+      { "file_id": 0, "line": 7 }
+    ],
+    "from": 0
+  },
+  "breakpoint_prev": {
+    "kind": "breakpoint",
+    "direction": "prev",
+    "breakpoints": [
+      { "file_id": 0, "line": 4 },
+      { "file_id": 0, "line": 7 }
+    ],
+    "from": 8
+  },
+  "step_over": { "kind": "step_over", "from": 4 },
+  "step_out": { "kind": "step_out", "from": 5 }
+}

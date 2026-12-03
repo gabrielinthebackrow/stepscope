@@ -149,6 +149,25 @@ fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: &tauri::RunEvent) {
     }
 }
 
+/// The command list, shared by the app and the tests so they cannot drift apart.
+fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        get_app_interpreter,
+        start_run,
+        stop_run,
+        close_run,
+        send_input,
+        continue_run,
+        get_steps,
+        get_output,
+        get_timeline,
+        find_step,
+        get_calls,
+        get_exceptions,
+        get_files
+    ]
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -164,21 +183,7 @@ pub fn run() {
             );
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            get_app_interpreter,
-            start_run,
-            stop_run,
-            close_run,
-            send_input,
-            continue_run,
-            get_steps,
-            get_output,
-            get_timeline,
-            find_step,
-            get_calls,
-            get_exceptions,
-            get_files
-        ])
+        .invoke_handler(invoke_handler())
         .build(tauri::generate_context!())
         .expect("error while building Stepscope");
     app.run(|app, event| on_run_event(app, &event));
@@ -241,21 +246,7 @@ mod tests {
             builder = builder.manage(runner);
         }
         let app = builder
-            .invoke_handler(tauri::generate_handler![
-                get_app_interpreter,
-                start_run,
-                stop_run,
-                close_run,
-                send_input,
-                continue_run,
-                get_steps,
-                get_output,
-                get_timeline,
-                find_step,
-                get_calls,
-                get_exceptions,
-                get_files
-            ])
+            .invoke_handler(invoke_handler())
             .build(mock_context(noop_assets()))
             .unwrap();
         let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
@@ -322,6 +313,110 @@ mod tests {
         .unwrap();
         events_until_done(&rx);
         (app, window, id.as_u64().unwrap(), dir)
+    }
+
+    /// Everything the frontend reads for one program run through the real commands. `picks`
+    /// holds `get_steps(i, i + 1)` for a few steps (the batches start at the nearest keyframe)
+    /// and `reference` the states of the same steps rebuilt by tracer/tests/reconstruct.py.
+    fn dump_program(source: &str) -> Value {
+        let dir = tempfile::tempdir().unwrap();
+        let (_app, w, rx) = build_app(Some(new_runner(dir.path())));
+        let cfg = cfg_json(dir.path(), source);
+        let id = call(
+            &w,
+            "start_run",
+            json!({"cfg": cfg, "onEvent": "__CHANNEL__:1"}),
+        )
+        .unwrap();
+        let events = events_until_done(&rx);
+        let q = |cmd: &str, mut args: Value| {
+            args["runId"] = id.clone();
+            call(&w, cmd, args).unwrap()
+        };
+        let steps = events.last().unwrap()["steps"].as_u64().unwrap();
+        let mut indexes: Vec<u64> = [199, 200, 201, 350, steps - 1]
+            .into_iter()
+            .filter(|i| *i < steps)
+            .collect();
+        indexes.dedup();
+        let picks: Vec<Value> = indexes
+            .iter()
+            .map(|i| q("get_steps", json!({"from": i, "to": i + 1})))
+            .collect();
+
+        let runs = dir.path().join("runs");
+        let pid_dir = std::fs::read_dir(&runs).unwrap().next().unwrap().unwrap();
+        let db = std::fs::read_dir(pid_dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.extension().is_some_and(|e| e == "sqlite"))
+            .unwrap();
+        let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tracer/tests");
+        let script = "import json, sys\nsys.path.insert(0, sys.argv[1])\nimport reconstruct\n\
+                      t = reconstruct.Trace(sys.argv[2])\n\
+                      print(json.dumps([t.state(int(i)) for i in sys.argv[3:]]))";
+        let reference = std::process::Command::new(pyenv::bundled_python(&resources()))
+            .args(["-c", script])
+            .arg(tests)
+            .arg(&db)
+            .args(indexes.iter().map(|i| i.to_string()))
+            .output()
+            .unwrap();
+        assert!(reference.status.success(), "{reference:?}");
+
+        json!({
+            "source": source,
+            "events": events,
+            "steps": q("get_steps", json!({"from": 0, "to": steps})),
+            "output": q("get_output", json!({"upto": steps, "offset": 0, "limit": 100})),
+            "calls": q("get_calls", json!({"parent": 0, "offset": 0, "limit": 100})),
+            "timeline": q("get_timeline", json!({"buckets": 4})),
+            "files": q("get_files", json!({})),
+            "exceptions": q("get_exceptions", json!({})),
+            "indexes": indexes,
+            "picks": picks,
+            "reference": serde_json::from_slice::<Value>(&reference.stdout).unwrap(),
+        })
+    }
+
+    /// Input of `src/trace/e2e.test.ts`: sample programs run through the real commands. Writes
+    /// every reply the frontend reads to the file named by STEPSCOPE_E2E_OUT.
+    #[test]
+    #[ignore = "run by src/trace/e2e.test.ts"]
+    fn dump_trace_for_frontend() {
+        let out = std::env::var("STEPSCOPE_E2E_OUT").unwrap();
+        let dump = json!({
+            "basic": dump_program("def add(a, b):\n    total = a + b\n    return total\n\nxs = [1, 2]\nxs.append(add(3, 4))\nprint(xs)\n"),
+            // More than 400 steps: keyframes at 0, 200 and 400.
+            "long": dump_program("xs = []\nfor i in range(300):\n    xs.append(i)\n"),
+            "uncaught": dump_program("xs = [1, 2]\nprint(xs[5])\n"),
+        });
+        std::fs::write(out, dump.to_string()).unwrap();
+    }
+
+    #[test]
+    fn every_frontend_command_is_registered() {
+        // The Commands interface of types.ts: its entries are the 2-space-indented keys.
+        let types = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/trace/types.ts"),
+        )
+        .unwrap();
+        let body = types.split("export interface Commands {").nth(1).unwrap();
+        let body = body.split("\n}").next().unwrap();
+        let names: Vec<&str> = body
+            .lines()
+            .filter(|l| l.starts_with("  ") && !l.starts_with("   "))
+            .filter_map(|l| l.trim().split_once(": {").map(|(name, _)| name))
+            .collect();
+        assert_eq!(names.len(), 13, "{names:?}");
+        let (_app, w, _rx) = build_app(None);
+        for name in names {
+            let err = call(&w, name, json!({})).err().map(|e| e.to_string());
+            assert!(
+                !err.unwrap_or_default().contains("not found"),
+                "{name} is not registered"
+            );
+        }
     }
 
     #[test]
@@ -459,6 +554,107 @@ mod tests {
             call(&w, "get_files", run(json!({}))),
             Err(json!("unknown run"))
         );
+    }
+
+    /// Reads channel messages up to and including the first one with `t == kind`.
+    fn events_until(rx: &Receiver<Value>, kind: &str) -> Vec<Value> {
+        let mut events = vec![];
+        loop {
+            events.push(rx.recv_timeout(Duration::from_secs(60)).unwrap());
+            if events.last().unwrap()["t"] == kind {
+                return events;
+            }
+        }
+    }
+
+    /// `run()` reads `resource_dir()/resources`, which is where the tauri-build step puts
+    /// every `bundle.resources` entry next to the binary (target/<profile>/resources). The
+    /// mock resolver does not return real paths, so this checks that layout instead.
+    #[test]
+    fn the_build_places_python_and_tracer_under_resources() {
+        let profile_dir = Path::new(env!("OUT_DIR"))
+            .ancestors()
+            .find(|p| {
+                p.file_name()
+                    .is_some_and(|n| n == "debug" || n == "release")
+            })
+            .unwrap();
+        let resources = profile_dir.join("resources");
+        assert!(pyenv::bundled_python(&resources).is_file());
+        assert!(resources.join("tracer").join("run.py").is_file());
+    }
+
+    #[test]
+    fn the_bundle_ships_exactly_python_and_tracer_as_resources() {
+        let conf =
+            std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tauri.conf.json"))
+                .unwrap();
+        let conf: Value = serde_json::from_str(&conf).unwrap();
+        assert_eq!(
+            conf["bundle"]["resources"],
+            json!(["resources/python", "resources/tracer"])
+        );
+    }
+
+    #[test]
+    fn send_input_delivers_the_typed_text_through_the_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_app, w, rx) = build_app(Some(new_runner(dir.path())));
+        let cfg = cfg_json(dir.path(), "name = input('Name? ')\nprint('hi', name)\n");
+        let id = call(
+            &w,
+            "start_run",
+            json!({"cfg": cfg, "onEvent": "__CHANNEL__:1"}),
+        )
+        .unwrap();
+        let events = events_until(&rx, "input_request");
+        assert_eq!(events.last().unwrap()["prompt"], "Name? ");
+        let sent = call(&w, "send_input", json!({"runId": id, "value": "Ada"}));
+        assert_eq!(sent, Ok(Value::Null));
+        let done = events_until_done(&rx);
+        assert_eq!(done.last().unwrap()["status"], "ok");
+        let steps = done.last().unwrap()["steps"].clone();
+        let output = call(
+            &w,
+            "get_output",
+            json!({"runId": id, "upto": steps, "offset": 0, "limit": 10}),
+        )
+        .unwrap();
+        let text: String = output["chunks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["text"].as_str().unwrap())
+            .collect();
+        assert!(text.contains("hi Ada\n"), "{text:?}");
+    }
+
+    #[test]
+    fn continue_run_resumes_a_limit_pause_through_the_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_app, w, rx) = build_app(Some(new_runner(dir.path())));
+        let mut cfg = cfg_json(dir.path(), "for i in range(20):\n    x = i\n");
+        cfg["limit"] = json!(3);
+        let id = call(
+            &w,
+            "start_run",
+            json!({"cfg": cfg, "onEvent": "__CHANNEL__:1"}),
+        )
+        .unwrap();
+        let paused = events_until(&rx, "limit_reached");
+        let steps = paused.last().unwrap()["steps"].as_u64().unwrap();
+        assert_eq!(steps, 3);
+        // The limit is an absolute count: the doubled value pauses again at exactly 2 * steps.
+        let sent = call(&w, "continue_run", json!({"runId": id, "limit": 2 * steps}));
+        assert_eq!(sent, Ok(Value::Null));
+        let paused = events_until(&rx, "limit_reached");
+        assert_eq!(paused.last().unwrap()["steps"], 2 * steps);
+        assert_eq!(
+            call(&w, "continue_run", json!({"runId": id, "limit": 0})),
+            Ok(Value::Null)
+        );
+        let done = events_until_done(&rx);
+        assert_eq!(done.last().unwrap()["status"], "ok");
     }
 
     #[test]

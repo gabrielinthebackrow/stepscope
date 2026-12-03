@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { act, render, screen } from "@testing-library/react";
@@ -8,6 +10,9 @@ import { TopBar } from "./components/TopBar";
 import { useApp } from "./store";
 import { command, startRun } from "./trace/client";
 import { backendFor, holdReplies, resetApp, startFixtureRun } from "./test-support";
+
+/** Requests shared with src-tauri/tests/ipc.rs, which deserializes the same files. */
+const shared = (name: string): unknown => JSON.parse(readFileSync(join(import.meta.dirname, "../fixtures/ipc", name), "utf8"));
 
 const cur = (): number | null => useApp.getState().cur;
 
@@ -31,6 +36,40 @@ describe("running", () => {
     expect(vi.mocked(writeTextFile).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(startRun).mock.invocationCallOrder[0] ?? 0);
     expect(b.log.map((l) => l.cmd)).toContain("get_app_interpreter");
     expect(useApp.getState().tabs[0]?.dirty).toBe(false);
+  });
+
+  test("the RunConfig sent to start_run is exactly the shared example", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x = 1", dirty: false }], activeId: "t1" });
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toEqual(shared("run-config.json"));
+  });
+
+  test("the find_step queries the controller builds are exactly the shared examples", async () => {
+    const b = await startFixtureRun("recursion");
+    const sent = (): unknown => b.log.findLast((l) => l.cmd === "find_step")?.args.query;
+    const queries: Record<string, unknown> = {};
+    await ctl.goTo(8);
+    await ctl.jumpToLine(2, "next");
+    queries["line_next"] = sent();
+    await ctl.goTo(8);
+    await ctl.jumpToLine(2, "prev");
+    queries["line_prev"] = sent();
+    ctl.toggleBreakpoint("t1", 4);
+    ctl.toggleBreakpoint("t1", 7);
+    await ctl.goTo(0);
+    await ctl.jumpBreakpoint("next");
+    queries["breakpoint_next"] = sent();
+    await ctl.goTo(8);
+    await ctl.jumpBreakpoint("prev");
+    queries["breakpoint_prev"] = sent();
+    await ctl.goTo(4);
+    await ctl.stepOver();
+    queries["step_over"] = sent();
+    await ctl.goTo(5);
+    await ctl.stepOut();
+    queries["step_out"] = sent();
+    expect(queries).toEqual(shared("find-queries.json"));
   });
 
   test("the first progress shows step 0, every progress asks again for files and exceptions", async () => {
@@ -249,6 +288,28 @@ describe("navigation", () => {
     await ctl.stepOut();
     expect(b.log.findLast((l) => l.cmd === "find_step")?.args.query).toEqual({ kind: "step_out", from: 5 });
     expect(cur()).toBe(b.trace.findStep({ kind: "step_out", from: 5 }));
+  });
+
+  test("a step in another trace file activates its tab, and breakpoints and line jumps use that file id", async () => {
+    // project: main.py is file 0, util.py is file 1. Step 7 is util.py line 2, step 9 main.py line 3.
+    const b = await startFixtureRun("project");
+    const active = (): string | null => useApp.getState().activeId;
+    expect(active()).toBe("t1");
+    await ctl.goTo(7);
+    expect(active()).toBe("t2");
+    await ctl.goTo(9);
+    expect(active()).toBe("t1");
+
+    ctl.toggleBreakpoint("t2", 2);
+    await ctl.goTo(0);
+    await ctl.jumpBreakpoint("next");
+    const sent = b.log.findLast((l) => l.cmd === "find_step")?.args.query;
+    expect(sent).toEqual({ kind: "breakpoint", direction: "next", breakpoints: [{ file_id: 1, line: 2 }], from: 0 });
+    expect(cur()).toBe(7);
+    expect(active()).toBe("t2");
+
+    await ctl.jumpToLine(1, "prev"); // the active tab is util.py
+    expect(b.log.findLast((l) => l.cmd === "find_step")?.args.query).toEqual({ kind: "line", direction: "prev", file_id: 1, line: 1, from: 7 });
   });
 
   test("an empty answer leaves the current step alone", async () => {

@@ -4,6 +4,8 @@ Normative contract between the React frontend and the Rust core. The TypeScript 
 
 ## Conventions
 
+- **Shared request examples**: `fixtures/ipc/run-config.json` and `fixtures/ipc/find-queries.json` hold the exact `RunConfig` and `FindQuery` objects the controller sends. `src/controller.test.tsx` asserts the frontend sends them and `src-tauri/tests/ipc.rs` deserializes them, so a renamed key on one side fails a test.
+
 - **Command arguments**: passed as one object to `invoke(name, args)`. Their names are camelCase (`runId`, `onEvent`): Tauri converts the Rust snake_case parameter names (`run_id`, `on_event`).
 - **JSON fields inside arguments and results**: always snake_case (`file_id`, `max_depth`), the same names the tracer writes. Tauri does not convert nested fields, so Rust structs must not use `rename_all = "camelCase"`.
 - **Errors**: a failed command rejects with a plain string (Rust `Result<T, String>`). Unknown or stale `runId` rejects with `"unknown run"`.

@@ -3,7 +3,6 @@ import glob
 import json
 import os
 import sys
-import textwrap
 
 import pytest
 
@@ -38,6 +37,6 @@ def test_committed_fixture_is_what_the_tracer_produces(name, tmp_path):
     spec = gen_fixtures.PROGRAMS[name]
     if gen_fixtures.missing_libs(spec):
         pytest.skip("needs %s" % (gen_fixtures.missing_libs(spec),))
-    text = gen_fixtures.build(name, dict(spec, source=textwrap.dedent(spec["source"])), tmp_path)
+    text = gen_fixtures.build(name, spec, tmp_path)
     with open(os.path.join(gen_fixtures.OUT, name + ".json"), encoding="utf-8") as f:
         assert f.read() == text + "\n"

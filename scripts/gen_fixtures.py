@@ -5,7 +5,8 @@ the steps (metadata plus the decoded data payload), output, calls, exceptions an
 reconstructed state of a few steps. The frontend reconstruction must reproduce
 expected_states from steps. Some states depend on the interpreter (generator state, exception
 details), so the reference is the bundled CPython 3.13. Run from the repository root:
-uv run --no-project --python 3.13 --with numpy --with pandas python scripts/gen_fixtures.py
+uv run --no-project --python 3.13 --with numpy --with pandas python scripts/gen_fixtures.py [name ...]
+Without names every fixture is regenerated. A "source" that is a dict maps file names to sources (main.py is the entry).
 The "libs" program needs numpy and pandas in the interpreter that generates it.
 """
 import importlib.util
@@ -129,6 +130,14 @@ PROGRAMS = {
         import sys
         sys.exit(3)
     """),
+    "project": dict(source={
+        "main.py": """
+            import util
+            total = util.double(2)
+            print(total)
+        """,
+        "util.py": "def double(x):\n    return x * 2\n",
+    }),
     "libs": dict(source="""
         import numpy as np
         import pandas as pd
@@ -155,7 +164,10 @@ def pick_steps(count):
 
 
 def build(name, spec, workdir):
-    run = Run(workdir, spec["source"], primitives=spec.get("primitives", "inline"),
+    source = spec["source"]
+    if isinstance(source, str):
+        source = textwrap.dedent(source)
+    run = Run(workdir, source, primitives=spec.get("primitives", "inline"),
               limit=spec.get("limit", 0))
     try:
         run.drive(replies=spec.get("replies", ()))
@@ -191,11 +203,13 @@ def build(name, spec, workdir):
 def main():
     os.makedirs(OUT, exist_ok=True)
     for name, spec in PROGRAMS.items():
+        if sys.argv[1:] and name not in sys.argv[1:]:
+            continue
         if missing_libs(spec):
             sys.exit("%s needs %s: run with uv --with numpy --with pandas" % (name, missing_libs(spec)))
         workdir = tempfile.mkdtemp(prefix="stepscope-fixture-")
         try:
-            text = build(name, dict(spec, source=textwrap.dedent(spec["source"])), workdir)
+            text = build(name, spec, workdir)
         finally:
             shutil.rmtree(workdir)
         path = os.path.join(OUT, name + ".json")

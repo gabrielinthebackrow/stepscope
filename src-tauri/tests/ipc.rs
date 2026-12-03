@@ -167,3 +167,83 @@ fn events_serialize_as_in_the_channel_table() {
         json!({"t": "done", "status": "ok", "steps": 1, "exit_code": 3})
     );
 }
+
+/// The files are also the exact requests that `src/controller.test.tsx` asserts the frontend sends.
+fn shared(name: &str) -> Value {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../fixtures/ipc")
+        .join(name);
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[test]
+fn the_run_config_the_frontend_sends_deserializes() {
+    let value = shared("run-config.json");
+    let cfg: RunConfig = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(value.as_object().unwrap().len(), 10);
+    assert_eq!(
+        (
+            cfg.interpreter.as_str(),
+            cfg.entry.as_str(),
+            cfg.root.as_str()
+        ),
+        (value["interpreter"].as_str().unwrap(), "/p/main.py", "/p")
+    );
+    assert!(cfg.single_file && !cfg.show_stdlib);
+    assert!(cfg.args.is_empty() && cfg.exclude.is_empty());
+    assert_eq!((cfg.limit, cfg.preview), (1_000_000, 100));
+    assert_eq!(cfg.primitives, "inline");
+}
+
+#[test]
+fn the_find_queries_the_frontend_sends_deserialize_to_their_variants() {
+    let all = shared("find-queries.json");
+    let get = |name: &str| query(all[name].clone());
+    let marks = vec![
+        SourceLine {
+            file_id: 0,
+            line: 4,
+        },
+        SourceLine {
+            file_id: 0,
+            line: 7,
+        },
+    ];
+    assert!(matches!(
+        get("line_next"),
+        FindQuery::Line {
+            direction: Direction::Next,
+            file_id: 0,
+            line: 2,
+            from: 8
+        }
+    ));
+    assert!(matches!(
+        get("line_prev"),
+        FindQuery::Line {
+            direction: Direction::Prev,
+            file_id: 0,
+            line: 2,
+            from: 8
+        }
+    ));
+    match get("breakpoint_next") {
+        FindQuery::Breakpoint {
+            direction: Direction::Next,
+            breakpoints,
+            from: 0,
+        } => assert_eq!(breakpoints, marks),
+        other => panic!("{other:?}"),
+    }
+    match get("breakpoint_prev") {
+        FindQuery::Breakpoint {
+            direction: Direction::Prev,
+            breakpoints,
+            from: 8,
+        } => assert_eq!(breakpoints, marks),
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(get("step_over"), FindQuery::StepOver { from: 4 }));
+    assert!(matches!(get("step_out"), FindQuery::StepOut { from: 5 }));
+    assert_eq!(all.as_object().unwrap().len(), 6);
+}

@@ -1,0 +1,12 @@
+{
+  "interpreter": "/app/python",
+  "entry": "/p/main.py",
+  "root": "/p",
+  "single_file": true,
+  "args": [],
+  "limit": 1000000,
+  "preview": 100,
+  "primitives": "inline",
+  "show_stdlib": false,
+  "exclude": []
+}

@@ -60,13 +60,14 @@ export function backendFor(name: string, readable?: number): Backend {
 
 /**
  * Runs the active tab against the fixture, delivers `progress` (and `done` unless `live`) and waits
- * for step 0. The tab gets the fixture's path so that the trace file maps to it.
+ * for step 0. Each trace file gets a tab with its path so that the file maps to it.
  */
 export async function startFixtureRun(name: string, opts: { live?: boolean; readable?: number } = {}): Promise<Backend> {
   const backend = backendFor(name, opts.readable);
-  const file = backend.trace.fx.files[0];
+  // One tab per trace file, t1 is the entry (file 0).
+  const files = backend.trace.fx.files.length > 0 ? backend.trace.fx.files : [{ path: "/p/main.py", source: "" }];
   useApp.setState({
-    tabs: [{ id: "t1", path: file?.path ?? "/p/main.py", name: "main.py", text: file?.source ?? "", dirty: false }],
+    tabs: files.map((f, i) => ({ id: `t${i + 1}`, path: f.path, name: f.path.split("/").at(-1) ?? f.path, text: f.source, dirty: false })),
     activeId: "t1",
   });
   await run();

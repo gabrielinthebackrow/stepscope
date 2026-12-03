@@ -1,7 +1,8 @@
 // Downloads python-build-standalone CPython 3.13 (install_only_stripped) into
 // src-tauri/resources/python (TDD 5.2).
 // Usage: node scripts/fetch-python.mjs [target-triple]
-// The default triple is the one of the current machine. The latest release is found through
+// Without an argument the triple is TAURI_ENV_TARGET_TRIPLE (set by `tauri build --target`), then the one of the
+// current machine. The latest release is found through
 // the astral-sh "latest-release" metadata, the archive is checked against the release SHA256SUMS.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -18,7 +19,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO = "https://raw.githubusercontent.com/astral-sh/python-build-standalone";
 const OUT = join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri", "resources", "python");
@@ -57,40 +58,64 @@ async function get(url) {
   return res;
 }
 
-const triple = process.argv[2] ?? TRIPLES[`${process.platform}-${process.arch}`];
-if (!triple) throw new Error(`no default target for ${process.platform}-${process.arch}, pass a triple`);
-
-const latest = await (await get(`${REPO}/latest-release/latest-release.json`)).json();
-const sums = await (await get(`${latest.asset_url_prefix}/SHA256SUMS`)).text();
-const suffix = `+${latest.tag}-${triple}-install_only_stripped.tar.gz`;
-const entry = sums
-  .split("\n")
-  .map((line) => line.trim().split(/\s+/))
-  .find(([, name]) => name?.startsWith("cpython-3.13.") && name.endsWith(suffix));
-if (!entry) throw new Error(`no CPython 3.13 install_only_stripped asset for ${triple} in release ${latest.tag}`);
-const [sha, asset] = entry;
-
-if (existsSync(MARKER) && readFileSync(MARKER, "utf8") === asset) {
-  dropBigAliases(OUT);
-  console.log(`python already present: ${asset}`);
-  process.exit(0);
+/** The target triple: the argument, else TAURI_ENV_TARGET_TRIPLE, else the current machine. */
+export function selectTriple(arg, env = process.env, platform = process.platform, arch = process.arch) {
+  const triple = arg ?? env.TAURI_ENV_TARGET_TRIPLE ?? TRIPLES[`${platform}-${arch}`];
+  if (!triple) throw new Error(`no default target for ${platform}-${arch}, pass a triple`);
+  return triple;
 }
 
-// Same filesystem as OUT, so the final rename works.
-mkdirSync(dirname(OUT), { recursive: true });
-const tmp = mkdtempSync(join(dirname(OUT), ".fetch-python-"));
-try {
-  console.log(`downloading ${asset}`);
-  const data = Buffer.from(await (await get(`${latest.asset_url_prefix}/${encodeURIComponent(asset)}`)).arrayBuffer());
+export function verifyChecksum(data, sha, asset) {
   if (createHash("sha256").update(data).digest("hex") !== sha) throw new Error(`checksum mismatch for ${asset}`);
-  const archive = join(tmp, "python.tar.gz");
-  writeFileSync(archive, data);
-  execFileSync("tar", ["-xzf", archive, "-C", tmp]);
-  rmSync(OUT, { recursive: true, force: true });
-  renameSync(join(tmp, "python"), OUT);
-  dropBigAliases(OUT);
-  writeFileSync(MARKER, asset);
-  console.log(`python ready in ${OUT}`);
-} finally {
-  rmSync(tmp, { recursive: true, force: true });
 }
+
+/** `[sha256, name]` of the CPython 3.13 install_only_stripped asset of `tag` and `triple` in a SHA256SUMS text. */
+export function selectAsset(sums, tag, triple) {
+  const suffix = `+${tag}-${triple}-install_only_stripped.tar.gz`;
+  const entry = sums
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/))
+    .find(([, name]) => name?.startsWith("cpython-3.13.") && name.endsWith(suffix));
+  if (!entry) throw new Error(`no CPython 3.13 install_only_stripped asset for ${triple} in release ${tag}`);
+  return entry;
+}
+
+/** True when the marker file says `asset` is the Python already in place. */
+export function isInstalled(asset, marker = MARKER) {
+  return existsSync(marker) && readFileSync(marker, "utf8") === asset;
+}
+
+async function main() {
+  const triple = selectTriple(process.argv[2]);
+
+  const latest = await (await get(`${REPO}/latest-release/latest-release.json`)).json();
+  const sums = await (await get(`${latest.asset_url_prefix}/SHA256SUMS`)).text();
+  const [sha, asset] = selectAsset(sums, latest.tag, triple);
+
+  if (isInstalled(asset)) {
+    dropBigAliases(OUT);
+    console.log(`python already present: ${asset}`);
+    return;
+  }
+
+  // Same filesystem as OUT, so the final rename works.
+  mkdirSync(dirname(OUT), { recursive: true });
+  const tmp = mkdtempSync(join(dirname(OUT), ".fetch-python-"));
+  try {
+    console.log(`downloading ${asset}`);
+    const data = Buffer.from(await (await get(`${latest.asset_url_prefix}/${encodeURIComponent(asset)}`)).arrayBuffer());
+    verifyChecksum(data, sha, asset);
+    const archive = join(tmp, "python.tar.gz");
+    writeFileSync(archive, data);
+    execFileSync("tar", ["-xzf", archive, "-C", tmp]);
+    rmSync(OUT, { recursive: true, force: true });
+    renameSync(join(tmp, "python"), OUT);
+    dropBigAliases(OUT);
+    writeFileSync(MARKER, asset);
+    console.log(`python ready in ${OUT}`);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

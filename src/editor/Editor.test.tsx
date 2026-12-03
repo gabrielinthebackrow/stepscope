@@ -139,6 +139,25 @@ describe("current line (F23)", () => {
   });
 });
 
+describe("two trace files (F3)", () => {
+  test("only the editor of the file that holds the step is decorated", async () => {
+    // project: step 7 is util.py (file 1) line 2, the step before is util.py line 1.
+    await startFixtureRun("project");
+    await mount();
+    await goTo(7);
+    await vi.waitFor(() => expect(useApp.getState().activeId).toBe("t2"));
+    await vi.waitFor(() => expect(lines("line-current")).toEqual([2]));
+    expect(lines("line-prev")).toEqual([1]);
+
+    await act(async () => useApp.setState({ activeId: "t1" })); // main.py, same step
+    await vi.waitFor(() => expect(lines("line-current")).toEqual([]));
+    expect(lines("line-prev")).toEqual([]);
+
+    await act(async () => useApp.setState({ activeId: "t2" }));
+    await vi.waitFor(() => expect(lines("line-current")).toEqual([2]));
+  });
+});
+
 describe("exceptions (F38)", () => {
   test("the uncaught exception line gets an error marker with the message once the run is done", async () => {
     await startFixtureRun("exception");
