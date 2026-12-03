@@ -25,7 +25,7 @@ def test_expected_states_rebuild_from_steps(path):
         fixture = json.load(f)
     steps = fixture["steps"]
     keyframes = [s["idx"] for s in steps if s["keyframe"]]
-    assert keyframes[0] == 0
+    assert keyframes[:1] == ([0] if steps else [])
     for idx, expected in fixture["expected_states"].items():
         idx = int(idx)
         start = max(k for k in keyframes if k <= idx)
@@ -36,6 +36,8 @@ def test_expected_states_rebuild_from_steps(path):
 @pytest.mark.parametrize("name", sorted(gen_fixtures.PROGRAMS))
 def test_committed_fixture_is_what_the_tracer_produces(name, tmp_path):
     spec = gen_fixtures.PROGRAMS[name]
+    if gen_fixtures.missing_libs(spec):
+        pytest.skip("needs %s" % (gen_fixtures.missing_libs(spec),))
     text = gen_fixtures.build(name, dict(spec, source=textwrap.dedent(spec["source"])), tmp_path)
     with open(os.path.join(gen_fixtures.OUT, name + ".json"), encoding="utf-8") as f:
         assert f.read() == text + "\n"

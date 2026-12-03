@@ -5,8 +5,10 @@ the steps (metadata plus the decoded data payload), output, calls, exceptions an
 reconstructed state of a few steps. The frontend reconstruction must reproduce
 expected_states from steps. Some states depend on the interpreter (generator state, exception
 details), so the reference is the bundled CPython 3.13. Run from the repository root:
-uv run --no-project --python 3.13 python scripts/gen_fixtures.py
+uv run --no-project --python 3.13 --with numpy --with pandas python scripts/gen_fixtures.py
+The "libs" program needs numpy and pandas in the interpreter that generates it.
 """
+import importlib.util
 import json
 import os
 import shutil
@@ -95,8 +97,51 @@ PROGRAMS = {
         f = 1.5
         items = [a, s, f]
         a = a + 1
+        n = float("inf")
+        big = 2 ** 70
     """, primitives="heap"),
+    "value_kinds": dict(source="""
+        import collections
+        import types
+        s = {1, 2}
+        fs = frozenset([3])
+        r = range(5)
+        bs = b"abc"
+        err = ValueError("boom", 1)
+        nan = float("nan")
+        inf = float("inf")
+        ninf = -inf
+        big = 2 ** 70
+        long_text = "x" * 1500
+        dq = collections.deque([1, 2])
+        ns = types.SimpleNamespace(big=2 ** 70, nan=float("nan"), name="y" * 150, items=[1], ok=3)
+    """),
+    "syntax_error": dict(source="""
+        x = (
+    """),
+    "limit_pause": dict(source="""
+        for i in range(100):
+            pass
+    """, limit=20),
+    "system_exit": dict(source="""
+        import sys
+        sys.exit(3)
+    """),
+    "libs": dict(source="""
+        import numpy as np
+        import pandas as pd
+        cube = np.arange(24).reshape(2, 3, 4)
+        grid = np.zeros((60, 30))
+        vec = np.array([1.0, float("nan")])
+        df = pd.DataFrame(np.ones((60, 25)))
+        df.iloc[0, 0] = np.nan
+        sr = pd.Series(range(60), name="n")
+    """, requires=("numpy", "pandas")),
 }
+
+
+def missing_libs(spec):
+    return [m for m in spec.get("requires", ()) if importlib.util.find_spec(m) is None]
 
 
 def pick_steps(count):
@@ -108,13 +153,18 @@ def pick_steps(count):
 
 
 def build(name, spec, workdir):
-    run = Run(workdir, spec["source"], primitives=spec.get("primitives", "inline"))
+    run = Run(workdir, spec["source"], primitives=spec.get("primitives", "inline"),
+              limit=spec.get("limit", 0))
     try:
         run.drive(replies=spec.get("replies", ()))
-        assert run.done["status"] in ("ok", "exception"), run.done
+        assert run.done["status"] in ("ok", "exception", "syntax_error", "limit"), run.done
         trace = run.trace()
         count = trace.count()
         steps = []
+        # hello carries the host Python version and progress depends on timing: keep the
+        # deterministic messages and the final progress, just before done.
+        others = [m for m in run.msgs if m["t"] not in ("hello", "progress", "done")]
+        progress = [m for m in run.msgs if m["t"] == "progress"][-1:]
         for row in trace.rows():
             steps.append(dict(row, data=trace.data(row["idx"])))
         fixture = {
@@ -123,11 +173,12 @@ def build(name, spec, workdir):
             "replies": list(spec.get("replies", ())),
             "status": run.done["status"],
             "files": trace.files(),
+            "messages": others + progress + [run.done],
             "steps": steps,
             "output": [{"step": s, "stream": k, "text": t} for s, k, t in trace.output()],
             "calls": trace.calls(),
             "exceptions": trace.exceptions(),
-            "expected_states": {str(i): trace.state(i) for i in pick_steps(count)},
+            "expected_states": {str(i): trace.state(i) for i in pick_steps(count)} if count else {},
         }
         text = json.dumps(fixture, separators=(",", ":"), sort_keys=False)
         return text.replace(json.dumps(run.root)[1:-1], PROJECT)
@@ -138,6 +189,8 @@ def build(name, spec, workdir):
 def main():
     os.makedirs(OUT, exist_ok=True)
     for name, spec in PROGRAMS.items():
+        if missing_libs(spec):
+            sys.exit("%s needs %s: run with uv --with numpy --with pandas" % (name, missing_libs(spec)))
         workdir = tempfile.mkdtemp(prefix="stepscope-fixture-")
         try:
             text = build(name, dict(spec, source=textwrap.dedent(spec["source"])), workdir)

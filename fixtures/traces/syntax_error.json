@@ -1,0 +1,1 @@
+{"name":"syntax_error","options":{"primitives":"inline","preview":100},"replies":[],"status":"syntax_error","files":[],"messages":[{"t":"progress","steps":0},{"line":1,"col":5,"message":"'(' was never closed","t":"done","status":"syntax_error","steps":0}],"steps":[],"output":[],"calls":[],"exceptions":[],"expected_states":{}}

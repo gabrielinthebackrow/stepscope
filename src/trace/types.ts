@@ -1,0 +1,408 @@
+// IPC contract between the React frontend and the Rust core. Normative text: docs/ipc.md.
+// Every JSON field is snake_case, exactly as the tracer writes it. Only the top-level argument
+// names of a command are camelCase (Tauri converts the Rust snake_case names).
+import type { Channel } from "@tauri-apps/api/core";
+
+// ---------------------------------------------------------------------------
+// State payload (tracer output, TDD 4.4 and 4.7). Rust passes it through verbatim.
+// ---------------------------------------------------------------------------
+
+/** Heap object id. Heap maps are keyed by `String(oid)` because JSON keys are strings. */
+export type Oid = number;
+/** Frame id. Equals `StepMeta.call_id` and `CallRow.id` of the call that owns the frame. */
+export type Fid = number;
+
+/** Primitive stored inline in a frame, in a container, or in `opaque.attrs`. */
+export interface InlineValue {
+  /**
+   * The primitive. With `t: "int"` it is the decimal digits as a string, at most 1000 chars
+   * (empty when the int is beyond the interpreter digit limit). With `t: "obj"` it is
+   * `"<TypeName>"`. Without `t`, a string longer than 1000 chars is cut to its first 1000.
+   * Inside `opaque.attrs` strings are cut to 100 chars without `len`.
+   */
+  v: null | boolean | number | string;
+  /**
+   * `"int"`: integer beyond +-2^53. `"obj"`: an attribute of an `opaque` object that is not a
+   * primitive, including an int beyond 2^53 (`"<int>"`) and a non-finite float (`"<float>"`).
+   */
+  t?: "int" | "obj";
+  /** Real length: digit count (sign included) for `t: "int"`, char count for a cut string. */
+  len?: number;
+}
+/** Reference to a heap object. */
+export interface RefValue {
+  r: Oid;
+}
+/** Non-finite float (not representable as a JSON number). */
+export interface FloatValue {
+  f: "nan" | "inf" | "-inf";
+}
+export type Value = InlineValue | RefValue | FloatValue;
+
+export interface Frame {
+  fid: Fid;
+  /** `"<module>"` for module code. */
+  name: string;
+  file_id: number;
+  line: number;
+  /** In definition order. */
+  vars: Record<string, Value>;
+  /** Only on a `return` step that is not an exception unwind. */
+  ret?: Value;
+}
+
+/** list, tuple, set, frozenset. A deque is reported as `list` with `cls: "deque"`. */
+export interface SequenceObject {
+  k: "list" | "tuple" | "set" | "frozenset";
+  /** At most `preview` items. */
+  items: Value[];
+  /** Real length. */
+  len: number;
+  /** Only for subclasses of builtin containers and deque. */
+  cls?: string;
+  /** Only for such subclasses, and only when non-empty. */
+  attrs?: Record<string, Value>;
+}
+export interface DictObject {
+  k: "dict";
+  /** At most `preview` entries. */
+  entries: [Value, Value][];
+  len: number;
+  cls?: string;
+  attrs?: Record<string, Value>;
+}
+export interface InstanceObject {
+  k: "instance";
+  cls: string;
+  /** From `__dict__` and `__slots__`. */
+  attrs: Record<string, Value>;
+}
+export interface ClassObject {
+  k: "class";
+  name: string;
+  /** Base class names, `object` excluded. */
+  bases: string[];
+  /** Filled only for user classes. Dunders excluded. */
+  attrs: Record<string, Value>;
+}
+export interface FunctionObject {
+  k: "function";
+  name: string;
+  qualname: string;
+  /** Includes `*args` and `**kwargs` with their prefixes. */
+  params: string[];
+  /** Definition line (`co_firstlineno`). */
+  line: number;
+}
+export interface GeneratorObject {
+  k: "generator";
+  name: string;
+  state: "created" | "suspended" | "running" | "finished";
+}
+export interface RangeObject {
+  k: "range";
+  repr: string;
+}
+export interface BytesObject {
+  k: "bytes";
+  len: number;
+  /** repr of the first `preview` bytes. */
+  repr: string;
+}
+/**
+ * Only with `primitives: "heap"`. The kind plus the fields of an inline value: `v` (with the
+ * `t` and `len` extras), or `f` for a non-finite float (`{k: "float", f: "nan"}` has no `v`).
+ */
+export type PrimitiveObject = { k: "int" | "float" | "str" } & (InlineValue | FloatValue);
+/** Cell of an ndarray, dataframe or series preview. Non-finite floats arrive as strings. */
+export type Cell = null | boolean | number | string | Cell[];
+export interface NdarrayObject {
+  k: "ndarray";
+  shape: number[];
+  dtype: string;
+  /** 0-d: a scalar cell. 1-d: up to 50 cells. n-d: leading 2-D section, up to 50x20. */
+  preview: Cell;
+  /** True when ndim > 2: other sections are not included in the payload. */
+  sliceable: boolean;
+}
+export interface DataframeObject {
+  k: "dataframe";
+  shape: [number, number];
+  /** Previewed columns only (up to 20). */
+  columns: string[];
+  dtypes: string[];
+  index: Cell[];
+  /** Up to 50 rows x 20 columns. */
+  rows: Cell[][];
+}
+export interface SeriesObject {
+  k: "series";
+  shape: [number];
+  /** One element: the series name, `""` when unnamed. */
+  columns: string[];
+  dtypes: string[];
+  index: Cell[];
+  /** One single-cell row per element, up to 50. */
+  rows: Cell[][];
+}
+export interface OpaqueObject {
+  k: "opaque";
+  type: string;
+  /** Up to 200 chars. Missing when the encoder failed (then `attrs` is missing too). */
+  repr?: string;
+  /** Public attributes (up to `preview`), always inline summaries, never references. */
+  attrs?: Record<string, InlineValue>;
+}
+export type HeapObject =
+  | SequenceObject
+  | DictObject
+  | InstanceObject
+  | ClassObject
+  | FunctionObject
+  | GeneratorObject
+  | RangeObject
+  | BytesObject
+  | PrimitiveObject
+  | NdarrayObject
+  | DataframeObject
+  | SeriesObject
+  | OpaqueObject;
+
+export type Heap = Record<string, HeapObject>;
+
+/** Full state of one step. Same shape as a keyframe payload. */
+export interface State {
+  /** Stack of user frames, global first, current last. */
+  frames: Frame[];
+  heap: Heap;
+}
+
+/** Payload of a keyframe step (step 0 and every 200th step). */
+export type KeyframeData = State;
+
+/**
+ * Payload of any other step. Every key is omitted when empty.
+ * Apply in this order: `frames`, `fset`, `hset`, `hdel`.
+ */
+export interface DeltaData {
+  /** New stack as fids, only when it changed. */
+  frames?: Fid[];
+  /** Frames created or changed, keyed by `String(fid)`. */
+  fset?: Record<string, Frame>;
+  /** Objects created or changed, keyed by `String(oid)`. */
+  hset?: Heap;
+  /** Oids to delete. Numbers here, unlike the string keys of `hset`. */
+  hdel?: Oid[];
+}
+
+// ---------------------------------------------------------------------------
+// Step rows, timeline, search, calls, exceptions, output, files
+// ---------------------------------------------------------------------------
+
+/** 0 call, 1 line, 2 return, 3 exception, 4 uncaught (always the last step). */
+export type StepEvent = 0 | 1 | 2 | 3 | 4;
+
+export interface StepMeta {
+  idx: number;
+  event: StepEvent;
+  file_id: number;
+  line: number;
+  /** Number of user frames, module frame included. */
+  depth: number;
+  /** Fid of the current frame. */
+  call_id: number;
+}
+export type StepRecord =
+  | (StepMeta & { keyframe: true; data: KeyframeData })
+  | (StepMeta & { keyframe: false; data: DeltaData });
+
+export interface StepBatch {
+  /** Index of the keyframe that starts `steps`: greatest keyframe `<= from`. */
+  keyframe_idx: number;
+  /** Contiguous, ascending, from `keyframe_idx` (inclusive) to `to` (exclusive, clamped). */
+  steps: StepRecord[];
+}
+
+export interface TimelineBucket {
+  max_depth: number;
+  /** Some step in the bucket has event 3 or 4. */
+  exception: boolean;
+  /** Some output row belongs to a step in the bucket. */
+  output: boolean;
+  /** Some step in the bucket has event 0. */
+  call: boolean;
+}
+export interface Timeline {
+  /** Readable steps when the query ran. */
+  steps: number;
+  /** `min(buckets, steps)` entries. Bucket `i` covers `[floor(i*steps/n), floor((i+1)*steps/n))`. */
+  buckets: TimelineBucket[];
+}
+
+export interface SourceLine {
+  file_id: number;
+  line: number;
+}
+/**
+ * Result is a step index or `null` when nothing matches among the readable steps.
+ * `from` is the current step and is never returned itself.
+ * - `line`: `event = 1` steps at `file_id:line`.
+ * - `breakpoint`: `event = 1` steps at any of `breakpoints`.
+ * - `step_over`: next step with `depth <= depth(from)`.
+ * - `step_out`: next step with `depth < depth(from)`.
+ */
+export type FindQuery =
+  | { kind: "line"; direction: "next" | "prev"; file_id: number; line: number; from: number }
+  | { kind: "breakpoint"; direction: "next" | "prev"; breakpoints: SourceLine[]; from: number }
+  | { kind: "step_over"; from: number }
+  | { kind: "step_out"; from: number };
+
+export interface CallRow {
+  id: number;
+  /** 0 for the entry module call (id 1). */
+  parent: number;
+  func: string;
+  file_id: number;
+  line: number;
+  start_step: number;
+  /** `null` while the call is running. It alone tells whether the call has ended. */
+  end_step: number | null;
+  /** repr string. `null` while running and also when the call ended by an exception unwind. */
+  ret: string | null;
+  /** Number of direct children visible so far (computed by Rust). */
+  child_count: number;
+}
+export interface CallsPage {
+  calls: CallRow[];
+  /** Number of children of `parent`. */
+  total: number;
+}
+
+export interface ExceptionRow {
+  step: number;
+  type: string;
+  message: string;
+  traceback: string;
+  /**
+   * One row per user frame the exception passes through, plus one on the uncaught step.
+   * True if caught in or above the frame of this row. Can change until `done`.
+   */
+  caught: boolean;
+}
+
+export interface OutputChunk {
+  step: number;
+  /** 1 stdout, 2 stderr. */
+  stream: 1 | 2;
+  text: string;
+}
+export interface OutputPage {
+  chunks: OutputChunk[];
+  /** Number of chunks with `step <= upto`. */
+  total: number;
+}
+
+export interface TraceFile {
+  id: number;
+  /** Absolute path as the interpreter saw it. */
+  path: string;
+  source: string;
+}
+
+// ---------------------------------------------------------------------------
+// Run configuration and events
+// ---------------------------------------------------------------------------
+
+export type RunId = number;
+
+export interface RunConfig {
+  /** Absolute path of the Python executable. */
+  interpreter: string;
+  /** Absolute path of the entry file. It must be saved on disk. */
+  entry: string;
+  /**
+   * Absolute project root. For a single file, the file's folder. It is also the working
+   * directory of the tracer process, so relative `open()` paths behave as with `python file.py`.
+   */
+  root: string;
+  /** Trace only the entry file. */
+  single_file: boolean;
+  /** User arguments, after `--`. */
+  args: string[];
+  /** Step threshold. 0 means none. */
+  limit: number;
+  /** Container preview size (default 100). */
+  preview: number;
+  primitives: "inline" | "heap";
+  show_stdlib: boolean;
+  /** Directory names or root-relative paths. */
+  exclude: string[];
+}
+
+export type DoneStatus =
+  | "ok"
+  | "exception"
+  | "syntax_error"
+  | "limit"
+  | "error"
+  /** `stop_run` killed the process. */
+  | "stopped"
+  /** The tracer process died without sending `done`. */
+  | "crashed";
+
+export type RunEvent =
+  /** Steps `idx < steps` are readable. */
+  | { t: "progress"; steps: number }
+  | { t: "input_request"; prompt: string }
+  /** The tracer is paused. Answer with `continue_run` or `stop_run`. */
+  | { t: "limit_reached"; steps: number }
+  /** Sent once. No more steps follow, but `raw_output` can still arrive while the process lives. */
+  | {
+      t: "done";
+      status: DoneStatus;
+      /** Readable steps. */
+      steps: number;
+      /** `syntax_error` only: `SyntaxError.lineno` and `.offset` (1-based), null when unknown. */
+      line?: number | null;
+      col?: number | null;
+      message?: string;
+      /** `ok` only, and only when the program ended with `SystemExit`: its exit code. */
+      exit_code?: number;
+    }
+  /** Text the tracer process wrote on stderr (raw fd 1/2 writes, internal tracebacks). */
+  | { t: "raw_output"; text: string }
+  /** Failure on the Rust side. A `done` with status `error` follows. */
+  | { t: "error"; message: string };
+
+// ---------------------------------------------------------------------------
+// Commands. `args` are the keys passed to `invoke(name, args)`. A failed command rejects
+// with a plain string.
+// ---------------------------------------------------------------------------
+
+export interface Commands {
+  start_run: { args: { cfg: RunConfig; onEvent: Channel<RunEvent> }; result: RunId };
+  stop_run: { args: { runId: RunId }; result: null };
+  /** `null` means EOF. */
+  send_input: { args: { runId: RunId; value: string | null }; result: null };
+  /** `limit` is an absolute step count: 0 (none) or greater than the step count of the pause. */
+  continue_run: { args: { runId: RunId; limit: number }; result: null };
+  /** Half-open range `[from, to)`. */
+  get_steps: { args: { runId: RunId; from: number; to: number }; result: StepBatch };
+  /** Chunks with `step <= upto`, in write order, paginated. `limit` is capped at 10000. */
+  get_output: {
+    args: { runId: RunId; upto: number; offset: number; limit: number };
+    result: OutputPage;
+  };
+  get_timeline: { args: { runId: RunId; buckets: number }; result: Timeline };
+  find_step: { args: { runId: RunId; query: FindQuery }; result: number | null };
+  /** Children of `parent`, by id. `limit` is capped at 10000. */
+  get_calls: {
+    args: { runId: RunId; parent: number; offset: number; limit: number };
+    result: CallsPage;
+  };
+  get_exceptions: { args: { runId: RunId }; result: ExceptionRow[] };
+  get_files: { args: { runId: RunId }; result: TraceFile[] };
+}
+
+/** Reserved names, not implemented yet. Shapes are defined when the feature lands. */
+export type ReservedCommand = "list_interpreters" | "pip_list" | "pip_install";

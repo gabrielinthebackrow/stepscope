@@ -10,3 +10,11 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 - **Test strength.**
   - The `_is_ours` guard in `Encoder._release` and `Encoder._retained_below` has no output-visible test. It only bounds cost.
   - The 16-step young-object recheck window is pinned by tests only loosely (roughly 1 to 24 steps).
+
+## Scaffold and IPC contract phase
+
+- **Doc checks are partly smoke checks.** The checks that every field of StepBatch, Timeline, TimelineBucket, CallsPage and OutputPage appears in backticks anywhere in `docs/ipc.md` (`src/trace/tables.contract.test.ts`) pass if the key occurs elsewhere in the file. Only the RunConfig, RunEvent, FindQuery and Commands checks are scoped to their own section or table.
+- **Rust-phase rules are not implemented.** The list "Command rules to test in the Rust phase" in `docs/ipc.md` has no test yet (`cargo test` runs 0 tests). The Rust phase must implement each rule, including the kill tests that need a program with a live non-daemon thread after `done`.
+- **No end-to-end check of the window.** Nothing automated confirms that the window opens, the heading renders and the webview reports no CSP violation. Planned with WebdriverIO and tauri-driver (TDD 8, TDD 10 step 8).
+- **Monaco bundle is trimmed.** `src/monaco.ts` imports the core editor, the find widget and Python only, so editor features outside those (folding, bracket matching, and similar contributions) are missing until imported explicitly. `dist` went from about 15 MB to about 4 MB.
+- **Opaque attribute forms come from the tracer.** An int beyond 2^53 or a non-finite float as an attribute of an `opaque` object arrives as `{v: "<int>"|"<float>", t: "obj"}`, and a string attribute is cut to 100 chars without `len`. `docs/ipc.md` documents this as the tracer behaves. The tracer (`viewers.summary`) was not changed.
