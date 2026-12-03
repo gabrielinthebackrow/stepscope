@@ -109,6 +109,7 @@ class Stdin(io.TextIOBase):
     def __init__(self, ask):
         self._ask = ask
         self._buf = b""
+        self._eof = False  # an EOF reply ends the input for good, as the end of a native pipe
         self.prompt = ""  # of the input() call that is reading
         self.buffer = StdinBuffer(self)
 
@@ -119,8 +120,11 @@ class Stdin(io.TextIOBase):
         pass
 
     def _fill(self):
-        value = self._ask(self.prompt)  # an EOF is not remembered: the next read asks again
+        if self._eof:
+            return False
+        value = self._ask(self.prompt)
         if value is None:
+            self._eof = True
             return False
         self._buf += (value + "\n").encode("utf-8", ERRORS)
         return True
@@ -209,6 +213,16 @@ class Channel:
 
     def ask(self, prompt):
         """Request one input line from Rust. None means EOF (closed, stop, or null value)."""
+        # The library frames called from here are not the program's: they must not count towards
+        # its recursion limit.
+        trace = sys.gettrace()
+        sys.settrace(None)
+        try:
+            return self._ask(prompt)
+        finally:
+            sys.settrace(trace)
+
+    def _ask(self, prompt):
         self.before_input()
         with self.cond:
             self.last_id += 1

@@ -1,4 +1,6 @@
 """Library objects: numpy and pandas views (job with the libraries), opaque fallback."""
+import time
+
 import pytest
 
 from reconstruct import deref, var
@@ -22,6 +24,41 @@ def test_opaque_objects_for_library_types(trace_run):
                                       "repr": "Fraction(1, 3)", "attrs": {}}
     long = deref(s, var(s, "long"))["repr"]
     assert long.startswith("bytearray(b'\\x00") and len(long) == 200
+
+
+def test_the_repr_of_a_large_buffer_costs_no_more_than_its_start(trace_run):
+    def run(constructor):
+        started = time.monotonic()
+        r = trace_run("""
+            buf = %s(10 ** 7)
+            for i in range(2000):
+                pass
+        """ % constructor)
+        assert r.done["status"] == "ok", r.stderr
+        return time.monotonic() - started, r
+
+    plain, _ = run("bytes")
+    buffer, r = run("bytearray")
+    assert buffer < 3 * plain + 3, (buffer, plain)
+    t = r.trace()
+    s = t.state(t.count() - 1)
+    assert deref(s, var(s, "buf"))["repr"].startswith("bytearray(b'\\x00") and len(deref(s, var(s, "buf"))["repr"]) == 200
+
+
+def test_a_cut_buffer_repr_never_shows_an_invented_end(trace_run):
+    r = trace_run("""
+        import array
+        a = bytearray(range(256))
+        b = bytearray(b"abc")
+        c = array.array("i", range(1000))
+        end = 0
+    """)
+    t = r.trace()
+    s = t.state(t.count() - 1)
+    a, b, c = (deref(s, var(s, name))["repr"] for name in "abc")
+    assert len(a) == 200 and a.startswith("bytearray(b'\\x00\\x01") and a.endswith("...")
+    assert b == "bytearray(b'abc')"
+    assert len(c) == 200 and c.startswith("array('i', [0, 1, 2") and c.endswith("...")
 
 
 def test_numpy_and_pandas_are_detected_by_name_without_importing(trace_run):
@@ -71,6 +108,28 @@ def test_numpy_arrays(trace_run):
     assert deref(s, var(s, "weird"))["preview"] == ["nan", "inf", 1.5]
     assert deref(s, var(s, "objs"))["preview"] == [None, "x", "<object>"]
     assert np.__version__  # the library is only imported by the user program
+
+
+def test_numpy_arrays_are_previewed_without_the_print_formatter_of_the_program(trace_run):
+    pytest.importorskip("numpy")
+    r = trace_run("""
+        import numpy as np
+        def fmt(x):
+            print("FORMATTER")
+            return "x"
+        np.set_printoptions(formatter={"int_kind": fmt, "float_kind": fmt})
+        a = np.arange(6).reshape(2, 3)
+        b = np.arange(3)
+        for i in range(3):
+            pass
+        print("done")
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert [o[2] for o in r.trace().output()] == ["done\n"]
+    t = r.trace()
+    s = t.state(t.count() - 1)
+    assert deref(s, var(s, "a"))["k"] == "ndarray" and deref(s, var(s, "a"))["preview"] == [[0, 1, 2], [3, 4, 5]]
+    assert deref(s, var(s, "b"))["k"] == "ndarray" and deref(s, var(s, "b"))["preview"] == [0, 1, 2]
 
 
 def test_numpy_array_changes_show_up_in_deltas(trace_run):

@@ -95,7 +95,7 @@
   },
   "conflictDialog": {
     "title": "File changed on disk",
-    "message": "{{name}} was changed outside Stepscope after it was opened. Reload it from disk, overwrite it with this version, or save this version as another file?",
+    "message": "{{name}} was changed outside Stepscope after it was opened, or cannot be read now. Reload it from disk, overwrite it with this version, or save this version as another file?",
     "reload": "Reload from disk",
     "overwrite": "Overwrite",
     "saveAs": "Save as...",

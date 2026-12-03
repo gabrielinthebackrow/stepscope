@@ -11,6 +11,19 @@ describe("buildLines (review frontend#11)", () => {
     expect(texts([chunk("A", 1), chunk("B\n", 2)])).toEqual(["AB"]);
   });
 
+  test("chunks that are not contiguous are not joined: a gap line stands between them", () => {
+    const lines = buildLines([
+      { at: 0, chunk: chunk("pre") },
+      { at: 5, chunk: chunk("tail\n") },
+    ]);
+    expect(lines.map((l) => (l.gap ? "gap" : l.spans.map((s) => s.text).join("")))).toEqual(["pre", "gap", "tail"]);
+  });
+
+  test("a missing page between loaded chunks is one gap line", () => {
+    const lines = buildLines([{ at: 0, chunk: chunk("xxxy") }, { gap: true }, { at: 4, chunk: chunk("tail\n") }]);
+    expect(lines.map((l) => (l.gap ? "gap" : l.spans.map((s) => s.text).join("")))).toEqual(["xxxy", "gap", "tail"]);
+  });
+
   test("each span keeps its own step and stream", () => {
     const [line] = buildLines(at(chunk("out ", 3), chunk("err\n", 4, 2)));
     expect(line?.spans).toEqual([

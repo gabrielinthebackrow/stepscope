@@ -9,14 +9,16 @@ import subprocess
 import sys
 import textwrap
 
+import pytest
 
-def native_output(tmp_path, files):
+
+def native_output(tmp_path, files, stdin=""):
     root = tmp_path / "native"
     root.mkdir()
     for name, source in files.items():
         (root / name).write_text(textwrap.dedent(source).lstrip("\n"), encoding="utf-8")
     done = subprocess.run([sys.executable, "-X", "utf8", "main.py"], cwd=str(root),
-                          capture_output=True, text=True, timeout=60)
+                          input=stdin, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
     return done.stdout
 
@@ -27,9 +29,9 @@ def traced_output(trace_run, files, **opts):
     return "".join(text for _, stream, text in r.trace().output() if stream == 1)
 
 
-def same_as_native(tmp_path, trace_run, files, **opts):
-    expected = native_output(tmp_path, files)
-    assert traced_output(trace_run, files, **opts) == expected
+def same_as_native(tmp_path, trace_run, files, replies=(), **opts):
+    expected = native_output(tmp_path, files, "".join(line + "\n" for line in replies))
+    assert traced_output(trace_run, files, replies=replies, **opts) == expected
     return expected
 
 
@@ -132,7 +134,7 @@ def test_callbacks_from_library_code_count_towards_the_limit(tmp_path, trace_run
         import sys
         sys.setrecursionlimit(60)
         def walk(n):
-            return sum(map(lambda i: walk(n - 1), range(1))) if n else 0
+            return list(map(lambda i: walk(n - 1), range(1)))[0] if n else 0
         for n in range(60):
             try:
                 walk(n)
@@ -178,3 +180,36 @@ def test_an_uncaught_recursion_error_ends_at_the_line_that_made_the_call(trace_r
         assert text.splitlines()[-1].startswith("RecursionError")
         frames = [x for x in text.splitlines() if x.startswith("  File")]
         assert frames[-1].endswith("line 2, in c")
+
+
+def test_recursion_through_a_c_wrapper_fails_at_the_native_depth(tmp_path, trace_run):
+    same_as_native(tmp_path, trace_run, {"main.py": """
+        import functools
+        @functools.lru_cache(None)
+        def down(n):
+            return down(n - 1) + 1 if n else 0
+        for n in (100, 520, 1500):
+            down.cache_clear()
+            try:
+                print(down(n))
+            except RecursionError:
+                print("RecursionError", n)
+    """})
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="before 3.12 the native read counts levels that the tracer does not")
+def test_a_recursion_that_ends_in_input_fails_at_the_native_depth(tmp_path, trace_run):
+    out = same_as_native(tmp_path, trace_run, {"main.py": """
+        import sys
+        sys.setrecursionlimit(12)
+        def down(n):
+            return down(n - 1) if n else input("name? ")
+        for n in range(14):
+            try:
+                down(n)
+                print("ok", n)
+            except RecursionError:
+                print("first failure", n)
+                break
+    """}, replies=["Ada"] * 14)
+    assert "first failure" in out and "ok 8" in out

@@ -12,6 +12,8 @@ export interface Line {
   /** `<chunk index>:<offset in its text>`: where the line starts. Stable when the window around it moves. */
   key: string;
   spans: Span[];
+  /** Chunks are missing here (not loaded yet): no text, and the lines around it are not joined. */
+  gap?: true;
 }
 
 /** A chunk of the stream with its index. `from` skips the first characters of its text. */
@@ -21,15 +23,36 @@ export interface Piece {
   from?: number;
 }
 
+/** A page of the window that has not arrived: a gap line stands for it. */
+export interface Missing {
+  gap: true;
+}
+
 /**
  * Splits chunks at newline characters, not at chunk boundaries: text that does not end with a newline
  * continues into the next chunk, so `print("A", end="")` followed by `print("B")` is the line `AB`.
  * `at` is the index of each chunk in the whole stream. A trailing newline does not open an empty line.
+ * Chunks that are not contiguous are never joined: a gap line stands for the missing ones.
  */
-export function buildLines(pieces: Piece[]): Line[] {
+export function buildLines(pieces: (Piece | Missing)[]): Line[] {
   const lines: Line[] = [];
   let cur: Line | null = null;
-  for (const { at, chunk, from = 0 } of pieces) {
+  let next: number | null = null; // index the next chunk must have to follow the previous one
+  for (const piece of pieces) {
+    if ("gap" in piece) {
+      if (cur) lines.push(cur);
+      cur = null;
+      if (!lines.at(-1)?.gap) lines.push({ key: `gap:m${lines.length}`, spans: [], gap: true });
+      next = null; // what follows is not checked against what came before the missing page
+      continue;
+    }
+    const { at, chunk, from = 0 } = piece;
+    if (next !== null && at !== next) {
+      if (cur) lines.push(cur);
+      cur = null;
+      lines.push({ key: `gap:${next}`, spans: [], gap: true });
+    }
+    next = at + 1;
     const parts = chunk.text.slice(from).split("\n");
     let pos = from;
     parts.forEach((text, j) => {

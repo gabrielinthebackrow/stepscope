@@ -272,6 +272,33 @@ describe("closing a tab with unsaved edits", () => {
     expect(screen.getByRole("alertdialog").textContent).toContain("unsaved changes");
   });
 
+  test("Cancel while the Save write is pending keeps the tab when the write finishes", async () => {
+    await open({ ...dirty, path: "/p/draft.py", text: "A", rev: 1 });
+    let release!: () => void;
+    vi.mocked(writeTextFile).mockReturnValueOnce(new Promise<void>((r) => (release = r)));
+    await act(async () => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Save" })));
+    await vi.waitFor(() => expect(writeTextFile).toHaveBeenCalledWith("/p/draft.py", "A"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Cancel" })));
+    await act(async () => release());
+    await act(async () => undefined);
+    expect(useApp.getState().tabs.map((t) => t.id)).toEqual(["a", "d"]);
+    expect(useApp.getState().tabs[1]).toMatchObject({ dirty: false, disk: "A" }); // the write itself was not undone
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  test("Escape during a pending Save keeps the tab when the write finishes", async () => {
+    await open({ ...dirty, path: "/p/draft.py", text: "A", rev: 1 });
+    let release!: () => void;
+    vi.mocked(writeTextFile).mockReturnValueOnce(new Promise<void>((r) => (release = r)));
+    const dialog = screen.getByRole("alertdialog");
+    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Save" })));
+    await vi.waitFor(() => expect(writeTextFile).toHaveBeenCalledWith("/p/draft.py", "A"));
+    await act(async () => fireEvent.keyDown(within(dialog).getByRole("button", { name: "Save" }), { key: "Escape" }));
+    await act(async () => release());
+    await act(async () => undefined);
+    expect(useApp.getState().tabs.map((t) => t.id)).toEqual(["a", "d"]);
+  });
+
   test("a file changed on disk keeps the tab and shows the conflict dialog instead", async () => {
     await open({ ...dirty, path: "/p/draft.py", text: "mine", disk: "old" });
     vi.mocked(readTextFile).mockResolvedValue("theirs");
@@ -403,6 +430,55 @@ describe("closing the window with unsaved tabs (review integration#2)", () => {
     expect(screen.getByRole("alertdialog").textContent).toContain("changed outside Stepscope");
     expect(useApp.getState().tabs[0]?.dirty).toBe(true);
     expect(useApp.getState().quitting).toBe(false);
+  });
+
+  test("Cancel while Save all is writing keeps the window open when the write finishes", async () => {
+    useApp.setState({ tabs: [{ ...dirtyTab, text: "A" }, { ...dirtyTab, id: "e", path: "/p/e.py", name: "e.py" }], activeId: "d" });
+    vi.mocked(readTextFile).mockResolvedValue("");
+    render(<App />);
+    await closeRequest();
+    let release!: () => void;
+    vi.mocked(writeTextFile).mockReturnValueOnce(new Promise<void>((r) => (release = r)));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save all" })));
+    await vi.waitFor(() => expect(writeTextFile).toHaveBeenCalledWith("/p/d.py", "A"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Cancel" })));
+    await act(async () => release());
+    await act(async () => undefined);
+    expect(getCurrentWindow().destroy).not.toHaveBeenCalled();
+    expect(writeTextFile).toHaveBeenCalledTimes(1); // the next tab is not written after Cancel
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  test("Escape while Save all is writing keeps the window open when the write finishes", async () => {
+    useApp.setState({ tabs: [{ ...dirtyTab, text: "A" }], activeId: "d" });
+    vi.mocked(readTextFile).mockResolvedValue("");
+    render(<App />);
+    await closeRequest();
+    let release!: () => void;
+    vi.mocked(writeTextFile).mockReturnValueOnce(new Promise<void>((r) => (release = r)));
+    const saveAll = screen.getByRole("button", { name: "Save all" });
+    await act(async () => fireEvent.click(saveAll));
+    await vi.waitFor(() => expect(writeTextFile).toHaveBeenCalledWith("/p/d.py", "A"));
+    await act(async () => fireEvent.keyDown(saveAll, { key: "Escape" }));
+    await act(async () => release());
+    await act(async () => undefined);
+    expect(getCurrentWindow().destroy).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  test("Cancel while the only tab is being written keeps the window open", async () => {
+    useApp.setState({ tabs: [{ ...dirtyTab, text: "A" }], activeId: "d" });
+    vi.mocked(readTextFile).mockResolvedValue("");
+    render(<App />);
+    await closeRequest();
+    let release!: () => void;
+    vi.mocked(writeTextFile).mockReturnValueOnce(new Promise<void>((r) => (release = r)));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save all" })));
+    await vi.waitFor(() => expect(writeTextFile).toHaveBeenCalledWith("/p/d.py", "A"));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Cancel" })));
+    await act(async () => release());
+    await act(async () => undefined);
+    expect(getCurrentWindow().destroy).not.toHaveBeenCalled();
   });
 
   test("an edit made while the last tab is being written keeps the window open", async () => {
@@ -568,6 +644,18 @@ describe("changed on disk (review frontend#0)", () => {
     expect(startRun).not.toHaveBeenCalled();
   });
 
+  test("Run on a dirty tab whose file cannot be read opens the dialog, and Overwrite writes the buffer", async () => {
+    useApp.setState({ tabs: [{ id: "d", path: "/p/d.py", name: "d.py", text: "mine", dirty: true, rev: 1, disk: "old" }], activeId: "d" });
+    vi.mocked(readTextFile).mockRejectedValue("failed to open file at path: /p/d.py with error: Permission denied (os error 13)");
+    render(<App />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /Run/ })));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByRole("button", { name: "Save as..." })).toBeInTheDocument();
+    expect(writeTextFile).not.toHaveBeenCalled();
+    await press("Overwrite");
+    expect(writeTextFile).toHaveBeenCalledWith("/p/d.py", "mine");
+  });
+
   test("Overwrite writes the buffer over the file", async () => {
     await conflict();
     await press("Overwrite");
@@ -592,6 +680,29 @@ describe("changed on disk (review frontend#0)", () => {
     expect(writeTextFile).toHaveBeenCalledWith("/p/other.py", "mine");
     expect(tab()).toMatchObject({ path: "/p/other.py", name: "other.py", dirty: false });
     expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  test("Cancel while Reload from disk is reading: new edits are not replaced nor marked clean", async () => {
+    await conflict();
+    let release!: (text: string) => void;
+    vi.mocked(readTextFile).mockReturnValueOnce(new Promise<string>((r) => (release = r)));
+    await act(async () => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Reload from disk" })));
+    await press("Cancel");
+    await act(async () => editTab("d", "new work"));
+    await act(async () => release("theirs"));
+    await act(async () => undefined);
+    expect(tab()).toMatchObject({ text: "new work", dirty: true, disk: "old" });
+  });
+
+  test("an edit while Reload from disk is reading (dialog still open) is not replaced either", async () => {
+    await conflict();
+    let release!: (text: string) => void;
+    vi.mocked(readTextFile).mockReturnValueOnce(new Promise<string>((r) => (release = r)));
+    await act(async () => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Reload from disk" })));
+    await act(async () => editTab("d", "new work"));
+    await act(async () => release("theirs"));
+    await act(async () => undefined);
+    expect(tab()).toMatchObject({ text: "new work", dirty: true });
   });
 
   test("Cancel writes nothing and keeps the unsaved tab", async () => {

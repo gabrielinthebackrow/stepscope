@@ -33,7 +33,7 @@ Rust to tracer on stdin:
 
 | Message | Fields |
 |---|---|
-| `input` | `value`: the line (without newline), `null` means EOF (`input()` raises `EOFError`, `read()` ends) |
+| `input` | `value`: the line (without newline), `null` means EOF, final for the run (`input()` raises `EOFError`, `read()` ends, later reads end without a request) |
 | `continue` | `limit`: new step limit, `0` for none |
 | `stop` | ends with status `limit` at a pause, acts like EOF while waiting for input |
 
@@ -64,8 +64,8 @@ Schema as in TDD 4.7. Additional conventions:
   suspended, running, finished), `range` (`repr`), `bytes` (`len`, `repr`), `int`/`float`/`str`
   (heap mode, same fields as the inline Value), `ndarray` (`shape`, `dtype`, `preview` up to 50x20,
   the leading 2D section when `sliceable`, i.e. more than 2 dimensions), `dataframe`/`series`
-  (`shape`, `columns`, `dtypes`, `index`, `rows` up to 50x20), `opaque` (`type`, `repr` up to 200
-  characters, `attrs`). Subclasses of builtin containers (`deque` is a `list`) add `cls` and `attrs`.
+  (`shape`, `columns`, `dtypes`, `index`, `rows` up to 50x20), `opaque` (`type`, `attrs`, and `repr` up to 200
+  characters only for verified exact library types such as `Fraction` or `datetime`). Subclasses of builtin containers (`deque` is a `list`) add `cls` and `attrs`.
 - `exceptions.caught` is 1 when the exception was caught in or above the frame of that row.
 
 Known limits: a program reading `fd 0` directly reads the control channel; `__del__` and weakref

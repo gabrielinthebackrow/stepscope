@@ -259,12 +259,63 @@ describe("a reply that no longer answers what is asked is not used (review front
 describe("failures of the current run are reported", () => {
   test("a failing get_timeline", async () => {
     render(<Timeline />);
-    await startFixtureRun("recursion", { live: true, readable: 20 });
+    const b = await startFixtureRun("recursion", { live: true, readable: 20 });
     const h = holdReplies((c) => c === "get_timeline");
     await act(() => vi.advanceTimersByTimeAsync(300));
     expect(h.held).toHaveLength(1);
     await act(async () => h.release(true));
     expect(useApp.getState().error).toBe("unknown run");
+    // the same request is not retried on its own
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(timelineCalls(b)).toBe(1);
+  });
+
+  test("steps that arrive while a get_timeline fails are requested again", async () => {
+    render(<Timeline />);
+    const b = await startFixtureRun("recursion", { live: true, readable: 20 });
+    const h = holdReplies((c) => c === "get_timeline");
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(h.held).toHaveLength(1);
+    const before = timelineCalls(b);
+    await emit(b, 294);
+    await act(async () => h.release(true));
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(timelineCalls(b)).toBeGreaterThan(before);
+    expect(useApp.getState().timeline?.steps).toBe(294);
+  });
+
+  test("a width change while a request is in flight and fails: the new width is asked for", async () => {
+    render(<Timeline />);
+    const b = await startFixtureRun("recursion");
+    const h = holdReplies((c) => c === "get_timeline");
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(h.held).toHaveLength(1);
+    await resize(120);
+    await act(async () => h.release(true));
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(b.log.filter((l) => l.cmd === "get_timeline").at(-1)?.args).toMatchObject({ buckets: 120 });
+    expect(useApp.getState().timeline?.buckets).toHaveLength(120);
+  });
+
+  test("a request of a replaced run that fails does not drop the new run's request", async () => {
+    render(<Timeline />);
+    const b = await startFixtureRun("recursion");
+    const h = holdReplies((c) => c === "get_timeline");
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(h.held[0]?.args).toMatchObject({ runId: 1 });
+    vi.mocked(startRun).mockImplementation(async (_cfg, onEvent) => {
+      b.emit = onEvent;
+      return 2;
+    });
+    await act(() => run());
+    await act(async () => {
+      b.emit({ t: "progress", steps: 294 });
+      b.emit({ t: "done", status: "ok", steps: 294 });
+    });
+    await act(async () => h.release(true));
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(useApp.getState().run?.id).toBe(2);
+    expect(useApp.getState().timeline?.steps).toBe(294);
   });
 });
 

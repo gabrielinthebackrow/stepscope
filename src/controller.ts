@@ -146,12 +146,20 @@ export async function openRecent(path: string): Promise<void> {
   }
 }
 
+/** The text of the file on disk, or null if it is missing (ENOENT, or ERROR_PATH_NOT_FOUND on Windows). Any other failure throws. */
 async function readDisk(path: string): Promise<string | null> {
   try {
     return await readTextFile(path);
-  } catch {
-    return null;
+  } catch (e) {
+    if (/\(os error [23]\)/.test(String(e))) return null;
+    throw e;
   }
+}
+
+/** The file cannot be compared with the buffer (changed, or unreadable): nothing is written until the user decides. */
+function holdForConflict(id: string): null {
+  set({ conflict: id, closing: null, quitting: false });
+  return null;
 }
 
 /** Saves of a tab run one after the other, so an older write never lands after a newer one. */
@@ -177,11 +185,14 @@ async function write(id: string, forceDialog: boolean, overwrite: boolean): Prom
     path ??= await save({ defaultPath: tab.name, filters: PY_FILTER });
     if (!path) return null;
     if (!overwrite && path === tab.path) {
-      const onDisk = await readDisk(path);
-      if (onDisk !== null && onDisk !== tab.disk) {
-        set({ conflict: id, closing: null, quitting: false });
-        return null;
+      let onDisk: string | null;
+      try {
+        onDisk = await readDisk(path);
+      } catch (e) {
+        report(e);
+        return holdForConflict(id);
       }
+      if (onDisk !== null && onDisk !== tab.disk) return holdForConflict(id);
     }
     //NOTE: the file can still change between this check and the write; the window is a few milliseconds.
     await writeTextFile(path, text);
@@ -195,26 +206,55 @@ async function write(id: string, forceDialog: boolean, overwrite: boolean): Prom
   }
 }
 
-/** Conflict dialog, "Reload from disk": the buffer takes the text of the file. */
+/** Names the Reload that may still act: Cancel and every new Reload or save choice start a new one. */
+let reloadGen = 0;
+/** Names the close attempt (Save, Save all) that may still close a tab or the window: Cancel and every new attempt start a new one. */
+let closeGen = 0;
+
+/** Conflict dialog, Cancel: a Reload still reading is dropped. */
+export function cancelConflict(): void {
+  reloadGen++;
+  set({ conflict: null });
+}
+
+/** Close dialogs, Cancel: a write that is pending may finish, but it no longer closes the tab or the window. */
+export function cancelClose(): void {
+  closeGen++;
+  set({ closing: null, quitting: false });
+}
+
+/** Conflict dialog, "Reload from disk": the buffer takes the text of the file, if the tab is still as it was when asked. */
 export async function reloadTab(id: string): Promise<void> {
-  const path = get().tabs.find((t) => t.id === id)?.path;
-  if (!path) return;
+  const before = get().tabs.find((t) => t.id === id);
+  if (!before?.path) return;
+  const { path, rev } = before;
+  const gen = ++reloadGen;
   try {
     const text = await readTextFile(path);
+    const now = get().tabs.find((t) => t.id === id);
+    // Cancelled, edited or saved elsewhere meanwhile: the text read no longer belongs here.
+    if (gen !== reloadGen || !now || now.path !== path || now.rev !== rev) return;
     // The trace, or the launch still starting it, belongs to the text that was run: the new text does not match it (F6).
     if (get().run?.entryTab === id || get().starting === id) void discardTrace();
     set((s) => ({ conflict: null, tabs: s.tabs.map((t) => (t.id === id ? { ...t, text, disk: text, dirty: false, rev: t.rev + 1 } : t)) }));
   } catch (e) {
-    report(e);
+    if (gen === reloadGen) report(e);
   }
+}
+
+/** The dialog's Save: writes the tab, then closes it unless Cancel came or an edit followed the write. */
+export async function saveAndClose(id: string): Promise<void> {
+  const gen = ++closeGen;
+  if ((await saveTab(id)) !== null && gen === closeGen && get().tabs.find((t) => t.id === id)?.dirty === false) closeTab(id);
 }
 
 /** Saves every unsaved tab, then closes the window. Any failure or cancel keeps the window open. */
 export async function saveAllAndQuit(): Promise<void> {
+  const gen = ++closeGen;
   for (const t of get().tabs.filter((x) => x.dirty)) {
-    if ((await saveTab(t.id)) === null) return;
+    if ((await saveTab(t.id)) === null || gen !== closeGen) return;
   }
-  if (!get().tabs.some((t) => t.dirty)) await quit();
+  if (gen === closeGen && !get().tabs.some((t) => t.dirty)) await quit();
 }
 
 export async function quit(): Promise<void> {
@@ -336,17 +376,17 @@ function onEvent(id: RunId, e: RunEvent): void {
 async function prepareEntry(tab: Tab): Promise<string | null> {
   if (tab.dirty || tab.path === null) return saveTab(tab.id);
   // A clean tab is not rewritten: the file may have changed since it was read.
-  let onDisk: string | null = null;
+  let onDisk: string | null;
   try {
-    onDisk = await readTextFile(tab.path);
+    onDisk = await readDisk(tab.path);
   } catch (e) {
-    // Only a missing file is recreated (ENOENT, or ERROR_PATH_NOT_FOUND on Windows); any other failure must not overwrite it.
-    if (!/\(os error [23]\)/.test(String(e))) throw e;
+    // Only a missing file is recreated; a file that cannot be read must not be overwritten without the user's say.
+    report(e);
+    return holdForConflict(tab.id);
   }
   if (onDisk === tab.disk) return tab.path;
   if (onDisk === null) return saveTab(tab.id, false, true); // the file is gone: recreate it
-  set({ conflict: tab.id });
-  return null;
+  return holdForConflict(tab.id);
 }
 
 export async function run(): Promise<void> {
@@ -497,11 +537,12 @@ async function drain(): Promise<void> {
 }
 
 /**
- * Shows step 0 of a run that has none shown yet, on `progress` and `done`. A load of step 0 that is still the newest
- * intent is left to finish: `progress` can come faster than a round trip, and asking again would discard every load.
+ * Shows step 0 of a run that has none shown yet, on `progress` and `done`. It is only a fallback: a seek that is still
+ * the newest intent (step 0's own or the user's, loading or waiting) is left to finish. `progress` can come faster than
+ * a round trip, and asking again would discard every load.
  */
 function showFirst(): void {
-  if ([loading, pendingSeek].some((s) => s?.target === 0 && s.token === navToken)) return;
+  if ([loading, pendingSeek].some((s) => s?.token === navToken)) return;
   void goTo(0);
 }
 

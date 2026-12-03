@@ -6,6 +6,7 @@ python -X utf8 -u run.py --db <run.sqlite> --root <dir> --entry <file.py> --limi
 """
 import argparse
 import os
+import sqlite3
 import sys
 import types
 
@@ -46,7 +47,12 @@ def main():
                "python": "%d.%d.%d" % sys.version_info[:3]})
     tracer = None
     try:
-        store = Store(opts.db)
+        try:
+            store = Store(opts.db)
+        except (sqlite3.Error, OSError) as e:  # no database: no step can be stored
+            chan.send({"t": "storage_error", "steps": 0, "message": str(e)})
+            chan.send({"t": "done", "status": "error", "steps": 0})
+            sys.exit(1)
         for key, value in (("protocol", PROTOCOL_VERSION), ("python", sys.version.split()[0]),
                            ("entry", opts.entry), ("root", opts.root), ("limit", opts.limit),
                            ("preview", opts.preview), ("primitives", opts.primitives)):

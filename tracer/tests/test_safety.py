@@ -274,6 +274,21 @@ def test_an_uncaught_exception_whose_str_raises_still_completes(trace_run):
     assert any(stream == 2 and "E" in text for _, stream, text in r.trace().output())
 
 
+def test_an_uncaught_report_does_not_call_the_str_of_the_program(trace_run):
+    r = trace_run("""
+        class E(Exception):
+            def __str__(self):
+                print("STR CALLED")
+                return "custom"
+        raise E("x")
+    """)
+    assert r.done["status"] == "exception", r.stderr
+    assert not any("STR CALLED" in text for _, _, text in r.trace().output())
+    assert "STR CALLED" not in r.stderr
+    row = r.trace().exceptions()[-1]
+    assert row["message"] == "x" and row["traceback"].endswith("E: x\n")
+
+
 def test_function_cards_follow_a_rename_and_a_code_reassignment(trace_run):
     r = trace_run("""
         import functools
@@ -371,3 +386,275 @@ def test_a_library_object_holding_a_datetime_with_a_library_tzinfo_is_hidden_too
     t = r.trace()
     last = t.state(t.count() - 1)
     assert deref(last, var(last, "box"))["repr"] == "<SimpleNamespace>"
+
+
+def test_a_uncaught_exception_whose_context_raises_keyboard_interrupt_keeps_the_error_and_the_trace(trace_run):
+    r = trace_run("""
+        class E(Exception):
+            @property
+            def __context__(self):
+                raise KeyboardInterrupt
+        print("hello")
+        raise E("actual error")
+    """)
+    assert r.done["status"] == "exception", r.stderr
+    assert r.trace().count() > 0
+    assert printed(r)[0] == "hello\n"
+    assert r.done["steps"] == r.trace().count()
+    control = trace_run("""
+        class E(Exception):
+            @property
+            def __context__(self):
+                return None
+        print("hello")
+        raise E("actual error")
+    """)
+    assert r.trace().count() == control.trace().count()
+    row = r.trace().exceptions()[-1]
+    assert row["type"] == "E" and row["message"] == "actual error"
+    err = "".join(text for _, stream, text in r.trace().output() if stream == 2)
+    assert "line 6, in <module>" in err and 'raise E("actual error")' in err and err.endswith("E: actual error\n")
+
+
+def test_an_uncaught_exception_report_does_not_depend_on_sys_stderr(trace_run):
+    r = trace_run("""
+        import sys
+        sys.stderr = None
+        raise ValueError("x")
+    """)
+    assert r.done["status"] == "exception", r.stderr
+    assert "AttributeError" not in r.stderr and "Traceback" not in r.stderr
+    err = "".join(text for _, stream, text in r.trace().output() if stream == 2)
+    assert "line 3, in <module>" in err and err.endswith("ValueError: x\n")
+
+
+def test_raise_from_none_hides_the_suppressed_context_in_the_uncaught_report(trace_run):
+    r = trace_run("""
+        try:
+            1 / 0
+        except ZeroDivisionError:
+            raise ValueError("v") from None
+    """)
+    assert r.done["status"] == "exception", r.stderr
+    text = r.trace().exceptions()[-1]["traceback"]
+    assert "ZeroDivisionError" not in text and "During handling" not in text and text.endswith("ValueError: v\n")
+    assert "".join(t for _, stream, t in r.trace().output() if stream == 2) == text
+
+
+def test_a_project_module_that_shadows_a_library_one_keeps_its_instances_live(trace_run):
+    r = trace_run({
+        "main.py": """
+            from fractions import Fraction
+            f = Fraction(1, 2)
+            f.num = 5
+            f.num = 7
+            end = 0
+        """,
+        "fractions.py": """
+            class Fraction:
+                def __init__(self, num, den):
+                    self.num = num
+                    self.den = den
+        """,
+    })
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    last = t.state(t.count() - 1)
+    shown = deref(last, var(last, "f"))
+    assert shown["k"] == "instance" and shown["attrs"] == {"num": {"v": 7}, "den": {"v": 2}}
+
+
+def test_an_uncaught_chain_is_reported_with_its_causes_and_contexts(trace_run):
+    r = trace_run("""
+        try:
+            try:
+                1 / 0
+            except ZeroDivisionError as e:
+                raise KeyError("k") from e
+        except KeyError:
+            raise ValueError("last")
+    """)
+    assert r.done["status"] == "exception", r.stderr
+    text = r.trace().exceptions()[-1]["traceback"]
+    assert text.index("ZeroDivisionError") < text.index("direct cause") < text.index("KeyError") \
+        < text.index("During handling") < text.index("ValueError: last")
+
+
+def test_the_exit_message_of_a_system_exit_does_not_depend_on_sys_stderr(trace_run):
+    r = trace_run("""
+        import sys
+        sys.stderr = None
+        sys.exit("bye")
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert "AttributeError" not in r.stderr
+
+
+@pytest.mark.parametrize("base,args", [("decimal.Decimal", '"1.5"'), ("fractions.Fraction", "1, 3")])
+def test_a_user_subclass_of_a_verified_library_type_never_runs_its_repr(trace_run, base, args):
+    r = trace_run("""
+        import decimal, fractions
+        class Money(%s):
+            def __repr__(self):
+                print("MONEY REPR")
+                return "M"
+        v = Money(%s)
+        for i in range(3):
+            pass
+    """ % (base, args))
+    assert r.done["status"] == "ok", r.stderr
+    assert printed(r) == []
+    t = r.trace()
+    last = t.state(t.count() - 1)
+    shown = deref(last, var(last, "v"))
+    assert shown["k"] == "instance" and "repr" not in shown
+
+
+def test_a_numpy_print_formatter_of_the_program_is_not_called_by_a_snapshot(trace_run):
+    pytest.importorskip("numpy")
+    r = trace_run("""
+        import types
+        import numpy as np
+        def fmt(x):
+            print("FORMATTER")
+            return "x"
+        np.set_printoptions(formatter={"int_kind": fmt})
+        box = types.SimpleNamespace(data=np.array([1]))
+        for i in range(3):
+            pass
+        print("done")
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert printed(r) == ["done\n"]
+
+
+def test_a_userlist_subclass_of_a_library_is_summarized_without_reading_its_attributes(trace_run):
+    r = trace_run({
+        "main.py": """
+            import helper
+            s = helper.Spy([1, 2])
+            before = len(helper.reads)
+            for i in range(3):
+                pass
+            print("reads in the loop:", len(helper.reads) - before)
+        """,
+        "helper.py": """
+            from collections import UserList
+            reads = []
+            class Spy(UserList):
+                @property
+                def data(self):
+                    reads.append(1)
+                    return self.__dict__["_d"]
+                @data.setter
+                def data(self, v):
+                    self.__dict__["_d"] = v
+        """,
+    }, single_file=True)
+    assert r.done["status"] == "ok", r.stderr
+    assert printed(r) == ["reads in the loop: 0\n"]
+    t = r.trace()
+    last = t.state(t.count() - 1)
+    assert deref(last, var(last, "s"))["repr"] == "<Spy>"
+
+
+EXACT_TYPES = {
+    "decimal": ("import decimal", "decimal.Decimal('1.5')"),
+    "fraction": ("import fractions", "fractions.Fraction(1, 3)"),
+    "date": ("import datetime", "datetime.date(2020, 1, 2)"),
+    "time": ("import datetime", "datetime.time(1, 2)"),
+    "timedelta": ("import datetime", "datetime.timedelta(days=1)"),
+    "datetime": ("import datetime", "datetime.datetime(2020, 1, 1, 3, 4)"),
+    "complex": ("", "complex(1, 2)"),
+    "path": ("import pathlib", "pathlib.Path('a/b')"),
+    "uuid": ("import uuid", "uuid.UUID(int=1)"),
+    "timezone": ("import datetime", "datetime.timezone(datetime.timedelta(hours=2))"),
+    "bytearray": ("", "bytearray(b'abc')"),
+    "zoneinfo datetime": ("import datetime, zoneinfo", "datetime.datetime(2020, 1, 1, tzinfo=zoneinfo.ZoneInfo('UTC'))"),
+}
+
+
+@pytest.mark.parametrize("imports,expression", EXACT_TYPES.values(), ids=EXACT_TYPES.keys())
+def test_the_repr_of_verified_exact_library_types_is_still_shown(trace_run, imports, expression):
+    r = trace_run("""
+        %s
+        v = %s
+        for i in range(3):
+            pass
+    """ % (imports, expression))
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    last = t.state(t.count() - 1)
+    expected = eval(expression, {m: __import__(m) for m in ("decimal", "fractions", "datetime", "pathlib", "uuid", "zoneinfo")})
+    assert deref(last, var(last, "v"))["repr"] == repr(expected)
+
+
+def test_a_datetime_with_a_custom_tzinfo_shows_only_its_type(trace_run):
+    r = trace_run("""
+        import datetime
+        class TZ(datetime.tzinfo):
+            def utcoffset(self, dt):
+                return datetime.timedelta(0)
+            def __repr__(self):
+                print("TZREPR")
+                return "TZ"
+        v = datetime.datetime(2020, 1, 1, tzinfo=TZ())
+        for i in range(3):
+            pass
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert printed(r) == []
+    t = r.trace()
+    last = t.state(t.count() - 1)
+    assert deref(last, var(last, "v"))["repr"] == "<datetime>"
+
+
+def test_numpy_scalars_show_their_repr_whatever_the_print_options(trace_run):
+    np = pytest.importorskip("numpy")
+    r = trace_run("""
+        import numpy as np
+        def fmt(x):
+            print("FORMATTER")
+            return "x"
+        np.set_printoptions(formatter={"int_kind": fmt, "float_kind": fmt, "bool": fmt})
+        total = np.arange(4).sum()
+        mean = np.arange(4).mean()
+        flag = np.arange(4).any()
+        z = np.complex128(1, 2)
+        for i in range(3):
+            pass
+        print("done")
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert printed(r) == ["done\n"]
+    t = r.trace()
+    last = t.state(t.count() - 1)
+    assert deref(last, var(last, "total"))["repr"] == repr(np.arange(4).sum())
+    assert deref(last, var(last, "mean"))["repr"] == repr(np.arange(4).mean())
+    assert deref(last, var(last, "flag"))["repr"] == repr(np.arange(4).any())
+    assert deref(last, var(last, "z"))["repr"] == repr(np.complex128(1, 2))
+
+
+@pytest.mark.parametrize("raising,expected", [
+    ("{}[(1, 2)]", "KeyError: (1, 2)"),
+    ('raise ValueError([1, 2, (3, "x")])', "ValueError: [1, 2, (3, 'x')]"),
+    ("b'\\xff'.decode('utf-8')", "UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"),
+    ("raise ValueError(object())", "ValueError: <object>"),
+])
+def test_an_uncaught_report_shows_the_native_message_of_plain_arguments(trace_run, raising, expected):
+    r = trace_run("%s\n" % raising)
+    assert r.done["status"] == "exception", r.stderr
+    row = r.trace().exceptions()[-1]
+    assert row["message"] == expected.split(": ", 1)[1]
+    assert row["traceback"].endswith(expected + "\n")
+    err = "".join(text for _, stream, text in r.trace().output() if stream == 2)
+    assert err.endswith(expected + "\n")
+
+
+def test_a_syntax_error_in_an_imported_module_is_reported_with_its_message(trace_run):
+    r = trace_run({"main.py": "import helper\n", "helper.py": "x = = 1\n"})
+    assert r.done["status"] == "exception", r.stderr
+    row = r.trace().exceptions()[-1]
+    assert row["type"] == "SyntaxError" and row["message"].startswith("invalid syntax (helper.py, line 1)")
+    assert row["traceback"].endswith('  File "%s", line 1\n    x = = 1\n        ^\nSyntaxError: invalid syntax\n'
+                                     % r.entry.replace("main.py", "helper.py"))

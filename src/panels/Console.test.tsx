@@ -167,6 +167,42 @@ describe("lines follow newline characters, not chunks (review frontend#11)", () 
     await vi.waitFor(() => expect(texts(container)).toEqual(["x".repeat(n)]));
   });
 
+  test("a page that has not arrived is a loading gap: the text around it is not joined (review console)", async () => {
+    await startFixtureRun("exception");
+    serve(401, (i) => ({ step: 1, stream: 1, text: i === 400 ? "tail\n" : "x" }));
+    const hold = holdReplies((cmd, a) => cmd === "get_output" && a.offset === 200 && a.limit === 200);
+    const { container } = render(<Console />);
+    await act(() => goTo(12));
+    await vi.waitFor(() => expect(hold.held).toHaveLength(1));
+    await settle();
+    expect(texts(container).some((l) => l.includes("xtail"))).toBe(false);
+    expect(texts(container)).toContain("tail");
+    expect(container.querySelectorAll("[data-gap]")).toHaveLength(1);
+    await act(async () => hold.release());
+    await vi.waitFor(() => expect(texts(container)).toEqual(["x".repeat(400) + "tail"]));
+    expect(container.querySelector("[data-gap]")).toBeNull();
+  });
+
+  test.each([
+    { edge: "first", offset: 0 },
+    { edge: "last", offset: 400 },
+  ])("the $edge page of the window that has not arrived is a loading gap", async ({ edge, offset }) => {
+    await startFixtureRun("exception");
+    serve(401, (i) => ({ step: 1, stream: 1, text: i === 400 ? "tail\n" : "x" }));
+    const hold = holdReplies((cmd, a) => cmd === "get_output" && a.offset === offset && a.limit === 200);
+    const { container } = render(<Console />);
+    await act(() => goTo(12));
+    await vi.waitFor(() => expect(hold.held).toHaveLength(1));
+    await settle();
+    const rows = [...(container.firstElementChild?.children ?? [])];
+    const gap = edge === "first" ? rows[0] : rows.at(-1);
+    expect(gap?.hasAttribute("data-gap")).toBe(true);
+    expect(gap?.textContent).toBe("Loading output...");
+    await act(async () => hold.release());
+    await vi.waitFor(() => expect(texts(container)).toEqual(["x".repeat(400) + "tail"]));
+    expect(container.querySelector("[data-gap]")).toBeNull();
+  });
+
   test("stdout and stderr text in one line keep their own style", async () => {
     await startFixtureRun("exception");
     serve(2, (i) => (i === 0 ? { step: 3, stream: 1, text: "out " } : { step: 4, stream: 2, text: "err\n" }));

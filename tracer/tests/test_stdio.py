@@ -247,3 +247,47 @@ def test_input_ignores_a_stdout_that_cannot_be_flushed(trace_run, flush):
     assert r.done["status"] == "ok", r.stderr
     t = r.trace()
     assert var(t.state(t.count() - 1), "v") == {"v": "a"}
+
+
+def input_requests(r):
+    return [m for m in r.msgs if m["t"] == "input_request"]
+
+
+def test_eof_is_remembered_by_the_text_and_binary_views(start):
+    r = start("""
+        import sys
+        print(repr(sys.stdin.read()))
+        print(repr(sys.stdin.readline()))
+        print(repr(sys.stdin.buffer.read()))
+        print(repr(sys.stdin.buffer.readline()))
+        print(repr(sys.stdin.read(3)))
+        print(repr(sys.stdin.buffer.read1(10)))
+        print(sys.stdin.buffer.readinto(bytearray(4)))
+        try:
+            input()
+        except EOFError:
+            print("eof")
+    """)
+    request = r.until("input_request")
+    r.send({"t": "input", "id": request["id"], "value": "abc"})
+    request = r.until("input_request")
+    r.send({"t": "input", "id": request["id"], "value": None})
+    assert r.until("done")["status"] == "ok"
+    assert len(input_requests(r)) == 2
+    assert [o[2] for o in r.trace().output()] == ["'abc\\n'\n", "''\n", "b''\n", "b''\n", "''\n", "b''\n", "0\n", "eof\n"]
+
+
+def test_eof_leaves_the_buffered_data_readable_by_the_other_view(start):
+    r = start("""
+        import sys
+        print(sys.stdin.readline().strip())
+        print(sys.stdin.buffer.read())
+        print(sys.stdin.readline() == "")
+    """)
+    request = r.until("input_request")
+    r.send({"t": "input", "id": request["id"], "value": "one"})
+    request = r.until("input_request")
+    r.send({"t": "input", "id": request["id"], "value": None})
+    assert r.until("done")["status"] == "ok"
+    assert len(input_requests(r)) == 2
+    assert [o[2] for o in r.trace().output()] == ["one\n", "b''\n", "True\n"]

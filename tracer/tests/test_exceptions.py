@@ -306,3 +306,157 @@ def test_print_diagnostic_survives_an_exception_that_cannot_be_formatted(capsys)
         raise E("boom")
     except E:
         print_diagnostic()
+
+
+RETAINED_INNER = """
+    errors = []
+    def f():
+        try:
+            raise ValueError("outer")
+        finally:
+            try:
+                1 / 0
+            except ZeroDivisionError as e:
+                errors.append(e)
+    %s
+"""
+
+
+def test_an_inner_exception_kept_alive_in_a_finally_does_not_hide_the_uncaught_outer_one(trace_run):
+    r = trace_run(RETAINED_INNER % "f()")
+    assert r.done["status"] == "exception"
+    assert outcomes(r.trace()) == {"ZeroDivisionError": [1], "ValueError": [0, 0, 0]}
+
+
+def test_an_inner_exception_kept_alive_in_a_finally_does_not_hide_the_caught_outer_one(trace_run):
+    r = trace_run(RETAINED_INNER % "try:\n        f()\n    except ValueError:\n        pass")
+    assert r.done["status"] == "ok"
+    assert outcomes(r.trace()) == {"ZeroDivisionError": [1], "ValueError": [1, 1]}
+
+
+CLEANUP_THROUGH_UNTRACED = {
+    "main.py": """
+        import helper
+        def cleanup():
+            x = 1
+            return x
+        def g():
+            raise ValueError("origin")
+        def f():
+            helper.call(g, cleanup)
+        %s
+    """,
+    "helper.py": """
+        def call(fn, cleanup):
+            try:
+                fn()
+            finally:
+                cleanup()
+    """,
+}
+
+
+def cleanup_program(call):
+    return dict(CLEANUP_THROUGH_UNTRACED, **{"main.py": CLEANUP_THROUGH_UNTRACED["main.py"] % call})
+
+
+def test_a_cleanup_callback_run_by_an_untraced_frame_does_not_catch_the_exception(trace_run):
+    r = trace_run(cleanup_program("f()"), exclude=("helper.py",))
+    assert r.done["status"] == "exception"
+    assert outcomes(r.trace()) == {"ValueError": [0, 0, 0, 0]}
+
+
+def test_an_exception_that_an_untraced_frame_lets_through_a_cleanup_callback_is_caught_later(trace_run):
+    r = trace_run(cleanup_program("try:\n            f()\n        except ValueError:\n            pass"),
+                  exclude=("helper.py",))
+    assert r.done["status"] == "ok"
+    assert outcomes(r.trace()) == {"ValueError": [1, 1, 1]}
+
+
+def test_a_library_call_that_swallows_many_callback_exceptions_leaves_them_all_caught(trace_run):
+    r = trace_run("""
+        import copy
+        class A:
+            def __getattr__(self, name):
+                raise AttributeError(name)
+        xs = [A() for i in range(2000)]
+        copy.deepcopy(xs)
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    caught = outcomes(r.trace())["AttributeError"]
+    assert len(caught) >= 2000 and set(caught) == {1}
+
+
+def test_an_uncaught_infinite_recursion_is_reported_in_a_few_lines_as_natively(trace_run):
+    r = trace_run("""
+        def f(n):
+            return f(n + 1)
+        f(0)
+    """)
+    assert r.done["status"] == "exception", r.stderr
+    text = r.trace().exceptions()[-1]["traceback"]
+    lines = text.splitlines()
+    assert len(lines) <= 14, len(lines)
+    assert lines[-1].startswith("RecursionError: maximum recursion depth exceeded")
+    repeated = [line for line in lines if "Previous line repeated" in line]
+    assert len(repeated) == 1 and int(repeated[0].split()[3]) > 900 and repeated[0].endswith("more times]")
+    assert text.count("line 2, in f") == 3 and "line 3, in <module>" in text
+    assert printed_err(r).endswith(text)
+
+
+@pytest.mark.parametrize("calls,collapsed", [(3, None), (4, "  [Previous line repeated 1 more time]"),
+                                              (6, "  [Previous line repeated 3 more times]")])
+def test_a_repeated_traceback_line_is_collapsed_after_three_shows_as_natively(trace_run, calls, collapsed):
+    r = trace_run("""
+        def f(n):
+            if n:
+                return f(n - 1)
+            raise ValueError("x")
+        f(%d)
+    """ % calls)
+    text = r.trace().exceptions()[-1]["traceback"]
+    assert text.count("line 3, in f") == min(calls, 3)
+    assert ("Previous line repeated" in text) == (collapsed is not None)
+    if collapsed:
+        assert collapsed + "\n" in text and text.index(collapsed) < text.index("line 4, in f")
+
+
+CONTEXT_MANAGERS = {
+    "plain yield": "print('start')\n            yield\n            print('end')",
+    "try finally": "try:\n                yield\n            finally:\n                print('end')",
+}
+
+
+@pytest.mark.parametrize("body", CONTEXT_MANAGERS.values(), ids=CONTEXT_MANAGERS.keys())
+def test_a_contextmanager_that_lets_an_uncaught_error_through_keeps_every_row_uncaught(trace_run, body):
+    r = trace_run("""
+        from contextlib import contextmanager
+        @contextmanager
+        def timer():
+            %s
+        with timer():
+            x = 1 / 0
+    """ % body)
+    assert r.done["status"] == "exception"
+    assert outcomes(r.trace()) == {"ZeroDivisionError": [0, 0, 0]}
+
+
+def test_a_traced_cleanup_that_raises_and_catches_does_not_catch_the_pending_exception(trace_run):
+    files = dict(CLEANUP_THROUGH_UNTRACED, **{"main.py": """
+        import helper
+        def inner():
+            raise KeyError("k")
+        def cleanup():
+            try:
+                inner()
+            except KeyError:
+                pass
+        def g():
+            raise ValueError("origin")
+        def f():
+            helper.call(g, cleanup)
+        f()
+    """})
+    r = trace_run(files, exclude=("helper.py",))
+    assert r.done["status"] == "exception"
+    assert outcomes(r.trace()) == {"ValueError": [0, 0, 0, 0], "KeyError": [1, 1]}

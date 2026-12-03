@@ -666,6 +666,50 @@ describe("the first step of a live run", () => {
   });
 });
 
+describe("the first snapshot is a fallback (review frontend step 0)", () => {
+  async function liveRun(): Promise<{ b: ReturnType<typeof backendFor>; h: ReturnType<typeof holdReplies> }> {
+    const b = backendFor("recursion", 30);
+    useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: "x" }], activeId: "t1" });
+    vi.mocked(readTextFile).mockResolvedValue("x");
+    await ctl.run();
+    const h = holdReplies((c) => c === "get_steps");
+    b.emit({ t: "progress", steps: 30 });
+    await vi.waitFor(() => expect(h.held).toHaveLength(1)); // the load of step 0
+    return { b, h };
+  }
+
+  test("Last step asked while step 0 is loading wins when the run finishes and step 0 arrives", async () => {
+    const { b, h } = await liveRun();
+    const jump = ctl.last();
+    b.emit({ t: "done", status: b.trace.fx.status as "ok", steps: 30 });
+    await act(async () => h.release());
+    await jump;
+    await vi.waitFor(() => expect(cur()).toBe(29));
+    expect(cur()).toBe(29);
+  });
+
+  test("a user seek that is waiting behind the load of step 0 is not replaced by step 0", async () => {
+    const { b, h } = await liveRun();
+    void ctl.goTo(10);
+    b.emit({ t: "progress", steps: 30 });
+    await act(async () => h.release());
+    await vi.waitFor(() => expect(cur()).toBe(10));
+    expect(cur()).toBe(10);
+  });
+
+  test("a user seek that is loading when progress arrives is not replaced by step 0", async () => {
+    const { b, h } = await liveRun();
+    void ctl.goTo(10); // queued behind step 0
+    await act(async () => h.held[0]?.ok()); // step 0 arrives late and is dropped; step 10 starts loading
+    await vi.waitFor(() => expect(h.held).toHaveLength(2));
+    expect(cur()).toBeNull();
+    b.emit({ t: "progress", steps: 30 });
+    await act(async () => h.held[1]?.ok());
+    await vi.waitFor(() => expect(cur()).toBe(10));
+    expect(cur()).toBe(10);
+  });
+});
+
 describe("playback", () => {
   test("advances one step every 1000 / (5 * speed) ms", async () => {
     vi.useFakeTimers();
@@ -930,6 +974,40 @@ describe("saving never loses newer work (review frontend#0, frontend#1)", () => 
     expect(useApp.getState().conflict).toBeNull();
   });
 
+  const EACCES = "failed to open file at path: /p/main.py with error: Permission denied (os error 13)";
+
+  test("Run of a dirty tab whose file cannot be read does not overwrite it: draft kept, conflict dialog, nothing starts", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [{ ...clean, text: "mine", dirty: true, rev: 1, disk: "old" }], activeId: "t1" });
+    vi.mocked(readTextFile).mockRejectedValue(EACCES);
+    await ctl.run();
+    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(startRun).not.toHaveBeenCalled();
+    expect(useApp.getState().conflict).toBe("t1");
+    expect(useApp.getState().error).toBe(EACCES);
+    expect(useApp.getState().tabs[0]).toMatchObject({ text: "mine", dirty: true });
+    expect(useApp.getState().starting).toBeNull();
+  });
+
+  test("Run of a dirty tab whose file is missing writes it", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [{ ...clean, text: "mine", dirty: true, rev: 1, disk: "old" }], activeId: "t1" });
+    vi.mocked(readTextFile).mockRejectedValue("failed to open file at path: /p/main.py with error: No such file or directory (os error 2)");
+    await ctl.run();
+    expect(writeTextFile).toHaveBeenCalledWith("/p/main.py", "mine");
+    expect(startRun).toHaveBeenCalled();
+  });
+
+  test("a save over an unreadable file asks first; an explicit overwrite writes", async () => {
+    useApp.setState({ tabs: [{ ...clean, text: "mine", dirty: true, rev: 1 }], activeId: "t1" });
+    vi.mocked(readTextFile).mockRejectedValue(EACCES);
+    expect(await ctl.saveTab("t1")).toBeNull();
+    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(useApp.getState().conflict).toBe("t1");
+    expect(await ctl.saveTab("t1", false, true)).toBe("/p/main.py");
+    expect(writeTextFile).toHaveBeenCalledWith("/p/main.py", "mine");
+  });
+
   test("an edit made while the write is pending keeps the tab dirty, and Run does not start", async () => {
     backendFor("recursion");
     useApp.setState({ tabs: [{ ...clean, text: "A", dirty: true, rev: 1 }], activeId: "t1" });
@@ -974,6 +1052,35 @@ describe("reloading a tab that has a trace (review 3)", () => {
     expect(useApp.getState().snap).toBeNull();
     await vi.waitFor(() => expect(b.log.some((l) => l.cmd === "close_run")).toBe(true));
     expect(useApp.getState().tabs[0]).toMatchObject({ text: "new text", dirty: false });
+  });
+
+  test("a Reload that was cancelled meanwhile keeps the trace and the buffer", async () => {
+    const b = await startFixtureRun("recursion");
+    useApp.setState({ conflict: "t1" });
+    const text = useApp.getState().tabs[0]?.text;
+    let release!: (t: string) => void;
+    vi.mocked(readTextFile).mockReturnValueOnce(new Promise<string>((r) => (release = r)));
+    const reloading = ctl.reloadTab("t1");
+    ctl.cancelConflict();
+    release("new text");
+    await reloading;
+    expect(useApp.getState().run).not.toBeNull();
+    expect(b.log.some((l) => l.cmd === "close_run")).toBe(false);
+    expect(useApp.getState().tabs[0]?.text).toBe(text);
+  });
+
+  test("a Reload whose tab got another path meanwhile keeps the buffer and the trace", async () => {
+    await startFixtureRun("recursion");
+    useApp.setState({ conflict: "t1" });
+    const before = useApp.getState().tabs[0];
+    let release!: (t: string) => void;
+    vi.mocked(readTextFile).mockReturnValueOnce(new Promise<string>((r) => (release = r)));
+    const reloading = ctl.reloadTab("t1");
+    useApp.setState((s) => ({ tabs: s.tabs.map((t) => (t.id === "t1" ? { ...t, path: "/p/other.py" } : t)) }));
+    release("new text");
+    await reloading;
+    expect(useApp.getState().tabs[0]).toMatchObject({ text: before?.text, disk: before?.disk, path: "/p/other.py" });
+    expect(useApp.getState().run).not.toBeNull();
   });
 
   test("a failed read keeps the trace", async () => {
@@ -1127,6 +1234,7 @@ describe("minor fixes of the run/save/close code (review fA-4, fA-5)", () => {
     expect(writeTextFile).not.toHaveBeenCalled();
     expect(startRun).not.toHaveBeenCalled();
     expect(useApp.getState().error).toBe("failed to open file at path: /p/main.py with error: Permission denied (os error 13)");
+    expect(useApp.getState().conflict).toBe("t1");
   });
 
   /** Run 1 is live; the next Run waits in get_app_interpreter. */

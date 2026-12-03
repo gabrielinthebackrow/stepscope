@@ -2,6 +2,7 @@
 import atexit
 import dis
 import inspect
+import linecache
 import operator
 import os
 import sqlite3
@@ -20,6 +21,9 @@ COMMIT_SECONDS = 0.1
 EXC_TRACEBACK = BaseException.__dict__["__traceback__"]
 EXC_CONTEXT = BaseException.__dict__["__context__"]
 EXC_CAUSE = BaseException.__dict__["__cause__"]
+EXC_SUPPRESS = BaseException.__dict__["__suppress_context__"]
+DIRECT_CAUSE = "\nThe above exception was the direct cause of the following exception:\n\n"
+DURING_HANDLING = "\nDuring handling of the above exception, another exception occurred:\n\n"
 PRIMITIVES = frozenset(id(t) for t in (type(None), bool, int, float, str))
 
 
@@ -55,6 +59,18 @@ def real(path):
     return os.path.normcase(os.path.realpath(path))
 
 
+def plain(a, budget):
+    """Whether repr(a) runs no program code: primitives and bytes, and exact tuples and lists of
+    them. budget is a one item list: the number of items that may still be looked at."""
+    t = type(a)
+    if id(t) in PRIMITIVES or t is bytes:
+        return True
+    if t is tuple or t is list:
+        budget[0] -= len(a)
+        return budget[0] >= 0 and all(plain(x, budget) for x in a)
+    return False
+
+
 def brief(o):
     """Short text of a return value, without running user code."""
     t = type(o)
@@ -70,15 +86,54 @@ def brief(o):
     return s[:100]
 
 
-def traceback_text(tb, t, message):
-    """Traceback of an exception event, built without linecache or str(exc)."""
-    lines = ["Traceback (most recent call last):\n"]
+def traceback_text(tb, t, message, source=False, extra=""):
+    """Traceback of an exception, built from the built-in metadata: no str(exc) and no hook of the
+    program. source: also the source lines, read from the files (an event row does not need them);
+    extra: lines for the end of the frames (the file of a SyntaxError)."""
+    lines = ["Traceback (most recent call last):\n"] if tb is not None else []
+    last, repeats = None, 0
     while tb is not None:
         co = tb.tb_frame.f_code
-        lines.append('  File "%s", line %d, in %s\n' % (co.co_filename, tb.tb_lineno, co.co_name))
+        key = (co.co_filename, tb.tb_lineno, co.co_name)
+        repeats = repeats + 1 if key == last else 1
+        last = key
+        if repeats <= 3:  # as CPython, a line that repeats is shown three times
+            lines.append('  File "%s", line %d, in %s\n' % (co.co_filename, tb.tb_lineno, co.co_name))
+            if source:
+                text = linecache.getline(co.co_filename, tb.tb_lineno).strip()  # no module globals: no loader
+                if text:
+                    lines.append("    %s\n" % text)
         tb = tb.tb_next
-    lines.append("%s: %s\n" % (viewers.name_of(t), message))
+        if repeats > 3 and (tb is None or (tb.tb_frame.f_code.co_filename, tb.tb_lineno,
+                                            tb.tb_frame.f_code.co_name) != key):
+            more = repeats - 3
+            lines.append("  [Previous line repeated %d more time%s]\n" % (more, "" if more == 1 else "s"))
+    lines.append(extra)
+    name = viewers.type_name(t)
+    name = name[len("__main__."):] if name.startswith("__main__.") else name
+    lines.append("%s: %s\n" % (name, message) if message else name + "\n")
     return "".join(lines)
+
+
+def syntax_error_parts(e):
+    """The file lines of a SyntaxError and its bare message as CPython prints them, or None."""
+    if not issubclass(type(e), SyntaxError):
+        return None
+    args = viewers.EXC_ARGS.__get__(e)
+    if len(args) != 2 or type(args[0]) is not str or type(args[1]) is not tuple:
+        return None
+    detail = args[1]
+    if len(detail) < 4 or type(detail[0]) is not str or type(detail[1]) is not int:
+        return None
+    text = '  File "%s", line %d\n' % detail[:2]
+    line = detail[3]
+    if type(line) is str and line.strip():
+        text += "    %s\n" % line.strip()
+        offset = detail[2]
+        lead = len(line) - len(line.lstrip())
+        if type(offset) is int and offset > lead:
+            text += "    %s^\n" % (" " * (offset - 1 - lead))
+    return text, args[0]
 
 
 def scrub_limit_error(tb):
@@ -171,8 +226,8 @@ class Tracer:
         self.n = 0
         self.next_fid = 0
         self.scopes = {}       # id(globals) -> (fid, name, globals) of the modules shown as scopes
-        self.chain = []        # ids of exception rows leaving a frame, not yet absorbed by a caller
-        self.chain_exc = None  # the exception object of chain
+        self.chain = []        # (row ids, exception, frames of the stack below) of what a frame raised, when it exited with one
+        self.chain_top = 0     # the greatest of those depths
         self.chan.install(self.output, self.commit)
         self._stop = threading.Event()
         self._committer = threading.Thread(target=self._commit_every, daemon=True)
@@ -191,7 +246,7 @@ class Tracer:
         self.max_depth = sys.getrecursionlimit()
         real_set(self.max_depth + RECURSION_HEADROOM)
         self.call_depth = 0  # of the frame global_trace is looking at
-        self.base = None  # before 3.11: the interpreter's depth minus the program's, in global_trace
+        self.base = None  # before 3.12: the interpreter's depth minus the program's, in global_trace
         self.frames_below = None  # Python frames under the program's module frame (run.py)
 
         def setrecursionlimit(n):
@@ -221,8 +276,9 @@ class Tracer:
     def _depth(self, frame):
         """The depth the program has for this frame at its call event, as in the interpreter.
 
-        Before 3.11 C calls count (a builtin, a rich comparison), so the interpreter's own depth
-        is read, from the error of a call that must fail. From 3.11 only Python frames count.
+        Before 3.12 C calls count (a builtin, a rich comparison, on 3.11 the C wrapper of an
+        lru_cache), so the interpreter's own depth is read, from the error of a call that must
+        fail. From 3.12 only Python frames count.
         """
         if self.frames_below is None:  # the first frame is the module frame of the program: depth 1
             self.frames_below = -1
@@ -230,7 +286,7 @@ class Tracer:
             while below is not None:
                 self.frames_below += 1
                 below = below.f_back
-        if sys.version_info < (3, 11):
+        if sys.version_info < (3, 12):
             try:
                 self.real_set(1)
             except RecursionError as e:
@@ -316,7 +372,7 @@ class Tracer:
             if event == "line":
                 entry = self.stack[-1]
                 entry.raised = False
-                if self.chain:  # raised in a callee, caught by library code
+                if self._chain_reached():  # raised in a callee, caught by library code
                     self._resolve_chain()
                 if entry.exc is not None:
                     # Dead: do not keep a caught exception and its frames alive. The encoder
@@ -368,8 +424,8 @@ class Tracer:
                 self.store.end_call(stale.fid, self.n, None)
 
     def _on_call(self, frame):
-        if self.chain:
-            self._resolve_chain()  # library code caught the exception and called back
+        if self._chain_reached() and frame.f_back is self.stack[-1].frame:
+            self._resolve_chain()  # the frame that the exceptions were heading to went on: they were caught
         self.next_fid += 1
         fid = self.next_fid
         parent = self.stack[-1].fid if self.stack else 0
@@ -385,21 +441,27 @@ class Tracer:
         entry = self.stack[-1]
         ret, text = arg, brief(arg)
         if entry.rows and not self._returns_normally(frame):
-            # A finally or with block ran and the exception leaves the frame: no return value.
-            if entry.handled and entry.pending and not self._propagating(frame, entry):
-                # The current exception was caught inside a finally or except block: the outer one leaves.
-                outer = entry.pending.pop()
-                self._mark(outer.rows, 0)
-                self.chain, self.chain_exc = outer.rows, outer.exc
-            else:
-                if entry.handled:
-                    self._mark(entry.rows, 0)
-                self.chain, self.chain_exc = entry.rows, entry.exc
+            # A finally or with block ran and an exception leaves the frame: no return value. Which of
+            # the exceptions raised here it is, is known when it arrives somewhere (_on_exception): one
+            # that is still alive may have been handled, and the last one raised may have been replaced.
+            # What reached this frame without an exception event (a contextmanager that lets the exception
+            # through) continues here when it is the same exception; the rest was caught.
+            # What is still heading to a frame below (this one is a callback) stays.
+            entry.rows = entry.rows + self._resolve_chain(entry.exc)
+            leaving = [(entry.rows, entry.exc, entry.handled)] + [(h.rows, h.exc, h.handled) for h in entry.pending]
+            for rows, exc, handled in leaving:
+                if handled:
+                    self._mark(rows, 0)
+            depth = len(self.stack) - 1
+            self._drop_dead_chain()
+            self.chain += [(rows, exc, depth) for rows, exc, _ in leaving]
+            self.chain_top = max(self.chain_top, depth)
             ret, text = NO_RET, None
-        elif entry.rows or self.chain:
+        elif entry.rows or self._chain_reached():
             held = [r for h in entry.pending for r in h.rows]
-            self._mark(entry.rows + held + self.chain, 1)  # a normal return: everything was caught
-            self._clear_chain()
+            self._mark(entry.rows + held, 1)  # a normal return: everything was caught
+            if self._chain_reached():
+                self._resolve_chain()
         entry.rows = []
         entry.exc = None
         entry.pending = []
@@ -411,17 +473,6 @@ class Tracer:
             self._record(EV_RETURN, ret)
         finally:
             self.stack.pop()
-
-    def _propagating(self, frame, entry):
-        """Whether the current exception of the entry is still alive, held by the unwinding frame.
-
-        A caught one is dead by now: nothing but the tracer holds it.
-        """
-        if entry.exc is None:
-            return False
-        frame.f_locals.get("")  # as in local_trace: 3.11 and 3.12 keep deleted variables until read
-        # The count is taken on the attribute, as in local_trace, so EXC_REFS applies.
-        return sys.getrefcount(entry.exc) > EXC_REFS + (id(entry.exc) in self.enc.table)
 
     def _returns_normally(self, frame):
         code = frame.f_code
@@ -450,12 +501,12 @@ class Tracer:
                     entry.pending.append(Held(entry.rows, entry.exc, entry.handled))  # still being handled
                 else:  # replaced by another exception: the old one was caught
                     self._mark(entry.rows, 1)
-            if self.chain and self.chain_exc is not exc:
-                self._resolve_chain()
+            absorbed = []
+            if self._chain_reached():  # what left the callee: this exception propagated, the rest did not
+                absorbed = self._resolve_chain(exc)
             message = self._message(exc)
             row = self.store.add_exception(self.n, viewers.name_of(t), message, traceback_text(tb, t, message))
-            entry.rows = self.chain + [row]  # absorb the rows that propagated into this frame
-            self._clear_chain()
+            entry.rows = absorbed + [row]
             entry.exc = exc
             entry.handled = False
         entry.raised = True
@@ -465,19 +516,49 @@ class Tracer:
     def _mark(self, row_ids, caught):
         self.store.set_caught(row_ids, caught)
 
-    def _clear_chain(self):
-        self.chain = []
-        self.chain_exc = None
+    def _chain_reached(self):
+        """Whether the frame that is running is one that exceptions of the chain were heading to.
 
-    def _resolve_chain(self):
-        self._mark(self.chain, 1)
-        self._clear_chain()
+        A callback that the unwinding library frames run is above it: those exceptions are still
+        on their way.
+        """
+        return bool(self.chain) and self.chain_top >= len(self.stack)
+
+    def _drop_dead_chain(self):
+        """Mark caught what only the chain still holds: a swallowed exception cannot propagate any more,
+        and keeping it would keep its traceback and frames alive (a library call can swallow thousands)."""
+        alive = []
+        for item in self.chain:
+            if item[1] is not None and sys.getrefcount(item[1]) > EXC_REFS + (id(item[1]) in self.enc.table):
+                alive.append(item)
+            else:
+                self._mark(item[0], 1)
+        self.chain = alive
+        self.chain_top = max((item[2] for item in alive), default=0)
+
+    def _resolve_chain(self, propagating=None):
+        """Mark the reached part of the chain caught, except the latest raise of the propagating exception:
+        its rows are returned. An earlier raise of the same instance was handled (and raised again).
+        """
+        kept, remaining = [], []
+        for item in self.chain:
+            rows, exc, depth = item
+            if depth < len(self.stack):
+                remaining.append(item)
+            elif exc is not None and exc is propagating and not kept:
+                kept = rows
+            else:
+                self._mark(rows, 1)
+        self.chain = remaining
+        self.chain_top = max((item[2] for item in remaining), default=0)
+        return kept
 
     def _message(self, exc):
-        """str(exc) without user code: the builtin __str__ only when every argument is a primitive."""
+        """str(exc) without user code: the builtin __str__ only when the arguments are plain values."""
         try:
             args = viewers.EXC_ARGS.__get__(exc)
-            if all(id(type(a)) in PRIMITIVES for a in args):
+            budget = [100]
+            if all(plain(a, budget) for a in args):
                 for c in viewers.MRO_OF.__get__(type(exc)):
                     f = viewers.CLASS_DICT.__get__(c).get("__str__")
                     if f is not None and not self.enc.is_user_type(c):
@@ -586,25 +667,52 @@ class Tracer:
         self.limit = 0  # the program is over: no pause (a KeyboardInterrupt at a pause ends up here)
         tb = EXC_TRACEBACK.__get__(exc)  # not exc.__traceback__: a program property would run
         tb = tb.tb_next or tb  # skip the exec frame
-        chain, todo = {id(exc)}, [exc]  # the chained exceptions are formatted too
-        while todo:
-            e = todo.pop()
-            if e is not exc and EXC_TRACEBACK.__get__(e) is not None:
-                scrub_own_frames(EXC_TRACEBACK.__get__(e), self.is_user_file)
-            for link in (EXC_CAUSE.__get__(e), EXC_CONTEXT.__get__(e)):
-                if link is not None and id(link) not in chain:
-                    chain.add(id(link))
-                    todo.append(link)
         scrub_own_frames(tb, self.is_user_file)
         try:
-            text = "".join(traceback.format_exception(type(exc), exc, tb))
-        except Exception:  # a program property raised while the chain was formatted
+            text = self._uncaught_text(exc, tb)
+        except Exception:
             text = traceback_text(tb, type(exc), self._message(exc))
+        self.stack = []
+        self._resolve_chain(exc)  # what the frames raised and handled on the way is caught
         self.stack = [self.main]
         self._record(EV_UNCAUGHT)
         self.store.add_exception(self.n - 1, viewers.name_of(type(exc)), self._message(exc), text)
-        sys.stderr.write(text)
+        self.output(2, text)  # not sys.stderr: the program may have replaced it
         self.finish("exception")
+
+    def _uncaught_text(self, exc, tb):
+        """What CPython prints for an uncaught exception, with its causes and contexts.
+
+        Built from the built-in metadata only, so no property, __str__ or other hook of the program runs.
+        """
+        chain = []  # (exception, traceback, why the older one is shown) from the last exception back
+        seen, e = {id(exc)}, exc
+        while True:
+            etb = tb if e is exc else EXC_TRACEBACK.__get__(e)
+            if e is not exc and etb is not None:
+                scrub_own_frames(etb, self.is_user_file)
+            cause, context = EXC_CAUSE.__get__(e), EXC_CONTEXT.__get__(e)
+            if cause is not None:
+                why, older = DIRECT_CAUSE, cause
+            elif context is not None and not EXC_SUPPRESS.__get__(e):
+                why, older = DURING_HANDLING, context
+            else:
+                why, older = None, None
+            chain.append((e, etb, why))
+            if older is None or id(older) in seen:
+                break
+            seen.add(id(older))
+            e = older
+        parts = []
+        for i, (e, etb, why) in enumerate(reversed(chain)):
+            if i:
+                parts.append(why)
+            message, extra = self._message(e), ""
+            shown = syntax_error_parts(e)
+            if shown is not None:
+                extra, message = shown
+            parts.append(traceback_text(etb, type(e), message, source=True, extra=extra))
+        return "".join(parts)
 
     def finish_exit(self, exc):
         """SystemExit: like CPython, a non-integer code is written to stderr; not an error."""
@@ -614,10 +722,10 @@ class Tracer:
         elif issubclass(type(code), int):
             code = int.__int__(code)
         else:
-            sys.stderr.write((code if type(code) is str else viewers.arg_repr(code)) + "\n")
+            self.output(2, (code if type(code) is str else viewers.arg_repr(code)) + "\n")
             code = 1
-        self._mark(self.chain, 1)
-        self._clear_chain()
+        self.stack = []
+        self._resolve_chain()
         self.finish("ok", exit_code=code)
 
     def run_shutdown_work(self):

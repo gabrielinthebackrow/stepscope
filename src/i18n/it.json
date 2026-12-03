@@ -95,7 +95,7 @@
   },
   "conflictDialog": {
     "title": "File modificato su disco",
-    "message": "{{name}} e' stato modificato fuori da Stepscope dopo l'apertura. Ricaricarlo dal disco, sovrascriverlo con questa versione o salvare questa versione come altro file?",
+    "message": "{{name}} e' stato modificato fuori da Stepscope dopo l'apertura, oppure non si puo' leggere ora. Ricaricarlo dal disco, sovrascriverlo con questa versione o salvare questa versione come altro file?",
     "reload": "Ricarica dal disco",
     "overwrite": "Sovrascrivi",
     "saveAs": "Salva con nome...",

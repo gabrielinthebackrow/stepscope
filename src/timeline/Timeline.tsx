@@ -45,7 +45,9 @@ function timelineRefresher(): { ask: (width: number) => void; stop: () => void }
         })
         .catch((e) => {
           reportFor(id, e);
-          return false;
+          // A newer request (or new steps) is still served; the same one is not retried on its own.
+          const now = wanted();
+          return now !== null && (!same(req, now) || now.steps > req.steps);
         })
         .then((again) => {
           busy = false;

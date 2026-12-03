@@ -67,7 +67,7 @@ def test_input_replies(start):
     request = r.until("input_request")
     assert request["prompt"] == ""
     answer("42")
-    for value in ("third", "fourth", None, None):  # None: EOF ends read(), then input() raises EOFError
+    for value in ("third", "fourth", None):  # None: EOF ends read(), then input() raises EOFError at once
         request = r.until("input_request")
         answer(value)
     r.drive()
@@ -419,3 +419,14 @@ def test_a_failed_write_reports_the_committed_steps_as_a_storage_error(start):
     assert storage["steps"] == count and done == {"t": "done", "status": "error", "steps": count}
     assert storage["message"] and "Traceback" not in r.stderr
     assert [x["idx"] for x in r.trace().rows()] == list(range(count))
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGXFSZ"), reason="needs RLIMIT_FSIZE")
+def test_a_failure_creating_the_database_is_a_storage_error_with_no_steps(start):
+    r = start("print('hi')\n", file_size_limit=4096)
+    storage = r.until("storage_error")
+    done = r.until("done")
+    r.proc.wait(timeout=30)
+    assert storage["steps"] == 0 and storage["message"]
+    assert done == {"t": "done", "status": "error", "steps": 0}
+    assert "Traceback" not in r.stderr

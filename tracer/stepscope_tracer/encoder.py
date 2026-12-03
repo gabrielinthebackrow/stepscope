@@ -10,7 +10,6 @@ import json
 import math
 import sys
 from collections import deque
-from weakref import CallableProxyType, ProxyType, ReferenceType
 from itertools import chain, islice
 from operator import is_
 from types import CodeType, FrameType, FunctionType, GeneratorType, MemberDescriptorType, ModuleType
@@ -39,20 +38,22 @@ SWEEP_RATE = 32      # periodic checks cost at most this many references per ste
 SWEEP_MIN_WAIT = 8   # steps between periodic checks, at least
 YOUNG_STEPS = 16     # steps a newly retained object is looked at every step
 YOUNG_MAX = 64
-UNSAFE_STEPS = 32    # steps an opaque object found unsafe is not searched again
-REPR_WORK = 60       # objects looked at to tell whether the repr of a library object is safe
 # Library classes (module, name) whose instances never change after creation: encoded once.
 FROZEN_LIBRARY = frozenset(
     [("datetime", n) for n in ("date", "datetime", "time", "timedelta", "timezone")]
     + [("decimal", "Decimal"), ("fractions", "Fraction"), ("uuid", "UUID"), ("builtins", "complex")]
     + [(m, n) for m in ("pathlib", "pathlib._local")
        for n in ("PurePath", "PurePosixPath", "PureWindowsPath", "Path", "PosixPath", "WindowsPath")])
+# Other exact library types (module, name) whose repr is shown: it only formats numbers and bytes.
+REPR_LIBRARY = frozenset([("builtins", "bytearray"), ("array", "array")])
+# NumPy numeric scalars (exact types of the module numpy): their repr formats one number, and the
+# print options of the program only apply to the repr of arrays.
+NUMPY_SCALARS = frozenset(["bool", "bool_"] + ["%s%d" % (k, n) for k in ("int", "uint", "float", "complex")
+                                               for n in (8, 16, 32, 64, 128, 256)])
 CONTAINERS = (list, tuple, dict, set, frozenset, deque)
 NOT_EXPANDED = (ModuleType, CodeType, BuiltinFunctionType)
-ATOMS = frozenset(id(t) for t in (str, int, float, bool, bytes, type(None)))  # hold nothing, have no user repr
 STOPS = NOT_EXPANDED + (type, FunctionType, FrameType)
 QUALNAME = type.__dict__["__qualname__"]
-WEAKREFS = (ReferenceType, ProxyType, CallableProxyType)  # their repr looks up __name__ on the referent
 
 
 def _refs(entry):
@@ -61,6 +62,12 @@ def _refs(entry):
 
 # References to an object held by its (oid, obj) entry alone, measured the same way as in snapshot.
 BASE_REFS = _refs((0, []))
+
+
+def _is_library_type(t, module, name):
+    """Whether t is the class that the library module publishes under that name, not a lookalike."""
+    m = sys.modules.get(module)
+    return type(m) is ModuleType and m.__dict__.get(name) is t
 
 
 def too_long(o, limit):
@@ -90,7 +97,6 @@ class Encoder:
                                       allow_nan=False, default=unexpected).encode
         self.suspending = None  # frame of a generator that is yielding at this step
         self.next_oid = 0
-        self.unsafe = {}       # id(opaque object) -> steps left without a new search
         self.near_powers = {}  # id(huge int) -> (the int, its digits), a few
         self.table = {}        # id(obj) -> (oid, obj): every object that got an oid and is still alive
         self.shown = {}        # the entries displayed at the previous step
@@ -108,6 +114,7 @@ class Encoder:
         self.last_stack = []
         self.kinds = viewers.TypeMap()         # type -> kind
         self.frozen = set()    # ids of the library types of FROZEN_LIBRARY seen (they live as long as the run)
+        self.reprable = set()  # same, with REPR_LIBRARY: the types whose repr is shown
         self.builtin_kinds = {id(t): self._kind(t) for t in (  # these live forever: a plain dict is faster
             list, tuple, dict, set, frozenset, deque, int, float, str, bytes, range, FunctionType, GeneratorType)}
         self.slots = viewers.TypeMap()         # type -> slot names (a descriptor would keep its type alive)
@@ -235,8 +242,12 @@ class Encoder:
         module = viewers.module_name(t)
         if module is not None:
             name = viewers.name_of(t)
-            if type(name) is str and (module, name) in FROZEN_LIBRARY and not self.is_user_type(t):
-                self.frozen.add(id(t))
+            if type(name) is str and ((module, name) in FROZEN_LIBRARY | REPR_LIBRARY
+                                      or module == "numpy" and name in NUMPY_SCALARS) \
+                    and _is_library_type(t, module, name) and not self.is_user_type(t):
+                self.reprable.add(id(t))
+                if (module, name) in FROZEN_LIBRARY:
+                    self.frozen.add(id(t))
             if module == "numpy" and name == "ndarray":
                 return "ndarray"
             if (module == "pandas" or module.startswith("pandas.")) and name in ("DataFrame", "Series"):
@@ -395,57 +406,9 @@ class Encoder:
                 "bases": [viewers.name_of(b) for b in viewers.BASES_OF.__get__(o) if b is not object], "attrs": attrs}
 
     def _opaque(self, o, t, kind):
-        # The search is the costly part. An object found unsafe stays so for a while without
-        # a new search: not showing its repr is harmless. A safe one is searched at every step.
-        key = id(o)
-        left = self.unsafe.get(key)
-        if left:
-            self.unsafe[key] = left - 1
-            return viewers.opaque(o, t, self.preview, False)
-        safe = not self._reaches_user_instance(o)
-        if not safe:
-            self.unsafe[key] = UNSAFE_STEPS
-        return viewers.opaque(o, t, self.preview, safe)
-
-    def _reaches_user_instance(self, o):
-        """Whether repr(o) could run user code: o holds an instance with a program repr or a weakref.
-
-        Looks at no more than REPR_WORK references: more than that counts as reaching one.
-        """
-        if issubclass(type(o), WEAKREFS):  # not isinstance: it may look up o.__class__
-            return True
-        seen = {id(o)}
-        todo = [o]
-        stop = {}  # type -> True if the repr of its instances is a dead end, False if not, None: user type
-        get_referents, is_tracked = gc.get_referents, gc.is_tracked
-        while todo:
-            x = todo.pop()
-            if too_long(x, REPR_WORK):
-                return True
-            for r in get_referents(x):
-                t = type(r)
-                if id(t) in ATOMS:
-                    continue
-                dead_end = stop.get(id(t), 0)
-                if dead_end == 0:
-                    # Whatever has a repr of the program counts, in a traced file or not.
-                    if issubclass(t, WEAKREFS) or self.is_user_type(t) or not viewers.repr_is_library(t):
-                        dead_end = stop[id(t)] = None
-                    else:
-                        dead_end = stop[id(t)] = issubclass(t, STOPS)  # the repr never reaches what these hold
-                if dead_end is None:
-                    return True
-                # Not GC tracked, so never expanded: what these hold is looked at here.
-                if not viewers.tz_safe(r) or viewers.holds_objects(r):
-                    return True
-                if dead_end or id(r) in seen:
-                    continue
-                seen.add(id(r))
-                if len(seen) > REPR_WORK:
-                    return True
-                if is_tracked(r) or issubclass(t, CONTAINERS):  # an untracked one may hold a datetime
-                    todo.append(r)
-        return False
+        # Only the repr of an exact library type that is verified (FROZEN_LIBRARY, REPR_LIBRARY) is shown: the repr
+        # of any other object may read attributes or call hooks of the program, however deep.
+        return viewers.opaque(o, t, self.preview, id(t) in self.reprable)
 
     def _is_ours(self, o):
         """Objects of the tracer itself (never searched: they reach all of its state)."""
@@ -629,7 +592,6 @@ class Encoder:
         for e in dropped:
             self.cache.pop(e[0], None)
             self.mcache.pop(e[0], None)
-            self.unsafe.pop(id(e[1]), None)
         e = None
         self.shown = new
         self.new = None

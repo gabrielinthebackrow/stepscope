@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { useApp } from "@/store";
 import { command } from "@/trace/client";
 import type { OutputChunk } from "@/trace/types";
-import { buildLines, lineStart, type Piece } from "./lines";
+import { buildLines, lineStart, type Missing, type Piece } from "./lines";
 
 /**
  * Output is tagged with the last step recorded when it was written, so it appears after that step's
@@ -151,9 +151,10 @@ export function Console() {
   // Only what the program had written at this step: a page fetched at a later step also holds the output of the future.
   // The window starts at the beginning of a line: what the line wrote in the page before it is carried over.
   const lines = useMemo(() => {
-    const upToNow = (p: number): Piece[] => written(pages, p, upto);
-    const pieces: Piece[] = [...carry.pieces];
-    for (let p = first; p < last; p++) pieces.push(...upToNow(p));
+    // The page that holds the start of the first line is missing: that start is a gap.
+    const pieces: (Piece | Missing)[] = [...(carry.need === null ? [] : [{ gap: true } as const]), ...carry.pieces];
+    // A page that has not arrived is a gap, not text to join across.
+    for (let p = first; p < last; p++) pieces.push(...(pages?.has(p) ? written(pages, p, upto) : [{ gap: true } as const]));
     return buildLines(pieces);
   }, [pages, first, last, upto, carry]);
   const failing = useMemo(() => new Set(exceptions?.map((e) => e.step)), [exceptions]);
@@ -215,7 +216,12 @@ export function Console() {
     >
       {empty && <span className="font-sans text-muted">{t("console.empty")}</span>}
       {loading && raw === "" && <span className="font-sans text-muted">{t("console.loading")}</span>}
-      {lines.map((line) => (
+      {lines.map((line) =>
+        line.gap ? (
+          <div key={line.key} data-gap className="min-h-5 font-sans text-muted">
+            {t("console.loading")}
+          </div>
+        ) : (
         <div key={line.key} data-line={line.key} className="min-h-5 whitespace-pre-wrap">
           {line.spans.map((s, i) => (
             <span
@@ -231,7 +237,8 @@ export function Console() {
             </span>
           ))}
         </div>
-      ))}
+        ),
+      )}
       {raw !== "" && (
         <>
           <div className="mt-2 mb-0.5 font-sans text-[10.5px] font-medium tracking-wide text-muted uppercase">

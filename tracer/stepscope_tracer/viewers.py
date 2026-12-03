@@ -115,26 +115,11 @@ def tz_safe(x):
     return zoneinfo is not None and type(tz) is zoneinfo.ZoneInfo
 
 
-def holds_objects(x):
-    """Whether x is a numpy array of objects: its repr calls the repr of each element."""
-    numpy = sys.modules.get("numpy")
-    return numpy is not None and issubclass(type(x), numpy.ndarray) and x.dtype.hasobject
-
-
 def library_method(f):
     """Whether f, a special method found in a class, is C code or Python code of the library."""
     if type(f) is FunctionType:
         return f.__code__.co_filename.startswith(LIB_DIRS)
     return type(f) in _C_METHODS
-
-
-def repr_is_library(t):
-    """Whether the repr of instances of t is C code or Python code of the library."""
-    for c in MRO_OF.__get__(t):
-        f = CLASS_DICT.__get__(c).get("__repr__")
-        if f is not None:
-            return library_method(f)
-    return True
 
 
 def summary(v):
@@ -177,7 +162,7 @@ def arg_repr(a):
 
 
 def opaque(o, t, preview, safe_repr):
-    """safe_repr: repr(o) cannot reach user code (reprlib falls back to repr() for library objects)."""
+    """safe_repr: o is an exact library type of which repr() runs no code of the program."""
     d = {"k": "opaque", "type": type_name(t)}
     try:
         if t is MethodType:
@@ -187,8 +172,15 @@ def opaque(o, t, preview, safe_repr):
         elif issubclass(t, BaseException):
             d["repr"] = "%s(%s)" % (name_of(t), ", ".join(
                 arg_repr(a) for a in EXC_ARGS.__get__(o)))
-        elif safe_repr and tz_safe(o) and repr_is_library(t):
-            d["repr"] = _repr.repr(o)
+        elif safe_repr and tz_safe(o):
+            if t is bytearray or module_name(t) == "array":
+                # Encoded at every step: only the start of a buffer is formatted, and a cut text ends in "...".
+                text = repr(o[:REPR_LIMIT])
+                if len(o) > REPR_LIMIT or len(text) > REPR_LIMIT:
+                    text = text[:REPR_LIMIT - 3] + "..."
+                d["repr"] = text
+            else:
+                d["repr"] = _repr.repr(o)
         else:
             d["repr"] = "<%s>" % name_of(t)
     except Exception:
