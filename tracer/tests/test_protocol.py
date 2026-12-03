@@ -1,6 +1,9 @@
 """Process protocol: control channel, output, input, limit, kill."""
+import signal
 import sqlite3
 import time
+
+import pytest
 
 
 
@@ -55,19 +58,18 @@ def test_input_replies(start):
         except EOFError:
             eof = True
     """)
-    req = r.until("input_request")
-    assert req["prompt"] == "name? "
-    r.send({"t": "input", "value": "bob"})
-    assert r.until("input_request")["prompt"] == ""
-    r.send({"t": "input", "value": "42"})
-    r.until("input_request")
-    r.send({"t": "input", "value": "third"})
-    r.until("input_request")
-    r.send({"t": "input", "value": "fourth"})
-    r.until("input_request")
-    r.send({"t": "input", "value": None})  # EOF ends read()
-    r.until("input_request")
-    r.send({"t": "input", "value": None})  # input() raises EOFError
+    def answer(value):
+        r.send({"t": "input", "id": request["id"], "value": value})
+
+    request = r.until("input_request")
+    assert request["prompt"] == "name? "
+    answer("bob")
+    request = r.until("input_request")
+    assert request["prompt"] == ""
+    answer("42")
+    for value in ("third", "fourth", None, None):  # None: EOF ends read(), then input() raises EOFError
+        request = r.until("input_request")
+        answer(value)
     r.drive()
     t = r.trace()
     last = t.state(t.count() - 1)
@@ -85,14 +87,14 @@ def test_trace_is_committed_before_an_input_request(start):
         input("go")
         c = 3
     """)
-    r.until("input_request")
+    request = r.until("input_request")
     progress = [m["steps"] for m in r.msgs if m["t"] == "progress"][-1]
     assert progress > 0
     t = r.trace()  # reads the database while the tracer waits for the reply
     assert t.count() == progress
     assert t.rows()[-1]["line"] == 3
     assert t.output() == [(progress - 1, 1, "go")]
-    r.send({"t": "input", "value": "x"})
+    r.send({"t": "input", "id": request["id"], "value": "x"})
     r.drive()
     assert r.done["status"] == "ok"
 
@@ -265,3 +267,155 @@ def test_database_schema(trace_run):
     indexes = {name: [c[2] for c in db.execute("PRAGMA index_info(%s)" % name)] for (name,) in names.fetchall()}
     assert indexes == {"steps_line": ["file_id", "line", "idx"], "output_step": ["step"],
                        "calls_parent": ["parent", "id"]}
+
+
+SHUTDOWN_WORK = {
+    "a non-daemon thread": """
+        import threading, time
+        answer = 42
+        def worker():
+            time.sleep(0.3)
+            import __main__
+            print("worker sees", getattr(__main__, "answer", "missing"))
+        threading.Thread(target=worker).start()
+    """,
+    "an atexit callback": """
+        import atexit
+        answer = 42
+        def bye():
+            import __main__
+            print("worker sees", getattr(__main__, "answer", "missing"))
+        atexit.register(bye)
+    """,
+}
+
+
+@pytest.mark.parametrize("program", SHUTDOWN_WORK.values(), ids=SHUTDOWN_WORK.keys())
+def test_shutdown_work_sees_the_program_and_is_captured_before_done(start, program):
+    r = start(program)
+    r.drive()
+    r.proc.wait(timeout=30)
+    assert r.done["status"] == "ok", r.stderr
+    assert [o[2] for o in r.trace().output()] == ["worker sees 42\n"]
+    assert r.stderr == ""  # the callback ran once, and none of its output went to the raw stderr
+
+
+SHUTDOWN_AFTER_END = """
+    import atexit, threading, time
+    answer = 42
+    def worker():
+        time.sleep(0.3)
+        print("worker done")
+    def bye():
+        import __main__
+        print("bye sees", getattr(__main__, "answer", "missing"))
+    atexit.register(bye)
+    threading.Thread(target=worker).start()
+    %s
+"""
+
+
+def test_shutdown_work_after_an_uncaught_exception_follows_the_traceback(start):
+    r = start(SHUTDOWN_AFTER_END % "raise ValueError('x')")
+    r.drive()
+    r.proc.wait(timeout=30)
+    assert r.done["status"] == "exception", r.stderr
+    out = r.trace().output()
+    texts = [o[2] for o in out]
+    assert "ValueError: x" in texts[0] and out[0][1] == 2  # the traceback comes first
+    assert "".join(o[2] for o in out if o[1] == 1) == "worker done\nbye sees 42\n"
+    assert r.stderr == ""
+
+
+def test_shutdown_work_after_sys_exit_is_captured_before_done(start):
+    r = start(SHUTDOWN_AFTER_END % "import sys; sys.exit(2)")
+    r.drive()
+    r.proc.wait(timeout=30)
+    assert r.done["status"] == "ok" and r.done["exit_code"] == 2, r.stderr
+    assert "".join(o[2] for o in r.trace().output()) == "worker done\nbye sees 42\n"
+    assert r.stderr == ""
+
+
+def test_done_waits_for_a_thread_that_is_still_running(start):
+    r = start("""
+        import threading, time
+        threading.Thread(target=time.sleep, args=(1.5,)).start()
+    """)
+    t0 = time.monotonic()
+    r.until("done")
+    assert time.monotonic() - t0 > 1
+
+
+def test_stop_kills_the_run_while_a_non_daemon_thread_keeps_it_open(start):
+    r = start("""
+        import threading
+        def spin():
+            while True:
+                pass
+        threading.Thread(target=spin).start()
+        print("main done")
+    """)
+    while True:
+        msg = r.next()
+        assert msg is not None and msg["t"] != "done", r.stderr
+        if msg["t"] == "progress" and msg["steps"] >= 3:
+            break
+    assert [m for m in r.messages_within(0.5) if m["t"] == "done"] == []
+    t0 = time.monotonic()
+    r.kill()
+    assert time.monotonic() - t0 < 1
+    assert r.done is None
+    t = r.trace()
+    assert t.count() >= 3
+    assert [o[2] for o in t.output()] == ["main done\n"]
+
+
+EXECUTORS = {
+    "threads": """
+        from concurrent.futures import ThreadPoolExecutor
+        ex = ThreadPoolExecutor(2)
+        print(ex.submit(pow, 2, 10).result())
+    """,
+    "processes": """
+        from concurrent.futures import ProcessPoolExecutor
+        if __name__ == "__main__":
+            ex = ProcessPoolExecutor(1)
+            print(ex.submit(pow, 2, 10).result())
+    """,
+}
+
+
+@pytest.mark.parametrize("program", EXECUTORS.values(), ids=EXECUTORS.keys())
+def test_an_executor_that_is_never_shut_down_does_not_keep_the_run_open(start, program):
+    r = start(program)
+    r.drive()
+    assert r.done["status"] == "ok", r.stderr
+    assert [o[2] for o in r.trace().output()] == ["1024\n"]
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGINT") or not hasattr(signal, "SIGXFSZ"), reason="needs POSIX signals")
+def test_sigint_at_a_limit_pause_ends_the_run(start):
+    r = start("while True:\n    pass\n", limit=50)
+    assert r.until("limit_reached")["steps"] == 50
+    r.proc.send_signal(signal.SIGINT)
+    done = r.until("done")
+    assert done["status"] == "exception"
+    assert [m["steps"] for m in r.msgs if m["t"] == "limit_reached"] == [50]
+    assert r.trace().exceptions()[-1]["type"] == "KeyboardInterrupt"
+    r.proc.wait(timeout=30)
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGXFSZ"), reason="needs RLIMIT_FSIZE")
+def test_a_failed_write_reports_the_committed_steps_as_a_storage_error(start):
+    r = start("""
+        for i in range(20000):
+            x = [i] * 20
+    """, file_size_limit=300 * 1024)
+    storage = r.until("storage_error")
+    done = r.until("done")
+    r.proc.wait(timeout=30)
+    count = r.trace().count()
+    assert 0 < count < 20000
+    assert storage["steps"] == count and done == {"t": "done", "status": "error", "steps": count}
+    assert storage["message"] and "Traceback" not in r.stderr
+    assert [x["idx"] for x in r.trace().rows()] == list(range(count))

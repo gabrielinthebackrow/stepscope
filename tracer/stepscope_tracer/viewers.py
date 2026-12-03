@@ -5,8 +5,13 @@ opaque object.
 """
 import datetime
 import math
+import os
 import reprlib
-from types import MethodType, ModuleType
+import sys
+import sysconfig
+import weakref
+from types import FunctionType, GetSetDescriptorType, MemberDescriptorType, MethodDescriptorType
+from types import MethodType, ModuleType, WrapperDescriptorType
 
 MAX_SAFE_INT = 2 ** 53
 PREVIEW_ROWS = 50
@@ -24,6 +29,44 @@ BASES_OF = type.__dict__["__bases__"]
 MRO_OF = type.__dict__["__mro__"]
 EXC_ARGS = BaseException.__dict__["args"]
 _REPR_TYPES = (complex, bytes, datetime.date, datetime.time, datetime.timedelta)
+_METHOD_FUNC = MethodType.__dict__["__func__"]
+_STORAGE = (GetSetDescriptorType, MemberDescriptorType)
+_C_METHODS = (WrapperDescriptorType, MethodDescriptorType)
+# Python code under these directories is library code, whose repr may be called.
+LIB_DIRS = tuple(sorted({p + os.sep for n in ("stdlib", "purelib", "platlib")
+                         for p in (sysconfig.get_path(n), os.path.realpath(sysconfig.get_path(n)))}))
+
+
+class TypeMap:
+    """type -> value without hashing or comparing the type, which would run a metaclass __hash__ or __eq__.
+
+    Entries go away with their type, as in a WeakKeyDictionary.
+    """
+
+    def __init__(self):
+        self.d = {}
+
+    def get(self, t):
+        e = self.d.get(id(t))
+        return e[1] if e is not None and e[0]() is t else None
+
+    def set(self, t, v):
+        i = id(t)
+        d = self.d
+
+        def gone(ref):
+            e = d.get(i)
+            if e is not None and e[0] is ref:
+                del d[i]
+
+        d[i] = (weakref.ref(t, gone), v)
+        return v
+
+
+def module_name(t):
+    """Module of t when it is a str, else None."""
+    m = _MODULE.__get__(t)
+    return m if type(m) is str else None
 
 
 def module_of(t):
@@ -37,16 +80,55 @@ def name_of(t):
 def type_name(t):
     module = module_of(t)
     qualname = _QUALNAME.__get__(t)
-    return qualname if module in (None, "builtins") else "%s.%s" % (module, qualname)
+    if type(module) is str and module != "builtins":
+        return "%s.%s" % (module, qualname)
+    return qualname
 
 
 def instance_dict(o):
-    """The __dict__ of o without running user code, or None."""
-    try:
-        d = object.__getattribute__(o, "__dict__")
-    except AttributeError:
-        return None
-    return d if type(d) is dict else None
+    """The __dict__ of o through the storage descriptor of its class, or None.
+
+    A program defined __dict__ (a property, found by an attribute lookup) is never called:
+    the attributes are then not shown.
+    """
+    for c in MRO_OF.__get__(type(o)):
+        desc = CLASS_DICT.__get__(c).get("__dict__")
+        if desc is not None:
+            if type(desc) not in _STORAGE:
+                return None
+            try:
+                d = desc.__get__(o)
+            except (AttributeError, TypeError):
+                return None
+            return d if type(d) is dict else None
+    return None
+
+
+def tz_safe(x):
+    """Whether str() and repr() of x cannot call a program tzinfo."""
+    if not issubclass(type(x), (datetime.datetime, datetime.time)):
+        return True
+    tz = x.tzinfo
+    if tz is None or type(tz) is datetime.timezone:
+        return True
+    zoneinfo = sys.modules.get("zoneinfo")
+    return zoneinfo is not None and type(tz) is zoneinfo.ZoneInfo
+
+
+def library_method(f):
+    """Whether f, a special method found in a class, is C code or Python code of the library."""
+    if type(f) is FunctionType:
+        return f.__code__.co_filename.startswith(LIB_DIRS)
+    return type(f) in _C_METHODS
+
+
+def repr_is_library(t):
+    """Whether the repr of instances of t is C code or Python code of the library."""
+    for c in MRO_OF.__get__(t):
+        f = CLASS_DICT.__get__(c).get("__repr__")
+        if f is not None:
+            return library_method(f)
+    return True
 
 
 def summary(v):
@@ -63,26 +145,27 @@ def summary(v):
 
 def _library_type(t):
     """Whether str() of t is library code: not a class of the user (pandas Timestamp is one)."""
-    module = module_of(t)
-    return type(module) is str and module.split(".")[0] in ("builtins", "datetime", "numpy", "pandas")
+    module = module_name(t)
+    return module is not None and module.split(".")[0] in ("builtins", "datetime", "numpy", "pandas")
 
 
 def scalar(x):
     """JSON-safe cell of a numpy or pandas preview. Never calls str on unknown objects."""
     t = type(x)
-    if x is None or t in (bool, int, str):
+    if x is None or t is bool or t is int or t is str:
         return x
     if t is float:
         return x if math.isfinite(x) else repr(x)
-    if t in (list, tuple):  # not subclasses: iterating those runs user code
+    if t is list or t is tuple:  # not subclasses: iterating those runs user code
         return [scalar(i) for i in x]
-    if issubclass(t, _REPR_TYPES) and _library_type(t):
+    if issubclass(t, _REPR_TYPES) and _library_type(t) and tz_safe(x):
         return str(x)
     return "<%s>" % name_of(t)
 
 
 def arg_repr(a):
-    if a is None or type(a) in (bool, int, float, str):
+    t = type(a)
+    if a is None or t is bool or t is int or t is float or t is str:
         return repr(a)[:100]
     return "<%s>" % name_of(type(a))
 
@@ -92,11 +175,13 @@ def opaque(o, t, preview, safe_repr):
     d = {"k": "opaque", "type": type_name(t)}
     try:
         if t is MethodType:
-            d["repr"] = "<bound method %s>" % o.__func__.__qualname__
+            func = _METHOD_FUNC.__get__(o)
+            d["repr"] = "<bound method %s>" % (
+                func.__qualname__ if type(func) is FunctionType else name_of(type(func)))
         elif issubclass(t, BaseException):
             d["repr"] = "%s(%s)" % (name_of(t), ", ".join(
                 arg_repr(a) for a in EXC_ARGS.__get__(o)))
-        elif safe_repr:
+        elif safe_repr and tz_safe(o) and repr_is_library(t):
             d["repr"] = _repr.repr(o)
         else:
             d["repr"] = "<%s>" % name_of(t)

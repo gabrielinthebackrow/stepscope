@@ -11,6 +11,10 @@ export interface Tab {
   name: string;
   text: string;
   dirty: boolean;
+  /** Counts the edits of the buffer: a save clears `dirty` only if no edit came after the text it wrote. */
+  rev: number;
+  /** Text of the file as last read or written by the app, null for a file never saved. */
+  disk: string | null;
 }
 
 export type RunStatus = "running" | "input" | "paused" | "done";
@@ -60,6 +64,12 @@ export interface AppState {
   goToOpen: boolean;
   /** Id of a tab with unsaved edits that the user is closing. */
   closing: string | null;
+  /** Id of a tab whose file changed on disk since the app read it: reload, overwrite or save as. */
+  conflict: string | null;
+  /** The window is closing with unsaved tabs: save all, discard or cancel. */
+  quitting: boolean;
+  /** Id of the entry tab of a launch whose `start_run` has not answered yet. */
+  starting: string | null;
   /** The user tried to edit while a trace exists (F6). */
   editWarning: boolean;
   error: string | null;
@@ -83,6 +93,9 @@ export const useApp = create<AppState>(() => ({
   selected: null,
   goToOpen: false,
   closing: null,
+  conflict: null,
+  quitting: false,
+  starting: null,
   editWarning: false,
   error: null,
 }));
@@ -93,6 +106,9 @@ export const activeTab = (s: AppState): Tab | undefined => s.tabs.find((t) => t.
 export function fileIdOf(run: RunInfo | null, path: string | null): number | undefined {
   return path === null ? undefined : run?.files.find((f) => f.path === path)?.id;
 }
+
+/** The process may still run or wait (not `done`): the only state in which Stop does something. */
+export const isLive = (run: RunInfo | null): boolean => run !== null && run.status !== "done";
 
 /** A run locks the editor (F6) while something is visualized: not for a finished run without steps (syntax error, failed start). */
 export function locksEditor(run: RunInfo | null): boolean {

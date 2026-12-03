@@ -144,3 +144,37 @@ def test_exclude_given_as_a_path_is_relative_to_the_root(trace_run):
     assert r.done["status"] == "ok", r.stderr
     names = [f["path"].replace(r.root + "/", "") for f in r.trace().files()]
     assert names == ["main.py", "other/dir/y.py"]
+
+
+def test_global_state_of_a_helper_module_is_shown_while_stepping_through_its_functions(trace_run):
+    r = trace_run({
+        "main.py": """
+            import helper
+            first = helper.bump()
+            second = helper.bump()
+        """,
+        "helper.py": """
+            numbers = []
+            def bump():
+                numbers.append(1)
+                return len(numbers)
+        """,
+    })
+    t = r.trace()
+    helper = [f["id"] for f in t.files() if f["path"].endswith("helper.py")][0]
+    before, after = (t.state(t.steps_at(line, "line", helper)[-1]) for line in (3, 4))
+    for state, expected in ((before, [1]), (after, [1, 1])):
+        names = [f["name"] for f in state["frames"]]
+        assert names == ["<module>", "helper", "bump"]
+        scope = state["frames"][1]
+        assert scope["file_id"] == helper
+        assert deref(state, scope["vars"]["numbers"])["items"] == [{"v": v} for v in expected]
+        assert "bump" in scope["vars"]
+    # the call depth stays the number of calls, and the scope has a stable frame id
+    step = t.steps_at(4, "line", helper)[-1]
+    assert t.row(step)["depth"] == 2
+    ids = {t.state(i)["frames"][1]["fid"] for i in (t.steps_at(3, "line", helper)[0], step)}
+    assert len(ids) == 1
+    # the entry module is still the bottom frame, and no scope is added for it
+    assert [f["name"] for f in t.state(t.count() - 1)["frames"]] == ["<module>"]
+    assert t.state(t.count() - 1)["frames"][0]["vars"]["second"] == {"v": 2}

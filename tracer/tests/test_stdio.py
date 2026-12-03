@@ -1,0 +1,186 @@
+"""stdin, stdout and input() behave like the native streams (review findings tracer#4, rust#6)."""
+
+
+def printed(r):
+    return "".join(text for _, stream, text in r.trace().output() if stream == 1)
+
+
+def test_input_reads_from_a_stdin_the_program_replaced(trace_run):
+    r = trace_run("""
+        import io, sys
+        sys.stdin = io.StringIO("local\\n")
+        print(input("name? "))
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert not [m for m in r.msgs if m["t"] == "input_request"]
+    assert printed(r) == "name? local\n"
+
+
+def test_input_returns_text_that_a_read_left_in_the_buffer(trace_run):
+    r = trace_run("""
+        import sys
+        first = sys.stdin.read(1)
+        print(first, input())
+    """, replies=["hello"])
+    assert r.done["status"] == "ok", r.stderr
+    assert len([m for m in r.msgs if m["t"] == "input_request"]) == 1
+    assert printed(r) == "h ello\n"
+
+
+def test_stdin_buffer_reads_bytes_from_the_same_buffer(trace_run):
+    r = trace_run("""
+        import io, sys
+        print(sys.stdin.read(1))
+        print(sys.stdin.buffer.readline())
+        print(sys.stdin.buffer.read(2))
+        print(io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8").readline())
+    """, replies=["h\u00e9llo", "world"])
+    assert r.done["status"] == "ok", r.stderr
+    assert printed(r) == "h\nb'\\xc3\\xa9llo\\n'\nb'wo'\nrld\n\n"
+
+
+def test_stdout_and_stderr_buffers_are_captured_without_the_control_pipe(trace_run):
+    r = trace_run("""
+        import io, sys
+        sys.stdout.buffer.write("h\u00e9llo\\n".encode())
+        sys.stdout.buffer.flush()
+        sys.stderr.buffer.write(b"err\\n")
+        w = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", write_through=True)
+        w.write("wrapped\\n")
+        print("end")
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert [o[1:] for o in r.trace().output()] == [
+        (1, "h\u00e9llo\n"), (2, "err\n"), (1, "wrapped\n"), (1, "end\n")]
+    assert all(m["t"] in ("hello", "progress", "done") for m in r.msgs)
+
+
+def test_overlapping_input_requests_have_ids_and_are_answered_by_id(start):
+    r = start("""
+        import threading
+        got = {}
+        def ask(prompt):
+            got[prompt] = input(prompt)
+        threads = [threading.Thread(target=ask, args=(p,)) for p in ("a?", "b?")]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        print(sorted(got.items()))
+    """)
+    first, second = r.until("input_request"), r.until("input_request")
+    assert first["id"] != second["id"] and {first["prompt"], second["prompt"]} == {"a?", "b?"}
+    # answer in reverse order: each reply is routed by id
+    for req in (second, first):
+        r.send({"t": "input", "id": req["id"], "value": req["prompt"] + "!"})
+    r.drive()
+    assert r.done["status"] == "ok", r.stderr
+    assert printed(r).endswith("[('a?', 'a?!'), ('b?', 'b?!')]\n")
+
+
+def test_an_input_request_and_a_limit_pause_do_not_compete_for_replies(start):
+    r = start("""
+        import threading, time
+        def ask():
+            print("got", input("t? "))
+        t = threading.Thread(target=ask)
+        t.start()
+        time.sleep(0.5)
+        n = 0
+        for i in range(40):
+            n += i
+        t.join()
+    """, limit=30)
+    request, pause = r.until("input_request"), r.until("limit_reached")
+    assert pause["steps"] == 30
+    r.send({"t": "continue", "limit": 0})  # answers the pause only
+    r.send({"t": "input", "id": request["id"], "value": "x"})
+    r.drive()
+    assert r.done["status"] == "ok", r.stderr
+    assert printed(r).endswith("got x\n")
+
+
+def test_eof_reply_and_stop_release_every_waiting_request(start):
+    r = start("""
+        import threading
+        res = []
+        def ask():
+            try:
+                input()
+            except EOFError:
+                res.append("eof")
+        threads = [threading.Thread(target=ask) for i in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        print(res)
+    """)
+    first = r.until("input_request")
+    r.until("input_request")
+    r.send({"t": "input", "id": first["id"], "value": None})
+    r.send({"t": "stop"})  # the other request ends as EOF too
+    r.drive()
+    assert printed(r) == "['eof', 'eof']\n"
+
+
+def test_restoring_sys_stdin_from_dunder_stdin_brings_back_the_ui_input(trace_run):
+    r = trace_run("""
+        import io, sys
+        sys.stdin = io.StringIO("5\\n")
+        n = int(input())
+        sys.stdin = sys.__stdin__
+        name = input("name? ")
+        rest = sys.stdin.readline()
+        print(n, name, rest.strip())
+    """, replies=["ada", "tail"])
+    assert r.done["status"] == "ok", r.stderr
+    assert [m["prompt"] for m in r.msgs if m["t"] == "input_request"] == ["name? ", ""]
+    assert printed(r).endswith("5 ada tail\n")
+
+
+def test_a_wrapped_stdout_is_flushed_at_the_end_of_the_run(trace_run):
+    r = trace_run("""
+        import io, sys
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+        print("h\u00e9llo")
+        print("second")
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert printed(r) == "h\u00e9llo\nsecond\n"
+
+
+def test_a_wrapped_stderr_gets_the_uncaught_traceback_flushed(trace_run):
+    r = trace_run("""
+        import io, sys
+        sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8")
+        raise ValueError("x")
+    """)
+    assert r.done["status"] == "exception", r.stderr
+    assert "ValueError: x" in "".join(o[2] for o in r.trace().output() if o[1] == 2)
+
+
+def requests(r):
+    return [m for m in r.msgs if m["t"] == "input_request"]
+
+
+def test_iterating_sys_stdin_reads_lines_until_eof(trace_run):
+    r = trace_run("""
+        import sys
+        for line in sys.stdin:
+            print(repr(line))
+        print('end')
+    """, replies=["a", "b"])
+    assert r.done["status"] == "ok", r.stderr
+    assert printed(r) == "'a\\n'\n'b\\n'\nend\n"
+    assert len(requests(r)) == 3  # the third one is answered with EOF
+
+
+def test_readlines_reads_to_eof_and_asks_no_more(trace_run):
+    r = trace_run("""
+        import sys
+        print(sys.stdin.readlines())
+    """, replies=["a", "b"])
+    assert r.done["status"] == "ok", r.stderr
+    assert printed(r) == "['a\\n', 'b\\n']\n"
+    assert len(requests(r)) == 3

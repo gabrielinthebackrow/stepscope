@@ -93,6 +93,33 @@ async fn input_is_requested_and_answered() {
 }
 
 #[tokio::test]
+async fn stop_while_the_program_waits_for_input() {
+    let h = Harness::new();
+    let (id, mut events) = h.run_source("input('x? ')\n").await;
+    let run = h.runner.get(id).unwrap();
+    events
+        .until(|e| matches!(e, RunEvent::InputRequest { .. }))
+        .await;
+    let started = Instant::now();
+    run.stop().await;
+    // The process blocked on stdin was killed, not waited for until the EXIT_WAIT bound.
+    assert!(started.elapsed() < Duration::from_secs(1));
+    let done = events.done().await;
+    let stored: u64 = rusqlite::Connection::open(&run.db)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM steps", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(status_of(&done), "stopped");
+    assert!(stored > 0);
+    assert_eq!((steps_of(&done), run.readable()), (stored, stored));
+    assert!(trace::get_steps(&run.db, stored, 0, stored).is_ok());
+    // The pending request is gone with the run.
+    assert!(run.send_input(Some("late".into())).await.is_err());
+    events.settle(300).await;
+    assert_eq!(events.done_count(), 1);
+}
+
+#[tokio::test]
 async fn null_input_is_eof() {
     let h = Harness::new();
     let (id, mut events) = h.run_source("input()\n").await;
@@ -121,16 +148,22 @@ async fn stop_kills_an_infinite_loop_within_a_second() {
     assert!(run.continue_run(0).await.is_err());
 
     let started = Instant::now();
-    run.stop();
+    run.stop().await;
     let done = events.done().await;
     assert!(started.elapsed() < Duration::from_secs(1));
     assert_eq!(status_of(&done), "stopped");
     assert!(steps_of(&done) >= n);
+    // Whatever progress was still in flight, the count is what the database holds.
+    let stored: u64 = rusqlite::Connection::open(&run.db)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM steps", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!((steps_of(&done), run.readable()), (stored, stored));
     let n = run.readable();
-    assert!(trace::get_steps(&run.db, n, 0, 1).is_ok());
+    assert!(trace::get_steps(&run.db, n, n - 1, n).is_ok());
 
     // A second stop resolves without a second done.
-    run.stop();
+    run.stop().await;
     events.settle(300).await;
     assert_eq!(events.done_count(), 1);
 }
@@ -170,7 +203,7 @@ async fn limit_pause_continue_and_stop() {
     events
         .until(|e| matches!(e, RunEvent::LimitReached { .. }))
         .await;
-    h.runner.get(id).unwrap().stop();
+    h.runner.get(id).unwrap().stop().await;
     let done = events.done().await;
     assert_eq!((status_of(&done), steps_of(&done)), ("stopped", 10));
 }
@@ -247,12 +280,10 @@ async fn process_runs_in_the_root_and_gets_arguments() {
 async fn raw_output_comes_from_stderr_and_may_follow_done() {
     let h = Harness::new();
     let source = "\
-import os, threading, time
+import os, subprocess, sys
 os.write(1, b'raw \\xc3\\xa8\\n')
-def late():
-    time.sleep(0.5)
-    os.write(1, b'late\\n')
-threading.Thread(target=late).start()
+# A child writes after the tracer is done: it inherits the stderr pipe.
+subprocess.Popen([sys.executable, '-c', 'import os, time; time.sleep(0.5); os.write(1, b\"late\\\\n\")'])
 ";
     let (_, mut events) = h.run_source(source).await;
     events.done().await;
@@ -339,6 +370,13 @@ async fn stale_run_ids_are_unknown_and_old_traces_are_deleted() {
     assert!(second.db.exists());
     assert_ne!(first_db, second.db);
     assert_eq!(h.runner.get(99).err().as_deref(), Some("unknown run"));
+    // A stale close (the late reply of a cancelled launch) must not take the newer run.
+    assert_eq!(
+        h.runner.close(1).await.err().as_deref(),
+        Some("unknown run")
+    );
+    assert!(second.db.exists());
+    assert!(h.runner.get(2).is_ok());
 }
 
 #[tokio::test]
@@ -393,7 +431,7 @@ async fn stop_kills_the_whole_process_tree() {
         .unwrap();
     assert!(!gone(child));
     let started = Instant::now();
-    h.runner.get(id).unwrap().stop();
+    h.runner.get(id).unwrap().stop().await;
     // The surviving child holds the stderr pipe, `done` must not wait for its EOF.
     assert_eq!(status_of(&events.done().await), "stopped");
     assert!(started.elapsed() < Duration::from_secs(1));
@@ -417,7 +455,7 @@ async fn start_and_shutdown_kill_the_previous_process_tree() {
                 .join("runs")
                 .join(std::process::id().to_string());
             assert!(folder.join("1.sqlite").exists());
-            h.runner.shutdown();
+            h.runner.shutdown().await;
             assert!(!folder.exists());
         } else {
             h.finished("x = 1\n").await;
@@ -426,12 +464,19 @@ async fn start_and_shutdown_kill_the_previous_process_tree() {
     }
 }
 
-/// A program whose non-daemon thread keeps the process alive after the tracer sent `done`.
+/// A program that ends at once and leaves a child process running. The tracer is done, the
+/// child lives on (in a session of its own where the platform can reach that).
 fn lingering_program(root: &Path) -> String {
+    let session = if cfg!(target_os = "linux") {
+        "True"
+    } else {
+        "False"
+    };
     format!(
-        "import os, threading, time\n\
-         open({:?}, 'w').write(str(os.getpid()))\n\
-         threading.Thread(target=lambda: time.sleep(300)).start()\n",
+        "import subprocess, sys\n\
+         child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'], \
+         start_new_session={session})\n\
+         open({:?}, 'w').write(str(child.pid))\n",
         root.join("pid").to_string_lossy()
     )
 }
@@ -443,11 +488,11 @@ async fn kill_after_done_reaches_a_process_that_outlived_it() {
         let (id, mut events) = h.run_source(&lingering_program(&h.root())).await;
         let pid: u32 = wait_for_file(&h.root().join("pid")).await.parse().unwrap();
         assert_eq!(status_of(&events.done().await), "ok");
-        assert!(!gone(pid), "the process should outlive done");
+        assert!(!gone(pid), "the child should outlive done");
         match action {
-            "stop" => h.runner.get(id).unwrap().stop(),
+            "stop" => h.runner.get(id).unwrap().stop().await,
             "start" => drop(h.finished("x = 1\n").await),
-            _ => h.runner.shutdown(),
+            _ => h.runner.shutdown().await,
         }
         wait_gone(pid).await;
         events.settle(200).await;
@@ -552,7 +597,7 @@ async fn stop_after_a_normal_end_resolves_without_a_second_done() {
     assert_eq!(status_of(&events.done().await), "ok");
     wait_gone(pid).await;
     let run = h.runner.get(id).unwrap();
-    run.stop();
+    run.stop().await;
     events.settle(200).await;
     assert_eq!(events.done_count(), 1);
     let n = run.readable();
@@ -570,11 +615,14 @@ async fn close_kills_the_run_and_deletes_its_trace() {
     events.until(is_progress).await;
     let db = h.runner.get(id).unwrap().db.clone();
     assert!(db.exists());
-    h.runner.close(id).unwrap();
+    h.runner.close(id).await.unwrap();
     assert!(!db.exists());
     wait_gone(child).await;
     assert_eq!(h.runner.get(id).err().as_deref(), Some("unknown run"));
-    assert_eq!(h.runner.close(id).err().as_deref(), Some("unknown run"));
+    assert_eq!(
+        h.runner.close(id).await.err().as_deref(),
+        Some("unknown run")
+    );
 }
 
 #[tokio::test]
@@ -716,4 +764,605 @@ async fn run_options_reach_the_tracer() {
     // show_stdlib (F35): a function imported from the standard library shows in the globals.
     let run = run_with(&h, source, &|c| c.show_stdlib = true).await;
     assert!(has_global(&run, "join"));
+}
+
+// ---- findings of the review of 8b9a8ab ----
+
+/// Starts a fake tracer (`body` after the preamble) and returns the harness, run id and events.
+async fn run_fake(body: &str) -> (Harness, u64, common::Events) {
+    let h = Harness::fake(body);
+    let (id, events) = h.run_source("x = 1\n").await;
+    (h, id, events)
+}
+
+fn read_json(path: &Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn stop_and_crash_report_the_steps_committed_but_not_announced() {
+    // 500 steps are committed, only 250 are announced (rust#0).
+    let tail = [("stop", "time.sleep(300)\n"), ("crashed", "os._exit(0)\n")];
+    for (expected, tail) in tail {
+        let body =
+            format!("hello()\nc = make_db(500)\nsend(t='progress', steps=250)\nready()\n{tail}");
+        let (h, id, mut events) = run_fake(&body).await;
+        wait_for_file(&h.root().join("ready")).await;
+        let run = h.runner.get(id).unwrap();
+        if expected == "stop" {
+            run.stop().await;
+        }
+        let done = events.done().await;
+        let status = if expected == "stop" {
+            "stopped"
+        } else {
+            "crashed"
+        };
+        assert_eq!(
+            (status_of(&done), steps_of(&done)),
+            (status, 500),
+            "{expected}"
+        );
+        assert_eq!(run.readable(), 500);
+        assert!(trace::get_steps(&run.db, 500, 499, 500).is_ok());
+        events.settle(200).await;
+        assert_eq!(events.done_count(), 1);
+    }
+}
+
+#[tokio::test]
+async fn stop_keeps_the_announced_steps_when_the_database_is_missing_or_unreadable() {
+    // No database file at all, and a file that is not SQLite.
+    for garbage in ["", "open(DB, 'wb').write(b'not a database' * 100)\n"] {
+        let body =
+            format!("hello()\n{garbage}send(t='progress', steps=7)\nready()\ntime.sleep(300)\n");
+        let (h, id, mut events) = run_fake(&body).await;
+        wait_for_file(&h.root().join("ready")).await;
+        events
+            .until(|e| matches!(e, RunEvent::Progress { steps: 7 }))
+            .await;
+        h.runner.get(id).unwrap().stop().await;
+        let done = events.done().await;
+        assert_eq!(
+            (status_of(&done), steps_of(&done)),
+            ("stopped", 7),
+            "{garbage}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_replaced_or_closed_run_sends_no_crashed_event() {
+    let (h, id, mut events) = run_fake("hello()\nready()\ntime.sleep(300)\n").await;
+    wait_for_file(&h.root().join("ready")).await;
+    h.runner.close(id).await.unwrap();
+    events.settle(500).await;
+    assert_eq!(events.done_count(), 0, "{:?}", events.seen);
+}
+
+#[tokio::test]
+async fn storage_error_reports_the_committed_count() {
+    // (database steps, last progress, what follows, expected count, expected Error events)
+    let storage = "send(t='storage_error', steps=3, message='disk I/O error')\n";
+    let done6 = "send(t='done', status='error', steps=6)\n";
+    let cases = [
+        (3, 3, format!("{storage}{done6}"), 3, 1),
+        (3, 3, done6.to_string(), 3, 0),
+        // More steps stored than announced: the database count wins over progress.
+        (5, 3, done6.to_string(), 5, 0),
+        // The process dies after the error without a `done`: `error`, not `crashed`.
+        (3, 3, format!("{storage}os._exit(1)\n"), 3, 1),
+    ];
+    for (stored, announced, tail, expected, error_events) in cases {
+        let body = format!(
+            "hello()\nc = make_db({stored})\nsend(t='progress', steps={announced})\n{tail}"
+        );
+        let (h, id, mut events) = run_fake(&body).await;
+        let done = events.done().await;
+        assert_eq!(
+            (status_of(&done), steps_of(&done)),
+            ("error", expected),
+            "{tail}"
+        );
+        let run = h.runner.get(id).unwrap();
+        assert_eq!(run.readable(), expected, "{tail}");
+        let errors: Vec<_> = events
+            .seen
+            .iter()
+            .filter(|e| matches!(e, RunEvent::Error { .. }))
+            .collect();
+        assert_eq!(errors.len(), error_events, "{:?}", events.seen);
+        if error_events == 1 {
+            assert!(
+                matches!(errors[..], [RunEvent::Error { message }] if message.contains("disk I/O error")),
+                "{:?}",
+                events.seen
+            );
+        }
+        // Everything up to the reported count is navigable.
+        assert!(trace::get_steps(&run.db, expected, 0, 6).is_ok(), "{tail}");
+    }
+}
+
+#[tokio::test]
+async fn overlapping_input_requests_are_answered_in_order() {
+    let body = "hello()\n\
+        send(t='input_request', id=1, prompt='first')\n\
+        send(t='input_request', id=2, prompt='second')\n\
+        got = [json.loads(sys.stdin.readline()) for _ in range(2)]\n\
+        open('replies.json', 'w').write(json.dumps(got))\n\
+        send(t='done', status='ok', steps=0)\n";
+    let (h, id, mut events) = run_fake(body).await;
+    let run = h.runner.get(id).unwrap();
+    for prompt in ["first", "second"] {
+        let request = events
+            .until(|e| matches!(e, RunEvent::InputRequest { .. }))
+            .await;
+        assert!(matches!(request, RunEvent::InputRequest { prompt: ref p } if p == prompt));
+    }
+    run.send_input(Some("a".into())).await.unwrap();
+    run.send_input(Some("b".into())).await.unwrap();
+    assert!(run.send_input(Some("c".into())).await.is_err());
+    assert_eq!(status_of(&events.done().await), "ok");
+    assert_eq!(
+        read_json(&h.root().join("replies.json")),
+        json!([{"t": "input", "id": 1, "value": "a"}, {"t": "input", "id": 2, "value": "b"}])
+    );
+}
+
+#[tokio::test]
+async fn an_input_request_and_a_limit_pause_can_be_pending_together() {
+    let body = "hello()\n\
+        send(t='input_request', id=1, prompt='p')\n\
+        send(t='limit_reached', steps=10)\n\
+        got = [json.loads(sys.stdin.readline()) for _ in range(2)]\n\
+        open('replies.json', 'w').write(json.dumps(got))\n\
+        send(t='done', status='ok', steps=0)\n";
+    let (h, id, mut events) = run_fake(body).await;
+    let run = h.runner.get(id).unwrap();
+    events
+        .until(|e| matches!(e, RunEvent::LimitReached { .. }))
+        .await;
+    run.send_input(Some("a".into())).await.unwrap();
+    run.continue_run(0).await.unwrap();
+    assert_eq!(status_of(&events.done().await), "ok");
+    assert_eq!(
+        read_json(&h.root().join("replies.json")),
+        json!([{"t": "input", "id": 1, "value": "a"}, {"t": "continue", "limit": 0}])
+    );
+}
+
+#[tokio::test]
+async fn close_waits_for_reads_in_flight_and_reaps_the_process() {
+    let (h, id, mut events) =
+        run_fake("hello()\nc = make_db(3)\nsend(t='progress', steps=3)\ntime.sleep(300)\n").await;
+    events.until(is_progress).await;
+    let run = h.runner.get(id).unwrap();
+    let (held, release) = std::sync::mpsc::channel::<()>();
+    let (started_tx, started) = tokio::sync::oneshot::channel();
+    let mut started_tx = Some(started_tx);
+    let reader = tokio::spawn({
+        let run = run.clone();
+        async move {
+            run.query(move |_, _| {
+                started_tx.take().unwrap().send(()).unwrap();
+                release.recv().unwrap();
+                Ok(())
+            })
+            .await
+        }
+    });
+    started.await.unwrap();
+    let db = run.db.clone();
+    let release = async {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(db.exists(), "the trace was deleted under a running read");
+        held.send(()).unwrap();
+    };
+    let (closed, ()) = tokio::join!(h.runner.close(id), release);
+    closed.unwrap();
+    assert!(reader.await.unwrap().is_ok());
+    assert!(!db.exists());
+    assert!(run.query(|_, _| Ok(())).await.is_err());
+}
+
+#[tokio::test]
+async fn shutdown_rejects_starts_in_flight_and_queued() {
+    let h = Harness::new();
+    let app_python = h.runner.app_python().to_string_lossy().into_owned();
+    let (mut first, mut second) = (h.config("x = 1\n"), h.config("x = 1\n"));
+    first.interpreter = app_python.clone();
+    second.interpreter = app_python;
+    let shutdown = async {
+        // The first start is creating the app environment, the second one waits for it.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        h.runner.shutdown().await;
+    };
+    let (a, b, ()) = tokio::join!(
+        h.runner.start(first, |_| {}),
+        h.runner.start(second, |_| {}),
+        shutdown
+    );
+    assert!(a.is_err() && b.is_err(), "{a:?} {b:?}");
+    let folder = h
+        .dir
+        .path()
+        .join("runs")
+        .join(std::process::id().to_string());
+    assert!(!folder.exists());
+}
+
+/// Starts a sleeping Python that is not in the process group (`start_new_session`), or that
+/// is an orphan of a launcher that already exited. Both write their pid.
+fn detached_program(root: &Path) -> String {
+    format!(
+        "import subprocess, sys, time\n\
+         sleeper = 'import os, time; open({0:?}, \"a\").write(str(os.getpid()) + chr(10)); time.sleep(300)'\n\
+         launcher = 'import subprocess, sys; subprocess.Popen([sys.executable, \"-c\", ' + repr(sleeper) + '], start_new_session=True)'\n\
+         subprocess.Popen([sys.executable, '-c', sleeper], start_new_session=True)\n\
+         subprocess.run([sys.executable, '-c', launcher], start_new_session=True)\n\
+         while True:\n    time.sleep(0.01)\n",
+        root.join("pids").to_string_lossy()
+    )
+}
+
+async fn detached_pids(root: &Path) -> Vec<u32> {
+    for _ in 0..600 {
+        let text = std::fs::read_to_string(root.join("pids")).unwrap_or_default();
+        let pids: Vec<u32> = text.lines().map(|l| l.parse().unwrap()).collect();
+        if pids.len() == 2 {
+            return pids;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the detached children did not start");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn stop_and_close_kill_detached_descendants() {
+    for via_close in [false, true] {
+        let h = Harness::new();
+        let (id, mut events) = h.run_source(&detached_program(&h.root())).await;
+        let pids = detached_pids(&h.root()).await;
+        events.until(is_progress).await;
+        if via_close {
+            h.runner.close(id).await.unwrap();
+        } else {
+            h.runner.get(id).unwrap().stop().await;
+            assert_eq!(status_of(&events.done().await), "stopped");
+        }
+        for pid in pids {
+            wait_gone(pid).await;
+        }
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_retired_run_does_not_keep_its_pipe_readers() {
+    // The child scrubs its environment and is an orphan: nothing can find it, and it keeps
+    // the stderr pipe open. The readers must not outlive the run because of it.
+    let h = Harness::new();
+    let source = format!(
+        "import subprocess, sys\n\
+         code = 'import os, time; open({0:?}, \"w\").write(str(os.getpid())); time.sleep(300)'\n\
+         launcher = 'import subprocess, sys; subprocess.Popen([sys.executable, \"-c\", ' + repr(code) + '], env={{}}, start_new_session=True)'\n\
+         subprocess.run([sys.executable, '-c', launcher], start_new_session=True)\n",
+        h.root().join("escaped").to_string_lossy()
+    );
+    let (id, mut events) = h.run_source(&source).await;
+    let pid: u32 = wait_for_file(&h.root().join("escaped"))
+        .await
+        .parse()
+        .unwrap();
+    events.done().await;
+    let run = h.runner.get(id).unwrap();
+    h.runner.close(id).await.unwrap();
+    for _ in 0..40 {
+        if std::sync::Arc::strong_count(&run) == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let count = std::sync::Arc::strong_count(&run);
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    assert_eq!(count, 1, "a pipe reader still holds the run");
+}
+
+#[tokio::test]
+async fn no_tree_is_made_for_a_process_that_is_gone() {
+    // Containment that cannot be set up is an error, never a silent `None` (rust#1). On
+    // Windows a finished child has no handle any more, so this is the early return only: the
+    // failing job calls are covered through `Runner::fail_containment`.
+    let mut child = tokio::process::Command::new(common::python())
+        .args(["-c", "pass"])
+        .spawn()
+        .unwrap();
+    child.wait().await.unwrap();
+    assert!(stepscope_lib::tree::Tree::new(&child, "tag").is_err());
+}
+
+// ---- review round 2 ----
+
+#[tokio::test]
+async fn a_stale_close_cannot_kill_the_run_that_replaced_its_run() {
+    let h = Harness::new();
+    let program = |name: &str| {
+        format!(
+            "import os, time\nopen({:?}, 'w').write(str(os.getpid()))\nwhile True:\n    time.sleep(0.01)\n",
+            h.root().join(name).to_string_lossy()
+        )
+    };
+    let (a, mut a_events) = h.run_source(&program("pid_a")).await;
+    let pid_a: u32 = wait_for_file(&h.root().join("pid_a"))
+        .await
+        .parse()
+        .unwrap();
+    a_events.until(is_progress).await;
+    let (b, mut b_events) = h.run_source(&program("pid_b")).await;
+    let pid_b: u32 = wait_for_file(&h.root().join("pid_b"))
+        .await
+        .parse()
+        .unwrap();
+    b_events.until(is_progress).await;
+
+    assert_eq!(
+        h.runner.close(a).await.err().as_deref(),
+        Some("unknown run")
+    );
+    let run_b = h.runner.get(b).unwrap();
+    assert!(run_b.db.exists());
+    assert!(!gone(pid_b), "the stale close killed the new run");
+    wait_gone(pid_a).await;
+    // The replaced run reports nothing after the replacement.
+    a_events.settle(500).await;
+    assert_eq!(a_events.done_count(), 0, "{:?}", a_events.seen);
+    b_events.settle(300).await;
+    assert_eq!(b_events.done_count(), 0);
+}
+
+#[tokio::test]
+async fn a_process_that_cannot_be_contained_is_killed_and_reaped() {
+    let h = Harness::fake("hello()\nopen('pid', 'w').write(str(os.getpid()))\ntime.sleep(300)\n");
+    h.runner
+        .fail_containment
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (id, mut events) = h.run_source("x = 1\n").await;
+    events.done().await;
+    let [RunEvent::Error { message }, RunEvent::Done { status, steps, .. }] = &events.seen[..]
+    else {
+        panic!("{:?}", events.seen)
+    };
+    assert!(
+        message.contains("cannot contain the tracer process"),
+        "{message}"
+    );
+    assert_eq!((status.as_str(), *steps), ("error", 0));
+    // `start` returned only after the process was reaped. A tracer that had time to run
+    // wrote its pid (on Windows it is created suspended and never runs): it must be gone.
+    if let Ok(pid) = std::fs::read_to_string(h.root().join("pid")) {
+        assert!(!process_alive(pid.parse().unwrap()), "pid {pid} is alive");
+    }
+    #[cfg(unix)]
+    {
+        let ps = std::process::Command::new("ps")
+            .args(["-eo", "pid,args"])
+            .output()
+            .unwrap();
+        let listing = String::from_utf8_lossy(&ps.stdout);
+        let fake = h.dir.path().join("fake.py");
+        assert!(
+            !listing.contains(fake.to_str().unwrap()),
+            "the tracer is still running:\n{listing}"
+        );
+    }
+    let run = h.runner.get(id).unwrap();
+    assert_eq!(run.readable(), 0);
+    assert!(run
+        .query(|db, n| trace::get_steps(db, n, 0, 1).map(drop))
+        .await
+        .is_err());
+}
+
+/// Overlapping `input()` calls and a step-limit pause, with the real tracer.
+const THREADS_PROGRAM: &str = "\
+import threading
+def ask(prompt):
+    print('got', prompt, input(prompt))
+threads = [threading.Thread(target=ask, args=(p,)) for p in ('a', 'b')]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join()
+";
+
+#[tokio::test]
+async fn two_threads_in_input_get_their_own_answers() {
+    let h = Harness::new();
+    let (id, mut events) = h.run_source(THREADS_PROGRAM).await;
+    let run = h.runner.get(id).unwrap();
+    let mut prompts = vec![];
+    for _ in 0..2 {
+        let RunEvent::InputRequest { prompt } = events
+            .until(|e| matches!(e, RunEvent::InputRequest { .. }))
+            .await
+        else {
+            unreachable!()
+        };
+        prompts.push(prompt);
+    }
+    run.send_input(Some("1".into())).await.unwrap();
+    run.send_input(Some("2".into())).await.unwrap();
+    assert_eq!(status_of(&events.done().await), "ok");
+    // The first answer goes to the first request, whichever thread asked.
+    let text = output_text(&run);
+    for (prompt, answer) in prompts.iter().zip(["1", "2"]) {
+        assert!(
+            text.contains(&format!("got {prompt} {answer}\n")),
+            "{text:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_prompt_and_the_step_limit_can_be_answered_in_either_order() {
+    let source = "\
+import threading
+t = threading.Thread(target=lambda: print('got', input('x? ')))
+t.start()
+for i in range(1000):
+    pass
+t.join()
+";
+    for input_first in [true, false] {
+        let h = Harness::new();
+        let mut cfg = h.config(source);
+        cfg.limit = 300;
+        let (id, mut events) = h.start(cfg).await;
+        let run = h.runner.get(id).unwrap();
+        events
+            .until(|e| matches!(e, RunEvent::LimitReached { .. }))
+            .await;
+        if !events
+            .seen
+            .iter()
+            .any(|e| matches!(e, RunEvent::InputRequest { .. }))
+        {
+            events
+                .until(|e| matches!(e, RunEvent::InputRequest { .. }))
+                .await;
+        }
+        if input_first {
+            run.send_input(Some("ok".into())).await.unwrap();
+            run.continue_run(0).await.unwrap();
+        } else {
+            run.continue_run(0).await.unwrap();
+            run.send_input(Some("ok".into())).await.unwrap();
+        }
+        assert_eq!(
+            status_of(&events.done().await),
+            "ok",
+            "input first: {input_first}"
+        );
+        assert!(output_text(&run).contains("got ok\n"));
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_write_is_a_storage_error_with_a_navigable_partial_trace() {
+    // The tracer runs with a file size limit, so a commit fails without filling a disk.
+    let dir = tempfile::tempdir().unwrap();
+    let wrapper = dir.path().join("limited.py");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "import os, resource, signal, sys\n\
+             signal.signal(signal.SIGXFSZ, signal.SIG_IGN)\n\
+             resource.setrlimit(resource.RLIMIT_FSIZE, (300 * 1024, 300 * 1024))\n\
+             os.execv(sys.executable, [sys.executable, '-X', 'utf8', '-u', {:?}] + sys.argv[1:])\n",
+            common::resources()
+                .join("tracer")
+                .join("run.py")
+                .to_string_lossy()
+        ),
+    )
+    .unwrap();
+    let h = Harness::with_tracer(wrapper);
+    let (id, mut events) = h
+        .run_source("for i in range(20000):\n    x = [i] * 20\n")
+        .await;
+    let done = events.done().await;
+    let run = h.runner.get(id).unwrap();
+    let stored: u64 = rusqlite::Connection::open(&run.db)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM steps", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        (status_of(&done), steps_of(&done)),
+        ("error", stored),
+        "{:?}",
+        events.seen
+    );
+    assert!(stored > 0 && stored < 20000);
+    assert!(trace::get_steps(&run.db, stored, 0, stored).is_ok());
+    let errors = events
+        .seen
+        .iter()
+        .filter(|e| matches!(e, RunEvent::Error { .. }))
+        .count();
+    assert_eq!(errors, 1, "{:?}", events.seen);
+}
+
+/// Windows: the process is created suspended and `Tree::new` puts it in its job before it runs.
+#[cfg(windows)]
+mod windows {
+    use super::*;
+    use stepscope_lib::tree::Tree;
+
+    /// CREATE_NO_WINDOW | CREATE_SUSPENDED, as the runner spawns the tracer.
+    fn suspended(code: &str) -> tokio::process::Command {
+        let mut cmd = tokio::process::Command::new(common::python());
+        cmd.args(["-c", code])
+            .creation_flags(0x0800_0000 | 0x0000_0004);
+        cmd
+    }
+
+    #[tokio::test]
+    async fn a_suspended_process_is_contained_and_resumed() {
+        let mut child = suspended("import time; time.sleep(300)").spawn().unwrap();
+        let pid = child.id().unwrap();
+        let tree = Tree::new(&child, "tag").expect("job setup on a live suspended process");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            process_alive(pid),
+            "the process should be running after Tree::new"
+        );
+        tree.kill();
+        child.wait().await.unwrap();
+        assert!(!process_alive(pid));
+    }
+
+    #[tokio::test]
+    async fn a_descendant_started_on_the_first_line_is_killed_with_the_tree() {
+        let root = tempfile::tempdir().unwrap();
+        let pid_file = root.path().join("child_pid");
+        let code = format!(
+            "import subprocess, sys, time\n\
+             p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'])\n\
+             open({:?}, 'w').write(str(p.pid))\n\
+             time.sleep(300)\n",
+            pid_file.to_string_lossy()
+        );
+        let mut child = suspended(&code).spawn().unwrap();
+        let tree = Tree::new(&child, "tag").unwrap();
+        let descendant: u32 = wait_for_file(&pid_file).await.parse().unwrap();
+        assert!(process_alive(descendant));
+        tree.kill();
+        child.wait().await.unwrap();
+        wait_gone(descendant).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_timeline_requests_match_a_sequential_one() {
+    let h = Harness::new();
+    let (run, _) = h.finished(&"x = 1\n".repeat(600)).await;
+    let breakpoints = vec![trace::SourceLine {
+        file_id: 0,
+        line: 5,
+    }];
+    let sequential =
+        serde_json::to_value(run.timeline(50, Some(breakpoints.clone())).await.unwrap()).unwrap();
+    let mut tasks = vec![];
+    for _ in 0..8 {
+        let (run, breakpoints) = (run.clone(), breakpoints.clone());
+        tasks.push(tokio::spawn(async move {
+            serde_json::to_value(run.timeline(50, Some(breakpoints)).await.unwrap()).unwrap()
+        }));
+    }
+    for task in tasks {
+        assert_eq!(task.await.unwrap(), sequential);
+    }
 }

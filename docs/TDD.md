@@ -109,7 +109,7 @@ Ogni evento registrato e' un passo:
 | `exception` | eccezione sollevata in un frame utente | tipo, messaggio |
 | `uncaught` | passo finale se il programma termina con un'eccezione | traceback completo |
 
-La profondita' (`depth`) e' il numero di frame utente nello stack, frame globale incluso.
+La profondita' (`depth`) e' il numero di frame utente nello stack, frame globale incluso. Conta le chiamate: il frame di scope di modulo (i globali del modulo di una funzione che non e' quello di ingresso, mostrato sotto la funzione) compare in `frames` ma non in `depth`, e non e' una riga di `calls`.
 
 ### 4.4 Modello dello stato
 
@@ -167,11 +167,12 @@ Effetto collaterale documentato: `__del__` e le callback dei weakref scattano co
 - **Messaggi tracer -> Rust** (JSON lines):
   - `hello` (versione del protocollo, versione di Python)
   - `progress` (`steps`)
-  - `input_request`
+  - `input_request` (`id`, `prompt`: l'`id` e' unico nell'esecuzione, piu' thread possono attendere un input insieme)
   - `limit_reached` (`steps`)
+  - `storage_error` (`steps` = passi dell'ultimo commit riuscito, `message`): inviato quando un commit fallisce, seguito da `done` con esito `error`
   - `done` (`status`: ok, exception, syntax_error, limit, error; `steps`)
 - **Messaggi Rust -> tracer** (JSON lines su stdin):
-  - `input` (`value`)
+  - `input` (`id` della richiesta, `value`)
   - `continue` (`limit`)
   - `stop`
 - **Stop forzato**: Rust termina il processo (kill). Con WAL, i dati gia' committati restano validi.
@@ -229,11 +230,11 @@ Con `--limit 0` non c'e' soglia.
 | Comando | Descrizione |
 |---|---|
 | `start_run(cfg, channel) -> run_id` | Cancella la traccia precedente, avvia il tracer, inoltra gli eventi sul `Channel` |
-| `stop_run(id)` | Kill del processo; esito `stopped` |
+| `stop_run(id)` | Registra lo stop, kill dell'albero di processi, attesa della fine del processo, conteggio dei passi letto dal database; esito `stopped` |
 | `send_input(id, value)` / `continue_run(id, limit)` | Scrive sullo stdin del tracer |
 | `get_steps(id, from, to) -> StepBatch` | Righe da `from` a `to` piu' il keyframe precedente e i delta intermedi, payload come JSON grezzo (`RawValue`, nessun doppio parsing) |
 | `get_output(id, upto)` | Output fino al passo `upto`, paginato |
-| `get_timeline(id, buckets)` | Per ogni bucket: profondita' massima, flag di eccezione, output e chiamata |
+| `get_timeline(id, buckets, breakpoints?)` | Per ogni bucket: profondita' massima, flag di eccezione, output e chiamata, e con `breakpoints` anche se una riga indicata vi e' eseguita. Un riepilogo per passo, tenuto per esecuzione e esteso solo con i passi nuovi |
 | `find_step(id, query)` | Ricerca: prossima o precedente esecuzione di una riga, prossimo breakpoint (insieme di righe), step over (`depth <= d`), step out (`depth < d`) |
 | `get_calls(id, parent, offset, limit)` | Albero delle chiamate caricato a richiesta |
 | `get_exceptions(id)` | Elenco delle eccezioni |
@@ -252,7 +253,10 @@ La lettura del database avviene su un pool di connessioni in sola lettura (WAL p
 
 - **Una sola esecuzione attiva per volta.** Una nuova esecuzione o la chiusura della scheda cancellano la traccia precedente.
 - **Pulizia**: all'avvio vengono cancellate le tracce rimaste in `runs/` da sessioni precedenti.
-- **Chiusura dell'app**: kill del processo attivo e cancellazione delle tracce.
+- **Chiusura dell'app**: kill del processo attivo e cancellazione delle tracce. Dopo la chiusura nessun `start_run` riesce, neppure uno gia' in preparazione.
+- **Stato unico**: il flag di chiusura e l'esecuzione corrente stanno sotto lo stesso lock. `close_run` verifica l'id e toglie l'esecuzione in un solo passo; processo e pubblicazione dell'esecuzione avvengono sotto lo stesso lock.
+- **Contenimento**: Linux, `killpg` piu' i processi con il tag `STEPSCOPE_RUN` nell'ambiente e i loro discendenti (anche con `start_new_session`). Windows: Job Object assegnato prima che il processo esegua (creato sospeso e ripreso dopo l'assegnazione); se il contenimento fallisce il processo e' ucciso e l'esecuzione termina con `error`. Altri Unix: solo il gruppo di processi.
+- **Ritiro di un'esecuzione** (chiusura, sostituzione, uscita): kill, attesa della fine del processo, annullamento dei lettori delle pipe, attesa delle letture in corso e cancellazione di database, WAL e SHM con nuovi tentativi per 5 s (su Windows un file aperto non si cancella). Cio' che resta e' rimosso dalla pulizia all'avvio.
 
 ## 6. Frontend
 
@@ -265,6 +269,16 @@ La lettura del database avviene su un pool di connessioni in sola lettura (WAL p
 - **`viz/`**: layout e rendering di frame e oggetti.
 - **`timeline/`**: cursore, marcatori e fascia della profondita', disegnati su `<canvas>` a partire da `get_timeline` con un bucket per pixel. Riproduzione e controlli.
 - **`editor/`**: Monaco, decorazioni della riga corrente e precedente, breakpoint nel margine, sola lettura durante la visualizzazione, sottolineatura delle eccezioni.
+  - I breakpoint seguono il testo: la posizione delle decorazioni di Monaco e' la fonte, e a ogni modifica il negozio le rilegge. Le decorazioni non crescono scrivendo ai loro bordi (`NeverGrowsWhenTypingAtEdges`, Invio a colonna 1 le sposta con il codice), e la sostituzione dell'intero testo (ricarica da disco, anche con l'editor in sola lettura) non e' un movimento: le righe restano com'erano, limitate al nuovo numero di righe, e i glifi sono ridisegnati da esse.
+  - Ricaricare da disco la scheda a cui appartiene una traccia scarta prima la traccia (F6: traccia e testo mostrano lo stesso programma).
+  - L'eccezione non catturata e' sottolineata dove e' stata sollevata (prima riga del gruppo di righe `exceptions` non catturate con lo stesso tipo e messaggio), non nella riga del chiamante dell'ultimo passo.
+- **File e finestra** (`controller.ts`, `components/`):
+  - Ogni scheda ricorda il testo letto o scritto per ultimo (`disk`) e un numero di revisione (`rev`). Un salvataggio azzera `dirty` solo se non ci sono state modifiche dopo il testo scritto, e i salvataggi di una scheda sono in serie.
+  - Esegui non riscrive una scheda pulita. Se il file su disco e' diverso da `disk`, ne' Esegui ne' Salva lo sovrascrivono: la finestra di conflitto offre Ricarica, Sovrascrivi, Salva con nome, Annulla.
+  - Un avvio in corso (`start_run` senza risposta) appartiene alla scheda del programma: Stop, chiusura della scheda o scarto lo annullano, e l'id che torna dopo viene chiuso con `close_run`.
+  - La chiusura della finestra con schede non salvate e' intercettata (`onCloseRequested`): Salva tutto, Non salvare o Annulla. Se un salvataggio fallisce la finestra resta aperta. Serve il permesso `core:window:allow-destroy`.
+  - Un file recente fuori da `$HOME` non e' piu' leggibile dopo il riavvio (il permesso del selettore dura una sessione): il selettore si riapre nella sua cartella.
+  - Le finestre di dialogo sono modali (`Modal`): Esc annulla, Tab resta dentro, il resto dell'app e' `inert` e senza scorciatoie, il focus torna dov'era.
 - **`panels/`**: Console (virtualizzata, campo di input), Albero delle chiamate (virtualizzato, a richiesta), Problemi.
 - **`settings/`**: finestra delle impostazioni salvate con `tauri-plugin-store`, ripristino della sessione (F45).
 - **`i18n/`**: `en.json` e `it.json`.

@@ -166,11 +166,13 @@ describe("step payloads and metadata", () => {
   });
 
   test.each(named)("%s: depth, call_id, line and ret agree with the rebuilt state", (_name, fx) => {
+    const callIds = new Set(fx.calls.map((c) => c.id));
     for (const s of fx.steps) {
       const { frames } = rebuild(fx.steps, s.idx);
       const top = frames[frames.length - 1] as Frame;
       expect([0, 1, 2, 3, 4]).toContain(s.event);
-      expect(s.depth).toBe(frames.length);
+      // Depth counts calls: a module scope frame (the globals of a function's module) is not one.
+      expect(s.depth).toBe(frames.filter((f) => callIds.has(f.fid)).length);
       expect(s.call_id).toBe(top.fid);
       if (s.event <= 3) expect(s.line).toBe(top.line);
       if (s.event !== 2) expect(frames.some((f) => "ret" in f)).toBe(false);

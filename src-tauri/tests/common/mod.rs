@@ -91,7 +91,17 @@ impl Harness {
     }
 
     pub fn with_tracer(tracer: PathBuf) -> Self {
+        Self::build(tempfile::tempdir().unwrap(), tracer)
+    }
+
+    /// A harness whose tracer is a fake script (see `fake_tracer`), kept in its folder.
+    pub fn fake(body: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
+        let tracer = fake_tracer(dir.path(), body);
+        Self::build(dir, tracer)
+    }
+
+    fn build(dir: TempDir, tracer: PathBuf) -> Self {
         std::fs::create_dir(dir.path().join("proj")).unwrap();
         let runner = Runner::new(
             dir.path().join("runs"),
@@ -144,4 +154,42 @@ impl Harness {
         events.done().await;
         (self.runner.get(id).unwrap(), events)
     }
+}
+
+/// Preamble of a fake tracer: `send(**msg)` writes a control message, `make_db(n)` creates a
+/// trace of `n` committed steps (one transaction) and returns the open writer connection.
+const FAKE_PREAMBLE: &str = r#"
+import json, os, sqlite3, sys, time, zlib
+sys.path.insert(0, TRACER_DIR)
+from stepscope_tracer.store import SCHEMA
+DB = sys.argv[sys.argv.index('--db') + 1]
+def send(**m):
+    print(json.dumps(m), flush=True)
+def hello():
+    send(t='hello', version=1, python='3')
+def make_db(n):
+    c = sqlite3.connect(DB)
+    c.execute('PRAGMA journal_mode=WAL')
+    c.executescript(SCHEMA)
+    c.execute("INSERT INTO files VALUES (0, 'a.py', 'x = 1')")
+    for i in range(n):
+        data = b'{"frames": [], "heap": {}}' if i % 200 == 0 else b'{}'
+        c.execute('INSERT INTO steps VALUES (?,1,0,1,1,1,?,?)',
+                  (i, int(i % 200 == 0), zlib.compress(data)))
+    c.commit()
+    return c
+def ready():
+    open('ready', 'w').write('x')
+"#;
+
+/// Writes a fake tracer script: the preamble followed by `body`.
+pub fn fake_tracer(dir: &std::path::Path, body: &str) -> PathBuf {
+    let tracer_dir = resources().join("tracer");
+    let script = format!(
+        "TRACER_DIR = {:?}\n{FAKE_PREAMBLE}\n{body}",
+        tracer_dir.to_string_lossy()
+    );
+    let path = dir.join("fake.py");
+    std::fs::write(&path, script).unwrap();
+    path
 }

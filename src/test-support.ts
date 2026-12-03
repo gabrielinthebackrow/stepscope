@@ -1,6 +1,7 @@
 // Shared helpers for the UI tests: a fixture-backed `command`, and a way to start a run without Tauri.
 // A test file must mock the modules itself (vi.mock is hoisted per file):
 //   vi.mock("@/trace/client", () => ({ command: vi.fn(), startRun: vi.fn(), inTauri: true, isMock: false }));
+import { readTextFile } from "@tauri-apps/plugin-fs";
 import { vi } from "vitest";
 import { run } from "@/controller";
 import { useApp } from "@/store";
@@ -67,9 +68,10 @@ export async function startFixtureRun(name: string, opts: { live?: boolean; read
   // One tab per trace file, t1 is the entry (file 0).
   const files = backend.trace.fx.files.length > 0 ? backend.trace.fx.files : [{ path: "/p/main.py", source: "" }];
   useApp.setState({
-    tabs: files.map((f, i) => ({ id: `t${i + 1}`, path: f.path, name: f.path.split("/").at(-1) ?? f.path, text: f.source, dirty: false })),
+    tabs: files.map((f, i) => ({ id: `t${i + 1}`, path: f.path, name: f.path.split("/").at(-1) ?? f.path, text: f.source, dirty: false, rev: 0, disk: f.source })),
     activeId: "t1",
   });
+  vi.mocked(readTextFile).mockImplementation(async (p) => files.find((f) => f.path === p)?.source ?? Promise.reject("no such file"));
   await run();
   const steps = backend.trace.n;
   backend.emit({ t: "progress", steps });
@@ -87,6 +89,8 @@ export function resetApp(): void {
   // a fresh layout memory too: the initial one is a Map that earlier tests have filled
   useApp.setState({ ...initialApp, layout: new Map() }, true);
   vi.clearAllMocks();
+  // no file on disk unless a test says so
+  vi.mocked(readTextFile).mockReset().mockRejectedValue("no such file");
 }
 
 export interface Held {

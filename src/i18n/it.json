@@ -42,7 +42,9 @@
     "readOnly": "Sola lettura finche' la traccia e' aperta. Modificare la scarta.",
     "editWarning": "Modificare invalida la traccia. Scartarla per modificare?",
     "discardAndEdit": "Scarta la traccia e modifica",
-    "keepTrace": "Mantieni la traccia"
+    "keepTrace": "Mantieni la traccia",
+    "exception": "Eccezione",
+    "syntaxError": "Errore di sintassi"
   },
   "viz": {
     "empty": "Esegui il programma per vederne la memoria qui.",
@@ -89,5 +91,20 @@
     "title": "Console",
     "empty": "L'output del programma appare qui.",
     "tracerOutput": "Output del tracer"
+  },
+  "conflictDialog": {
+    "title": "File modificato su disco",
+    "message": "{{name}} e' stato modificato fuori da Stepscope dopo l'apertura. Ricaricarlo dal disco, sovrascriverlo con questa versione o salvare questa versione come altro file?",
+    "reload": "Ricarica dal disco",
+    "overwrite": "Sovrascrivi",
+    "saveAs": "Salva con nome...",
+    "cancel": "Annulla"
+  },
+  "quitDialog": {
+    "title": "Modifiche non salvate",
+    "message": "Modifiche non salvate in: {{names}}. Salvarle prima di chiudere la finestra?",
+    "saveAll": "Salva tutto",
+    "discard": "Non salvare",
+    "cancel": "Annulla"
   }
 }

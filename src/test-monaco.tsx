@@ -31,6 +31,9 @@ export const fake = {
   lineCount: 100,
   mouseDown: null as ((e: MouseEvent) => void) | null,
   readOnlyEdit: null as (() => void) | null,
+  contentChanged: null as ((e: { changes: { rangeOffset: number; rangeLength: number; text: string }[] }) => void) | null,
+  /** Length of the text in the model, for the whole-replacement check. */
+  valueLength: 0,
   reset(): void {
     this.mounts = 0;
     this.options = {};
@@ -40,6 +43,8 @@ export const fake = {
     this.lineCount = 100;
     this.mouseDown = null;
     this.readOnlyEdit = null;
+    this.contentChanged = null;
+    this.valueLength = 0;
   },
   /** Decorations that are alive, flattened. */
   get decorations(): Decoration[] {
@@ -60,6 +65,7 @@ class Range {
 }
 
 const model = {
+  getValueLength: () => fake.valueLength,
   getLineCount: () => fake.lineCount,
   getLineFirstNonWhitespaceColumn: () => 5,
   getLineMaxColumn: () => 40,
@@ -71,6 +77,7 @@ const monaco = {
   MarkerSeverity: { Error: 8 },
   editor: {
     GlyphMarginLane: LANE,
+    TrackedRangeStickiness: { NeverGrowsWhenTypingAtEdges: 1 },
     MouseTargetType: TARGET,
     defineTheme: () => undefined,
     setTheme: () => undefined,
@@ -87,12 +94,17 @@ const editor = {
   onDidAttemptReadOnlyEdit: (cb: () => void) => {
     fake.readOnlyEdit = cb;
   },
+  onDidChangeModelContent: (cb: NonNullable<typeof fake.contentChanged>) => {
+    fake.contentChanged = cb;
+  },
   onMouseDown: (cb: (e: MouseEvent) => void) => {
     fake.mouseDown = cb;
   },
   createDecorationsCollection: (list: Decoration[]) => {
     fake.collections.push(list);
     return {
+      // Monaco tracks the ranges through edits: a test moves `range` of a decoration to model that.
+      getRanges: () => list.map((d) => d.range),
       clear: () => {
         fake.collections = fake.collections.filter((c) => c !== list);
       },

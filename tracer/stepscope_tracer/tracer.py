@@ -1,7 +1,10 @@
 """sys.settrace based tracer: filtering, events, steps, limit (TDD 4.2, 4.3, 4.8)."""
+import atexit
 import dis
 import inspect
+import operator
 import os
+import sqlite3
 import sys
 import threading
 import traceback
@@ -14,7 +17,9 @@ EV_CALL, EV_LINE, EV_RETURN, EV_EXCEPTION, EV_UNCAUGHT = range(5)
 KEYFRAME_EVERY = 200
 COMMIT_STEPS = 250
 COMMIT_SECONDS = 0.1
-PRIMITIVES = (type(None), bool, int, float, str)
+EXC_TRACEBACK = BaseException.__dict__["__traceback__"]
+EXC_CONTEXT = BaseException.__dict__["__context__"]
+PRIMITIVES = frozenset(id(t) for t in (type(None), bool, int, float, str))
 
 
 class _Holder:
@@ -41,6 +46,7 @@ GENERATOR_FLAGS = (inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYN
                    | inspect.CO_ITERABLE_COROUTINE)
 REARM_DEPTH = 100
 RECURSION_HEADROOM = 100
+PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__)) + os.sep
 DEFAULT_EXCLUDES = (".venv", "venv", "env", "site-packages", "__pycache__")
 
 
@@ -52,7 +58,7 @@ def brief(o):
     """Short text of a return value, without running user code."""
     t = type(o)
     try:
-        if o is None or t in (bool, int, float):
+        if o is None or t is bool or t is int or t is float:
             s = repr(o)
         elif t is str:
             s = repr(o[:100])
@@ -74,17 +80,43 @@ def traceback_text(tb, t, message):
     return "".join(lines)
 
 
+def scrub_limit_error(tb):
+    """Cut what the recursion check left at the end of a traceback: the callee that never started and
+    global_trace, which raised. What remains ends at the line that made the call, as natively."""
+    while tb is not None:
+        callee = tb.tb_next
+        if callee is not None and callee.tb_next is not None \
+                and callee.tb_next.tb_frame.f_code is GLOBAL_TRACE_CODE:
+            tb.tb_next = None
+            return
+        tb = callee
+
+
+class Held:
+    """An exception whose frame is still handling it (a finally or except block) while another is raised."""
+    __slots__ = ("rows", "exc", "handled")
+
+    def __init__(self, rows, exc, handled):
+        self.rows = rows
+        self.exc = exc
+        self.handled = handled
+
+
 class Entry:
     """A user frame on the tracer stack.
 
     rows: ids of the exception rows of the exception raised in this frame (this frame's own
     row last) that is not yet known to end here; exc: that exception; handled: a line ran
-    after it, so the rows are provisionally caught; raised: an exception event and no line since.
+    after it, so the rows are provisionally caught; raised: an exception event and no line since;
+    tb: id of the traceback of that exception at its last event (a raise of the same instance
+    again has a new one, a bare raise does not); pending: Held exceptions raised before it.
     """
-    __slots__ = ("frame", "fid", "file_id", "name", "module", "rows", "exc", "handled", "raised")
+    __slots__ = ("frame", "fid", "file_id", "name", "module", "rows", "exc", "handled", "raised",
+                 "tb", "pending", "depth")
 
-    def __init__(self, frame, fid, file_id):
+    def __init__(self, frame, fid, file_id, depth):
         self.frame = frame
+        self.depth = depth  # of the program, as the recursion limit counts it
         self.fid = fid
         self.file_id = file_id
         self.name = frame.f_code.co_name
@@ -93,6 +125,8 @@ class Entry:
         self.exc = None
         self.handled = False
         self.raised = False
+        self.tb = 0
+        self.pending = []
 
 
 class Tracer:
@@ -113,6 +147,7 @@ class Tracer:
         self.main = None
         self.n = 0
         self.next_fid = 0
+        self.scopes = {}       # id(globals) -> (fid, name, globals) of the modules shown as scopes
         self.chain = []        # ids of exception rows leaving a frame, not yet absorbed by a caller
         self.chain_exc = None  # the exception object of chain
         self.chan.install(self.output, self.commit)
@@ -124,19 +159,71 @@ class Tracer:
     def _install_recursion_headroom(self):
         """Give the tracer stack room above the program's own recursion limit.
 
-        sys.setrecursionlimit and getrecursionlimit are wrapped so the program keeps seeing
-        its own limit, which global_trace enforces on user frames (see there).
+        The interpreter limit is the program's plus RECURSION_HEADROOM. The program's own limit
+        is enforced by global_trace, which measures the interpreter's depth at every call, so
+        frames of untraced modules and the C calls that count in the interpreter count here too.
+        sys.setrecursionlimit and getrecursionlimit are replaced to keep the program's view.
         """
-        set_limit = sys.setrecursionlimit
+        real_set = self.real_set = sys.setrecursionlimit
         self.max_depth = sys.getrecursionlimit()
-        set_limit(self.max_depth + RECURSION_HEADROOM)
+        real_set(self.max_depth + RECURSION_HEADROOM)
+        self.call_depth = 0  # of the frame global_trace is looking at
+        self.base = None  # before 3.11: the interpreter's depth minus the program's, in global_trace
+        self.frames_below = None  # Python frames under the program's module frame (run.py)
 
         def setrecursionlimit(n):
-            set_limit(n + RECURSION_HEADROOM)
-            self.max_depth = n
+            try:
+                limit = operator.index(n)
+            except TypeError:
+                limit = 0
+            if limit < 1:
+                real_set(n)  # raises what the interpreter raises for this argument
+            # The interpreter's check: the depth of the caller, plus the C call before Python 3.12.
+            depth = -self.frames_below
+            frame = sys._getframe(1)
+            while frame is not None:
+                depth += 1
+                frame = frame.f_back
+            if sys.version_info < (3, 12):
+                depth += 1
+            if depth >= limit:
+                raise RecursionError("cannot set the recursion limit to %i at the recursion depth %i: "
+                                     "the limit is too low" % (limit, depth))
+            real_set(limit + RECURSION_HEADROOM)
+            self.max_depth = limit
 
         sys.setrecursionlimit = setrecursionlimit
         sys.getrecursionlimit = lambda: self.max_depth
+
+    def _depth(self, frame):
+        """The depth the program has for this frame at its call event, as in the interpreter.
+
+        Before 3.11 C calls count (a builtin, a rich comparison), so the interpreter's own depth
+        is read, from the error of a call that must fail. From 3.11 only Python frames count.
+        """
+        if self.frames_below is None:  # the first frame is the module frame of the program: depth 1
+            self.frames_below = -1
+            below = frame
+            while below is not None:
+                self.frames_below += 1
+                below = below.f_back
+        if sys.version_info < (3, 11):
+            try:
+                self.real_set(1)
+            except RecursionError as e:
+                text = e.args[0]
+                start = text.index("depth ") + 6
+                depth = int(text[start:text.index(":", start)])
+            if self.base is None:
+                self.base = depth - 1
+            return depth - self.base
+        stack = self.stack
+        top = stack[-1].frame if stack else None
+        n = 0
+        while frame is not None and frame is not top:
+            n += 1
+            frame = frame.f_back
+        return n - self.frames_below if frame is None else stack[-1].depth + n
 
     # ---- filtering ------------------------------------------------------
 
@@ -175,16 +262,19 @@ class Tracer:
 
     def global_trace(self, frame, event, arg):
         filename = frame.f_code.co_filename
+        if filename.startswith(PACKAGE_DIR):  # the tracer's own frames called by the program (print, ...)
+            return None
+        depth = self.call_depth = self._depth(frame)
+        if depth > self.max_depth:
+            # The program reached its recursion limit. Raising from a trace function
+            # switches tracing off, so the profile hook turns it back on.
+            sys.setprofile(self._rearm)
+            raise RecursionError("maximum recursion depth exceeded")
         ok = self.user_cache.get(filename)
         if ok is None:
             ok = self.is_user_file(filename)
         if not ok:
             return None
-        if len(self.stack) + 3 > self.max_depth:  # +3: run.py frames and the new frame
-            # The program reached its recursion limit. Raising from a trace function
-            # switches tracing off, so the profile hook turns it back on.
-            sys.setprofile(self._rearm)
-            raise RecursionError("maximum recursion depth exceeded")
         try:
             self._on_call(frame)
         except RecursionError:
@@ -214,6 +304,9 @@ class Tracer:
                     refs = EXC_REFS + (id(entry.exc) in self.enc.table)
                     if sys.getrefcount(entry.exc) <= refs:
                         entry.exc = None
+                if entry.pending:  # no longer handled: dead, so not held
+                    entry.pending = [h for h in entry.pending if sys.getrefcount(h.exc) > EXC_REFS
+                                     + (id(h.exc) in self.enc.table)]
                 if entry.rows and not entry.handled:  # provisionally caught; a re-raise undoes it
                     self._mark(entry.rows, 1)
                     entry.handled = True
@@ -258,7 +351,7 @@ class Tracer:
         fid = self.next_fid
         parent = self.stack[-1].fid if self.stack else 0
         code = frame.f_code
-        entry = Entry(frame, fid, self._file_id(code.co_filename))
+        entry = Entry(frame, fid, self._file_id(code.co_filename), self.call_depth)
         if self.main is None:
             self.main = entry
         self.stack.append(entry)
@@ -270,16 +363,23 @@ class Tracer:
         ret, text = arg, brief(arg)
         if entry.rows and not self._returns_normally(frame):
             # A finally or with block ran and the exception leaves the frame: no return value.
-            if entry.handled:
-                self._mark(entry.rows, 0)
-            self.chain = entry.rows
-            self.chain_exc = entry.exc
+            if entry.handled and entry.pending and not self._propagating(frame, entry):
+                # The current exception was caught inside a finally or except block: the outer one leaves.
+                outer = entry.pending.pop()
+                self._mark(outer.rows, 0)
+                self.chain, self.chain_exc = outer.rows, outer.exc
+            else:
+                if entry.handled:
+                    self._mark(entry.rows, 0)
+                self.chain, self.chain_exc = entry.rows, entry.exc
             ret, text = NO_RET, None
         elif entry.rows or self.chain:
-            self._mark(entry.rows + self.chain, 1)  # a normal return: everything was caught
+            held = [r for h in entry.pending for r in h.rows]
+            self._mark(entry.rows + held + self.chain, 1)  # a normal return: everything was caught
             self._clear_chain()
         entry.rows = []
         entry.exc = None
+        entry.pending = []
         self.store.end_call(entry.fid, self.n, text)
         if frame.f_code.co_flags & inspect.CO_GENERATOR and not entry.raised and frame.f_lasti >= 0 \
                 and frame.f_code.co_code[frame.f_lasti] not in RETURN_OPS:
@@ -288,6 +388,17 @@ class Tracer:
             self._record(EV_RETURN, ret)
         finally:
             self.stack.pop()
+
+    def _propagating(self, frame, entry):
+        """Whether the current exception of the entry is still alive, held by the unwinding frame.
+
+        A caught one is dead by now: nothing but the tracer holds it.
+        """
+        if entry.exc is None:
+            return False
+        frame.f_locals.get("")  # as in local_trace: 3.11 and 3.12 keep deleted variables until read
+        # The count is taken on the attribute, as in local_trace, so EXC_REFS applies.
+        return sys.getrefcount(entry.exc) > EXC_REFS + (id(entry.exc) in self.enc.table)
 
     def _returns_normally(self, frame):
         code = frame.f_code
@@ -302,15 +413,20 @@ class Tracer:
 
     def _on_exception(self, arg):
         t, exc, tb = arg
+        if t is RecursionError:
+            scrub_limit_error(tb)
         entry = self.stack[-1]
-        if entry.rows and entry.exc is exc:
+        if entry.rows and entry.exc is exc and id(tb) == entry.tb:
             # Raised again (bare raise, end of a finally): it is not caught after all.
             if entry.handled:
                 self._mark(entry.rows, 0)
                 entry.handled = False
         else:
-            if entry.rows:  # replaced by another exception: the old one was caught
-                self._mark(entry.rows, 1)
+            if entry.rows:
+                if entry.exc is not None and EXC_CONTEXT.__get__(exc) is entry.exc:
+                    entry.pending.append(Held(entry.rows, entry.exc, entry.handled))  # still being handled
+                else:  # replaced by another exception: the old one was caught
+                    self._mark(entry.rows, 1)
             if self.chain and self.chain_exc is not exc:
                 self._resolve_chain()
             message = self._message(exc)
@@ -320,6 +436,7 @@ class Tracer:
             entry.exc = exc
             entry.handled = False
         entry.raised = True
+        entry.tb = id(tb)
         self._record(EV_EXCEPTION)
 
     def _mark(self, row_ids, caught):
@@ -337,11 +454,13 @@ class Tracer:
         """str(exc) without user code: the builtin __str__ only when every argument is a primitive."""
         try:
             args = viewers.EXC_ARGS.__get__(exc)
-            if all(type(a) in PRIMITIVES for a in args):
+            if all(id(type(a)) in PRIMITIVES for a in args):
                 for c in viewers.MRO_OF.__get__(type(exc)):
-                    f = c.__dict__.get("__str__")
+                    f = viewers.CLASS_DICT.__get__(c).get("__str__")
                     if f is not None and not self.enc.is_user_type(c):
-                        return f(exc)
+                        if viewers.library_method(f):
+                            return f(exc)
+                        break
             return ", ".join(viewers.arg_repr(a) for a in args)
         except Exception:
             return ""
@@ -352,8 +471,17 @@ class Tracer:
         idx = self.n
         stack = self.stack
         # f_lineno is 0 at the call event of module code on newer Pythons
-        frames = [(e.fid, e.name, e.file_id, e.frame.f_lineno or e.frame.f_code.co_firstlineno,
-                   e.frame.f_locals, e.module) for e in stack]
+        frames = []
+        shown = set()  # globals of the module frames and scopes in the list
+        for e in stack:
+            frame = e.frame
+            if e.module:
+                shown.add(id(frame.f_globals))
+            elif id(frame.f_globals) not in shown:  # a function of another module: its globals come first
+                shown.add(id(frame.f_globals))
+                frames.append(self._scope(frame, e.file_id))
+            frames.append((e.fid, e.name, e.file_id, frame.f_lineno or frame.f_code.co_firstlineno,
+                           frame.f_locals, e.module))
         keyframe = idx % KEYFRAME_EVERY == 0
         data = self.enc.snapshot(frames, ret, keyframe)
         top = stack[-1]
@@ -365,13 +493,26 @@ class Tracer:
         if self.limit and self.n >= self.limit:
             self._pause()
 
+    def _scope(self, frame, file_id):
+        """The globals of the module of a function, shown as a frame of that module."""
+        g = frame.f_globals
+        known = self.scopes.get(id(g))
+        if known is None:
+            self.next_fid += 1  # an id like the ones of calls, for a frame that is not a call
+            name = dict.get(g, "__name__")
+            known = self.scopes[id(g)] = (self.next_fid, name if type(name) is str else "<module>", g)
+        return (known[0], known[1], file_id, frame.f_code.co_firstlineno, g, True)
+
     def output(self, stream, text):
         self.store.add_output(max(self.n - 1, 0), stream, text)
 
     def commit(self):
         with self.store.lock:
-            self.store.commit()
-            self.chan.send({"t": "progress", "steps": self.store.step_count})
+            try:
+                self.store.commit()
+            except sqlite3.Error as e:
+                self.storage_failed(e)
+            self.chan.send({"t": "progress", "steps": self.store.committed})
 
     def _commit_every(self):
         """Commit pending rows every 100 ms, also while the program is blocked in a library call."""
@@ -386,16 +527,21 @@ class Tracer:
         """Step limit reached: wait for continue or stop (TDD 4.8)."""
         self.commit()
         self.chan.send({"t": "limit_reached", "steps": self.n})
-        while True:
-            msg = self.chan.read()
-            if msg is None or msg.get("t") == "stop":
-                self.finish("limit")
-                os._exit(0)
-            if msg.get("t") == "continue":
-                self.limit = int(msg.get("limit") or 0)
-                return
+        msg = self.chan.wait_continue()
+        if msg is None:
+            self.finish("limit")
+            os._exit(0)
+        self.limit = int(msg.get("limit") or 0)
 
     # ---- end of run -----------------------------------------------------
+
+    def storage_failed(self, error):
+        """A commit failed (disk full, I/O error): report the steps that are stored and exit."""
+        sys.settrace(None)
+        steps = self.store.committed
+        self.chan.send({"t": "storage_error", "steps": steps, "message": str(error)})
+        self.chan.send({"t": "done", "status": "error", "steps": steps})
+        os._exit(1)
 
     def fail(self):
         """Internal error: diagnostic on the real stderr, done with status error, exit 1."""
@@ -414,7 +560,9 @@ class Tracer:
 
     def finish_uncaught(self, exc):
         """The program ended with an exception: final step, traceback on stderr."""
-        tb = exc.__traceback__.tb_next or exc.__traceback__  # skip the exec frame
+        self.limit = 0  # the program is over: no pause (a KeyboardInterrupt at a pause ends up here)
+        tb = EXC_TRACEBACK.__get__(exc)  # not exc.__traceback__: a program property would run
+        tb = tb.tb_next or tb  # skip the exec frame
         text = "".join(traceback.format_exception(type(exc), exc, tb))
         self.stack = [self.main]
         self._record(EV_UNCAUGHT)
@@ -436,7 +584,25 @@ class Tracer:
         self._clear_chain()
         self.finish("ok", exit_code=code)
 
+    def run_shutdown_work(self):
+        """What the interpreter does when the main module is over: threading's shutdown, then atexit.
+
+        Done before `done`, while the program's modules and the capture are still in place.
+        """
+        threading._shutdown()  # the hooks of concurrent.futures, then the joins: as the interpreter does
+        atexit._run_exitfuncs()
+
     def finish(self, status, **extra):
+        if status in ("ok", "exception"):
+            try:
+                self.run_shutdown_work()
+            except Exception:
+                traceback.print_exc(file=sys.__stderr__)
+        for stream in (sys.stdout, sys.stderr):  # what the program installed (a TextIOWrapper): as CPython at exit
+            try:
+                stream.flush()
+            except Exception:
+                pass
         try:
             self.enc.release_all()
         except Exception:
@@ -450,3 +616,6 @@ class Tracer:
         self.store.close()
         self.chan.restore()
         self.chan.send(dict(extra, t="done", status=status, steps=self.n))
+
+
+GLOBAL_TRACE_CODE = Tracer.global_trace.__code__

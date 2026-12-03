@@ -1,11 +1,12 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { save } from "@tauri-apps/plugin-dialog";
-import { writeTextFile } from "@tauri-apps/plugin-fs";
+import { open as pick, save } from "@tauri-apps/plugin-dialog";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "./i18n";
 import App from "./App";
 import { TopBar } from "./components/TopBar";
-import { stopPlay, toggleBreakpoint } from "./controller";
+import { editTab, stopPlay, toggleBreakpoint } from "./controller";
 import { useApp, type Tab } from "./store";
 import { holdReplies, resetApp, startFixtureRun, type Backend } from "./test-support";
 import { startRun } from "./trace/client";
@@ -43,8 +44,8 @@ describe("keyboard shortcuts drive the app (TDD 6.4)", () => {
     fireEvent.keyDown(target, init);
   };
 
-  async function started(): Promise<Backend> {
-    const b = await startFixtureRun("recursion");
+  async function started(live = false): Promise<Backend> {
+    const b = await startFixtureRun("recursion", { live });
     render(<App />);
     return b;
   }
@@ -77,7 +78,7 @@ describe("keyboard shortcuts drive the app (TDD 6.4)", () => {
   });
 
   test("Escape stops the run with the focus in the editor's EditContext element, arrows still edit", async () => {
-    const b = await started();
+    const b = await started(true);
     const edit = document.createElement("div");
     edit.className = "native-edit-context";
     edit.tabIndex = 0;
@@ -91,7 +92,7 @@ describe("keyboard shortcuts drive the app (TDD 6.4)", () => {
   });
 
   test("shortcuts still work when the editor stops the propagation of the key (Monaco's Cmd+G and Escape bindings)", async () => {
-    const b = await started();
+    const b = await started(true);
     const edit = document.createElement("div");
     edit.className = "native-edit-context";
     edit.tabIndex = 0;
@@ -100,6 +101,10 @@ describe("keyboard shortcuts drive the app (TDD 6.4)", () => {
     edit.focus();
     await act(async () => key(edit, { key: "g", metaKey: true }));
     expect(useApp.getState().goToOpen).toBe(true);
+    // the dialog takes the focus and the first Escape; the second one reaches the shortcut again
+    await act(async () => key(within(screen.getByRole("dialog")).getByRole("textbox"), { key: "Escape" }));
+    expect(useApp.getState().goToOpen).toBe(false);
+    edit.focus();
     await act(async () => key(edit, { key: "Escape" }));
     await vi.waitFor(() => expect(b.log.some((l) => l.cmd === "stop_run")).toBe(true));
     edit.remove();
@@ -151,7 +156,7 @@ describe("keyboard shortcuts drive the app (TDD 6.4)", () => {
   });
 
   test("Escape stops the run", async () => {
-    const b = await started();
+    const b = await started(true);
     await act(async () => key(document.body, { key: "Escape" }));
     await vi.waitFor(() => expect(b.log.some((l) => l.cmd === "stop_run")).toBe(true));
   });
@@ -186,10 +191,10 @@ describe("keyboard shortcuts drive the app (TDD 6.4)", () => {
 });
 
 describe("closing a tab with unsaved edits", () => {
-  const dirty: Tab = { id: "d", path: null, name: "draft.py", text: "x", dirty: true };
+  const dirty: Tab = { id: "d", path: null, name: "draft.py", text: "x", dirty: true, rev: 0, disk: null };
 
   async function open(tab = dirty) {
-    useApp.setState({ tabs: [{ id: "a", path: null, name: "a.py", text: "", dirty: false }, tab], activeId: "d" });
+    useApp.setState({ tabs: [{ id: "a", path: null, name: "a.py", text: "", dirty: false, rev: 0, disk: null }, tab], activeId: "d" });
     render(<App />);
     await act(async () => fireEvent.click(screen.getAllByRole("button", { name: "Close tab" })[1] as HTMLElement));
   }
@@ -254,6 +259,29 @@ describe("closing a tab with unsaved edits", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  test("an edit made while the write is pending keeps the tab and the dialog", async () => {
+    await open({ ...dirty, path: "/p/draft.py", text: "A", rev: 1 });
+    let release!: () => void;
+    vi.mocked(writeTextFile).mockReturnValueOnce(new Promise<void>((r) => (release = r)));
+    await act(async () => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Save" })));
+    await vi.waitFor(() => expect(writeTextFile).toHaveBeenCalledWith("/p/draft.py", "A"));
+    await act(async () => editTab("d", "B"));
+    await act(async () => release());
+    await act(async () => undefined);
+    expect(useApp.getState().tabs.find((t) => t.id === "d")).toMatchObject({ text: "B", dirty: true });
+    expect(screen.getByRole("alertdialog").textContent).toContain("unsaved changes");
+  });
+
+  test("a file changed on disk keeps the tab and shows the conflict dialog instead", async () => {
+    await open({ ...dirty, path: "/p/draft.py", text: "mine", disk: "old" });
+    vi.mocked(readTextFile).mockResolvedValue("theirs");
+    await pressSave();
+    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(useApp.getState().tabs.map((t) => t.id)).toContain("d");
+    expect(useApp.getState().closing).toBeNull();
+    expect(screen.getByRole("alertdialog").textContent).toContain("changed outside Stepscope");
+  });
+
   test("Save on a new file asks for a path, and a cancelled dialog keeps the tab and its text", async () => {
     await open({ ...dirty, text: "unsaved work" });
     vi.mocked(save).mockResolvedValueOnce(null);
@@ -278,5 +306,217 @@ describe("closing a tab with unsaved edits", () => {
     await pressSave();
     expect(useApp.getState().tabs.find((t) => t.id === "d")).toMatchObject({ text: "keep me", dirty: true });
     expect(screen.getAllByRole("alert").map((a) => a.textContent).join()).toContain("disk full");
+  });
+});
+
+describe("modal dialogs own the keyboard (review frontend#10)", () => {
+  test("Ctrl+Enter in Go to step does not start a run", async () => {
+    await startFixtureRun("recursion");
+    render(<App />);
+    const before = vi.mocked(startRun).mock.calls.length;
+    await act(async () => fireEvent.keyDown(document.body, { key: "g", ctrlKey: true }));
+    const input = within(screen.getByRole("dialog")).getByRole("textbox");
+    await act(async () => fireEvent.change(input, { target: { value: "2" } }));
+    await act(async () => fireEvent.keyDown(input, { key: "Enter", ctrlKey: true }));
+    expect(vi.mocked(startRun).mock.calls.length).toBe(before);
+    expect(useApp.getState().run?.id).toBe(1);
+  });
+
+  test("Space on a dialog button is not taken for playback, on key down and key up", async () => {
+    useApp.setState({ tabs: [{ id: "a", path: null, name: "a.py", text: "", dirty: false, rev: 0, disk: null }, { id: "d", path: null, name: "d.py", text: "x", dirty: true, rev: 1, disk: null }], activeId: "d" });
+    render(<App />);
+    await act(async () => fireEvent.click(screen.getAllByRole("button", { name: "Close tab" })[1] as HTMLElement));
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(fireEvent.keyDown(cancel, { key: " " })).toBe(true);
+    expect(fireEvent.keyUp(cancel, { key: " " })).toBe(true);
+    expect(useApp.getState().playing).toBe(false);
+  });
+
+  test("Tab stays inside the dialog: the last button wraps to the first, Shift+Tab back, and focus outside comes in", async () => {
+    useApp.setState({ tabs: [{ id: "a", path: null, name: "a.py", text: "", dirty: false, rev: 0, disk: null }, { id: "d", path: null, name: "d.py", text: "x", dirty: true, rev: 1, disk: null }], activeId: "d" });
+    render(<App />);
+    await act(async () => fireEvent.click(screen.getAllByRole("button", { name: "Close tab" })[1] as HTMLElement));
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    const save = within(screen.getByRole("alertdialog")).getByRole("button", { name: "Save" });
+    expect(document.activeElement).toBe(save);
+    expect(fireEvent.keyDown(save, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).toBe(cancel);
+    expect(fireEvent.keyDown(cancel, { key: "Tab", shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(save);
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => fireEvent.keyDown(document.body, { key: "Tab" }));
+    expect(document.activeElement).toBe(cancel);
+    // inside, Tab is left to the browser
+    expect(fireEvent.keyDown(cancel, { key: "Tab" })).toBe(true);
+  });
+
+  test("the background is inert while a dialog is open and focus returns to where it was", async () => {
+    useApp.setState({ tabs: [{ id: "a", path: null, name: "a.py", text: "", dirty: false, rev: 0, disk: null }], activeId: "a" });
+    const { container } = render(<App />);
+    const editor = screen.getByTestId("editor");
+    editor.focus();
+    await act(async () => fireEvent.keyDown(editor, { key: "g", ctrlKey: true }));
+    expect(container.querySelector("[inert]")).not.toBeNull();
+    const input = within(screen.getByRole("dialog")).getByRole("textbox");
+    expect(document.activeElement).toBe(input);
+    await act(async () => fireEvent.keyDown(input, { key: "Escape" }));
+    expect(container.querySelector("[inert]")).toBeNull();
+    expect(document.activeElement).toBe(editor);
+  });
+});
+
+describe("closing the window with unsaved tabs (review integration#2)", () => {
+  const closeRequest = async (): Promise<{ preventDefault: ReturnType<typeof vi.fn> }> => {
+    const handler = vi.mocked(getCurrentWindow().onCloseRequested).mock.calls.at(-1)?.[0] as unknown as (e: unknown) => Promise<void>;
+    const event = { preventDefault: vi.fn() };
+    await act(async () => handler(event));
+    return event;
+  };
+  const dirtyTab = { id: "d", path: "/p/d.py", name: "d.py", text: "x", dirty: true, rev: 1, disk: "" };
+
+  test("a window with no unsaved tab closes as usual", async () => {
+    useApp.setState({ tabs: [{ ...dirtyTab, dirty: false }], activeId: "d" });
+    render(<App />);
+    expect((await closeRequest()).preventDefault).not.toHaveBeenCalled();
+  });
+
+  test("with an unsaved tab the close is held and the dialog lists it; Cancel keeps the window", async () => {
+    useApp.setState({ tabs: [dirtyTab], activeId: "d" });
+    render(<App />);
+    expect((await closeRequest()).preventDefault).toHaveBeenCalled();
+    expect(screen.getByRole("alertdialog").textContent).toContain("d.py");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Cancel" })));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(getCurrentWindow().destroy).not.toHaveBeenCalled();
+  });
+
+  test("Save all meets a file changed on disk: the window stays, nothing is written, the conflict dialog opens", async () => {
+    useApp.setState({ tabs: [{ ...dirtyTab, disk: "old" }], activeId: "d" });
+    vi.mocked(readTextFile).mockResolvedValue("theirs");
+    render(<App />);
+    await closeRequest();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save all" })));
+    await act(async () => undefined);
+    expect(getCurrentWindow().destroy).not.toHaveBeenCalled();
+    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(screen.getByRole("alertdialog").textContent).toContain("changed outside Stepscope");
+    expect(useApp.getState().tabs[0]?.dirty).toBe(true);
+    expect(useApp.getState().quitting).toBe(false);
+  });
+
+  test("an edit made while the last tab is being written keeps the window open", async () => {
+    useApp.setState({ tabs: [{ ...dirtyTab, text: "A" }], activeId: "d" });
+    vi.mocked(readTextFile).mockResolvedValue("");
+    render(<App />);
+    await closeRequest();
+    let release!: () => void;
+    vi.mocked(writeTextFile).mockReturnValueOnce(new Promise<void>((r) => (release = r)));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save all" })));
+    await vi.waitFor(() => expect(writeTextFile).toHaveBeenCalledWith("/p/d.py", "A"));
+    await act(async () => editTab("d", "B"));
+    await act(async () => release());
+    await act(async () => undefined);
+    expect(getCurrentWindow().destroy).not.toHaveBeenCalled();
+    expect(useApp.getState().tabs[0]).toMatchObject({ text: "B", dirty: true });
+    expect(screen.getByRole("alertdialog").textContent).toContain("Unsaved changes");
+  });
+
+  test("Don't save closes the window", async () => {
+    useApp.setState({ tabs: [dirtyTab], activeId: "d" });
+    render(<App />);
+    await closeRequest();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Don't save" })));
+    expect(getCurrentWindow().destroy).toHaveBeenCalled();
+  });
+
+  test("Save all saves every unsaved tab and then closes; a failed save keeps the window open", async () => {
+    useApp.setState({ tabs: [dirtyTab, { ...dirtyTab, id: "e", path: "/p/e.py", name: "e.py" }], activeId: "d" });
+    vi.mocked(readTextFile).mockResolvedValue("");
+    render(<App />);
+    await closeRequest();
+    vi.mocked(writeTextFile).mockRejectedValueOnce("disk full");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save all" })));
+    await act(async () => undefined);
+    expect(getCurrentWindow().destroy).not.toHaveBeenCalled();
+    expect(useApp.getState().tabs.some((t) => t.dirty)).toBe(true);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save all" })));
+    await vi.waitFor(() => expect(getCurrentWindow().destroy).toHaveBeenCalled());
+    expect(useApp.getState().tabs.every((t) => !t.dirty)).toBe(true);
+  });
+});
+
+describe("recent files (review frontend#18)", () => {
+  test("a recent entry that cannot be read reopens the picker at its location and opens the chosen file", async () => {
+    useApp.setState({ recent: ["/mnt/usb/a.py"], tabs: [{ id: "a", path: null, name: "a.py", text: "", dirty: false, rev: 0, disk: null }], activeId: "a" });
+    vi.mocked(readTextFile).mockRejectedValueOnce("forbidden path").mockResolvedValueOnce("a = 1");
+    vi.mocked(pick).mockResolvedValueOnce("/mnt/usb/a.py");
+    render(<TopBar />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Recent files" })));
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "/mnt/usb/a.py" })));
+    await vi.waitFor(() => expect(useApp.getState().tabs.some((t) => t.path === "/mnt/usb/a.py")).toBe(true));
+    expect(pick).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: "/mnt/usb/a.py" }));
+  });
+});
+
+describe("changed on disk (review frontend#0)", () => {
+  async function conflict(): Promise<HTMLElement> {
+    useApp.setState({ tabs: [{ id: "d", path: "/p/d.py", name: "d.py", text: "mine", dirty: true, rev: 1, disk: "old" }], activeId: "d" });
+    vi.mocked(readTextFile).mockResolvedValue("theirs");
+    render(<App />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+    const dialog = await screen.findByRole("alertdialog");
+    for (const name of ["Reload from disk", "Overwrite", "Save as...", "Cancel"]) expect(within(dialog).getByRole("button", { name })).toBeInTheDocument();
+    return dialog;
+  }
+  const press = async (name: string): Promise<void> => {
+    await act(async () => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name })));
+    await act(async () => undefined);
+  };
+  const tab = () => useApp.getState().tabs[0];
+
+  test("the Run button on a dirty tab whose file changed opens the dialog and writes nothing", async () => {
+    useApp.setState({ tabs: [{ id: "d", path: "/p/d.py", name: "d.py", text: "mine", dirty: true, rev: 1, disk: "old" }], activeId: "d" });
+    vi.mocked(readTextFile).mockResolvedValue("theirs");
+    render(<App />);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /Run/ })));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("changed outside Stepscope");
+    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(startRun).not.toHaveBeenCalled();
+  });
+
+  test("Overwrite writes the buffer over the file", async () => {
+    await conflict();
+    await press("Overwrite");
+    expect(writeTextFile).toHaveBeenCalledWith("/p/d.py", "mine");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(tab()).toMatchObject({ dirty: false, disk: "mine" });
+  });
+
+  test("Reload from disk takes the disk text and writes nothing", async () => {
+    await conflict();
+    await press("Reload from disk");
+    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(tab()).toMatchObject({ text: "theirs", disk: "theirs", dirty: false });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  test("Save as writes the buffer to the chosen path, which becomes the tab's path", async () => {
+    await conflict();
+    vi.mocked(save).mockResolvedValueOnce("/p/other.py");
+    await press("Save as...");
+    expect(writeTextFile).toHaveBeenCalledTimes(1);
+    expect(writeTextFile).toHaveBeenCalledWith("/p/other.py", "mine");
+    expect(tab()).toMatchObject({ path: "/p/other.py", name: "other.py", dirty: false });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  test("Cancel writes nothing and keeps the unsaved tab", async () => {
+    await conflict();
+    await press("Cancel");
+    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(tab()).toMatchObject({ text: "mine", dirty: true, path: "/p/d.py" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 });

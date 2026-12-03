@@ -1,6 +1,7 @@
 // Ctrl/Cmd+G: jump to a step number (F16). Steps are shown from 1.
 import { useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { Modal } from "@/components/Modal";
 import { goTo } from "@/controller";
 import { useApp } from "@/store";
 
@@ -22,14 +23,9 @@ export function GoToDialog() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/20 pt-32" onMouseDown={close}>
-      <form
-        className="popover w-72 p-3"
-        onMouseDown={(e) => e.stopPropagation()}
-        onSubmit={submit}
-        onKeyDown={(e) => e.key === "Escape" && close()}
-      >
-        <label className="mb-1.5 block text-[12px] font-medium" htmlFor="goto-step">
+    <Modal onCancel={close} labelledBy="goto-label" role="dialog" className="popover w-72 p-3">
+      <form onSubmit={submit}>
+        <label id="goto-label" className="mb-1.5 block text-[12px] font-medium" htmlFor="goto-step">
           {t("timeline.goToStep", { max: steps.toLocaleString() })}
         </label>
         <input
@@ -42,6 +38,6 @@ export function GoToDialog() {
           onChange={(e) => setValue(e.target.value)}
         />
       </form>
-    </div>
+    </Modal>
   );
 }

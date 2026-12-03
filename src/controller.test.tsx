@@ -28,7 +28,7 @@ afterEach(() => {
 describe("running", () => {
   test("a run saves the file, then starts with the app interpreter and the file as entry", async () => {
     const b = backendFor("recursion");
-    useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x = 1", dirty: true }], activeId: "t1" });
+    useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x = 1", dirty: true, rev: 0, disk: null }], activeId: "t1" });
     await ctl.run();
     expect(writeTextFile).toHaveBeenCalledWith("/p/main.py", "x = 1");
     const cfg = vi.mocked(startRun).mock.calls[0]?.[0];
@@ -38,9 +38,30 @@ describe("running", () => {
     expect(useApp.getState().tabs[0]?.dirty).toBe(false);
   });
 
+  test("Run on an untitled tab asks for a path, writes the buffer there and runs that file", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [{ id: "t1", path: null, name: "untitled.py", text: "print(1)", dirty: true, rev: 1, disk: null }], activeId: "t1" });
+    vi.mocked(save).mockResolvedValueOnce("/p/new.py");
+    await ctl.run();
+    expect(writeTextFile).toHaveBeenCalledWith("/p/new.py", "print(1)");
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/p/new.py", root: "/p" });
+    expect(useApp.getState().tabs[0]).toMatchObject({ path: "/p/new.py", dirty: false });
+  });
+
+  test("a cancelled save dialog on Run writes nothing, starts nothing and reports nothing", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [{ id: "t1", path: null, name: "untitled.py", text: "print(1)", dirty: true, rev: 1, disk: null }], activeId: "t1" });
+    vi.mocked(save).mockResolvedValueOnce(null);
+    await ctl.run();
+    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(startRun).not.toHaveBeenCalled();
+    expect(useApp.getState().error).toBeNull();
+    expect(useApp.getState().starting).toBeNull();
+  });
+
   test("the RunConfig sent to start_run is exactly the shared example", async () => {
     backendFor("recursion");
-    useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x = 1", dirty: false }], activeId: "t1" });
+    useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x = 1", dirty: false, rev: 0, disk: null }], activeId: "t1" });
     await ctl.run();
     expect(vi.mocked(startRun).mock.calls[0]?.[0]).toEqual(shared("run-config.json"));
   });
@@ -95,7 +116,7 @@ describe("running", () => {
       onEvent({ t: "done", status: "ok", steps: n });
       return 1;
     });
-    useApp.setState({ tabs: [{ id: "t1", path: "/project/main.py", name: "main.py", text: "x", dirty: false }], activeId: "t1" });
+    useApp.setState({ tabs: [{ id: "t1", path: "/project/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: null }], activeId: "t1" });
     await ctl.run();
     await vi.waitFor(() => expect(cur()).toBe(0));
     const run = useApp.getState().run;
@@ -112,7 +133,7 @@ describe("running", () => {
       onEvent({ t: "done", status: "error", steps: 0 });
       return 1;
     });
-    useApp.setState({ tabs: [{ id: "t1", path: "/project/main.py", name: "main.py", text: "x", dirty: false }], activeId: "t1" });
+    useApp.setState({ tabs: [{ id: "t1", path: "/project/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: null }], activeId: "t1" });
     render(<TopBar />);
     await ctl.run();
     expect(useApp.getState().error).toBe("cannot start /nope/python");
@@ -126,7 +147,7 @@ describe("running", () => {
   test("a rejected start_run reports the message and leaves no run behind", async () => {
     backendFor("recursion");
     vi.mocked(startRun).mockRejectedValue(new Error("entry file is missing"));
-    useApp.setState({ tabs: [{ id: "t1", path: "/project/main.py", name: "main.py", text: "x", dirty: false }], activeId: "t1" });
+    useApp.setState({ tabs: [{ id: "t1", path: "/project/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: null }], activeId: "t1" });
     await ctl.run();
     expect(useApp.getState().error).toBe("entry file is missing");
     expect(useApp.getState().run).toBeNull();
@@ -215,11 +236,15 @@ describe("running", () => {
     expect(screen.getByText("Stopped")).toBeInTheDocument();
   });
 
-  test("done is recorded and the run stays stoppable", async () => {
-    await startFixtureRun("recursion");
+  test("Stop only acts on a live run: after done it sends nothing and the button is disabled", async () => {
+    render(<TopBar />);
+    const b = await startFixtureRun("recursion", { live: true });
+    expect(screen.getByRole("button", { name: /Stop/ })).toBeEnabled();
+    await act(async () => b.emit({ t: "done", status: "ok", steps: b.trace.n }));
     expect(useApp.getState().run?.status).toBe("done");
+    expect(screen.getByRole("button", { name: /Stop/ })).toBeDisabled();
     await ctl.stop();
-    expect(vi.mocked((await import("./trace/client")).command)).toHaveBeenCalledWith("stop_run", { runId: 1 });
+    expect(b.log.some((l) => l.cmd === "stop_run")).toBe(false);
     expect(useApp.getState().run).not.toBeNull();
   });
 
@@ -541,7 +566,7 @@ describe("files and tabs", () => {
     expect(s.recent[0]).toBe("/p/f9.py");
     expect(JSON.parse(localStorage.getItem("stepscope.recent") ?? "[]")).toEqual(s.recent);
     // reopening through a save moves a path to the front
-    useApp.setState({ tabs: [{ id: "x", path: "/p/f5.py", name: "f5.py", text: "", dirty: true }], activeId: "x" });
+    useApp.setState({ tabs: [{ id: "x", path: "/p/f5.py", name: "f5.py", text: "", dirty: true, rev: 0, disk: "print(1)" }], activeId: "x" });
     await ctl.saveTab("x");
     expect(useApp.getState().recent.filter((p) => p === "/p/f5.py")).toHaveLength(1);
     expect(useApp.getState().recent[0]).toBe("/p/f5.py");
@@ -554,7 +579,7 @@ describe("files and tabs", () => {
     vi.mocked(open).mockResolvedValueOnce("/p/a.py");
     vi.mocked(readTextFile).mockResolvedValueOnce("a = 1");
     await ctl.openFile();
-    expect(useApp.getState().tabs[0]).toMatchObject({ path: "/p/a.py", name: "a.py", text: "a = 1", dirty: false });
+    expect(useApp.getState().tabs[0]).toMatchObject({ path: "/p/a.py", name: "a.py", text: "a = 1", dirty: false, rev: 0, disk: "a = 1" });
   });
 
   test("a read error is reported and no tab appears", async () => {
@@ -565,29 +590,29 @@ describe("files and tabs", () => {
   });
 
   test("saving writes the text and clears the dirty flag", async () => {
-    useApp.setState({ tabs: [{ id: "x", path: "/p/a.py", name: "a.py", text: "a = 2", dirty: true }], activeId: "x" });
+    useApp.setState({ tabs: [{ id: "x", path: "/p/a.py", name: "a.py", text: "a = 2", dirty: true, rev: 0, disk: null }], activeId: "x" });
     expect(await ctl.saveTab("x")).toBe("/p/a.py");
     expect(writeTextFile).toHaveBeenCalledWith("/p/a.py", "a = 2");
     expect(useApp.getState().tabs[0]?.dirty).toBe(false);
   });
 
   test("saving a new file asks for a path, a cancelled dialog writes nothing", async () => {
-    useApp.setState({ tabs: [{ id: "x", path: null, name: "untitled.py", text: "z", dirty: true }], activeId: "x" });
+    useApp.setState({ tabs: [{ id: "x", path: null, name: "untitled.py", text: "z", dirty: true, rev: 0, disk: null }], activeId: "x" });
     vi.mocked(save).mockResolvedValueOnce(null);
     expect(await ctl.saveTab("x")).toBeNull();
     expect(writeTextFile).not.toHaveBeenCalled();
     vi.mocked(save).mockResolvedValueOnce("/p/new.py");
     expect(await ctl.saveTab("x")).toBe("/p/new.py");
-    expect(useApp.getState().tabs[0]).toMatchObject({ path: "/p/new.py", name: "new.py", dirty: false });
+    expect(useApp.getState().tabs[0]).toMatchObject({ path: "/p/new.py", name: "new.py", dirty: false, disk: "z" });
   });
 
   test("closing the tab of the run closes the run: process killed, trace gone, editor free; other tabs do not", async () => {
     const b = await startFixtureRun("recursion", { live: true });
-    useApp.setState((s) => ({ tabs: [...s.tabs, { id: "o", path: null, name: "o.py", text: "", dirty: false }] }));
+    useApp.setState((s) => ({ tabs: [...s.tabs, { id: "o", path: null, name: "o.py", text: "", dirty: false, rev: 0, disk: null }] }));
     ctl.closeTab("o");
     expect(b.log.some((l) => l.cmd === "close_run")).toBe(false);
     expect(useApp.getState().run).not.toBeNull();
-    useApp.setState((s) => ({ tabs: [...s.tabs, { id: "o", path: null, name: "o.py", text: "", dirty: false }] }));
+    useApp.setState((s) => ({ tabs: [...s.tabs, { id: "o", path: null, name: "o.py", text: "", dirty: false, rev: 0, disk: null }] }));
     ctl.closeTab("t1");
     expect(useApp.getState().run).toBeNull();
     expect(useApp.getState().snap).toBeNull();
@@ -608,8 +633,8 @@ describe("files and tabs", () => {
   test("closing: a clean tab closes, a dirty one asks first, the last tab stays", () => {
     useApp.setState({
       tabs: [
-        { id: "a", path: null, name: "a.py", text: "", dirty: false },
-        { id: "b", path: null, name: "b.py", text: "", dirty: true },
+        { id: "a", path: null, name: "a.py", text: "", dirty: false, rev: 0, disk: null },
+        { id: "b", path: null, name: "b.py", text: "", dirty: true, rev: 0, disk: null },
       ],
       activeId: "b",
     });
@@ -624,10 +649,243 @@ describe("files and tabs", () => {
   });
 
   test("editing marks the tab dirty only when the text changes", () => {
-    useApp.setState({ tabs: [{ id: "a", path: null, name: "a.py", text: "x", dirty: false }], activeId: "a" });
+    useApp.setState({ tabs: [{ id: "a", path: null, name: "a.py", text: "x", dirty: false, rev: 0, disk: null }], activeId: "a" });
     ctl.editTab("a", "x");
     expect(useApp.getState().tabs[0]?.dirty).toBe(false);
     ctl.editTab("a", "xy");
-    expect(useApp.getState().tabs[0]).toMatchObject({ text: "xy", dirty: true });
+    expect(useApp.getState().tabs[0]).toMatchObject({ text: "xy", dirty: true, rev: 1 });
+  });
+});
+
+const held = <T,>(): { promise: Promise<T>; resolve: (v: T) => void } => {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+};
+const closes = (b: { log: { cmd: string; args: Record<string, unknown> }[] }): unknown[] =>
+  b.log.filter((l) => l.cmd === "close_run").map((l) => l.args.runId);
+
+describe("saving never loses newer work (review frontend#0, frontend#1)", () => {
+  const clean = { id: "t1", path: "/p/main.py", name: "main.py", text: "rev 1", dirty: false, rev: 0, disk: "rev 1" };
+
+  test("Run does not rewrite a clean tab, and does not run it when the file changed on disk", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [clean], activeId: "t1" });
+    vi.mocked(readTextFile).mockResolvedValue("rev 2");
+    await ctl.run();
+    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(startRun).not.toHaveBeenCalled();
+    expect(useApp.getState().conflict).toBe("t1");
+  });
+
+  test("Run of a dirty tab whose file changed on disk does not overwrite it: conflict, buffer kept", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [{ ...clean, text: "mine", dirty: true, rev: 1, disk: "old" }], activeId: "t1" });
+    vi.mocked(readTextFile).mockResolvedValue("theirs");
+    await ctl.run();
+    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(startRun).not.toHaveBeenCalled();
+    expect(useApp.getState().conflict).toBe("t1");
+    expect(useApp.getState().tabs[0]).toMatchObject({ text: "mine", dirty: true });
+    expect(useApp.getState().starting).toBeNull();
+  });
+
+  test("Run of an unchanged clean tab writes nothing and starts", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [clean], activeId: "t1" });
+    vi.mocked(readTextFile).mockResolvedValue("rev 1");
+    await ctl.run();
+    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(startRun).toHaveBeenCalledTimes(1);
+  });
+
+  test("saving a dirty tab over a changed file asks first; overwrite writes, reload takes the disk text", async () => {
+    useApp.setState({ tabs: [{ ...clean, text: "mine", dirty: true, rev: 1 }], activeId: "t1" });
+    vi.mocked(readTextFile).mockResolvedValue("rev 2");
+    expect(await ctl.saveTab("t1")).toBeNull();
+    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(useApp.getState().conflict).toBe("t1");
+    expect(await ctl.saveTab("t1", false, true)).toBe("/p/main.py");
+    expect(writeTextFile).toHaveBeenCalledWith("/p/main.py", "mine");
+    useApp.setState({ conflict: "t1" });
+    await ctl.reloadTab("t1");
+    expect(useApp.getState().tabs[0]).toMatchObject({ text: "rev 2", disk: "rev 2", dirty: false });
+    expect(useApp.getState().conflict).toBeNull();
+  });
+
+  test("an edit made while the write is pending keeps the tab dirty, and Run does not start", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [{ ...clean, text: "A", dirty: true, rev: 1 }], activeId: "t1" });
+    vi.mocked(readTextFile).mockResolvedValue("rev 1");
+    const write = held<undefined>();
+    vi.mocked(writeTextFile).mockReturnValueOnce(write.promise as never);
+    const running = ctl.run();
+    await vi.waitFor(() => expect(writeTextFile).toHaveBeenCalledWith("/p/main.py", "A"));
+    ctl.editTab("t1", "B");
+    write.resolve(undefined);
+    await running;
+    expect(useApp.getState().tabs[0]).toMatchObject({ text: "B", dirty: true, disk: "A" });
+    expect(startRun).not.toHaveBeenCalled();
+  });
+
+  test("two saves of one tab write in order", async () => {
+    useApp.setState({ tabs: [{ ...clean, text: "A", dirty: true, rev: 1 }], activeId: "t1" });
+    vi.mocked(readTextFile).mockResolvedValue("rev 1");
+    const first = held<undefined>();
+    vi.mocked(writeTextFile).mockReturnValueOnce(first.promise as never);
+    const a = ctl.saveTab("t1");
+    await vi.waitFor(() => expect(writeTextFile).toHaveBeenCalledTimes(1));
+    ctl.editTab("t1", "B");
+    vi.mocked(readTextFile).mockResolvedValue("A");
+    const b = ctl.saveTab("t1");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(writeTextFile).toHaveBeenCalledTimes(1);
+    first.resolve(undefined);
+    await Promise.all([a, b]);
+    expect(vi.mocked(writeTextFile).mock.calls.map((c) => c[1])).toEqual(["A", "B"]);
+    expect(useApp.getState().tabs[0]).toMatchObject({ text: "B", dirty: false, disk: "B" });
+  });
+});
+
+describe("reloading a tab that has a trace (review 3)", () => {
+  test("Reload from disk discards the trace of that tab first, so the trace and the text agree (F6)", async () => {
+    const b = await startFixtureRun("recursion");
+    useApp.setState({ conflict: "t1" });
+    vi.mocked(readTextFile).mockResolvedValue("new text");
+    await ctl.reloadTab("t1");
+    expect(useApp.getState().run).toBeNull();
+    expect(useApp.getState().snap).toBeNull();
+    await vi.waitFor(() => expect(b.log.some((l) => l.cmd === "close_run")).toBe(true));
+    expect(useApp.getState().tabs[0]).toMatchObject({ text: "new text", dirty: false });
+  });
+
+  test("a failed read keeps the trace", async () => {
+    await startFixtureRun("recursion");
+    vi.mocked(readTextFile).mockRejectedValue("gone");
+    await ctl.reloadTab("t1");
+    expect(useApp.getState().run).not.toBeNull();
+    expect(useApp.getState().error).toBe("gone");
+  });
+});
+
+describe("a launch that has not answered yet (review frontend#2, integration#6)", () => {
+  const tab = { id: "t1", path: "/p/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: "x" };
+  async function pending(): Promise<{ b: ReturnType<typeof backendFor>; reply: (id: number) => void; launch: Promise<void> }> {
+    const b = backendFor("recursion");
+    const start = held<number>();
+    vi.mocked(startRun).mockImplementation(async (_cfg, onEvent) => {
+      b.emit = onEvent;
+      return start.promise;
+    });
+    vi.mocked(readTextFile).mockResolvedValue("x");
+    useApp.setState({ tabs: [tab, { ...tab, id: "t2", path: null, name: "o.py" }], activeId: "t1" });
+    const launch = ctl.run();
+    await vi.waitFor(() => expect(startRun).toHaveBeenCalled());
+    return { b, reply: start.resolve, launch };
+  }
+
+  test("closing the entry tab cancels it: the run id that comes back is closed and not attached", async () => {
+    const { b, reply, launch } = await pending();
+    expect(useApp.getState().starting).toBe("t1");
+    ctl.closeTab("t1");
+    expect(useApp.getState().starting).toBeNull();
+    reply(7);
+    await launch;
+    expect(closes(b)).toEqual([7]);
+    expect(useApp.getState().run).toBeNull();
+  });
+
+  test("Stop cancels it, and the button is enabled while it is pending", async () => {
+    render(<TopBar />);
+    const { b, reply, launch } = await pending();
+    expect(screen.getByRole("button", { name: /Stop/ })).toBeEnabled();
+    await ctl.stop();
+    expect(screen.getByRole("button", { name: /Stop/ })).toBeDisabled();
+    reply(8);
+    await launch;
+    expect(closes(b)).toEqual([8]);
+    expect(useApp.getState().run).toBeNull();
+  });
+
+  test("closing a tab that is not the entry tab leaves the launch alone", async () => {
+    const { b, reply, launch } = await pending();
+    ctl.closeTab("t2");
+    expect(useApp.getState().starting).toBe("t1");
+    reply(9);
+    await launch;
+    expect(useApp.getState().run).toMatchObject({ id: 9, entryTab: "t1" });
+    expect(closes(b)).toEqual([]);
+  });
+
+  test("Reload from disk of the entry tab during the launch cancels it: no run attached, its id closed", async () => {
+    const { b, reply, launch } = await pending();
+    useApp.setState({ conflict: "t1" });
+    vi.mocked(readTextFile).mockResolvedValue("x = 9");
+    await ctl.reloadTab("t1");
+    expect(useApp.getState().starting).toBeNull();
+    reply(7);
+    await launch;
+    expect(closes(b)).toEqual([7]);
+    expect(useApp.getState().run).toBeNull();
+    expect(useApp.getState().tabs[0]).toMatchObject({ text: "x = 9", dirty: false });
+  });
+
+  test("a second Run while the first start is pending: the first reply is closed, the newer run stays", async () => {
+    const b = backendFor("recursion");
+    const first = held<number>();
+    vi.mocked(startRun)
+      .mockImplementationOnce(async (_cfg, onEvent) => {
+        b.emit = onEvent;
+        return first.promise;
+      })
+      .mockImplementationOnce(async () => 8);
+    vi.mocked(readTextFile).mockResolvedValue("x");
+    useApp.setState({ tabs: [tab], activeId: "t1" });
+    const one = ctl.run();
+    await vi.waitFor(() => expect(startRun).toHaveBeenCalledTimes(1));
+    await ctl.run();
+    expect(useApp.getState().run).toMatchObject({ id: 8, entryTab: "t1" });
+    first.resolve(7);
+    await one;
+    expect(closes(b)).toEqual([7]);
+    expect(useApp.getState().run).toMatchObject({ id: 8, entryTab: "t1" });
+    expect(useApp.getState().starting).toBeNull();
+  });
+
+  test("a launch that is not cancelled attaches its run and clears the pending state", async () => {
+    const { b, reply, launch } = await pending();
+    reply(9);
+    await launch;
+    expect(useApp.getState().run).toMatchObject({ id: 9, entryTab: "t1" });
+    expect(useApp.getState().starting).toBeNull();
+    expect(closes(b)).toEqual([]);
+  });
+});
+
+describe("recent files whose picker grant expired (review frontend#18, integration#14)", () => {
+  test("a recent file that cannot be read reopens the picker at its location and opens the chosen file", async () => {
+    vi.mocked(readTextFile).mockRejectedValueOnce("forbidden path");
+    vi.mocked(open).mockResolvedValueOnce("/mnt/usb/a.py");
+    vi.mocked(readTextFile).mockResolvedValueOnce("a = 1");
+    await ctl.openRecent("/mnt/usb/a.py");
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: "/mnt/usb/a.py" }));
+    expect(useApp.getState().tabs[0]).toMatchObject({ path: "/mnt/usb/a.py", text: "a = 1" });
+    expect(useApp.getState().error).toBeNull();
+  });
+
+  test("a cancelled picker reports the original error", async () => {
+    vi.mocked(readTextFile).mockRejectedValueOnce("forbidden path");
+    vi.mocked(open).mockResolvedValueOnce(null);
+    await ctl.openRecent("/mnt/usb/a.py");
+    expect(useApp.getState().error).toBe("forbidden path");
+    expect(useApp.getState().tabs).toHaveLength(0);
+  });
+});
+
+describe("breakpoints follow the text (review frontend#6)", () => {
+  test("moveBreakpoints replaces the lines of a tab, sorted and without duplicates", () => {
+    useApp.setState({ breakpoints: { t1: [3] } });
+    ctl.moveBreakpoints("t1", [5, 4, 5]);
+    expect(useApp.getState().breakpoints.t1).toEqual([4, 5]);
   });
 });

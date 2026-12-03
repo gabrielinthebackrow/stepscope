@@ -4,15 +4,29 @@ import type * as Monaco from "monaco-editor";
 import { Lock } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { discardTrace, editTab, jumpToLine, reportFor, toggleBreakpoint } from "@/controller";
+import { discardTrace, editTab, jumpToLine, moveBreakpoints, reportFor, toggleBreakpoint } from "@/controller";
 import { activeTab, fileIdOf, locksEditor, useApp } from "@/store";
 import { command } from "@/trace/client";
+import type { ExceptionRow } from "@/trace/types";
 import { cn } from "@/lib/utils";
+import { breakpointDecorations, replacedAll } from "./breakpoints";
 import { applyMonacoTheme } from "./theme";
 
 interface Mounted {
   editor: Monaco.editor.IStandaloneCodeEditor;
   monaco: typeof Monaco;
+}
+
+/**
+ * Step where the uncaught exception was raised: the first row of the unbroken run of uncaught rows that end the
+ * run with the same type and message (one row per frame it passed through, docs/ipc.md). Null until the final row exists.
+ */
+function originStep(rows: ExceptionRow[], lastStep: number): number | null {
+  const last = rows.at(-1);
+  if (!last || last.caught || last.step !== lastStep) return null;
+  let i = rows.length - 1;
+  for (let p = rows[i - 1]; p && !p.caught && p.type === last.type && p.message === last.message; p = rows[i - 1]) i--;
+  return rows[i]?.step ?? null;
 }
 
 /** A line to underline: the uncaught exception, or the exception of the current step. */
@@ -49,8 +63,10 @@ function ReadOnlyBanner() {
 }
 
 export function EditorPane() {
+  const { t } = useTranslation();
   const tab = useApp(activeTab);
   const run = useApp((s) => s.run);
+  const starting = useApp((s) => s.starting);
   const snap = useApp((s) => s.snap);
   const prev = useApp((s) => s.prev);
   const breakpoints = useApp((s) => s.breakpoints[tab?.id ?? ""]);
@@ -58,6 +74,8 @@ export function EditorPane() {
   const [found, setFound] = useState<{ key: string; problem: Problem } | null>(null);
   const decorations = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
   const bpDecorations = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
+  /** Tab whose breakpoints `bpDecorations` shows: after a tab switch it lags until the effect rebuilds them. */
+  const bpOwner = useRef<string | null>(null);
 
   // Dispose the Monaco model of a closed tab (the model path is the tab id).
   const tabIds = useApp((s) => s.tabs.map((t) => t.id).join(","));
@@ -73,7 +91,8 @@ export function EditorPane() {
   }, [m, tabIds]);
 
   const fileId = fileIdOf(run, tab?.path ?? null);
-  const readOnly = locksEditor(run);
+  // A pending launch owns its entry tab: an edit now would not be the text that the run attaches with.
+  const readOnly = locksEditor(run) || (starting !== null && starting === tab?.id);
 
   // Follow the system theme.
   useEffect(() => {
@@ -113,36 +132,32 @@ export function EditorPane() {
   useEffect(() => {
     if (!m) return;
     bpDecorations.current?.clear();
-    const lane = { position: m.monaco.editor.GlyphMarginLane.Left };
-    bpDecorations.current = m.editor.createDecorationsCollection(
-      (breakpoints ?? []).map((line) => ({
-        range: new m.monaco.Range(line, 1, line, 1),
-        options: { glyphMarginClassName: "glyph-breakpoint", glyphMargin: lane },
-      })),
-    );
+    bpOwner.current = tab?.id ?? null;
+    bpDecorations.current = m.editor.createDecorationsCollection(breakpointDecorations(m.monaco, breakpoints ?? []));
   }, [m, breakpoints, tab?.id]);
 
-  // The uncaught exception sits on the last step: ask where it is once the run is done.
-  const lastStep = run?.status === "done" && run.done?.status === "exception" ? run.steps - 1 : null;
+  // The uncaught exception is marked where it was raised (the traceback's last frame), not on the last step,
+  // which is the caller's line it unwound to. The rows say which step that is.
+  const origin = run?.status === "done" && run.done?.status === "exception" ? originStep(run.exceptions, run.steps - 1) : null;
   const runId = run?.id;
-  const uncaughtKey = `${runId}:${lastStep}`;
+  const uncaughtKey = `${runId}:${origin}`;
   const uncaught = found?.key === uncaughtKey ? found.problem : null;
   useEffect(() => {
-    if (runId === undefined || lastStep === null || lastStep < 0) return;
+    if (runId === undefined || origin === null) return;
     let stale = false;
-    command("get_steps", { runId, from: lastStep, to: lastStep + 1 })
+    command("get_steps", { runId, from: origin, to: origin + 1 })
       .then((b) => {
         const meta = b.steps.at(-1);
-        if (!stale && meta) setFound({ key: uncaughtKey, problem: { file_id: meta.file_id, line: meta.line, step: lastStep } });
+        if (!stale && meta) setFound({ key: uncaughtKey, problem: { file_id: meta.file_id, line: meta.line, step: origin } });
       })
       .catch((e) => reportFor(runId, e));
     return () => {
       stale = true;
     };
-  }, [runId, lastStep, uncaughtKey]);
+  }, [runId, origin, uncaughtKey]);
 
   // Exception squiggle and syntax error.
-  const exceptionHere = snap && (snap.meta.event === 3 || snap.meta.event === 4) ? snap.meta : null;
+  const exceptionHere = snap && (snap.meta.event === 3) ? snap.meta : null;
   const exceptions = run?.exceptions;
   const done = run?.done;
   // The syntax error belongs to the text that was run: editing the tab clears it.
@@ -155,7 +170,7 @@ export function EditorPane() {
     if (exceptionHere) problems.push({ file_id: exceptionHere.file_id, line: exceptionHere.line, step: exceptionHere.idx });
     const message = (step: number): string => {
       const row = exceptions?.findLast((e) => e.step === step);
-      return row ? `${row.type}: ${row.message}` : "Exception";
+      return row ? `${row.type}: ${row.message}` : t("editor.exception");
     };
     const markers: Monaco.editor.IMarkerData[] = problems
       .filter((p, i) => p.file_id === fileId && p.line <= model.getLineCount() && problems.findIndex((q) => q.line === p.line) === i)
@@ -170,7 +185,7 @@ export function EditorPane() {
     if (done?.status === "syntax_error" && isEntry && done.line && done.line <= model.getLineCount()) {
       markers.push({
         severity: m.monaco.MarkerSeverity.Error,
-        message: done.message ?? "SyntaxError",
+        message: done.message ?? t("editor.syntaxError"),
         startLineNumber: done.line,
         startColumn: done.col ?? 1,
         endLineNumber: done.line,
@@ -178,7 +193,7 @@ export function EditorPane() {
       });
     }
     m.monaco.editor.setModelMarkers(model, "stepscope", markers);
-  }, [m, uncaught, exceptionHere, exceptions, done, isEntry, fileId, tab?.id]);
+  }, [m, uncaught, exceptionHere, exceptions, done, isEntry, fileId, tab?.id, t]);
 
   if (!tab) return null;
   return (
@@ -210,6 +225,22 @@ export function EditorPane() {
           beforeMount={applyMonacoTheme}
           onMount={(editor, monaco) => {
             applyMonacoTheme(monaco);
+            // Monaco moves the breakpoint glyphs with the text: the store follows, so F8, Run and the next click agree.
+            editor.onDidChangeModelContent((e) => {
+              const model = editor.getModel();
+              const id = useApp.getState().activeId;
+              // Only edits of the model that the decorations belong to, and not a replacement of the whole text.
+              if (!model || bpOwner.current !== id) return;
+              if (replacedAll(model, e)) {
+                const kept = (useApp.getState().breakpoints[id] ?? []).map((l) => Math.min(l, model.getLineCount()));
+                moveBreakpoints(id, kept);
+                bpDecorations.current?.clear();
+                bpDecorations.current = editor.createDecorationsCollection(breakpointDecorations(monaco, [...new Set(kept)]));
+                return;
+              }
+              const lines = bpDecorations.current?.getRanges().map((r) => r.startLineNumber);
+              if (lines) moveBreakpoints(id, lines);
+            });
             editor.onDidAttemptReadOnlyEdit(() => useApp.setState({ editWarning: true }));
             editor.onMouseDown((e) => {
               const line = e.target.position?.lineNumber;

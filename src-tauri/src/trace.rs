@@ -34,6 +34,25 @@ fn open(db: &Path, n: u64) -> Res<Option<Connection>> {
     Ok(Some(conn))
 }
 
+/// Number of steps in the database: commits are atomic and in order, so these are exactly the
+/// steps `0..count`, whatever the tracer announced. Errors when the file cannot be read.
+pub fn committed_steps(db: &Path) -> Res<u64> {
+    if !db.exists() {
+        return Err("no trace file".into());
+    }
+    let conn = Connection::open_with_flags(
+        db,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(err)?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))
+        .map_err(err)?;
+    conn.query_row("SELECT COALESCE(MAX(idx) + 1, 0) FROM steps", [], |r| {
+        r.get(0)
+    })
+    .map_err(err)
+}
+
 #[derive(Serialize)]
 pub struct StepRecord {
     idx: u64,
@@ -99,7 +118,16 @@ pub fn get_steps(db: &Path, n: u64, from: u64, to: u64) -> Res<StepBatch> {
             })
         })
         .map_err(err)?;
-    let steps = rows.collect::<Result<_, _>>().map_err(err)?;
+    let steps: Vec<StepRecord> = rows.collect::<Result<_, _>>().map_err(err)?;
+    // A short or gapped batch would silently break the state reconstruction.
+    let complete =
+        steps.len() as u64 == to - keyframe_idx && steps.last().is_some_and(|s| s.idx == to - 1);
+    if !complete {
+        return Err(format!(
+            "the trace is incomplete: steps {keyframe_idx}..{to} requested, {} found",
+            steps.len()
+        ));
+    }
     Ok(StepBatch {
         keyframe_idx,
         steps,
@@ -127,6 +155,8 @@ pub fn get_output(db: &Path, n: u64, upto: u64, offset: u64, limit: u64) -> Res<
         });
     };
     let upto = upto.min(n - 1);
+    // One read transaction: the writer can append to a readable step between two statements.
+    let conn = conn.unchecked_transaction().map_err(err)?;
     let total = conn
         .query_row(
             "SELECT COUNT(*) FROM output WHERE step <= ?1",
@@ -157,12 +187,80 @@ pub struct TimelineBucket {
     exception: bool,
     output: bool,
     call: bool,
+    /// A requested breakpoint line ran in the bucket. Present only when breakpoints were asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    breakpoint: Option<bool>,
 }
 
 #[derive(Serialize)]
 pub struct Timeline {
     steps: u64,
     buckets: Vec<TimelineBucket>,
+}
+
+const EXCEPTION: u8 = 1;
+const CALL: u8 = 2;
+const OUTPUT: u8 = 4;
+
+/// What the timeline needs of each readable step (5 bytes per step), kept per run and extended
+/// with the steps and output rows that are new, so a refresh never rescans the trace.
+#[derive(Default)]
+pub struct TimelineCache {
+    depth: Vec<u32>,
+    flags: Vec<u8>,
+    /// Output rows up to this rowid are in `flags`. Rows are appended with a step that never
+    /// decreases, so the first row of an unreadable step ends a pass.
+    output_rowid: i64,
+}
+
+impl TimelineCache {
+    fn extend(&mut self, conn: &Connection, n: u64) -> Res<()> {
+        let have = self.depth.len() as u64;
+        let mut stmt = conn
+            .prepare(
+                "SELECT idx, event, depth FROM steps WHERE idx >= ?1 AND idx < ?2 ORDER BY idx",
+            )
+            .map_err(err)?;
+        let mut rows = stmt.query([have, n]).map_err(err)?;
+        while let Some(r) = rows.next().map_err(err)? {
+            let (idx, event, depth): (u64, u8, u32) = (
+                r.get(0).map_err(err)?,
+                r.get(1).map_err(err)?,
+                r.get(2).map_err(err)?,
+            );
+            if idx != self.depth.len() as u64 {
+                return Err(format!(
+                    "the trace is incomplete: step {} is missing",
+                    self.depth.len()
+                ));
+            }
+            self.depth.push(depth);
+            self.flags.push(match event {
+                0 => CALL,
+                3 | 4 => EXCEPTION,
+                _ => 0,
+            });
+        }
+        if (self.depth.len() as u64) < n {
+            return Err(format!(
+                "the trace is incomplete: step {} is missing",
+                self.depth.len()
+            ));
+        }
+        let mut stmt = conn
+            .prepare("SELECT rowid, step FROM output WHERE rowid > ?1 ORDER BY rowid")
+            .map_err(err)?;
+        let mut rows = stmt.query([self.output_rowid]).map_err(err)?;
+        while let Some(r) = rows.next().map_err(err)? {
+            let step: u64 = r.get(1).map_err(err)?;
+            if step >= n {
+                break;
+            }
+            self.flags[step as usize] |= OUTPUT;
+            self.output_rowid = r.get(0).map_err(err)?;
+        }
+        Ok(())
+    }
 }
 
 /// Start of bucket `i` of `nb` over `n` steps.
@@ -182,7 +280,45 @@ pub fn bucket_of(idx: u64, n: u64, nb: u64) -> usize {
     i as usize
 }
 
-pub fn get_timeline(db: &Path, n: u64, buckets: u64) -> Res<Timeline> {
+/// For each bucket: does a line event at one of `breakpoints` fall in it. One index seek per
+/// bucket that has a hit, not per hit.
+fn breakpoint_hits(
+    conn: &Connection,
+    n: u64,
+    nb: u64,
+    breakpoints: &[SourceLine],
+) -> Res<Vec<bool>> {
+    let mut hits = vec![false; nb as usize];
+    let mut stmt = conn
+        .prepare(
+            "SELECT idx FROM steps WHERE file_id = ?1 AND line = ?2 AND event = 1
+             AND idx >= ?3 AND idx < ?4 ORDER BY idx LIMIT 1",
+        )
+        .map_err(err)?;
+    for at in breakpoints {
+        let mut pos = 0;
+        while pos < n {
+            let found: Option<u64> = stmt
+                .query_row(rusqlite::params![at.file_id, at.line, pos, n], |r| r.get(0))
+                .optional()
+                .map_err(err)?;
+            let Some(idx) = found else { break };
+            let bucket = bucket_of(idx, n, nb);
+            hits[bucket] = true;
+            pos = bucket_start(bucket as u64 + 1, n, nb);
+        }
+    }
+    Ok(hits)
+}
+
+/// `breakpoints` is `None` to leave the `breakpoint` flags out of the buckets.
+pub fn get_timeline(
+    db: &Path,
+    n: u64,
+    buckets: u64,
+    breakpoints: Option<&[SourceLine]>,
+    cache: &mut TimelineCache,
+) -> Res<Timeline> {
     if buckets == 0 {
         return Err("buckets must be greater than 0".into());
     }
@@ -193,29 +329,21 @@ pub fn get_timeline(db: &Path, n: u64, buckets: u64) -> Res<Timeline> {
         });
     };
     let nb = buckets.min(n);
-    let mut out = vec![TimelineBucket::default(); nb as usize];
-    let mut stmt = conn
-        .prepare("SELECT idx, event, depth FROM steps WHERE idx < ?1")
-        .map_err(err)?;
-    let mut rows = stmt.query([n]).map_err(err)?;
-    while let Some(r) = rows.next().map_err(err)? {
-        let (idx, event, depth): (u64, u8, u64) = (
-            r.get(0).map_err(err)?,
-            r.get(1).map_err(err)?,
-            r.get(2).map_err(err)?,
-        );
-        let b = &mut out[bucket_of(idx, n, nb)];
-        b.max_depth = b.max_depth.max(depth);
-        b.exception |= event == 3 || event == 4;
-        b.call |= event == 0;
-    }
-    let mut stmt = conn
-        .prepare("SELECT DISTINCT step FROM output WHERE step < ?1")
-        .map_err(err)?;
-    let mut rows = stmt.query([n]).map_err(err)?;
-    while let Some(r) = rows.next().map_err(err)? {
-        let step: u64 = r.get(0).map_err(err)?;
-        out[bucket_of(step, n, nb)].output = true;
+    cache.extend(&conn, n)?;
+    let hits = breakpoints
+        .map(|b| breakpoint_hits(&conn, n, nb, b))
+        .transpose()?;
+    let mut out = Vec::with_capacity(nb as usize);
+    for i in 0..nb {
+        let range = bucket_start(i, n, nb) as usize..bucket_start(i + 1, n, nb) as usize;
+        let flags = cache.flags[range.clone()].iter().fold(0, |a, f| a | f);
+        out.push(TimelineBucket {
+            max_depth: cache.depth[range].iter().copied().max().unwrap_or(0) as u64,
+            exception: flags & EXCEPTION != 0,
+            output: flags & OUTPUT != 0,
+            call: flags & CALL != 0,
+            breakpoint: hits.as_ref().map(|h| h[i as usize]),
+        });
     }
     Ok(Timeline {
         steps: n,
@@ -294,6 +422,10 @@ fn find_depth(conn: &Connection, n: u64, from: u64, inclusive: bool) -> Res<Opti
         .optional()
         .map_err(err)?;
     let Some(depth) = depth else { return Ok(None) };
+    // Depth is at least 1, so nothing can be shallower than a module-level step.
+    if !inclusive && depth <= 1 {
+        return Ok(None);
+    }
     conn.query_row(
         "SELECT idx FROM steps WHERE idx > ?1 AND idx < ?2 AND depth <= ?3 ORDER BY idx LIMIT 1",
         rusqlite::params![from, n, if inclusive { depth } else { depth - 1 }],

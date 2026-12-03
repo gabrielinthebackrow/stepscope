@@ -1,8 +1,9 @@
 // Actions that talk to the backend or to the file system. State lives in store.ts.
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import i18n from "@/i18n";
-import { activeTab, fileIdOf, useApp, type RunInfo, type Tab } from "@/store";
+import { activeTab, fileIdOf, isLive, useApp, type RunInfo, type Tab } from "@/store";
 import { command, inTauri, isMock, startRun } from "@/trace/client";
 import { StateStore } from "@/trace/states";
 import type { FindQuery, RunConfig, RunEvent, RunId, SourceLine } from "@/trace/types";
@@ -47,18 +48,18 @@ const dirName = (path: string): string => path.slice(0, Math.max(path.lastIndexO
 
 export async function initTabs(): Promise<void> {
   if (get().tabs.length > 0) return;
-  let tab: Tab = { id: newId(), path: null, name: "untitled.py", text: SAMPLE, dirty: false };
+  let tab: Tab = { id: newId(), path: null, name: "untitled.py", text: SAMPLE, dirty: false, rev: 0, disk: null };
   if (import.meta.env.DEV && isMock) {
     const { loadDevFixture } = await import("@/trace/mock");
     const file = (await loadDevFixture()).files[0];
-    if (file) tab = { ...tab, path: file.path, name: baseName(file.path), text: file.source };
+    if (file) tab = { ...tab, path: file.path, name: baseName(file.path), text: file.source, disk: file.source };
   }
   const recent = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]") as string[];
   set({ tabs: [tab], activeId: tab.id, recent });
 }
 
 export function newTab(): void {
-  const tab: Tab = { id: newId(), path: null, name: "untitled.py", text: "", dirty: false };
+  const tab: Tab = { id: newId(), path: null, name: "untitled.py", text: "", dirty: false, rev: 0, disk: null };
   set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
 }
 
@@ -72,7 +73,7 @@ export function closeTab(id: string): void {
   if (rest.length === 0) return;
   const index = tabs.findIndex((t) => t.id === id);
   // The trace belongs to the tab that was run: closing the tab kills the run and deletes the trace (TDD 5.3).
-  if (get().run?.entryTab === id) void discardTrace();
+  if (get().run?.entryTab === id || get().starting === id) void discardTrace();
   set({
     tabs: rest,
     activeId: activeId === id ? (rest[Math.max(0, index - 1)]?.id ?? "") : activeId,
@@ -87,7 +88,7 @@ export function requestClose(id: string): void {
 }
 
 export function editTab(id: string, text: string): void {
-  set((s) => ({ tabs: s.tabs.map((t) => (t.id === id && t.text !== text ? { ...t, text, dirty: true } : t)) }));
+  set((s) => ({ tabs: s.tabs.map((t) => (t.id === id && t.text !== text ? { ...t, text, dirty: true, rev: t.rev + 1 } : t)) }));
 }
 
 function requireTauri(): void {
@@ -100,47 +101,130 @@ function remember(path: string): void {
   set({ recent });
 }
 
+async function load(path: string): Promise<void> {
+  const known = get().tabs.find((t) => t.path === path);
+  if (known) return activateTab(known.id);
+  const text = await readTextFile(path);
+  const tab: Tab = { id: newId(), path, name: baseName(path), text, dirty: false, rev: 0, disk: text };
+  set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
+  remember(path);
+}
+
 export async function openPath(path: string): Promise<void> {
   try {
     requireTauri();
-    const known = get().tabs.find((t) => t.path === path);
-    if (known) return activateTab(known.id);
-    const text = await readTextFile(path);
-    const tab: Tab = { id: newId(), path, name: baseName(path), text, dirty: false };
-    set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
-    remember(path);
+    await load(path);
   } catch (e) {
     report(e);
   }
 }
+
+const PY_FILTER = [{ name: "Python", extensions: ["py"] }];
 
 export async function openFile(): Promise<void> {
   try {
     requireTauri();
-    const path = await open({ multiple: false, filters: [{ name: "Python", extensions: ["py"] }] });
-    if (path) await openPath(path);
+    const path = await open({ multiple: false, filters: PY_FILTER });
+    if (path) await load(path);
   } catch (e) {
     report(e);
   }
 }
 
-/** Saves a tab, asking for a path when it has none. Returns the path, or null if cancelled. */
-export async function saveTab(id: string, forceDialog = false): Promise<string | null> {
+/** A recent file. Outside $HOME the access granted by the picker ends with the session: ask again, at its location. */
+export async function openRecent(path: string): Promise<void> {
+  try {
+    requireTauri();
+    await load(path);
+  } catch (e) {
+    try {
+      const picked = await open({ multiple: false, defaultPath: path, filters: PY_FILTER });
+      if (picked) await load(picked);
+      else report(e);
+    } catch (e2) {
+      report(e2);
+    }
+  }
+}
+
+async function readDisk(path: string): Promise<string | null> {
+  try {
+    return await readTextFile(path);
+  } catch {
+    return null;
+  }
+}
+
+/** Saves of a tab run one after the other, so an older write never lands after a newer one. */
+const saving = new Map<string, Promise<string | null>>();
+
+/**
+ * Saves a tab, asking for a path when it has none. Returns the path, or null if cancelled or failed.
+ * A file that changed on disk since the app read it is not overwritten unless `overwrite`: the conflict dialog opens.
+ */
+export function saveTab(id: string, forceDialog = false, overwrite = false): Promise<string | null> {
+  const next = (saving.get(id) ?? Promise.resolve(null)).then(() => write(id, forceDialog, overwrite));
+  saving.set(id, next);
+  return next;
+}
+
+async function write(id: string, forceDialog: boolean, overwrite: boolean): Promise<string | null> {
   try {
     requireTauri();
     const tab = get().tabs.find((t) => t.id === id);
     if (!tab) return null;
+    const { rev, text } = tab;
     let path = forceDialog ? null : tab.path;
-    path ??= await save({ defaultPath: tab.name, filters: [{ name: "Python", extensions: ["py"] }] });
+    path ??= await save({ defaultPath: tab.name, filters: PY_FILTER });
     if (!path) return null;
-    await writeTextFile(path, tab.text);
-    set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, path, name: baseName(path), dirty: false } : t)) }));
+    if (!overwrite && path === tab.path) {
+      const onDisk = await readDisk(path);
+      if (onDisk !== null && onDisk !== tab.disk) {
+        set({ conflict: id, closing: null, quitting: false });
+        return null;
+      }
+    }
+    //NOTE: the file can still change between this check and the write; the window is a few milliseconds.
+    await writeTextFile(path, text);
+    // Clean only if no edit came after the text that was written.
+    set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, path, name: baseName(path), disk: text, dirty: t.rev !== rev } : t)) }));
     remember(path);
     return path;
   } catch (e) {
     report(e);
     return null;
   }
+}
+
+/** Conflict dialog, "Reload from disk": the buffer takes the text of the file. */
+export async function reloadTab(id: string): Promise<void> {
+  const path = get().tabs.find((t) => t.id === id)?.path;
+  if (!path) return;
+  try {
+    const text = await readTextFile(path);
+    // The trace, or the launch still starting it, belongs to the text that was run: the new text does not match it (F6).
+    if (get().run?.entryTab === id || get().starting === id) void discardTrace();
+    set((s) => ({ conflict: null, tabs: s.tabs.map((t) => (t.id === id ? { ...t, text, disk: text, dirty: false, rev: t.rev + 1 } : t)) }));
+  } catch (e) {
+    report(e);
+  }
+}
+
+/** Saves every unsaved tab, then closes the window. Any failure or cancel keeps the window open. */
+export async function saveAllAndQuit(): Promise<void> {
+  for (const t of get().tabs.filter((x) => x.dirty)) {
+    if ((await saveTab(t.id)) === null) return;
+  }
+  if (!get().tabs.some((t) => t.dirty)) await quit();
+}
+
+export const quit = (): Promise<void> => getCurrentWindow().destroy();
+
+/** The window asks to close: true if it may, false after opening the dialog for the unsaved tabs. */
+export function requestQuit(): boolean {
+  if (!get().tabs.some((t) => t.dirty)) return true;
+  set({ quitting: true });
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -152,6 +236,15 @@ export function toggleBreakpoint(tabId: string, line: number): void {
     const lines = s.breakpoints[tabId] ?? [];
     const next = lines.includes(line) ? lines.filter((l) => l !== line) : [...lines, line].sort((a, b) => a - b);
     return { breakpoints: { ...s.breakpoints, [tabId]: next } };
+  });
+}
+
+/** Monaco keeps the breakpoint glyphs on their lines through edits: the editor reports where they are now. */
+export function moveBreakpoints(tabId: string, lines: number[]): void {
+  const next = [...new Set(lines)].sort((a, b) => a - b);
+  set((s) => {
+    const prev = s.breakpoints[tabId] ?? [];
+    return prev.length === next.length && prev.every((l, i) => l === next[i]) ? s : { breakpoints: { ...s.breakpoints, [tabId]: next } };
   });
 }
 
@@ -253,24 +346,44 @@ function onEvent(id: RunId, e: RunEvent): void {
   }
 }
 
+/** The file a run needs on disk: saved, and not older or newer than the buffer. Null if the user must decide first. */
+async function prepareEntry(tab: Tab): Promise<string | null> {
+  if (tab.dirty || tab.path === null) return saveTab(tab.id);
+  // A clean tab is not rewritten: the file may have changed since it was read.
+  const onDisk = await readDisk(tab.path);
+  if (onDisk === tab.disk) return tab.path;
+  if (onDisk === null) return saveTab(tab.id, false, true); // the file is gone: recreate it
+  set({ conflict: tab.id });
+  return null;
+}
+
 export async function run(): Promise<void> {
   const tab = activeTab(get());
   if (!tab) return;
+  let mine: number | null = null;
   try {
     let entry = tab.path ?? "";
+    let source = tab.text;
     if (!isMock) {
-      const saved = await saveTab(tab.id);
+      const saved = await prepareEntry(tab);
       if (!saved) return;
+      // NOTE: an edit typed while the save was pending leaves the tab dirty: nothing runs, the user presses Run again.
+      const now = get().tabs.find((t) => t.id === tab.id);
+      if (!now || now.dirty) return;
       entry = saved;
+      source = now.text;
     }
     stopPlay();
-    const mine = ++epoch;
+    const launch = ++epoch;
+    mine = launch;
     states = null;
     navToken++;
-    set({ run: null, cur: null, snap: null, prev: null, timeline: null, layout: new Map(), selected: null, editWarning: false, error: null });
+    set({ run: null, cur: null, snap: null, prev: null, timeline: null, layout: new Map(), selected: null, editWarning: false, error: null, starting: tab.id });
+    // NOTE: interpreter discovery (F14) arrives with TDD step 5: until then the app environment runs everything.
+    const interpreter = await command("get_app_interpreter", {});
+    if (launch !== epoch) return;
     const cfg: RunConfig = {
-      // NOTE: interpreter discovery (F14) arrives with TDD step 5: until then the app environment runs everything.
-      interpreter: await command("get_app_interpreter", {}),
+      interpreter,
       entry,
       root: dirName(entry),
       single_file: true,
@@ -285,24 +398,34 @@ export async function run(): Promise<void> {
     let id: RunId | null = null;
     const early: RunEvent[] = [];
     const runId = await startRun(cfg, (e) => {
-      if (mine !== epoch) return;
+      if (launch !== epoch) return;
       if (id === null) early.push(e);
       else onEvent(id, e);
     });
-    if (mine !== epoch) return;
+    if (launch !== epoch) {
+      // Cancelled while starting (Stop, tab closed, discard, newer Run): close the run it created. A newer run
+      // already replaced it in Rust, which then rejects the id: nothing to do.
+      void command("close_run", { runId }).catch(() => undefined);
+      return;
+    }
     id = runId;
     const store = new StateStore(async (from, to) => command("get_steps", { runId, from, to }));
     states = store;
-    set({ run: { id, entryTab: tab.id, source: tab.text, status: "running", steps: 0, done: null, raw: "", files: [], exceptions: [] } });
+    set({ starting: null, run: { id, entryTab: tab.id, source, status: "running", steps: 0, done: null, raw: "", files: [], exceptions: [] } });
     for (const e of early) onEvent(id, e);
   } catch (e) {
-    report(e);
+    if (mine === null || mine === epoch) {
+      if (mine !== null) set({ starting: null });
+      report(e);
+    }
   }
 }
 
 export async function stop(): Promise<void> {
-  const { run: current } = get();
-  if (!current) return;
+  const { run: current, starting } = get();
+  // Still starting: there is no run id yet, so cancel the launch itself.
+  if (starting !== null) return discardTrace();
+  if (!current || !isLive(current)) return;
   stopPlay();
   try {
     await command("stop_run", { runId: current.id });
@@ -318,7 +441,7 @@ export async function discardTrace(): Promise<void> {
   epoch++;
   states = null;
   navToken++;
-  set({ run: null, cur: null, snap: null, prev: null, timeline: null, layout: new Map(), selected: null, editWarning: false });
+  set({ run: null, cur: null, snap: null, prev: null, timeline: null, layout: new Map(), selected: null, editWarning: false, starting: null });
   if (!current) return;
   try {
     await command("close_run", { runId: current.id });

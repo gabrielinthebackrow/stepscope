@@ -99,7 +99,8 @@ describe("tracer messages match RunEvent", () => {
     expect(done.steps).toBe(fx.steps.length);
     for (const m of fx.messages) {
       expect(FROM_TRACER).toContain(m.t);
-      expectKeys(m, RUN_EVENT[m.t as FromTracer]);
+      // The tracer's input_request also carries the request id; Rust maps it to the prompt-only RunEvent.
+      expectKeys(m, m.t === "input_request" ? { ...RUN_EVENT.input_request, id: "required" } : RUN_EVENT[m.t as FromTracer]);
       if (m.t === "done") {
         // Optional keys of done depend on the status (ipc.md).
         expect("exit_code" in m).toBe(m.status === "ok" && "exit_code" in m);
@@ -124,7 +125,7 @@ describe("tracer messages match RunEvent", () => {
 
   test("input_request and limit_reached occur", () => {
     const find = (t: string) => fixtures.flatMap((f) => f.messages).find((m) => m.t === t);
-    expect(find("input_request")).toEqual({ t: "input_request", prompt: "Name? " });
+    expect(find("input_request")).toEqual({ t: "input_request", id: 1, prompt: "Name? " });
     expect(find("limit_reached")).toEqual({ t: "limit_reached", steps: 20 });
   });
 });

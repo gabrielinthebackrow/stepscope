@@ -1,10 +1,31 @@
 """Control channel, output capture and input replacement (TDD 4.6)."""
 import builtins
+import codecs
 import io
 import json
 import os
 import sys
 import threading
+
+
+ERRORS = "surrogatepass"  # a lone surrogate in a reply or in text written survives
+
+
+class WriterBuffer(io.BufferedIOBase):
+    """sys.stdout.buffer / sys.stderr.buffer: the bytes are decoded and go to the writer."""
+
+    def __init__(self, writer):
+        self._writer = writer
+        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
+
+    def writable(self):
+        return True
+
+    def write(self, b):
+        text = self._decoder.decode(bytes(b))
+        if text:
+            self._writer.write(text)
+        return len(b)
 
 
 class Writer(io.TextIOBase):
@@ -15,6 +36,7 @@ class Writer(io.TextIOBase):
     def __init__(self, emit, stream):
         self._emit = emit
         self._stream = stream
+        self.buffer = WriterBuffer(self)
 
     def writable(self):
         return True
@@ -30,42 +52,94 @@ class Writer(io.TextIOBase):
         pass
 
 
+def decode(b):
+    try:
+        return b.decode("utf-8", ERRORS)
+    except UnicodeDecodeError:  # a byte read stopped inside a character
+        return b.decode("utf-8", "replace")
+
+
+class StdinBuffer(io.BufferedIOBase):
+    """sys.stdin.buffer: the bytes of the same buffer as the text reads."""
+
+    def __init__(self, stdin):
+        self._stdin = stdin
+
+    def readable(self):
+        return True
+
+    def _take(self, n):
+        stdin = self._stdin
+        data, stdin._buf = stdin._buf[:n], stdin._buf[n:]
+        return data
+
+    def read(self, size=-1):
+        stdin = self._stdin
+        while (size is None or size < 0 or len(stdin._buf) < size) and stdin._fill():
+            pass
+        return self._take(None if size is None or size < 0 else size)
+
+    def read1(self, size=-1):
+        stdin = self._stdin
+        if not stdin._buf:
+            stdin._fill()
+        return self._take(None if size is None or size < 0 else size)
+
+    def readline(self, size=-1):
+        stdin = self._stdin
+        while b"\n" not in stdin._buf and stdin._fill():
+            pass
+        end = stdin._buf.find(b"\n") + 1 or len(stdin._buf)
+        return self._take(end if size is None or size < 0 else min(end, size))
+
+    def readinto(self, b):
+        data = self.read1(len(b))
+        b[:len(data)] = data
+        return len(data)
+
+
 class Stdin(io.TextIOBase):
     """Replacement for sys.stdin: each line is requested from the control channel."""
 
+    encoding = "utf-8"
+
     def __init__(self, ask):
         self._ask = ask
-        self._buf = ""
-        self._eof = False
+        self._buf = b""
+        self.prompt = ""  # of the input() call that is reading
+        self.buffer = StdinBuffer(self)
 
     def readable(self):
         return True
 
     def _fill(self):
-        if self._eof:
-            return False
-        value = self._ask("")
+        value = self._ask(self.prompt)  # an EOF is not remembered: the next read asks again
         if value is None:
-            self._eof = True
             return False
-        self._buf += value + "\n"
+        self._buf += (value + "\n").encode("utf-8", ERRORS)
         return True
 
     def readline(self, size=-1):
-        while "\n" not in self._buf and self._fill():
+        while b"\n" not in self._buf and self._fill():
             pass
-        end = self._buf.find("\n") + 1 or len(self._buf)
-        if size is not None and size >= 0:
-            end = min(end, size)
-        line, self._buf = self._buf[:end], self._buf[end:]
+        end = self._buf.find(b"\n") + 1 or len(self._buf)
+        line, rest = decode(self._buf[:end]), self._buf[end:]
+        if size is not None and 0 <= size < len(line):
+            line, rest = line[:size], line[size:].encode("utf-8", ERRORS) + rest
+        self._buf = rest
         return line
 
     def read(self, size=-1):
-        while (size is None or size < 0 or len(self._buf) < size) and self._fill():
+        if size is None or size < 0:
+            while self._fill():
+                pass
+            text, self._buf = decode(self._buf), b""
+            return text
+        while len(decode(self._buf)) < size and self._fill():
             pass
-        end = len(self._buf) if size is None or size < 0 else min(size, len(self._buf))
-        text, self._buf = self._buf[:end], self._buf[end:]
-        return text
+        text = decode(self._buf)
+        self._buf = text[size:].encode("utf-8", ERRORS)
+        return text[:size]
 
 
 class Channel:
@@ -75,7 +149,15 @@ class Channel:
         os.dup2(2, 1)
         self.inp = sys.stdin
         self.send_lock = threading.Lock()
-        self.saved = (sys.stdout, sys.stderr, sys.stdin, builtins.input)
+        # One thread reads stdin and routes: input replies by request id, continue to the
+        # step-limit pause. So several threads in input() and a pause cannot take each other's replies.
+        self.cond = threading.Condition()
+        self.replies = {}
+        self.continues = []
+        self.stopped = False
+        self.closed = False
+        self.last_id = 0
+        self.saved = (sys.stdout, sys.stderr, sys.stdin, builtins.input, sys.__stdin__)
 
     def send(self, msg):
         with self.send_lock:
@@ -95,35 +177,72 @@ class Channel:
             if isinstance(msg, dict):
                 return msg
 
+    def _route(self):
+        while True:
+            msg = self.read()
+            with self.cond:
+                kind = msg and msg.get("t")
+                if msg is None:
+                    self.closed = True
+                elif kind == "stop":
+                    self.stopped = True
+                elif kind == "input":
+                    self.replies[msg.get("id")] = msg
+                elif kind == "continue":
+                    self.continues.append(msg)
+                self.cond.notify_all()
+            if msg is None:
+                return
+
+    def wait_continue(self):
+        """The next `continue` message, or None on stop or EOF."""
+        with self.cond:
+            while not self.continues and not (self.stopped or self.closed):
+                self.cond.wait()
+            return None if self.stopped or not self.continues else self.continues.pop(0)
+
     def ask(self, prompt):
         """Request one input line from Rust. None means EOF (closed, stop, or null value)."""
         self.before_input()
-        self.send({"t": "input_request", "prompt": prompt})
-        while True:
-            msg = self.read()
-            if msg is None or msg.get("t") == "stop":
-                return None
-            if msg.get("t") == "input":
-                value = msg.get("value")
-                return None if value is None else str(value)
+        with self.cond:
+            self.last_id += 1
+            request = self.last_id
+        self.send({"t": "input_request", "id": request, "prompt": prompt})
+        with self.cond:
+            while request not in self.replies and not (self.stopped or self.closed):
+                self.cond.wait()
+            msg = self.replies.pop(request, None)
+        if msg is None or self.stopped:
+            return None
+        value = msg.get("value")
+        return None if value is None else str(value)
 
     def install(self, emit, before_input):
         """Replace stdout, stderr, stdin and input(). before_input commits the trace."""
         self.before_input = before_input
+        threading.Thread(target=self._route, daemon=True).start()
         sys.stdout = Writer(emit, 1)
         sys.stderr = Writer(emit, 2)
-        sys.stdin = Stdin(self.ask)
+        # sys.__stdin__ is what a program restores after a mock: never the control pipe.
+        stdin = sys.stdin = sys.__stdin__ = Stdin(self.ask)
+        native_input = builtins.input
 
         def stepscope_input(prompt=""):
+            if sys.stdin is not stdin:  # the program replaced it: input() reads from that one
+                return native_input(prompt)
             prompt = str(prompt)
             if prompt:
                 sys.stdout.write(prompt)
-            value = self.ask(prompt)
-            if value is None:
+            stdin.prompt = prompt
+            try:
+                line = stdin.readline()
+            finally:
+                stdin.prompt = ""
+            if not line:
                 raise EOFError("EOF when reading a line")
-            return value
+            return line[:-1] if line.endswith("\n") else line
 
         builtins.input = stepscope_input
 
     def restore(self):
-        sys.stdout, sys.stderr, sys.stdin, builtins.input = self.saved
+        sys.stdout, sys.stderr, sys.stdin, builtins.input, sys.__stdin__ = self.saved

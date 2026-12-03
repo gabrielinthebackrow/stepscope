@@ -1,0 +1,180 @@
+"""The recursion limit behaves as in the same interpreter without the tracer (tracer#5).
+
+Every program runs natively and under the tracer: what it prints must be identical.
+
+The programs avoid a comparison in the deepest frame: before Python 3.11 `==` enters a C recursion
+check of its own, a transient level that no trace event can see.
+"""
+import subprocess
+import sys
+import textwrap
+
+
+def native_output(tmp_path, files):
+    root = tmp_path / "native"
+    root.mkdir()
+    for name, source in files.items():
+        (root / name).write_text(textwrap.dedent(source).lstrip("\n"), encoding="utf-8")
+    done = subprocess.run([sys.executable, "-X", "utf8", "main.py"], cwd=str(root),
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+def traced_output(trace_run, files, **opts):
+    r = trace_run(files, **opts)
+    assert r.done["status"] == "ok", r.stderr
+    return "".join(text for _, stream, text in r.trace().output() if stream == 1)
+
+
+def same_as_native(tmp_path, trace_run, files, **opts):
+    expected = native_output(tmp_path, files)
+    assert traced_output(trace_run, files, **opts) == expected
+    return expected
+
+
+def test_a_small_limit_allows_exactly_the_native_depth(tmp_path, trace_run):
+    out = same_as_native(tmp_path, trace_run, {"main.py": """
+        import sys
+        sys.setrecursionlimit(8)
+        def down(n):
+            return 1 + down(n - 1) if n else 0
+        print(down(5))
+        for n in range(12):
+            try:
+                down(n)
+            except RecursionError:
+                print("first failure", n)
+                break
+        print(sys.getrecursionlimit())
+    """})
+    assert out.startswith("5\nfirst failure ") and out.endswith("\n8\n")
+
+
+def test_a_larger_limit_fails_at_the_native_depth(tmp_path, trace_run):
+    out = same_as_native(tmp_path, trace_run, {"main.py": """
+        import sys
+        sys.setrecursionlimit(300)
+        depth = 0
+        def down():
+            global depth
+            depth += 1
+            down()
+        try:
+            down()
+        except RecursionError:
+            print(depth)
+    """})
+    assert 250 < int(out) < 300
+
+
+def test_lowering_the_limit_below_the_current_depth_is_refused_as_natively(tmp_path, trace_run):
+    out = same_as_native(tmp_path, trace_run, {"main.py": """
+        import sys
+        def at_depth(n):
+            if n:
+                return at_depth(n - 1)
+            for limit in range(1, 30):
+                try:
+                    sys.setrecursionlimit(limit)
+                except RecursionError:
+                    continue
+                sys.setrecursionlimit(1000)
+                return limit
+        print(at_depth(2), at_depth(10), at_depth(20))
+        try:
+            sys.setrecursionlimit(5)
+            def deep(n):
+                return deep(n - 1) if n else sys.setrecursionlimit(3)
+            deep(11)
+        except RecursionError:
+            print("refused")
+        print(sys.getrecursionlimit())
+    """})
+    assert "refused" in out and out.endswith("5\n")
+
+
+def test_validation_errors_are_those_of_the_interpreter(tmp_path, trace_run):
+    same_as_native(tmp_path, trace_run, {"main.py": """
+        import sys
+        for bad in (0, -1, "10", 1.5, None):
+            try:
+                sys.setrecursionlimit(bad)
+            except (TypeError, ValueError) as e:
+                print(type(e).__name__, e)
+        print(sys.getrecursionlimit())
+    """})
+
+
+def test_frames_of_an_untraced_module_count_towards_the_limit(tmp_path, trace_run):
+    out = same_as_native(tmp_path, trace_run, {
+        "main.py": """
+            import sys
+            sys.setrecursionlimit(20)
+            from helper import down
+            for n in range(30):
+                try:
+                    down(n)
+                except RecursionError:
+                    print("first failure", n)
+                    break
+        """,
+        "helper.py": """
+            def down(n):
+                return 1 + down(n - 1) if n else 0
+        """,
+    }, single_file=True)
+    assert out.startswith("first failure ")
+
+
+def test_callbacks_from_library_code_count_towards_the_limit(tmp_path, trace_run):
+    same_as_native(tmp_path, trace_run, {"main.py": """
+        import sys
+        sys.setrecursionlimit(60)
+        def walk(n):
+            return sum(map(lambda i: walk(n - 1), range(1))) if n else 0
+        for n in range(60):
+            try:
+                walk(n)
+            except RecursionError:
+                print("first failure", n)
+                break
+    """})
+
+
+def test_deep_recursion_after_raising_the_limit_works(tmp_path, trace_run):
+    out = same_as_native(tmp_path, trace_run, {"main.py": """
+        import sys
+        sys.setrecursionlimit(700)
+        def down(n):
+            return 0 if n == 0 else 1 + down(n - 1)
+        print(down(600))
+    """})
+    assert out == "600\n"
+
+
+def test_an_uncaught_recursion_error_ends_at_the_line_that_made_the_call(trace_run):
+    r = trace_run("""
+        def c(n):
+            return c(n + 1)
+        c(0)
+    """)
+    assert r.done["status"] == "exception"
+    t = r.trace()
+    rows = t.exceptions()
+    last = rows[-1]
+    # The line the editor underlines: the earliest row of the trailing run of uncaught rows
+    # with the type and message of the last one (Editor.tsx originStep).
+    first = len(rows) - 1
+    while first > 0 and not rows[first - 1]["caught"] and \
+            (rows[first - 1]["type"], rows[first - 1]["message"]) == (last["type"], last["message"]):
+        first -= 1
+    assert not last["caught"] and last["step"] == t.count() - 1
+    origin = t.row(rows[first]["step"])
+    assert (origin["file_id"], origin["line"]) == (0, 2)  # the recursive call, not the def
+    for text in (last["traceback"], "".join(o[2] for o in r.trace().output() if o[1] == 2)):
+        assert "stepscope_tracer" not in text and "global_trace" not in text
+        assert "line 1, in c" not in text  # the callee that never started
+        assert text.splitlines()[-1].startswith("RecursionError")
+        frames = [x for x in text.splitlines() if x.startswith("  File")]
+        assert frames[-1].endswith("line 2, in c")

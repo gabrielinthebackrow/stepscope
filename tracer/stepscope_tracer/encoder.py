@@ -10,7 +10,7 @@ import json
 import math
 import sys
 from collections import deque
-from weakref import CallableProxyType, ProxyType, ReferenceType, WeakKeyDictionary
+from weakref import CallableProxyType, ProxyType, ReferenceType
 from itertools import chain, islice
 from operator import is_
 from types import CodeType, FrameType, FunctionType, GeneratorType, MemberDescriptorType, ModuleType
@@ -22,7 +22,7 @@ NO_RET = object()
 MAX_SAFE_INT = 2 ** 53
 STR_LIMIT = 1000
 # Contents (references included) of these exact types never change after creation.
-IMMUTABLE = frozenset((tuple, str, bytes, frozenset, FunctionType, range, int, float))
+IMMUTABLE = frozenset(id(t) for t in (tuple, str, bytes, frozenset, range, int, float))
 BASES = {"list": list, "tuple": tuple, "set": set, "frozenset": frozenset,
          "deque": deque, "dict": dict}
 GEN_STATES = {"GEN_CREATED": "created", "GEN_RUNNING": "running",
@@ -49,7 +49,7 @@ FROZEN_LIBRARY = frozenset(
        for n in ("PurePath", "PurePosixPath", "PureWindowsPath", "Path", "PosixPath", "WindowsPath")])
 CONTAINERS = (list, tuple, dict, set, frozenset, deque)
 NOT_EXPANDED = (ModuleType, CodeType, BuiltinFunctionType)
-ATOMS = frozenset((str, int, float, bool, bytes, type(None)))  # hold nothing, have no user repr
+ATOMS = frozenset(id(t) for t in (str, int, float, bool, bytes, type(None)))  # hold nothing, have no user repr
 STOPS = NOT_EXPANDED + (type, FunctionType, FrameType)
 QUALNAME = type.__dict__["__qualname__"]
 WEAKREFS = (ReferenceType, ProxyType, CallableProxyType)  # their repr looks up __name__ on the referent
@@ -82,7 +82,9 @@ class Encoder:
         self.heap_prims = heap_prims
         self.show_stdlib = show_stdlib
         self.is_user_file = is_user_file
-        self.inline = frozenset((type(None), bool) if heap_prims else (type(None), bool, int, float, str))
+        # Types are looked up by id: hashing one would run a metaclass __hash__.
+        self.inline = frozenset(id(t) for t in (
+            (type(None), bool) if heap_prims else (type(None), bool, int, float, str)))
         # allow_nan=False: a stray NaN raises and the object degrades to opaque.
         self.dumps = json.JSONEncoder(separators=(",", ":"), check_circular=False,
                                       allow_nan=False, default=unexpected).encode
@@ -98,18 +100,18 @@ class Encoder:
         self.young = {}        # id -> age of the entries retained most recently
         self.sweep_queue = []  # ids of retained entries still to check in this round
         # Per type caches are weak: a class made in a function must stay collectable.
-        self.ours = WeakKeyDictionary()  # type -> is it defined by the tracer
+        self.ours = viewers.TypeMap()  # type -> is it defined by the tracer
         self.cache = {}        # oid -> (json, child entries) for immutable objects
         self.mcache = {}       # oid -> (fingerprint, json, child entries) for lists, dicts, sets, instances
         self.last = {}         # oid -> json at the previous step
         self.last_frames = {}  # fid -> json at the previous step
         self.last_stack = []
-        self.kinds = WeakKeyDictionary()       # type -> kind
-        self.frozen = set()    # library types of FROZEN_LIBRARY seen
-        self.builtin_kinds = {t: self._kind(t) for t in (  # these live forever: a plain dict is faster
+        self.kinds = viewers.TypeMap()         # type -> kind
+        self.frozen = set()    # ids of the library types of FROZEN_LIBRARY seen (they live as long as the run)
+        self.builtin_kinds = {id(t): self._kind(t) for t in (  # these live forever: a plain dict is faster
             list, tuple, dict, set, frozenset, deque, int, float, str, bytes, range, FunctionType, GeneratorType)}
-        self.slots = WeakKeyDictionary()       # type -> slot names (a descriptor would keep its type alive)
-        self.user_types = WeakKeyDictionary()  # class -> bool
+        self.slots = viewers.TypeMap()         # type -> slot names (a descriptor would keep its type alive)
+        self.user_types = viewers.TypeMap()    # class -> bool
         self.builders = {
             "prim": self._prim_obj, "bytes": self._bytes, "range": self._range,
             "function": self._function, "generator": self._generator, "class": self._class,
@@ -126,13 +128,13 @@ class Encoder:
     def is_user_type(self, c):
         r = self.user_types.get(c)
         if r is None:
-            module = viewers.module_of(c)
+            module = viewers.module_name(c)
             if module == "__main__":
                 r = True
             else:
-                path = getattr(sys.modules.get(module), "__file__", None) if type(module) is str else None
+                path = getattr(sys.modules.get(module), "__file__", None) if module is not None else None
                 r = type(path) is str and self.is_user_file(path)
-            self.user_types[c] = r
+            self.user_types.set(c, r)
         return r
 
     def _hidden(self, v):
@@ -206,7 +208,7 @@ class Encoder:
 
     def value(self, o):
         t = type(o)
-        if t in self.inline:
+        if id(t) in self.inline:
             return self._prim(o, t)
         e = self._enter(o)
         self.kids.append(e)
@@ -215,7 +217,7 @@ class Encoder:
     # ---- heap objects ---------------------------------------------------
 
     def _kind(self, t):
-        if t in (int, float, str):
+        if t is int or t is float or t is str:
             return "prim"
         if t is bytes:
             return "bytes"
@@ -230,11 +232,11 @@ class Encoder:
                 return name
         if issubclass(t, type):
             return "class"
-        module = viewers.module_of(t)
-        if type(module) is str:
+        module = viewers.module_name(t)
+        if module is not None:
             name = viewers.name_of(t)
-            if (module, name) in FROZEN_LIBRARY and not self.is_user_type(t):
-                self.frozen.add(t)
+            if type(name) is str and (module, name) in FROZEN_LIBRARY and not self.is_user_type(t):
+                self.frozen.add(id(t))
             if module == "numpy" and name == "ndarray":
                 return "ndarray"
             if (module == "pandas" or module.startswith("pandas.")) and name in ("DataFrame", "Series"):
@@ -250,6 +252,8 @@ class Encoder:
             return dict.__len__(o), tuple(chain.from_iterable(islice(dict.items(o), n)))
         if t is set or t is deque:
             return BASES[kind].__len__(o), tuple(islice(BASES[kind].__iter__(o), n))
+        if kind == "function":  # the name and the code can be assigned
+            return 0, (o.__name__, o.__qualname__, o.__code__)
         if kind == "instance":
             parts = [t]  # __class__ can be assigned
             for name, desc in self._slot_descriptors(t):
@@ -275,7 +279,7 @@ class Encoder:
         self.kids = []
         fp = None
         try:
-            kind = self.builtin_kinds.get(t) or self.kinds.get(t) or self.kinds.setdefault(t, self._kind(t))
+            kind = self.builtin_kinds.get(id(t)) or self.kinds.get(t) or self.kinds.set(t, self._kind(t))
             fp = self._fingerprint(o, t, kind)
             if fp is not None:
                 m = self.mcache.get(oid)
@@ -289,7 +293,7 @@ class Encoder:
             d = {"k": "opaque", "type": viewers.type_name(t)}
             fp = None
         s = self.dumps(d)
-        if t in IMMUTABLE or t in self.frozen:
+        if id(t) in IMMUTABLE or id(t) in self.frozen:
             self.cache[oid] = (s, self.kids)
         elif fp is not None:
             self.mcache[oid] = (fp, s, self.kids)
@@ -351,13 +355,14 @@ class Encoder:
     def _slot_descriptors(self, t):
         names = self.slots.get(t)
         if names is None:
-            names = self.slots[t] = [
-                name for c in reversed(viewers.MRO_OF.__get__(t)) for name, desc in list(c.__dict__.items())
-                if type(desc) is MemberDescriptorType and not is_dunder(name)]
+            names = self.slots.set(t, [
+                name for c in reversed(viewers.MRO_OF.__get__(t))
+                for name, desc in list(CLASS_DICT.__get__(c).items())
+                if type(desc) is MemberDescriptorType and not is_dunder(name)])
         r = []
         for name in names:
             for c in viewers.MRO_OF.__get__(t):
-                desc = c.__dict__.get(name)
+                desc = CLASS_DICT.__get__(c).get(name)
                 if type(desc) is MemberDescriptorType:
                     r.append((name, desc))
                     break
@@ -403,7 +408,7 @@ class Encoder:
         return viewers.opaque(o, t, self.preview, safe)
 
     def _reaches_user_instance(self, o):
-        """Whether repr(o) could run user code: o holds a user instance or a weakref.
+        """Whether repr(o) could run user code: o holds an instance with a program repr or a weakref.
 
         Looks at no more than REPR_WORK references: more than that counts as reaching one.
         """
@@ -419,14 +424,15 @@ class Encoder:
                 return True
             for r in get_referents(x):
                 t = type(r)
-                if t in ATOMS:
+                if id(t) in ATOMS:
                     continue
-                dead_end = stop.get(t, 0)
+                dead_end = stop.get(id(t), 0)
                 if dead_end == 0:
-                    if issubclass(t, WEAKREFS) or self.is_user_type(t):
-                        dead_end = stop[t] = None
+                    # Whatever has a repr of the program counts, in a traced file or not.
+                    if issubclass(t, WEAKREFS) or self.is_user_type(t) or not viewers.repr_is_library(t):
+                        dead_end = stop[id(t)] = None
                     else:
-                        dead_end = stop[t] = issubclass(t, STOPS)  # the repr never reaches what these hold
+                        dead_end = stop[id(t)] = issubclass(t, STOPS)  # the repr never reaches what these hold
                 if dead_end is None:
                     return True
                 if dead_end or id(r) in seen:
@@ -443,8 +449,8 @@ class Encoder:
         t = type(o)
         v = self.ours.get(t)
         if v is None:
-            module = viewers.module_of(t)
-            v = self.ours[t] = type(module) is str and module.split(".")[0] == "stepscope_tracer"
+            module = viewers.module_name(t)
+            v = self.ours.set(t, module is not None and module.split(".")[0] == "stepscope_tracer")
         return v
 
     def _referents(self, o, items):

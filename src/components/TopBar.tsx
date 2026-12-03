@@ -2,9 +2,9 @@
 import { FileCode2, FolderOpen, History, Play, Plus, Save, Settings, Square, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { activateTab, newTab, openFile, openPath, requestClose, run, saveTab, stop } from "@/controller";
+import { activateTab, newTab, openFile, openRecent, requestClose, run, saveTab, stop } from "@/controller";
 import { cn } from "@/lib/utils";
-import { activeTab, useApp } from "@/store";
+import { activeTab, isLive, useApp } from "@/store";
 
 function RecentMenu() {
   const { t } = useTranslation();
@@ -37,7 +37,7 @@ function RecentMenu() {
               title={p}
               onClick={() => {
                 setOpen(false);
-                void openPath(p);
+                void openRecent(p);
               }}
             >
               {p}
@@ -55,6 +55,7 @@ export function TopBar() {
   const activeId = useApp((s) => s.activeId);
   const tab = useApp(activeTab);
   const run_ = useApp((s) => s.run);
+  const starting = useApp((s) => s.starting !== null);
   const status = run_?.status;
   const done = run_?.done;
 
@@ -131,7 +132,7 @@ export function TopBar() {
         <Play size={13} fill="currentColor" />
         {t("top.run")}
       </button>
-      <button className="btn" disabled={!run_} onClick={() => void stop()} title={`${t("top.stop")} (Esc)`}>
+      <button className="btn" disabled={!starting && !isLive(run_)} onClick={() => void stop()} title={`${t("top.stop")} (Esc)`}>
         <Square size={12} fill="currentColor" />
         {t("top.stop")}
       </button>

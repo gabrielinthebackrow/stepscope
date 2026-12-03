@@ -6,6 +6,7 @@ import subprocess
 import sys
 import textwrap
 import threading
+import time
 
 from reconstruct import Trace
 
@@ -13,12 +14,26 @@ RUN_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "run.py"
 TIMEOUT = 60
 
 
+def _prepare_child(file_size_limit):
+    """preexec_fn: SIGINT is not inherited as ignored (a test runner started in the background
+    ignores it), and files cannot grow beyond file_size_limit, so a database write fails without
+    filling a disk."""
+    def apply():
+        import signal
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+        if file_size_limit:
+            import resource
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)  # the write fails with EFBIG instead of a kill
+            resource.setrlimit(resource.RLIMIT_FSIZE, (file_size_limit, file_size_limit))
+    return apply
+
+
 class Run:
     """One tracer process: JSON lines on stdin and stdout, stderr collected."""
 
     def __init__(self, tmp_path, files, entry="main.py", limit=0, preview=100,
                  primitives="inline", show_stdlib=False, exclude=(), single_file=False,
-                 user_args=()):
+                 user_args=(), file_size_limit=None):
         if isinstance(files, str):
             files = {entry: files}
         self.root = os.path.join(str(tmp_path), "proj")
@@ -41,7 +56,8 @@ class Run:
         cmd += ["--"] + list(user_args)
         self.proc = subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, encoding="utf-8", cwd=self.root)
+            text=True, encoding="utf-8", cwd=self.root,
+            preexec_fn=_prepare_child(file_size_limit))
         self.msgs = []
         self.done = None
         self.stderr_lines = []
@@ -63,14 +79,25 @@ class Run:
     def stderr(self):
         return "".join(self.stderr_lines)
 
-    def next(self):
-        """Next message from the tracer; None when its stdout is closed."""
-        msg = self._queue.get(timeout=TIMEOUT)
+    def next(self, timeout=TIMEOUT):
+        """Next message from the tracer; None when its stdout is closed; queue.Empty after timeout."""
+        msg = self._queue.get(timeout=timeout)
         if msg is not None:
             self.msgs.append(msg)
             if msg["t"] == "done":
                 self.done = msg
         return msg
+
+    def messages_within(self, seconds):
+        """Messages that arrive in the next few seconds."""
+        msgs = []
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            try:
+                msgs.append(self.next(timeout=deadline - time.monotonic()))
+            except queue.Empty:
+                break
+        return msgs
 
     def until(self, kind):
         """Read messages up to the first one of type kind and return it."""
@@ -91,7 +118,7 @@ class Run:
             msg = self.next()
             assert msg is not None, "tracer exited without done; stderr: %s" % self.stderr
             if msg["t"] == "input_request":
-                self.send({"t": "input", "value": replies.pop(0) if replies else None})
+                self.send({"t": "input", "id": msg["id"], "value": replies.pop(0) if replies else None})
             elif msg["t"] == "limit_reached":
                 nxt = continues.pop(0) if continues else "stop"
                 self.send({"t": "stop"} if nxt == "stop" else {"t": "continue", "limit": nxt})

@@ -31,7 +31,10 @@ async fn empty_results_before_the_first_progress() {
         json!({"chunks": [], "total": 0})
     );
     assert_eq!(
-        serde_json::to_value(trace::get_timeline(missing, 0, 10).unwrap()).unwrap(),
+        serde_json::to_value(
+            trace::get_timeline(missing, 0, 10, None, &mut Default::default()).unwrap()
+        )
+        .unwrap(),
         json!({"steps": 0, "buckets": []})
     );
     assert_eq!(
@@ -50,7 +53,7 @@ async fn empty_results_before_the_first_progress() {
         serde_json::to_value(trace::get_files(missing, 0).unwrap()).unwrap(),
         json!([])
     );
-    assert!(trace::get_timeline(missing, 0, 0).is_err());
+    assert!(trace::get_timeline(missing, 0, 0, None, &mut Default::default()).is_err());
 }
 
 #[tokio::test]
@@ -170,7 +173,10 @@ async fn timeline_buckets() {
     let n = run.readable();
     let steps = all_steps(&run.db, n);
 
-    let t = serde_json::to_value(trace::get_timeline(&run.db, n, 1000).unwrap()).unwrap();
+    let t = serde_json::to_value(
+        trace::get_timeline(&run.db, n, 1000, None, &mut Default::default()).unwrap(),
+    )
+    .unwrap();
     // One bucket per step when there are fewer steps than buckets.
     assert_eq!(
         (
@@ -197,7 +203,10 @@ async fn timeline_buckets() {
         2
     ); // print and the traceback on stderr
 
-    let t = serde_json::to_value(trace::get_timeline(&run.db, n, 2).unwrap()).unwrap();
+    let t = serde_json::to_value(
+        trace::get_timeline(&run.db, n, 2, None, &mut Default::default()).unwrap(),
+    )
+    .unwrap();
     let buckets = t["buckets"].as_array().unwrap();
     assert_eq!(buckets.len(), 2);
     let half = (n / 2) as usize;
@@ -215,7 +224,7 @@ async fn timeline_buckets() {
                 .any(|s| s["event"] == 3 || s["event"] == 4)
         );
     }
-    assert!(trace::get_timeline(&run.db, n, 0).is_err());
+    assert!(trace::get_timeline(&run.db, n, 0, None, &mut Default::default()).is_err());
 }
 
 #[tokio::test]
@@ -458,7 +467,10 @@ async fn queries_only_see_the_readable_steps() {
     assert_eq!(root["calls"][0]["child_count"], visible as u64);
 
     // timeline: only steps below n are counted.
-    let t = serde_json::to_value(trace::get_timeline(&run.db, half, 10_000).unwrap()).unwrap();
+    let t = serde_json::to_value(
+        trace::get_timeline(&run.db, half, 10_000, None, &mut Default::default()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         (
             t["steps"].as_u64(),
@@ -627,7 +639,8 @@ async fn nothing_is_readable_at_n_0_even_when_the_file_has_rows() {
         json!({"calls": [], "total": 0})
     );
     assert_eq!(
-        serde_json::to_value(trace::get_timeline(db, 0, 4).unwrap()).unwrap(),
+        serde_json::to_value(trace::get_timeline(db, 0, 4, None, &mut Default::default()).unwrap())
+            .unwrap(),
         json!({"steps": 0, "buckets": []})
     );
     assert_eq!(
@@ -635,4 +648,120 @@ async fn nothing_is_readable_at_n_0_even_when_the_file_has_rows() {
         None
     );
     assert!(trace::get_steps(db, 0, 0, 5).is_err());
+}
+
+#[tokio::test]
+async fn get_steps_rejects_a_range_the_database_does_not_cover() {
+    // The readable count claims more steps than the database holds (rust#5).
+    let h = Harness::new();
+    let (run, _) = h.finished("x = 1\ny = 2\n").await;
+    let n = run.readable();
+    assert!(trace::get_steps(&run.db, n, 0, n).is_ok());
+    let err = trace::get_steps(&run.db, n + 3, 0, n + 3).err().unwrap();
+    assert!(err.contains("incomplete"), "{err}");
+    assert!(trace::get_steps(&run.db, n + 3, n + 1, n + 3).is_err());
+}
+
+#[tokio::test]
+async fn an_output_page_never_has_more_chunks_than_its_total() {
+    // A writer appends output to an already readable step while pages are read (rust#8).
+    let h = Harness::new();
+    let (run, _) = h.finished("x = 1\ny = 2\n").await;
+    let n = run.readable();
+    let writer_db = run.db.clone();
+    let writer = std::thread::spawn(move || {
+        let conn = rusqlite::Connection::open(writer_db).unwrap();
+        conn.busy_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < end {
+            conn.execute("INSERT INTO output VALUES (1, 1, 'x')", [])
+                .unwrap();
+        }
+    });
+    let mut pages = 0;
+    while !writer.is_finished() {
+        let page =
+            serde_json::to_value(trace::get_output(&run.db, n, 1, 0, 10_000).unwrap()).unwrap();
+        let (chunks, total) = (
+            page["chunks"].as_array().unwrap().len() as u64,
+            page["total"].as_u64().unwrap(),
+        );
+        assert!(chunks <= total, "{chunks} chunks for a total of {total}");
+        pages += 1;
+    }
+    assert!(pages > 10);
+    writer.join().unwrap();
+}
+
+#[tokio::test]
+async fn timeline_flags_the_buckets_with_a_breakpoint_hit() {
+    let h = Harness::new();
+    let (run, _) = h.finished(PROGRAM).await;
+    let n = run.readable();
+    let steps = all_steps(&run.db, n);
+    let file_id = steps[0]["file_id"].as_i64().unwrap();
+    // Line 2 runs three times, line 7 once, line 99 never.
+    let wanted: Vec<_> = [2, 7, 99].map(|line| SourceLine { file_id, line }).to_vec();
+    let flags = |nb: u64, wanted: Option<&[SourceLine]>| -> Option<Vec<Value>> {
+        let t = trace::get_timeline(&run.db, n, nb, wanted, &mut Default::default()).unwrap();
+        let t = serde_json::to_value(t).unwrap();
+        t["buckets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b.get("breakpoint").cloned())
+            .collect()
+    };
+    for nb in [1, 2, 5, n, 1000] {
+        let nb = nb.min(n);
+        let expected: Vec<Value> = (0..nb)
+            .map(|i| {
+                let range = (i * n / nb) as usize..((i + 1) * n / nb) as usize;
+                let hit = steps[range]
+                    .iter()
+                    .any(|s| s["event"] == 1 && (s["line"] == 2 || s["line"] == 7));
+                json!(hit)
+            })
+            .collect();
+        assert_eq!(flags(nb, Some(&wanted)), Some(expected), "{nb} buckets");
+    }
+    assert_eq!(flags(3, Some(&[])), Some(vec![json!(false); 3]));
+    assert_eq!(
+        flags(3, None),
+        None,
+        "the flag is only present when asked for"
+    );
+}
+
+#[tokio::test]
+async fn timeline_refresh_reads_only_what_is_new() {
+    let h = Harness::new();
+    let (run, _) = h.finished(PROGRAM).await;
+    let n = run.readable();
+    let half = n / 2;
+    let timeline = |n, cache: &mut trace::TimelineCache| {
+        let t = trace::get_timeline(&run.db, n, n, None, cache).unwrap();
+        serde_json::to_value(t).unwrap()["buckets"].take()
+    };
+    let mut cache = Default::default();
+    let fresh = timeline(n, &mut Default::default());
+    timeline(half, &mut cache);
+    // Rewrite what the cache has seen already, and add output to a step it has seen.
+    let conn = rusqlite::Connection::open(&run.db).unwrap();
+    conn.execute("UPDATE steps SET depth = 99 WHERE idx < ?1", [half])
+        .unwrap();
+    conn.execute("INSERT INTO output VALUES (0, 1, 'late')", [])
+        .unwrap();
+    let grown = timeline(n, &mut cache);
+    assert_eq!(
+        grown.as_array().unwrap()[half as usize..],
+        fresh.as_array().unwrap()[half as usize..]
+    );
+    assert_eq!(
+        grown[0]["max_depth"], fresh[0]["max_depth"],
+        "a seen step was read again"
+    );
+    // A new output row at a step that is readable shows up in the next refresh.
+    assert_eq!(grown[0]["output"], true);
 }

@@ -1,19 +1,28 @@
 //! Tracer process lifecycle (TDD 4.1, 4.6, 5.1, 5.3, docs/ipc.md). One run is active per app
 //! process. The tracer talks JSON lines on stdout (control channel) and stdin, stderr is raw
 //! output. The trace lives in `<runs_dir>/<app pid>/<run id>.sqlite`.
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
+use tokio::sync::watch;
+use tokio::task::AbortHandle;
 
 use crate::pyenv;
-use crate::trace::Res;
-use crate::tree::{process_alive, Tree};
+use crate::trace::{self, Res, SourceLine, TimelineCache};
+use crate::tree::{process_alive, Tree, TAG_VAR};
+
+/// How long a stop or a retirement waits for the killed process to be reaped.
+const EXIT_WAIT: Duration = Duration::from_secs(5);
+/// How long a retirement waits for reads in flight, and then for the files to be deletable.
+const CLEANUP_WAIT: Duration = Duration::from_secs(5);
 
 /// Version the tracer reports in `hello` (tracer/stepscope_tracer/__init__.py).
 const PROTOCOL_VERSION: u64 = 1;
@@ -80,31 +89,69 @@ impl RunEvent {
     }
 }
 
-#[derive(PartialEq, Clone, Copy)]
-enum Waiting {
-    Nothing,
-    Input,
-    /// Paused at the step count.
-    Limit(u64),
-}
-
 struct State {
     /// Steps `idx < readable` can be read.
     readable: u64,
-    waiting: Waiting,
+    /// Ids of the input requests not answered yet, oldest first (`None`: the tracer sent no id).
+    inputs: VecDeque<Option<u64>>,
+    /// Step count of a pause at the step limit.
+    limit: Option<u64>,
+    /// A stop or a retirement is under way: tracer messages are ignored, and only that path
+    /// reports the end of the run.
+    stopping: bool,
     done: bool,
+    /// The tracer could not write the trace.
+    storage_error: bool,
 }
 
 pub struct Run {
     pub db: PathBuf,
-    /// `None` when the spawn failed.
+    /// `None` when the run never had a process.
     tree: Option<Tree>,
     stdin: tokio::sync::Mutex<Option<ChildStdin>>,
     state: Mutex<State>,
     emit: Box<dyn Fn(RunEvent) + Send + Sync>,
+    /// Becomes true when the process was reaped (or never existed).
+    exited: watch::Receiver<bool>,
+    /// The pipe readers: a survivor can hold the pipes open forever, so a retired run aborts them.
+    readers: Mutex<Vec<AbortHandle>>,
+    /// Reads in flight hold it shared. Retiring waits for them, then deletes the trace.
+    reads: tokio::sync::RwLock<()>,
+    retired: AtomicBool,
+    timeline: Arc<Mutex<TimelineCache>>,
 }
 
 impl Run {
+    fn new(
+        db: PathBuf,
+        emit: Box<dyn Fn(RunEvent) + Send + Sync>,
+        process: Option<(Tree, ChildStdin, watch::Receiver<bool>)>,
+    ) -> Arc<Run> {
+        let (tree, stdin, exited) = match process {
+            Some((tree, stdin, exited)) => (Some(tree), Some(stdin), exited),
+            None => (None, None, watch::channel(true).1),
+        };
+        Arc::new(Run {
+            db,
+            tree,
+            stdin: tokio::sync::Mutex::new(stdin),
+            state: Mutex::new(State {
+                readable: 0,
+                inputs: VecDeque::new(),
+                limit: None,
+                stopping: false,
+                done: false,
+                storage_error: false,
+            }),
+            emit,
+            exited,
+            readers: Mutex::new(vec![]),
+            reads: tokio::sync::RwLock::new(()),
+            retired: AtomicBool::new(false),
+            timeline: Arc::new(Mutex::new(TimelineCache::default())),
+        })
+    }
+
     pub fn readable(&self) -> u64 {
         self.state.lock().unwrap().readable
     }
@@ -114,10 +161,30 @@ impl Run {
         &self,
         f: impl FnOnce(&Path, u64) -> Res<T> + Send + 'static,
     ) -> Res<T> {
+        let _reading = self.reads.read().await;
+        if self.retired.load(Ordering::SeqCst) {
+            return Err("unknown run".into());
+        }
         let (db, n) = (self.db.clone(), self.readable());
         tokio::task::spawn_blocking(move || f(&db, n))
             .await
             .map_err(|e| e.to_string())?
+    }
+
+    /// `breakpoints` adds the `breakpoint` flag to every bucket. The per-step summary is shared
+    /// by all requests of the run, so a refresh reads only the steps that are new and
+    /// concurrent refreshes wait for one scan instead of repeating it.
+    pub async fn timeline(
+        &self,
+        buckets: u64,
+        breakpoints: Option<Vec<SourceLine>>,
+    ) -> Res<trace::Timeline> {
+        let cache = self.timeline.clone();
+        self.query(move |db, n| {
+            let mut cache = cache.lock().unwrap();
+            trace::get_timeline(db, n, buckets, breakpoints.as_deref(), &mut cache)
+        })
+        .await
     }
 
     /// Kills the process and everything it started. Safe after the process has exited.
@@ -127,20 +194,87 @@ impl Run {
         }
     }
 
-    /// Sends `done` unless it was already sent.
-    fn finish(&self, status: &str) {
+    /// Waits (bounded) until the process was reaped.
+    async fn wait_exit(&self) {
+        let mut exited = self.exited.clone();
+        let _ = tokio::time::timeout(EXIT_WAIT, exited.wait_for(|e| *e)).await;
+    }
+
+    /// Reports the end of a run that never had a process.
+    fn fail_now(&self, message: String) {
         let mut st = self.state.lock().unwrap();
-        if !st.done {
+        st.done = true;
+        (self.emit)(RunEvent::Error { message });
+        (self.emit)(RunEvent::done("error", 0));
+    }
+
+    /// Sends the one `done` event. Its `steps` is a fallback: the readable count is the number
+    /// of steps committed in the database, which can exceed what was announced (a commit
+    /// whose notice was lost) or fall short of what the tracer claims (a failed write).
+    /// Does nothing if `done` was sent already, or a stop is under way and this is not it.
+    async fn end(&self, mut done: RunEvent, by_stop: bool) {
+        {
+            let mut st = self.state.lock().unwrap();
+            if st.done || (st.stopping && !by_stop) {
+                return;
+            }
             st.done = true;
-            st.waiting = Waiting::Nothing;
-            (self.emit)(RunEvent::done(status, st.readable));
+            st.inputs.clear();
+            st.limit = None;
+        }
+        let db = self.db.clone();
+        let committed = tokio::task::spawn_blocking(move || trace::committed_steps(&db))
+            .await
+            .ok()
+            .and_then(Result::ok);
+        let mut st = self.state.lock().unwrap();
+        if let RunEvent::Done { status, steps, .. } = &mut done {
+            *steps = committed.unwrap_or(*steps);
+            st.readable = *steps;
+            if st.storage_error && status == "crashed" {
+                *status = "error".into();
+            }
+        }
+        (self.emit)(done);
+    }
+
+    /// Kills the process tree (always, so it also ends a pause or a program that outlived its
+    /// `done`), waits until it is gone and sends `stopped` unless `done` was sent.
+    pub async fn stop(&self) {
+        let finished = {
+            let mut st = self.state.lock().unwrap();
+            st.stopping |= !st.done;
+            st.done
+        };
+        self.kill_tree();
+        if !finished {
+            self.wait_exit().await;
+            self.end(RunEvent::done("stopped", self.readable()), true)
+                .await;
         }
     }
 
-    /// Always kills, so it also ends a pause or a program that outlived its `done`.
-    pub fn stop(&self) {
+    /// The run is replaced or closed: kills the tree, reaps the process, cancels the readers,
+    /// waits for the reads in flight and deletes the trace. Sends no event.
+    async fn retire(&self) {
+        {
+            let mut st = self.state.lock().unwrap();
+            st.stopping = true;
+            st.done = true;
+        }
+        self.retired.store(true, Ordering::SeqCst);
         self.kill_tree();
-        self.finish("stopped");
+        for reader in self.readers.lock().unwrap().drain(..) {
+            reader.abort();
+        }
+        self.wait_exit().await;
+        // Reads are bounded by the busy timeout of their connection.
+        let _ = tokio::time::timeout(CLEANUP_WAIT, self.reads.write()).await;
+        for suffix in ["", "-wal", "-shm"] {
+            let mut name = self.db.as_os_str().to_owned();
+            name.push(suffix);
+            delete_with_retry(Path::new(&name), |p: &Path| std::fs::remove_file(p)).await;
+        }
     }
 
     async fn write(&self, msg: Value) -> Res<()> {
@@ -155,38 +289,41 @@ impl Run {
         .map_err(|e| e.to_string())
     }
 
-    /// `None` is EOF.
+    /// Answers the oldest unanswered input request. `None` is EOF.
     pub async fn send_input(&self, value: Option<String>) -> Res<()> {
-        {
-            let mut st = self.state.lock().unwrap();
-            if st.waiting != Waiting::Input {
-                return Err("the run is not waiting for input".into());
-            }
-            st.waiting = Waiting::Nothing;
+        let id = self
+            .state
+            .lock()
+            .unwrap()
+            .inputs
+            .pop_front()
+            .ok_or("the run is not waiting for input")?;
+        let mut msg = json!({"t": "input", "value": value});
+        if let Some(id) = id {
+            msg["id"] = id.into();
         }
-        self.write(json!({"t": "input", "value": value})).await
+        self.write(msg).await
     }
 
     /// `limit` is an absolute step count: 0 or greater than the count of the pause.
     pub async fn continue_run(&self, limit: u64) -> Res<()> {
         {
             let mut st = self.state.lock().unwrap();
-            let Waiting::Limit(paused) = st.waiting else {
-                return Err("the run is not paused at the step limit".into());
-            };
+            let paused = st.limit.ok_or("the run is not paused at the step limit")?;
             if limit != 0 && limit <= paused {
                 return Err(format!("limit must be 0 or greater than {paused}"));
             }
-            st.waiting = Waiting::Nothing;
+            st.limit = None;
         }
         self.write(json!({"t": "continue", "limit": limit})).await
     }
 
     /// Applies one tracer message. The lock is held while emitting, so events keep their order.
-    fn handle(&self, msg: &Value) {
+    /// A message that ends the run returns its `done`, to be sent through `end`.
+    fn apply(&self, msg: &Value) -> Option<RunEvent> {
         let mut st = self.state.lock().unwrap();
-        if st.done {
-            return;
+        if st.done || st.stopping {
+            return None;
         }
         let steps = msg["steps"].as_u64();
         match (msg["t"].as_str(), steps) {
@@ -198,30 +335,43 @@ impl Run {
                         msg["version"]
                     ),
                 });
-                st.done = true;
-                (self.emit)(RunEvent::done("error", 0));
+                return Some(RunEvent::done("error", 0));
             }
             (Some("progress"), Some(steps)) => {
                 st.readable = steps;
                 (self.emit)(RunEvent::Progress { steps });
             }
+            (Some("storage_error"), Some(steps)) => {
+                st.readable = steps;
+                st.storage_error = true;
+                (self.emit)(RunEvent::Error {
+                    message: format!(
+                        "the trace could not be written: {}",
+                        msg["message"].as_str().unwrap_or("unknown error")
+                    ),
+                });
+            }
             (Some("input_request"), _) => {
-                st.waiting = Waiting::Input;
+                st.inputs.push_back(msg["id"].as_u64());
                 (self.emit)(RunEvent::InputRequest {
                     prompt: msg["prompt"].as_str().unwrap_or("").into(),
                 });
             }
             (Some("limit_reached"), Some(steps)) => {
-                st.waiting = Waiting::Limit(steps);
+                st.limit = Some(steps);
                 (self.emit)(RunEvent::LimitReached { steps });
             }
             (Some("done"), Some(steps)) => {
-                st.done = true;
-                st.waiting = Waiting::Nothing;
-                st.readable = steps;
                 let field = |k: &str| msg.get(k).cloned();
-                (self.emit)(RunEvent::Done {
-                    status: msg["status"].as_str().unwrap_or("error").into(),
+                let status: String = msg["status"].as_str().unwrap_or("error").into();
+                // After an error the tracer's count can include steps that were not written.
+                let steps = if status == "error" {
+                    st.readable
+                } else {
+                    steps
+                };
+                return Some(RunEvent::Done {
+                    status,
                     steps,
                     line: field("line"),
                     col: field("col"),
@@ -231,6 +381,7 @@ impl Run {
             }
             _ => {}
         }
+        None
     }
 }
 
@@ -238,11 +389,14 @@ async fn read_control(run: Arc<Run>, out: ChildStdout) {
     let mut lines = BufReader::new(out).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         if let Ok(msg) = serde_json::from_str::<Value>(&line) {
-            run.handle(&msg);
+            if let Some(done) = run.apply(&msg) {
+                run.end(done, false).await;
+            }
         }
     }
     // The channel closed: the process ended or crashed without `done`.
-    run.finish("crashed");
+    run.end(RunEvent::done("crashed", run.readable()), false)
+        .await;
 }
 
 /// Splits off the longest valid UTF-8 prefix, keeping a truncated trailing character.
@@ -271,12 +425,30 @@ async fn read_stderr(run: Arc<Run>, mut err: ChildStderr) {
     }
 }
 
-fn remove_trace(db: &Path) {
-    for suffix in ["", "-wal", "-shm"] {
-        let mut name = db.as_os_str().to_owned();
-        name.push(suffix);
-        let _ = std::fs::remove_file(name);
+/// Deletes with `delete`, retrying until `CLEANUP_WAIT` passed. On Windows a file that is
+/// still open fails to delete. What stays is removed by `cleanup_stale` at the next start.
+async fn delete_with_retry(path: &Path, delete: impl Fn(&Path) -> std::io::Result<()>) {
+    let deadline = tokio::time::Instant::now() + CLEANUP_WAIT;
+    loop {
+        match delete(path) {
+            Ok(()) => return,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(e) if tokio::time::Instant::now() >= deadline => {
+                eprintln!(
+                    "cannot delete {}, left for the next start: {e}",
+                    path.display()
+                );
+                return;
+            }
+            Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+        }
     }
+}
+
+/// The shutdown flag and the current run change together, under one lock.
+struct Lifecycle {
+    shutdown: bool,
+    current: Option<(u64, Arc<Run>)>,
 }
 
 pub struct Runner {
@@ -290,9 +462,11 @@ pub struct Runner {
     /// Serializes the creation of the app environment (startup task and `start`).
     env_lock: tokio::sync::Mutex<()>,
     next_id: AtomicU64,
-    current: Mutex<Option<(u64, Arc<Run>)>>,
+    life: Mutex<Lifecycle>,
     /// Serializes `start`, so two calls cannot leave two live runs.
     start_lock: tokio::sync::Mutex<()>,
+    /// Test seam: makes the containment of the next processes fail, as a Job Object error would.
+    pub fail_containment: AtomicBool,
 }
 
 impl Runner {
@@ -310,13 +484,17 @@ impl Runner {
             env_dir,
             env_lock: tokio::sync::Mutex::new(()),
             next_id: AtomicU64::new(1),
-            current: Mutex::new(None),
+            life: Mutex::new(Lifecycle {
+                shutdown: false,
+                current: None,
+            }),
             start_lock: tokio::sync::Mutex::new(()),
+            fail_containment: AtomicBool::new(false),
         }
     }
 
     pub fn get(&self, id: u64) -> Res<Arc<Run>> {
-        match &*self.current.lock().unwrap() {
+        match &self.life.lock().unwrap().current {
             Some((current, run)) if *current == id => Ok(run.clone()),
             _ => Err("unknown run".into()),
         }
@@ -335,24 +513,39 @@ impl Runner {
     }
 
     /// Closing the tab (TDD 5.3): kills the run (even after its `done`) and deletes its trace.
-    pub fn close(&self, id: u64) -> Res<()> {
-        self.get(id)?;
-        self.discard_current();
+    /// Takes the run only if it is still the current one.
+    pub async fn close(&self, id: u64) -> Res<()> {
+        let run = {
+            let mut life = self.life.lock().unwrap();
+            match life.current.take() {
+                Some((current, run)) if current == id => run,
+                other => {
+                    life.current = other;
+                    return Err("unknown run".into());
+                }
+            }
+        };
+        run.retire().await;
         Ok(())
     }
 
-    /// Kills the current run (even after its `done`) and deletes its trace.
-    fn discard_current(&self) {
-        if let Some((_, run)) = self.current.lock().unwrap().take() {
-            run.kill_tree();
-            remove_trace(&run.db);
+    /// App close: kill the run and delete the trace folder of this process. No start succeeds
+    /// afterwards.
+    pub async fn shutdown(&self) {
+        let run = {
+            let mut life = self.life.lock().unwrap();
+            life.shutdown = true;
+            life.current.take()
+        };
+        if let Some((_, run)) = run {
+            run.retire().await;
         }
+        let folder = self.runs_dir.join(std::process::id().to_string());
+        delete_with_retry(&folder, |p: &Path| std::fs::remove_dir_all(p)).await;
     }
 
-    /// App close: kill the run and delete the trace folder of this process.
-    pub fn shutdown(&self) {
-        self.discard_current();
-        let _ = std::fs::remove_dir_all(self.runs_dir.join(std::process::id().to_string()));
+    fn closing_error() -> String {
+        "the app is closing".into()
     }
 
     pub async fn start(
@@ -361,6 +554,9 @@ impl Runner {
         emit: impl Fn(RunEvent) + Send + Sync + 'static,
     ) -> Res<u64> {
         let _serial = self.start_lock.lock().await;
+        if self.life.lock().unwrap().shutdown {
+            return Err(Self::closing_error());
+        }
         for (name, path) in [("entry", &cfg.entry), ("root", &cfg.root)] {
             if !Path::new(path).is_absolute() {
                 return Err(format!("{name} must be an absolute path"));
@@ -376,62 +572,96 @@ impl Runner {
             return Err("interpreter must be an absolute path".into());
         }
 
-        self.discard_current();
+        let env = if Path::new(&cfg.interpreter) == self.app_python {
+            self.ensure_env().await
+        } else {
+            Ok(())
+        };
+        // The environment can take a while: shutdown may have come in the meantime.
+        let previous = {
+            let mut life = self.life.lock().unwrap();
+            if life.shutdown {
+                return Err(Self::closing_error());
+            }
+            life.current.take()
+        };
+        if let Some((_, previous)) = previous {
+            previous.retire().await;
+        }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let dir = self.runs_dir.join(std::process::id().to_string());
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let db = dir.join(format!("{id}.sqlite"));
+        // Unique among runs: the trace path holds the app pid, the run id and the cache folder.
+        let tag = db.to_string_lossy().into_owned();
 
-        let mut child = match self.spawn(&cfg, &db).await {
-            Ok(child) => child,
-            Err(message) => {
-                let run = Arc::new(Run {
-                    db,
-                    tree: None,
-                    stdin: tokio::sync::Mutex::new(None),
-                    state: Mutex::new(State {
-                        readable: 0,
-                        waiting: Waiting::Nothing,
-                        done: false,
-                    }),
-                    emit: Box::new(emit),
-                });
-                (run.emit)(RunEvent::Error { message });
-                run.finish("error");
-                *self.current.lock().unwrap() = Some((id, run));
-                return Ok(id);
-            }
-        };
-        let run = Arc::new(Run {
-            db,
-            tree: Tree::new(&child),
-            stdin: tokio::sync::Mutex::new(child.stdin.take()),
-            state: Mutex::new(State {
-                readable: 0,
-                waiting: Waiting::Nothing,
-                done: false,
-            }),
-            emit: Box::new(emit),
-        });
-        tokio::spawn(read_control(
-            run.clone(),
-            child.stdout.take().expect("piped stdout"),
-        ));
-        tokio::spawn(read_stderr(
-            run.clone(),
-            child.stderr.take().expect("piped stderr"),
-        ));
-        // Reaps the process; nothing waits for it.
-        tokio::spawn(async move { child.wait().await });
-        *self.current.lock().unwrap() = Some((id, run));
+        if let Some(mut child) = self.launch(id, &cfg, db, &tag, env, emit)? {
+            let _ = child.wait().await;
+        }
         Ok(id)
     }
 
-    async fn spawn(&self, cfg: &RunConfig, db: &Path) -> Res<tokio::process::Child> {
-        let interpreter = Path::new(&cfg.interpreter);
-        if interpreter == self.app_python {
-            self.ensure_env().await?;
+    /// Spawns the process and publishes the run, under the lock that shutdown takes, so a child
+    /// cannot appear after shutdown looked for it. Returns a process that was killed because
+    /// it could not be contained: the caller reaps it.
+    fn launch(
+        &self,
+        id: u64,
+        cfg: &RunConfig,
+        db: PathBuf,
+        tag: &str,
+        env: Res<()>,
+        emit: impl Fn(RunEvent) + Send + Sync + 'static,
+    ) -> Res<Option<tokio::process::Child>> {
+        let mut life = self.life.lock().unwrap();
+        if life.shutdown {
+            return Err(Self::closing_error());
         }
+        let mut reap = None;
+        let run = match env.and_then(|()| self.spawn(cfg, &db, tag)) {
+            Err(message) => failed_run(db, emit, message),
+            Ok(mut child) => match if self.fail_containment.load(Ordering::SeqCst) {
+                Err("injected failure".to_string())
+            } else {
+                Tree::new(&child, tag)
+            } {
+                // The process is not contained: it must not run, nor be left unreaped.
+                Err(e) => {
+                    let _ = child.start_kill();
+                    reap = Some(child);
+                    failed_run(db, emit, format!("cannot contain the tracer process: {e}"))
+                }
+                Ok(tree) => {
+                    let (exit, exited) = watch::channel(false);
+                    let stdin = child.stdin.take().expect("piped stdin");
+                    let run = Run::new(db, Box::new(emit), Some((tree, stdin, exited)));
+                    let control = tokio::spawn(read_control(
+                        run.clone(),
+                        child.stdout.take().expect("piped stdout"),
+                    ));
+                    let stderr = tokio::spawn(read_stderr(
+                        run.clone(),
+                        child.stderr.take().expect("piped stderr"),
+                    ));
+                    run.readers
+                        .lock()
+                        .unwrap()
+                        .extend([control.abort_handle(), stderr.abort_handle()]);
+                    // Reaps the process and tells whoever waits for it.
+                    tokio::spawn(async move {
+                        let _ = child.wait().await;
+                        let _ = exit.send(true);
+                    });
+                    run
+                }
+            },
+        };
+        life.current = Some((id, run));
+        Ok(reap)
+    }
+
+    fn spawn(&self, cfg: &RunConfig, db: &Path, tag: &str) -> Res<tokio::process::Child> {
+        let interpreter = Path::new(&cfg.interpreter);
         let mut cmd = Command::new(interpreter);
         pyenv::clean_python_env(&mut cmd);
         cmd.args(["-X", "utf8", "-u"])
@@ -458,6 +688,8 @@ impl Runner {
         cmd.arg("--").args(&cfg.args);
         // The tracer lives in the (possibly read-only) resource folder: no .pyc written there.
         cmd.env("PYTHONDONTWRITEBYTECODE", "1");
+        // Lets the Unix kill find descendants that left the process group.
+        cmd.env(TAG_VAR, tag);
         cmd.current_dir(&cfg.root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -465,11 +697,24 @@ impl Runner {
         // A group of its own, so the kill reaches every subprocess of the program.
         #[cfg(unix)]
         cmd.process_group(0);
+        // CREATE_NO_WINDOW | CREATE_SUSPENDED: `Tree::new` puts the process in its job before
+        // it runs a single instruction.
         #[cfg(windows)]
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        cmd.creation_flags(0x0800_0000 | 0x0000_0004);
         cmd.spawn()
             .map_err(|e| format!("cannot start {}: {e}", interpreter.display()))
     }
+}
+
+/// A run that failed before it had a process: `error`, then `done{error}`.
+fn failed_run(
+    db: PathBuf,
+    emit: impl Fn(RunEvent) + Send + Sync + 'static,
+    message: String,
+) -> Arc<Run> {
+    let run = Run::new(db, Box::new(emit), None);
+    run.fail_now(message);
+    run
 }
 
 /// Startup cleanup (TDD 5.3): deletes `runs/<pid>` folders of processes that are gone.
@@ -489,5 +734,58 @@ pub fn cleanup_stale(runs_dir: &Path) {
         if pid != std::process::id() && !process_alive(pid) {
             let _ = std::fs::remove_dir_all(entry.path());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::io::{Error, ErrorKind};
+
+    use super::*;
+
+    fn denied() -> Error {
+        Error::from(ErrorKind::PermissionDenied)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn delete_is_retried_until_it_works() {
+        let calls = Cell::new(0);
+        delete_with_retry(Path::new("x"), |_| {
+            calls.set(calls.get() + 1);
+            if calls.get() < 3 {
+                Err(denied())
+            } else {
+                Ok(())
+            }
+        })
+        .await;
+        assert_eq!(calls.get(), 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_missing_file_is_done_at_once() {
+        let calls = Cell::new(0);
+        delete_with_retry(Path::new("x"), |_| {
+            calls.set(calls.get() + 1);
+            Err(Error::from(ErrorKind::NotFound))
+        })
+        .await;
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn delete_gives_up_at_the_deadline() {
+        let calls = Cell::new(0);
+        let started = tokio::time::Instant::now();
+        delete_with_retry(Path::new("x"), |_| {
+            calls.set(calls.get() + 1);
+            Err(denied())
+        })
+        .await;
+        let waited = started.elapsed();
+        assert!(waited >= CLEANUP_WAIT && waited < CLEANUP_WAIT + Duration::from_millis(200));
+        // Retried every 50 ms all along, not just a few times.
+        assert!(calls.get() > 50, "{} calls", calls.get());
     }
 }

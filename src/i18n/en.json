@@ -42,7 +42,9 @@
     "readOnly": "Read-only while a trace is open. Editing discards it.",
     "editWarning": "Editing invalidates the trace. Discard it to edit?",
     "discardAndEdit": "Discard trace and edit",
-    "keepTrace": "Keep trace"
+    "keepTrace": "Keep trace",
+    "exception": "Exception",
+    "syntaxError": "SyntaxError"
   },
   "viz": {
     "empty": "Run the program to see its memory here.",
@@ -89,5 +91,20 @@
     "title": "Console",
     "empty": "The program output appears here.",
     "tracerOutput": "Tracer output"
+  },
+  "conflictDialog": {
+    "title": "File changed on disk",
+    "message": "{{name}} was changed outside Stepscope after it was opened. Reload it from disk, overwrite it with this version, or save this version as another file?",
+    "reload": "Reload from disk",
+    "overwrite": "Overwrite",
+    "saveAs": "Save as...",
+    "cancel": "Cancel"
+  },
+  "quitDialog": {
+    "title": "Unsaved changes",
+    "message": "Unsaved changes in: {{names}}. Save them before closing the window?",
+    "saveAll": "Save all",
+    "discard": "Don't save",
+    "cancel": "Cancel"
   }
 }

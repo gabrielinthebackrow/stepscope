@@ -9,7 +9,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime, State};
 
 use runner::{RunConfig, RunEvent, Runner};
-use trace::{FindQuery, Res};
+use trace::{FindQuery, Res, SourceLine};
 
 #[tauri::command]
 async fn start_run(
@@ -32,14 +32,14 @@ async fn get_app_interpreter(runner: State<'_, Runner>) -> Res<String> {
 
 #[tauri::command]
 async fn stop_run(runner: State<'_, Runner>, run_id: u64) -> Res<()> {
-    runner.get(run_id)?.stop();
+    runner.get(run_id)?.stop().await;
     Ok(())
 }
 
 /// Closing the tab: kills the run and deletes its trace.
 #[tauri::command]
 async fn close_run(runner: State<'_, Runner>, run_id: u64) -> Res<()> {
-    runner.close(run_id)
+    runner.close(run_id).await
 }
 
 #[tauri::command]
@@ -84,11 +84,9 @@ async fn get_timeline(
     runner: State<'_, Runner>,
     run_id: u64,
     buckets: u64,
+    breakpoints: Option<Vec<SourceLine>>,
 ) -> Res<trace::Timeline> {
-    runner
-        .get(run_id)?
-        .query(move |db, n| trace::get_timeline(db, n, buckets))
-        .await
+    runner.get(run_id)?.timeline(buckets, breakpoints).await
 }
 
 #[tauri::command]
@@ -145,7 +143,7 @@ fn setup<R: Runtime>(app: &AppHandle<R>, runs_dir: PathBuf, resources: PathBuf, 
 /// App close (TDD 5.3): kills the active run and deletes the traces.
 fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: &tauri::RunEvent) {
     if let tauri::RunEvent::Exit = event {
-        app.state::<Runner>().shutdown();
+        tauri::async_runtime::block_on(app.state::<Runner>().shutdown());
     }
 }
 

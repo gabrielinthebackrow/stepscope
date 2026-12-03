@@ -47,6 +47,7 @@ class Store:
     def __init__(self, path):
         self.lock = threading.RLock()
         self.step_count = 0
+        self.committed = 0  # steps in the last commit that succeeded
         self.exception_count = 0
         for suffix in ("", "-wal", "-shm"):
             try:
@@ -107,12 +108,17 @@ class Store:
 
     def commit(self):
         with self.lock:
-            for name, sql in WRITES:
-                rows = getattr(self, name)
-                if rows:
-                    self.conn.executemany(sql, rows)
-                    setattr(self, name, [])
-            self.conn.commit()
+            try:
+                for name, sql in WRITES:
+                    rows = getattr(self, name)
+                    if rows:
+                        self.conn.executemany(sql, rows)
+                        setattr(self, name, [])
+                self.conn.commit()
+            except sqlite3.Error:
+                self.conn.rollback()  # a half-written batch must not become visible
+                raise
+            self.committed = self.step_count
 
     def close(self):
         with self.lock:

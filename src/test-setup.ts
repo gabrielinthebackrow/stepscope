@@ -9,6 +9,10 @@ afterEach(cleanup);
 // The UI tests run without Tauri: the backend and the plugins are replaced (see test-support.ts).
 vi.mock("@/trace/client", () => ({ command: vi.fn(), startRun: vi.fn(), inTauri: true, isMock: false }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
+vi.mock("@tauri-apps/api/window", () => {
+  const win = { onCloseRequested: vi.fn(async () => () => undefined), destroy: vi.fn(async () => undefined) };
+  return { getCurrentWindow: () => win };
+});
 vi.mock("@tauri-apps/plugin-fs", () => ({ readTextFile: vi.fn(), writeTextFile: vi.fn() }));
 
 // jsdom has no canvas: a context that accepts every call (a test can replace it, see theme.test.ts).
