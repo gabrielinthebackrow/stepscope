@@ -1,0 +1,638 @@
+//! Queries on databases produced by the real tracer.
+mod common;
+
+use common::Harness;
+use serde_json::{json, Value};
+use stepscope_lib::trace::{self, Direction, FindQuery, SourceLine};
+
+const PROGRAM: &str = "\
+def f(x):
+    y = x + 1
+    return y
+total = 0
+for i in range(3):
+    total += f(i)
+print(total)
+";
+
+/// Every step of a finished run as `{idx, event, file_id, line, depth, ...}`.
+fn all_steps(db: &std::path::Path, n: u64) -> Vec<Value> {
+    let batch = trace::get_steps(db, n, 0, n).unwrap();
+    serde_json::from_value::<Vec<Value>>(serde_json::to_value(&batch).unwrap()["steps"].take())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn empty_results_before_the_first_progress() {
+    let missing = std::path::Path::new("/nonexistent/run.sqlite");
+    assert!(trace::get_steps(missing, 0, 0, 10).is_err());
+    assert_eq!(
+        serde_json::to_value(trace::get_output(missing, 0, 5, 0, 10).unwrap()).unwrap(),
+        json!({"chunks": [], "total": 0})
+    );
+    assert_eq!(
+        serde_json::to_value(trace::get_timeline(missing, 0, 10).unwrap()).unwrap(),
+        json!({"steps": 0, "buckets": []})
+    );
+    assert_eq!(
+        trace::find_step(missing, 0, &FindQuery::StepOver { from: 0 }).unwrap(),
+        None
+    );
+    assert_eq!(
+        serde_json::to_value(trace::get_calls(missing, 0, 0, 0, 10).unwrap()).unwrap(),
+        json!({"calls": [], "total": 0})
+    );
+    assert_eq!(
+        serde_json::to_value(trace::get_exceptions(missing, 0).unwrap()).unwrap(),
+        json!([])
+    );
+    assert_eq!(
+        serde_json::to_value(trace::get_files(missing, 0).unwrap()).unwrap(),
+        json!([])
+    );
+    assert!(trace::get_timeline(missing, 0, 0).is_err());
+}
+
+#[tokio::test]
+async fn get_steps_starts_at_the_keyframe_and_clamps() {
+    let h = Harness::new();
+    let (run, _) = h.finished("for i in range(300):\n    pass\n").await;
+    let n = run.readable();
+    assert!(n > 450);
+
+    let batch = serde_json::to_value(trace::get_steps(&run.db, n, 250, 260).unwrap()).unwrap();
+    assert_eq!(batch["keyframe_idx"], 200);
+    let steps = batch["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 60);
+    for (i, step) in steps.iter().enumerate() {
+        assert_eq!(step["idx"], 200 + i);
+        assert_eq!(step["keyframe"], i == 0);
+    }
+    assert!(steps[0]["data"]["frames"].is_array() && steps[0]["data"]["heap"].is_object());
+
+    let batch = serde_json::to_value(trace::get_steps(&run.db, n, 0, 1).unwrap()).unwrap();
+    assert_eq!(
+        (
+            batch["keyframe_idx"].as_u64(),
+            batch["steps"].as_array().unwrap().len()
+        ),
+        (Some(0), 1)
+    );
+    // `to` is clamped to the readable steps.
+    let batch =
+        serde_json::to_value(trace::get_steps(&run.db, n, n - 2, n + 100).unwrap()).unwrap();
+    assert_eq!(
+        batch["steps"].as_array().unwrap().last().unwrap()["idx"],
+        n - 1
+    );
+    // Steps past the readable count are never read.
+    let batch = serde_json::to_value(trace::get_steps(&run.db, 10, 0, 50).unwrap()).unwrap();
+    assert_eq!(batch["steps"].as_array().unwrap().len(), 10);
+
+    assert!(trace::get_steps(&run.db, n, 5, 5).is_err());
+    assert!(trace::get_steps(&run.db, n, 6, 5).is_err());
+    assert!(trace::get_steps(&run.db, n, n, n + 1).is_err());
+}
+
+#[tokio::test]
+async fn step_payload_is_the_decompressed_state() {
+    let h = Harness::new();
+    let (run, _) = h.finished("a = [1, 2]\nb = a\n").await;
+    let n = run.readable();
+    let steps = all_steps(&run.db, n);
+    let last = &steps[n as usize - 1];
+    // Step 0 is a keyframe with the module frame; later steps are deltas.
+    assert_eq!(steps[0]["data"]["frames"][0]["name"], "<module>");
+    assert_eq!(last["keyframe"], false);
+    let sets = steps.iter().filter_map(|s| s["data"].get("fset")).count();
+    assert!(sets > 0);
+}
+
+#[tokio::test]
+async fn output_is_paginated_and_filtered_by_step() {
+    let h = Harness::new();
+    let (run, _) = h.finished("print('a')\nprint('b')\nprint('c')\n").await;
+    let n = run.readable();
+    let page = |upto, offset, limit| {
+        serde_json::to_value(trace::get_output(&run.db, n, upto, offset, limit).unwrap()).unwrap()
+    };
+
+    let all = page(n, 0, 100);
+    assert_eq!(all["total"], 3);
+    let texts: Vec<_> = all["chunks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["text"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(texts, ["a\n", "b\n", "c\n"]);
+    assert_eq!(all["chunks"][0]["stream"], 1);
+
+    let second = page(n, 1, 1);
+    assert_eq!(
+        (
+            second["total"].as_u64(),
+            second["chunks"][0]["text"].as_str()
+        ),
+        (Some(3), Some("b\n"))
+    );
+    // Chunks of later steps are left out and `total` follows `upto`.
+    let first_step = all["chunks"][0]["step"].as_u64().unwrap();
+    assert_eq!(page(first_step, 0, 100)["total"], 1);
+    assert_eq!(page(0, 0, 100)["total"], 0);
+}
+
+#[tokio::test]
+async fn pages_are_capped_at_10000() {
+    let h = Harness::new();
+    let source = "def f():\n    pass\nfor i in range(10005):\n    f()\n    print(i)\n";
+    let (run, _) = h.finished(source).await;
+    let n = run.readable();
+    let out = serde_json::to_value(trace::get_output(&run.db, n, n, 0, 50_000).unwrap()).unwrap();
+    // A timed commit can split the two writes of one print, so the chunk count is not exact.
+    assert!(out["total"].as_u64().unwrap() >= 10005);
+    assert_eq!(out["chunks"].as_array().unwrap().len(), 10_000);
+    let calls = serde_json::to_value(trace::get_calls(&run.db, n, 1, 0, 50_000).unwrap()).unwrap();
+    assert_eq!(
+        (
+            calls["total"].as_u64(),
+            calls["calls"].as_array().unwrap().len()
+        ),
+        (Some(10005), 10_000)
+    );
+}
+
+#[tokio::test]
+async fn timeline_buckets() {
+    let h = Harness::new();
+    let source = "def f():\n    print('x')\n    raise ValueError('boom')\nf()\n";
+    let (run, _) = h.finished(source).await;
+    let n = run.readable();
+    let steps = all_steps(&run.db, n);
+
+    let t = serde_json::to_value(trace::get_timeline(&run.db, n, 1000).unwrap()).unwrap();
+    // One bucket per step when there are fewer steps than buckets.
+    assert_eq!(
+        (
+            t["steps"].as_u64(),
+            t["buckets"].as_array().unwrap().len() as u64
+        ),
+        (Some(n), n)
+    );
+    for (step, bucket) in steps.iter().zip(t["buckets"].as_array().unwrap()) {
+        assert_eq!(bucket["max_depth"], step["depth"]);
+        assert_eq!(bucket["call"], step["event"] == 0);
+        assert_eq!(
+            bucket["exception"],
+            step["event"] == 3 || step["event"] == 4
+        );
+    }
+    assert_eq!(
+        t["buckets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|b| b["output"] == true)
+            .count(),
+        2
+    ); // print and the traceback on stderr
+
+    let t = serde_json::to_value(trace::get_timeline(&run.db, n, 2).unwrap()).unwrap();
+    let buckets = t["buckets"].as_array().unwrap();
+    assert_eq!(buckets.len(), 2);
+    let half = (n / 2) as usize;
+    for (i, range) in [0..half, half..n as usize].into_iter().enumerate() {
+        let depth = steps[range.clone()]
+            .iter()
+            .map(|s| s["depth"].as_u64().unwrap())
+            .max()
+            .unwrap();
+        assert_eq!(buckets[i]["max_depth"], depth);
+        assert_eq!(
+            buckets[i]["exception"],
+            steps[range]
+                .iter()
+                .any(|s| s["event"] == 3 || s["event"] == 4)
+        );
+    }
+    assert!(trace::get_timeline(&run.db, n, 0).is_err());
+}
+
+#[tokio::test]
+async fn find_step_matches_a_scan_of_all_steps() {
+    let h = Harness::new();
+    let (run, _) = h.finished(PROGRAM).await;
+    let n = run.readable();
+    let steps = all_steps(&run.db, n);
+    let at = |i: usize, k: &str| steps[i][k].as_i64().unwrap();
+    let file_id = at(0, "file_id");
+    let find = |q: FindQuery| trace::find_step(&run.db, n, &q).unwrap();
+
+    let bp = |lines: &[i64]| {
+        lines
+            .iter()
+            .map(|&line| SourceLine { file_id, line })
+            .collect::<Vec<_>>()
+    };
+    for from in 0..n + 2 {
+        let f = from as usize;
+        let earlier = || (0..n as usize).filter(move |&j| j < f);
+        let later = || (0..n as usize).filter(move |&j| j > f);
+        let is_line = |j: &usize, lines: &[i64]| {
+            at(*j, "event") == 1 && at(*j, "file_id") == file_id && lines.contains(&at(*j, "line"))
+        };
+
+        for lines in [vec![2], vec![6], vec![2, 6], vec![99], vec![]] {
+            let expect_next = later().find(|j| is_line(j, &lines)).map(|j| j as u64);
+            let expect_prev = earlier().rfind(|j| is_line(j, &lines)).map(|j| j as u64);
+            assert_eq!(
+                find(FindQuery::Breakpoint {
+                    direction: Direction::Next,
+                    breakpoints: bp(&lines),
+                    from
+                }),
+                expect_next,
+                "breakpoint next {lines:?} from {from}"
+            );
+            assert_eq!(
+                find(FindQuery::Breakpoint {
+                    direction: Direction::Prev,
+                    breakpoints: bp(&lines),
+                    from
+                }),
+                expect_prev,
+                "breakpoint prev {lines:?} from {from}"
+            );
+            if let [line] = lines[..] {
+                assert_eq!(
+                    find(FindQuery::Line {
+                        direction: Direction::Next,
+                        file_id,
+                        line,
+                        from
+                    }),
+                    expect_next,
+                    "line next {line} from {from}"
+                );
+                assert_eq!(
+                    find(FindQuery::Line {
+                        direction: Direction::Prev,
+                        file_id,
+                        line,
+                        from
+                    }),
+                    expect_prev,
+                    "line prev {line} from {from}"
+                );
+            }
+        }
+        if f < n as usize {
+            let depth = at(f, "depth");
+            assert_eq!(
+                find(FindQuery::StepOver { from }),
+                later().find(|&j| at(j, "depth") <= depth).map(|j| j as u64),
+                "step over from {from}"
+            );
+            assert_eq!(
+                find(FindQuery::StepOut { from }),
+                later().find(|&j| at(j, "depth") < depth).map(|j| j as u64),
+                "step out from {from}"
+            );
+        } else {
+            assert_eq!(find(FindQuery::StepOver { from }), None);
+            assert_eq!(find(FindQuery::StepOut { from }), None);
+        }
+    }
+    // The inner line (2) runs three times: next/prev walk through them.
+    let hits: Vec<u64> = (0..n)
+        .filter(|&j| at(j as usize, "event") == 1 && at(j as usize, "line") == 2)
+        .collect();
+    assert_eq!(hits.len(), 3);
+    assert_eq!(
+        find(FindQuery::Line {
+            direction: Direction::Next,
+            file_id,
+            line: 2,
+            from: hits[0]
+        }),
+        Some(hits[1])
+    );
+    assert_eq!(
+        find(FindQuery::Line {
+            direction: Direction::Prev,
+            file_id,
+            line: 2,
+            from: hits[2]
+        }),
+        Some(hits[1])
+    );
+    // Step out of the first call of f leaves it, step over a call line skips the body.
+    let call = (0..n)
+        .find(|&j| at(j as usize, "event") == 0 && at(j as usize, "depth") == 2)
+        .unwrap();
+    assert!(find(FindQuery::StepOut { from: call + 1 }).unwrap() > call + 1);
+    assert_eq!(
+        at(
+            find(FindQuery::StepOver { from: call - 1 }).unwrap() as usize,
+            "depth"
+        ),
+        1
+    );
+}
+
+#[tokio::test]
+async fn calls_tree_files_and_exceptions() {
+    let h = Harness::new();
+    let source = "\
+def f(x):
+    return x + 1
+def boom():
+    raise KeyError('k')
+try:
+    boom()
+except KeyError:
+    pass
+f(1)
+f(2)
+raise ValueError('final')
+";
+    let (run, _) = h.finished(source).await;
+    let n = run.readable();
+
+    let root = serde_json::to_value(trace::get_calls(&run.db, n, 0, 0, 10).unwrap()).unwrap();
+    assert_eq!(root["total"], 1);
+    assert_eq!(
+        (
+            root["calls"][0]["id"].as_u64(),
+            root["calls"][0]["func"].as_str()
+        ),
+        (Some(1), Some("<module>"))
+    );
+    assert_eq!(root["calls"][0]["child_count"], 3);
+    let kids = serde_json::to_value(trace::get_calls(&run.db, n, 1, 1, 10).unwrap()).unwrap();
+    assert_eq!(kids["total"], 3);
+    let names: Vec<_> = kids["calls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["func"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["f", "f"]);
+    assert_eq!(kids["calls"][0]["ret"], "2");
+    assert!(kids["calls"][0]["end_step"].is_u64() && kids["calls"][0]["child_count"] == 0);
+
+    let files = serde_json::to_value(trace::get_files(&run.db, n).unwrap()).unwrap();
+    assert_eq!(files.as_array().unwrap().len(), 1);
+    assert!(files[0]["path"].as_str().unwrap().ends_with("main.py"));
+    assert_eq!(files[0]["source"], source);
+
+    let rows = serde_json::to_value(trace::get_exceptions(&run.db, n).unwrap()).unwrap();
+    let rows = rows.as_array().unwrap();
+    assert!(rows
+        .iter()
+        .any(|r| r["type"] == "KeyError" && r["caught"] == true));
+    let last = rows.last().unwrap();
+    assert_eq!(
+        (
+            last["type"].as_str(),
+            last["message"].as_str(),
+            last["caught"].as_bool()
+        ),
+        (Some("ValueError"), Some("final"), Some(false))
+    );
+    assert!(last["traceback"].as_str().unwrap().contains("ValueError"));
+    // Rows of steps past the readable count are left out.
+    let early = serde_json::to_value(trace::get_exceptions(&run.db, 5).unwrap()).unwrap();
+    assert_eq!(early, json!([]));
+}
+
+#[test]
+fn bucket_boundaries_follow_the_floor_formula() {
+    // Same arithmetic as docs/ipc.md: bucket i covers [floor(i*n/nb), floor((i+1)*n/nb)).
+    for n in 1..60u64 {
+        for nb in 1..=n {
+            let mut seen = vec![];
+            for i in 0..nb {
+                let (start, end) = (i * n / nb, (i + 1) * n / nb);
+                seen.extend((start..end).map(|idx| (idx, i)));
+            }
+            assert_eq!(seen.len() as u64, n);
+            for (idx, i) in seen {
+                assert_eq!(
+                    trace::bucket_of(idx, n, nb) as u64,
+                    i,
+                    "n={n} nb={nb} idx={idx}"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn queries_only_see_the_readable_steps() {
+    let h = Harness::new();
+    let source = "def f(x):\n    print(x)\n    return x\nfor i in range(5):\n    f(i)\n";
+    let (run, _) = h.finished(source).await;
+    let full = run.readable();
+    let half = full / 2;
+    let file_id = all_steps(&run.db, full)[0]["file_id"].as_i64().unwrap();
+
+    // calls: rows and total follow start_step < n.
+    let all = serde_json::to_value(trace::get_calls(&run.db, full, 1, 0, 100).unwrap()).unwrap();
+    let visible = all["calls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["start_step"].as_u64().unwrap() < half)
+        .count();
+    assert!(visible > 0 && visible < 5);
+    let part = serde_json::to_value(trace::get_calls(&run.db, half, 1, 0, 100).unwrap()).unwrap();
+    assert_eq!(
+        (
+            part["total"].as_u64(),
+            part["calls"].as_array().unwrap().len()
+        ),
+        (Some(visible as u64), visible)
+    );
+    let root = serde_json::to_value(trace::get_calls(&run.db, half, 0, 0, 100).unwrap()).unwrap();
+    assert_eq!(root["calls"][0]["child_count"], visible as u64);
+
+    // timeline: only steps below n are counted.
+    let t = serde_json::to_value(trace::get_timeline(&run.db, half, 10_000).unwrap()).unwrap();
+    assert_eq!(
+        (
+            t["steps"].as_u64(),
+            t["buckets"].as_array().unwrap().len() as u64
+        ),
+        (Some(half), half)
+    );
+
+    // output: only chunks of steps below n.
+    let out_all =
+        serde_json::to_value(trace::get_output(&run.db, full, full, 0, 100).unwrap()).unwrap();
+    let expected = out_all["chunks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["step"].as_u64().unwrap() < half)
+        .count();
+    assert!(expected > 0 && expected < 5);
+    let out =
+        serde_json::to_value(trace::get_output(&run.db, half, full, 0, 100).unwrap()).unwrap();
+    assert_eq!(
+        (
+            out["total"].as_u64(),
+            out["chunks"].as_array().unwrap().len()
+        ),
+        (Some(expected as u64), expected)
+    );
+
+    // find_step never returns a step at or past n.
+    let all_lines: Vec<SourceLine> = (1..=5).map(|line| SourceLine { file_id, line }).collect();
+    let bp = |direction, from| FindQuery::Breakpoint {
+        direction,
+        breakpoints: all_lines.clone(),
+        from,
+    };
+    assert!(
+        trace::find_step(&run.db, full, &bp(Direction::Next, half - 1))
+            .unwrap()
+            .unwrap()
+            >= half
+    );
+    assert_eq!(
+        trace::find_step(&run.db, half, &bp(Direction::Next, half - 1)).unwrap(),
+        None
+    );
+    for from in 0..half {
+        let queries = [
+            FindQuery::StepOver { from },
+            FindQuery::StepOut { from },
+            bp(Direction::Next, from),
+            bp(Direction::Prev, from + half),
+            FindQuery::Line {
+                direction: Direction::Next,
+                file_id,
+                line: 2,
+                from,
+            },
+        ];
+        for q in &queries {
+            let found = trace::find_step(&run.db, half, q).unwrap();
+            assert!(found.is_none_or(|i| i < half), "{q:?} -> {found:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn multi_file_project_keeps_files_apart() {
+    let h = Harness::new();
+    std::fs::write(
+        h.root().join("util.py"),
+        "def work():\n    a = 1\n    b = 2\n",
+    )
+    .unwrap();
+    let (run, _) = h.finished("import util\nx = 1\nutil.work()\ny = 2\n").await;
+    // Both files execute line 3: "util.work()" in main.py and "b = 2" in util.py.
+    let n = run.readable();
+    let files = serde_json::to_value(trace::get_files(&run.db, n).unwrap()).unwrap();
+    let files = files.as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    let id_of = |name: &str| {
+        files
+            .iter()
+            .find(|f| f["path"].as_str().unwrap().ends_with(name))
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let (main_id, util_id) = (id_of("main.py"), id_of("util.py"));
+    assert_ne!(main_id, util_id);
+    let util = files.iter().find(|f| f["id"] == util_id).unwrap();
+    assert!(util["source"].as_str().unwrap().contains("def work()"));
+
+    let steps = all_steps(&run.db, n);
+    let hits = |file: i64, line: i64| -> Vec<u64> {
+        steps
+            .iter()
+            .filter(|s| s["event"] == 1 && s["file_id"] == file && s["line"] == line)
+            .map(|s| s["idx"].as_u64().unwrap())
+            .collect()
+    };
+    let (main3, util3) = (hits(main_id, 3), hits(util_id, 3));
+    assert_eq!((main3.len(), util3.len()), (1, 1));
+    assert!(main3[0] < util3[0]);
+
+    let find = |q: FindQuery| trace::find_step(&run.db, n, &q).unwrap();
+    let line = |direction, file_id, from| FindQuery::Line {
+        direction,
+        file_id,
+        line: 3,
+        from,
+    };
+    assert_eq!(find(line(Direction::Next, util_id, 0)), Some(util3[0]));
+    assert_eq!(find(line(Direction::Next, main_id, 0)), Some(main3[0]));
+    assert_eq!(find(line(Direction::Prev, util_id, n - 1)), Some(util3[0]));
+    assert_eq!(find(line(Direction::Next, util_id, util3[0])), None);
+    assert_eq!(find(line(Direction::Next, 99, 0)), None);
+
+    let both = vec![
+        SourceLine {
+            file_id: main_id,
+            line: 3,
+        },
+        SourceLine {
+            file_id: util_id,
+            line: 3,
+        },
+    ];
+    let bp = |direction, from| FindQuery::Breakpoint {
+        direction,
+        breakpoints: both.clone(),
+        from,
+    };
+    assert_eq!(find(bp(Direction::Next, 0)), Some(main3[0]));
+    assert_eq!(find(bp(Direction::Next, main3[0])), Some(util3[0]));
+    assert_eq!(find(bp(Direction::Prev, n - 1)), Some(util3[0]));
+    assert_eq!(find(bp(Direction::Prev, util3[0])), Some(main3[0]));
+}
+
+#[tokio::test]
+async fn nothing_is_readable_at_n_0_even_when_the_file_has_rows() {
+    // The tracer creates the file before its first progress: here it already holds everything.
+    let h = Harness::new();
+    let (run, _) = h.finished("def f():\n    print('x')\n    raise KeyError('k')\ntry:\n    f()\nexcept KeyError:\n    pass\n").await;
+    let n = run.readable();
+    assert!(run.db.exists() && n > 0);
+    let full = serde_json::to_value(trace::get_output(&run.db, n, n, 0, 10).unwrap()).unwrap();
+    assert!(full["total"].as_u64().unwrap() > 0);
+    assert!(!trace::get_files(&run.db, n).unwrap().is_empty());
+    assert!(!trace::get_exceptions(&run.db, n).unwrap().is_empty());
+
+    let db = &run.db;
+    assert_eq!(
+        serde_json::to_value(trace::get_output(db, 0, 5, 0, 10).unwrap()).unwrap(),
+        json!({"chunks": [], "total": 0})
+    );
+    assert_eq!(
+        serde_json::to_value(trace::get_files(db, 0).unwrap()).unwrap(),
+        json!([])
+    );
+    assert_eq!(
+        serde_json::to_value(trace::get_exceptions(db, 0).unwrap()).unwrap(),
+        json!([])
+    );
+    assert_eq!(
+        serde_json::to_value(trace::get_calls(db, 0, 0, 0, 10).unwrap()).unwrap(),
+        json!({"calls": [], "total": 0})
+    );
+    assert_eq!(
+        serde_json::to_value(trace::get_timeline(db, 0, 4).unwrap()).unwrap(),
+        json!({"steps": 0, "buckets": []})
+    );
+    assert_eq!(
+        trace::find_step(db, 0, &FindQuery::StepOver { from: 0 }).unwrap(),
+        None
+    );
+    assert!(trace::get_steps(db, 0, 0, 5).is_err());
+}

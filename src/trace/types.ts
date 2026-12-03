@@ -22,10 +22,11 @@ export interface InlineValue {
    */
   v: null | boolean | number | string;
   /**
-   * `"int"`: integer beyond +-2^53. `"obj"`: an attribute of an `opaque` object that is not a
+   * `"int"`: integer beyond +-2^53. `"float"`: a float with an integral value (JSON writes `5.0`
+   * as `5`, so it is tagged to stay distinguishable from the int `5`). `"obj"`: an attribute of an `opaque` object that is not a
    * primitive, including an int beyond 2^53 (`"<int>"`) and a non-finite float (`"<float>"`).
    */
-  t?: "int" | "obj";
+  t?: "int" | "float" | "obj";
   /** Real length: digit count (sign included) for `t: "int"`, char count for a cut string. */
   len?: number;
 }
@@ -382,6 +383,8 @@ export type RunEvent =
 export interface Commands {
   start_run: { args: { cfg: RunConfig; onEvent: Channel<RunEvent> }; result: RunId };
   stop_run: { args: { runId: RunId }; result: null };
+  /** Kills the run and deletes its trace: the run id is invalid afterwards. */
+  close_run: { args: { runId: RunId }; result: null };
   /** `null` means EOF. */
   send_input: { args: { runId: RunId; value: string | null }; result: null };
   /** `limit` is an absolute step count: 0 (none) or greater than the step count of the pause. */
@@ -402,6 +405,8 @@ export interface Commands {
   };
   get_exceptions: { args: { runId: RunId }; result: ExceptionRow[] };
   get_files: { args: { runId: RunId }; result: TraceFile[] };
+  /** Absolute path of the app environment's Python: the default `RunConfig.interpreter`. */
+  get_app_interpreter: { args: Record<never, never>; result: string };
 }
 
 /** Reserved names, not implemented yet. Shapes are defined when the feature lands. */

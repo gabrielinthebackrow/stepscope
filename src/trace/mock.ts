@@ -1,0 +1,190 @@
+// Dev-only backend: serves fixtures/traces through the same interface as the Rust core.
+// It is loaded only when window.__TAURI_INTERNALS__ is absent in a dev build, and it answers
+// like docs/ipc.md describes (readable steps, empty results before the first progress, ...).
+import type { Backend } from "./client";
+import type { RawFixture } from "./fixtures";
+import type {
+  CallsPage,
+  Commands,
+  ExceptionRow,
+  FindQuery,
+  OutputPage,
+  RunEvent,
+  RunId,
+  StepBatch,
+  StepRecord,
+  Timeline,
+  TraceFile,
+} from "./types";
+
+function fail(message: string): never {
+  // Commands reject with plain strings.
+  throw message;
+}
+
+/** The read-only commands over one fixture, with `n` readable steps. */
+export class FixtureTrace {
+  n: number;
+
+  constructor(readonly fx: RawFixture) {
+    this.n = fx.steps.length;
+  }
+
+  getSteps(from: number, to: number): StepBatch {
+    if (from >= to || from >= this.n) fail("invalid range");
+    let kf = from;
+    while (kf > 0 && !this.fx.steps[kf]?.keyframe) kf -= 1;
+    const steps = this.fx.steps
+      .slice(kf, Math.min(to, this.n))
+      .map((s) => ({ ...s, keyframe: s.keyframe === 1 }) as StepRecord);
+    return { keyframe_idx: kf, steps };
+  }
+
+  getOutput(upto: number, offset: number, limit: number): OutputPage {
+    const all = this.fx.output.filter((o) => o.step <= upto && o.step < this.n);
+    const chunks = all.slice(offset, offset + Math.min(limit, 10000)) as OutputPage["chunks"];
+    return { chunks, total: all.length };
+  }
+
+  getTimeline(buckets: number): Timeline {
+    if (buckets === 0) fail("buckets must be > 0");
+    const n = this.n;
+    if (n === 0) return { steps: 0, buckets: [] };
+    const m = Math.min(buckets, n);
+    const withOutput = new Set(this.fx.output.map((o) => o.step));
+    const out: Timeline["buckets"] = [];
+    for (let i = 0; i < m; i++) {
+      const b = { max_depth: 0, exception: false, output: false, call: false };
+      for (let s = Math.floor((i * n) / m); s < Math.floor(((i + 1) * n) / m); s++) {
+        const st = this.fx.steps[s];
+        if (!st) continue;
+        b.max_depth = Math.max(b.max_depth, st.depth);
+        b.exception ||= st.event === 3 || st.event === 4;
+        b.call ||= st.event === 0;
+        b.output ||= withOutput.has(s);
+      }
+      out.push(b);
+    }
+    return { steps: n, buckets: out };
+  }
+
+  findStep(q: FindQuery): number | null {
+    const steps = this.fx.steps.slice(0, this.n);
+    const from = steps[q.from];
+    if (!from) return null;
+    const hit = (i: number): boolean => {
+      const s = steps[i];
+      if (!s) return false;
+      switch (q.kind) {
+        case "line":
+          return s.event === 1 && s.file_id === q.file_id && s.line === q.line;
+        case "breakpoint":
+          return s.event === 1 && q.breakpoints.some((b) => b.file_id === s.file_id && b.line === s.line);
+        case "step_over":
+          return s.depth <= from.depth;
+        case "step_out":
+          return s.depth < from.depth;
+      }
+    };
+    const dir = "direction" in q && q.direction === "prev" ? -1 : 1;
+    for (let i = q.from + dir; i >= 0 && i < steps.length; i += dir) if (hit(i)) return i;
+    return null;
+  }
+
+  getCalls(parent: number, offset: number, limit: number): CallsPage {
+    const visible = this.fx.calls.filter((c) => (c.start_step as number) < this.n);
+    const children = visible.filter((c) => c.parent === parent);
+    const calls = children.slice(offset, offset + Math.min(limit, 10000)).map((c) => ({
+      ...c,
+      child_count: visible.filter((k) => k.parent === c.id).length,
+    }));
+    return { calls: calls as CallsPage["calls"], total: children.length };
+  }
+
+  getExceptions(): ExceptionRow[] {
+    return this.fx.exceptions
+      .filter((e) => e.step < this.n)
+      .map((e) => ({ ...e, caught: e.caught === 1 }));
+  }
+
+  getFiles(): TraceFile[] {
+    return this.n === 0 ? [] : this.fx.files;
+  }
+}
+
+const loaders = import.meta.glob<RawFixture>("../../fixtures/traces/*.json", { import: "default" });
+
+/** Fixture chosen with `?fixture=<name>` in the dev URL (default: recursion). */
+export async function loadDevFixture(): Promise<RawFixture> {
+  const name = new URLSearchParams(location.search).get("fixture") ?? "recursion";
+  const load = loaders[`../../fixtures/traces/${name}.json`];
+  if (!load) fail(`unknown fixture ${name}`);
+  return load();
+}
+
+/** Progress arrives in a few chunks, to exercise the live growth of a run (F8). */
+const CHUNKS = 6;
+const CHUNK_MS = 150;
+
+export function createMockBackend(): Backend {
+  let nextId: RunId = 1;
+  let run: { id: RunId; trace: FixtureTrace; timer: number; finished: boolean; emit: (e: RunEvent) => void } | null =
+    null;
+
+  const current = (runId: RunId): FixtureTrace => {
+    if (!run || run.id !== runId) fail("unknown run");
+    return run.trace;
+  };
+
+  const finish = (status: "stopped" | "fromFixture"): void => {
+    if (!run || run.finished) return;
+    run.finished = true;
+    clearInterval(run.timer);
+    const done = run.trace.fx.messages.find((m) => m.t === "done");
+    if (status === "fromFixture" && done) run.emit({ ...done, steps: run.trace.n } as RunEvent);
+    else run.emit({ t: "done", status: "stopped", steps: run.trace.n });
+  };
+
+  const handlers: { [C in keyof Commands]: (a: Commands[C]["args"]) => Promise<Commands[C]["result"]> } = {
+    async start_run({ onEvent }) {
+      if (run) finish("stopped");
+      const trace = new FixtureTrace(await loadDevFixture());
+      const total = trace.n;
+      trace.n = 0;
+      const id = nextId++;
+      const emit = (e: RunEvent): void => onEvent.onmessage(e);
+      const step = Math.max(1, Math.ceil(total / CHUNKS));
+      const timer = window.setInterval(() => {
+        trace.n = Math.min(total, trace.n + step);
+        emit({ t: "progress", steps: trace.n });
+        if (trace.n === total) finish("fromFixture");
+      }, CHUNK_MS);
+      run = { id, trace, timer, finished: false, emit };
+      if (total === 0) window.setTimeout(() => finish("fromFixture"), 0);
+      return id;
+    },
+    async stop_run({ runId }) {
+      current(runId);
+      finish("stopped");
+      return null;
+    },
+    async close_run({ runId }) {
+      current(runId);
+      finish("stopped");
+      run = null;
+      return null;
+    },
+    send_input: () => Promise.reject("send_input is not available in the dev mock"),
+    continue_run: () => Promise.reject("continue_run is not available in the dev mock"),
+    get_steps: async ({ runId, from, to }) => current(runId).getSteps(from, to),
+    get_output: async ({ runId, upto, offset, limit }) => current(runId).getOutput(upto, offset, limit),
+    get_timeline: async ({ runId, buckets }) => current(runId).getTimeline(buckets),
+    find_step: async ({ runId, query }) => current(runId).findStep(query),
+    get_calls: async ({ runId, parent, offset, limit }) => current(runId).getCalls(parent, offset, limit),
+    get_exceptions: async ({ runId }) => current(runId).getExceptions(),
+    get_files: async ({ runId }) => current(runId).getFiles(),
+    get_app_interpreter: async () => "/usr/bin/python3",
+  };
+
+  return (cmd, args) => handlers[cmd](args as never) as never;
+}

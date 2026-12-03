@@ -1,0 +1,824 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import "@/i18n";
+import { resetApp } from "@/test-support";
+import { useApp } from "@/store";
+import { fixtures } from "@/trace/fixtures";
+import { FixtureTrace } from "@/trace/mock";
+import { reconstruct, type Snapshot } from "@/trace/reconstruct";
+import type { Frame, HeapObject, State, Value } from "@/trace/types";
+import { Viz } from "./Viz";
+
+beforeAll(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe(): void {}
+      disconnect(): void {}
+    },
+  );
+  if (typeof DOMRect === "undefined") {
+    vi.stubGlobal(
+      "DOMRect",
+      class {
+        constructor(public x = 0, public y = 0, public width = 0, public height = 0) {}
+      },
+    );
+  }
+  HTMLElement.prototype.setPointerCapture = vi.fn();
+});
+
+beforeEach(() => resetApp());
+
+function snapshots(name: string): Snapshot[] {
+  const fx = fixtures.find((f) => f.name === name);
+  if (!fx) throw new Error(`missing fixture ${name}`);
+  const t = new FixtureTrace(fx);
+  return reconstruct(t.getSteps(0, t.n), 0);
+}
+
+const frame = (vars: Record<string, Value>, extra: Partial<Frame> = {}): Frame => ({
+  fid: 1,
+  name: "<module>",
+  file_id: 0,
+  line: 1,
+  vars,
+  ...extra,
+});
+
+function snap(state: State, idx = 0): Snapshot {
+  return { meta: { idx }, state } as unknown as Snapshot;
+}
+
+function show(s: Snapshot, prev: Snapshot | null = null) {
+  useApp.setState({ snap: s, prev, run: { id: 1, files: [] } as never, cur: s.meta.idx });
+  return render(<Viz />);
+}
+
+function showState(state: State, prevState?: State) {
+  return show(snap(state, 1), prevState ? snap(prevState, 0) : null);
+}
+
+const box = (c: HTMLElement, oid: number): HTMLElement => {
+  const el = c.querySelector<HTMLElement>(`[data-oid="${oid}"]`);
+  if (!el) throw new Error(`no box ${oid}`);
+  return el;
+};
+const list = (n: number, ...refs: Value[]): HeapObject => ({ k: "list", items: refs.length ? refs : [{ v: n }], len: refs.length || 1 });
+const fixtureState = (name: string, idx: number): State => {
+  const s = snapshots(name)[idx];
+  if (!s) throw new Error("no step");
+  return s.state;
+};
+
+describe("frames (F24)", () => {
+  test("the global frame comes first, with its variables, then the function frames", () => {
+    const state = fixtureState("recursion", 7);
+    const { container } = showState(state);
+    const frames = [...container.querySelectorAll(".viz-frame")];
+    expect(frames).toHaveLength(state.frames.length);
+    expect(frames[0]?.textContent).toContain("Global frame");
+    expect(frames[1]?.textContent).toContain("fact");
+    expect(frames.at(-1)?.getAttribute("data-current")).toBe("true");
+    expect(frames[0]?.getAttribute("data-current")).toBe("false");
+    for (const f of state.frames) {
+      const el = frames[state.frames.indexOf(f)] as HTMLElement;
+      expect([...el.querySelectorAll("[data-var]")].map((v) => v.firstElementChild?.textContent)).toEqual(Object.keys(f.vars));
+    }
+  });
+
+  test("the return value appears only on the frame whose ret is set", () => {
+    const state: State = {
+      frames: [frame({ x: { v: 1 } }), frame({ n: { v: 2 } }, { fid: 2, name: "f", ret: { v: 42 } }), frame({ m: { v: 3 } }, { fid: 3, name: "g" })],
+      heap: {},
+    };
+    const { container } = showState(state);
+    const rets = container.querySelectorAll("[data-ret]");
+    expect(rets).toHaveLength(1);
+    expect(rets[0]?.closest(".viz-frame")?.textContent).toContain("f");
+    expect(rets[0]?.textContent).toContain("Returns");
+    expect(rets[0]?.textContent).toContain("42");
+  });
+
+  test("a function frame shows its name and line", () => {
+    const { container } = showState({ frames: [frame({}), frame({}, { fid: 2, name: "fact", line: 3 })], heap: {} });
+    const f = container.querySelectorAll(".viz-frame")[1];
+    expect(f?.textContent).toContain("fact");
+    expect(f?.textContent).toContain("line 3");
+  });
+
+  test("the empty state is shown without a snapshot", () => {
+    const { container } = render(<Viz />);
+    expect(container.textContent).toContain("Run the program");
+  });
+});
+
+describe("arrows (F25)", () => {
+  test("one arrow per reference dot", () => {
+    const state: State = {
+      frames: [frame({ a: { r: 1 }, b: { r: 1 }, c: { r: 2 }, n: { v: 5 } })],
+      heap: { "1": list(1), "2": list(2, { r: 1 }) },
+    };
+    const { container } = showState(state);
+    expect(container.querySelectorAll("[data-to]")).toHaveLength(4);
+    expect(container.querySelectorAll("path.arrow")).toHaveLength(4);
+  });
+
+  test("a self reference is an arrow that starts inside its own object", () => {
+    const state: State = { frames: [frame({})], heap: { "1": { k: "list", items: [{ r: 1 }], len: 1 } } };
+    const { container } = showState(state);
+    const dot = box(container, 1).querySelector("[data-to]");
+    expect(dot?.getAttribute("data-to")).toBe("1");
+    expect(container.querySelectorAll("path.arrow")).toHaveLength(1);
+    // the own-object curve rises above the box: its control points are above the end point
+    expect(container.querySelector("path.arrow")?.getAttribute("d")).toMatch(/^M[^C]+C[^ ]+,-50 [^ ]+,-50 /);
+  });
+
+  test("a dot to an object that is not shown draws nothing", () => {
+    const { container } = showState({ frames: [frame({ a: { r: 9 } })], heap: {} });
+    expect(container.querySelectorAll("[data-to]")).toHaveLength(1);
+    expect(container.querySelectorAll("path.arrow")).toHaveLength(0);
+  });
+});
+
+describe("object kinds (F26)", () => {
+  test.each([
+    ["value_kinds", ["set", "frozenset", "range(0, 5)", "bytes", "ValueError", "len 2"]],
+    ["class_instances", ["class", "instance", "Point", "function", "generator"]],
+    ["primitives_heap", ["int", "float", "str", "list"]],
+  ])("%s: every object renders its type", (name, expected) => {
+    const snaps = snapshots(name);
+    const last = snaps.at(-1) as Snapshot;
+    const { container } = showState(last.state);
+    const boxes = [...container.querySelectorAll(".viz-box")];
+    expect(boxes).toHaveLength(Object.keys(last.state.heap).length);
+    for (const b of boxes) expect(b.querySelector(".viz-head")?.textContent?.length).toBeGreaterThan(0);
+    const text = container.textContent ?? "";
+    for (const e of expected) expect(text, e).toContain(e);
+  });
+
+  test("list items show indexes, set items do not, and dicts show key and value", () => {
+    const state: State = {
+      frames: [frame({})],
+      heap: {
+        "1": { k: "list", items: [{ v: "a" }, { v: "b" }], len: 2 },
+        "2": { k: "set", items: [{ v: 7 }], len: 1 },
+        "3": { k: "dict", entries: [[{ v: "k" }, { v: 1 }]], len: 1 },
+      },
+    };
+    const { container } = showState(state);
+    expect(box(container, 1).querySelectorAll(".viz-idx")).toHaveLength(2);
+    expect(box(container, 2).querySelectorAll(".viz-idx")).toHaveLength(0);
+    expect(box(container, 3).textContent).toContain('"k"');
+    expect(box(container, 3).textContent).toContain("1");
+  });
+
+  test("integral floats show as floats, ints as ints, and non-finite floats by name", () => {
+    const state: State = {
+      frames: [frame({ a: { v: 5 }, b: { v: 5, t: "float" }, c: { v: 2.5 }, d: { f: "inf" }, e: { v: 1e16, t: "float" }, g: { v: 1e-5 } })],
+      heap: {},
+    };
+    const { container } = showState(state);
+    const shown = [...container.querySelectorAll("[data-var]")].map((v) => v.lastElementChild?.textContent);
+    expect(shown).toEqual(["5", "5.0", "2.5", "inf", "1e+16", "1e-05"]);
+  });
+
+  test("an instance shows its class and attributes; a class shows its bases", () => {
+    const { container } = showState(fixtureState("class_instances", 39));
+    const text = container.textContent ?? "";
+    expect(text).toContain("Point");
+    expect(text).toContain("instance");
+    expect(container.querySelectorAll("table.viz-table").length).toBeGreaterThan(0);
+  });
+});
+
+describe("numpy and pandas (F27, F28, F29)", () => {
+  test("ndarray: shape and dtype chips and the preview cells", () => {
+    const state = fixtureState("libs", 9);
+    const { container } = showState(state);
+    const arrays = Object.entries(state.heap).filter(([, o]) => o.k === "ndarray");
+    expect(arrays.length).toBeGreaterThan(0);
+    for (const [oid, o] of arrays) {
+      if (o.k !== "ndarray") continue;
+      const chips = [...box(container, Number(oid)).querySelectorAll(".viz-chip")].map((c) => c.textContent);
+      expect(chips).toEqual([`(${o.shape.join(", ")})`, o.dtype]);
+    }
+    const first = arrays[0]?.[1];
+    if (first?.k === "ndarray" && first.shape.length > 0) {
+      expect(box(container, Number(arrays[0]?.[0])).querySelectorAll("td.num").length).toBeGreaterThan(0);
+    }
+  });
+
+  test("dataframe: column headers with their own dtype", () => {
+    const state = fixtureState("libs", 9);
+    const { container } = showState(state);
+    const [oid, df] = Object.entries(state.heap).find(([, o]) => o.k === "dataframe") as [string, Extract<HeapObject, { k: "dataframe" }>];
+    const heads = [...box(container, Number(oid)).querySelectorAll("thead th")].slice(1);
+    expect(heads.map((h) => h.children[0]?.textContent)).toEqual(df.columns.map((c) => (c === "" ? "-" : c)));
+    expect(heads.map((h) => h.children[1]?.textContent)).toEqual(df.dtypes);
+    expect(box(container, Number(oid)).querySelectorAll("tbody tr")).toHaveLength(df.rows.length);
+  });
+
+  test("float columns keep a decimal point", () => {
+    const state: State = {
+      frames: [frame({})],
+      heap: {
+        "1": { k: "dataframe", shape: [1, 2], columns: ["i", "f"], dtypes: ["int64", "float64"], index: [0], rows: [[3, 3]] } as HeapObject,
+      },
+    };
+    const { container } = showState(state);
+    expect([...box(container, 1).querySelectorAll("td.num")].map((c) => c.textContent)).toEqual(["3", "3.0"]);
+  });
+
+  test("a preview smaller than the shape says so", () => {
+    const state: State = {
+      frames: [frame({})],
+      heap: { "1": { k: "ndarray", shape: [100, 100], dtype: "int64", preview: [[1, 2], [3, 4]] } as HeapObject },
+    };
+    const { container } = showState(state);
+    expect(box(container, 1).textContent).toContain("Showing 2 x 2 of 100 x 100");
+  });
+
+  test("an opaque object is a card with its type and a collapsed attribute list", () => {
+    const { container } = showState(fixtureState("value_kinds", 16));
+    const opaque = [...container.querySelectorAll(".viz-box")].find((b) => b.textContent?.includes("ValueError"));
+    expect(opaque?.querySelector(".viz-head")?.textContent).toContain("ValueError");
+    const ns = [...container.querySelectorAll(".viz-box")].find((b) => b.textContent?.includes("SimpleNamespace"));
+    expect(ns?.querySelector("details")).not.toBeNull();
+    expect(ns?.querySelector("details")?.hasAttribute("open")).toBe(false);
+  });
+});
+
+describe("truncation (F30)", () => {
+  test("a '+N more' chip holds len minus the preview", () => {
+    const state: State = {
+      frames: [frame({})],
+      heap: {
+        "1": { k: "list", items: [{ v: 1 }, { v: 2 }, { v: 3 }], len: 1000 },
+        "2": { k: "dict", entries: [[{ v: "a" }, { v: 1 }]], len: 5 },
+        "3": { k: "list", items: [{ v: 1 }], len: 1 },
+      },
+    };
+    const { container } = showState(state);
+    expect(box(container, 1).querySelector(".viz-more")?.textContent).toBe("+997 more");
+    expect(box(container, 2).querySelector(".viz-more")?.textContent).toBe("+4 more");
+    expect(box(container, 3).querySelector(".viz-more")).toBeNull();
+  });
+});
+
+describe("changes (F31)", () => {
+  test("a changed variable and a changed list cell get the flash class, an unchanged one does not", () => {
+    const before: State = { frames: [frame({ x: { v: 1 }, y: { v: 1 }, l: { r: 1 } })], heap: { "1": list(0, { v: 1 }, { v: 2 }) } };
+    const after: State = { frames: [frame({ x: { v: 2 }, y: { v: 1 }, l: { r: 1 } })], heap: { "1": list(0, { v: 1 }, { v: 9 }) } };
+    const { container } = showState(after, before);
+    const flashed = (el: Element | null | undefined): boolean => /flash-[ab]/.test(el?.className ?? "");
+    const vars = [...container.querySelectorAll("[data-var]")];
+    expect(flashed(vars[0]?.lastElementChild)).toBe(true);
+    expect(flashed(vars[1]?.lastElementChild)).toBe(false);
+    const cells = [...box(container, 1).querySelectorAll(".viz-cell")];
+    expect(/flash/.test(cells[0]?.innerHTML ?? "")).toBe(false);
+    expect(/flash/.test(cells[1]?.innerHTML ?? "")).toBe(true);
+    expect(box(container, 1).className).toMatch(/flash-[ab]/);
+  });
+
+  test("a value that changes on consecutive steps flashes with a different class each time, so the animation restarts", async () => {
+    const at = (n: number, other = 0): State => ({ frames: [frame({ i: { v: n }, k: { v: other } })], heap: {} });
+    const { container } = show(snap(at(2), 2), snap(at(1), 1));
+    const flash = (name: number): string | undefined => {
+      const el = container.querySelectorAll("[data-var]")[name]?.lastElementChild;
+      return /flash-[ab]/.exec(el?.className ?? "")?.[0];
+    };
+    const first = flash(0);
+    expect(first).toMatch(/^flash-[ab]$/);
+    await moveTo(at(3), 3);
+    const second = flash(0);
+    expect(second).toMatch(/^flash-[ab]$/);
+    expect(second).not.toBe(first);
+    await moveTo(at(4), 4);
+    expect(flash(0)).toBe(first);
+    // an unchanged variable never flashes, and neither does a step that changes nothing
+    expect(flash(1)).toBeUndefined();
+    await moveTo(at(4), 5);
+    expect(flash(0)).toBeUndefined();
+    expect(container.innerHTML).not.toMatch(/flash-/);
+  });
+
+  test("a jump over an even number of steps still restarts the flash (F8, Ctrl+G, scrubbing)", async () => {
+    const at = (n: number): State => ({ frames: [frame({ i: { v: n } })], heap: {} });
+    const { container } = show(snap(at(1), 1), snap(at(0), 0));
+    const flash = (): string | undefined => /flash-[ab]/.exec(container.querySelector("[data-var]")?.lastElementChild?.className ?? "")?.[0];
+    let before = flash();
+    for (const idx of [3, 5, 9, 17]) {
+      await moveTo(at(idx), idx); // odd distance 2, 2, 4, 8 between the displayed steps
+      expect(flash()).toMatch(/^flash-[ab]$/);
+      expect(flash()).not.toBe(before);
+      before = flash();
+    }
+  });
+
+  describe("containers are compared by key, and new entries flash", () => {
+    const dict = (...pairs: [string, number][]): State => ({
+      frames: [frame({ d: { r: 1 } })],
+      heap: { "1": { k: "dict", entries: pairs.map(([k, v]) => [{ v: k }, { v }]), len: pairs.length } },
+    });
+    const flashing = (c: HTMLElement, oid: number, selector: string): boolean[] =>
+      [...box(c, oid).querySelectorAll(selector)].map((el) => /flash-[ab]/.test(el.innerHTML));
+    const rowsOf = (c: HTMLElement): boolean[] =>
+      [...box(c, 1).querySelectorAll("tbody tr")].map((tr) => /flash-[ab]/.test(tr.children[1]?.innerHTML ?? ""));
+
+    test("deleting a dict key does not flash the entries after it", () => {
+      const { container } = showState(dict(["b", 2], ["c", 3]), dict(["a", 1], ["b", 2], ["c", 3]));
+      expect(rowsOf(container)).toEqual([false, false]);
+    });
+
+    test("a new dict key flashes, an updated value flashes, the rest does not", () => {
+      const { container } = showState(dict(["a", 1], ["b", 5], ["x", 9], ["c", 3]), dict(["a", 1], ["b", 2], ["c", 3]));
+      expect(rowsOf(container)).toEqual([false, true, true, false]);
+    });
+
+    test("an appended list item and a new set element flash, the others do not", () => {
+      const before: State = { frames: [frame({})], heap: { "1": list(0, { v: 1 }, { v: 2 }), "2": { k: "set", items: [{ v: 1 }], len: 1 } } };
+      const after: State = {
+        frames: [frame({})],
+        heap: { "1": list(0, { v: 1 }, { v: 2 }, { v: 3 }), "2": { k: "set", items: [{ v: 1 }, { v: 7 }], len: 2 } },
+      };
+      const { container } = showState(after, before);
+      expect(flashing(container, 1, ".viz-cell")).toEqual([false, false, true]);
+      expect(flashing(container, 2, ".viz-cell")).toEqual([false, true]);
+    });
+
+    test("removing the first list item shifts the others: they changed by position", () => {
+      const before: State = { frames: [frame({})], heap: { "1": list(0, { v: 1 }, { v: 2 }) } };
+      const after: State = { frames: [frame({})], heap: { "1": list(0, { v: 2 }) } };
+      const { container } = showState(after, before);
+      expect(flashing(container, 1, ".viz-cell")).toEqual([true]);
+    });
+  });
+
+  test("nothing flashes without a previous step", () => {
+    const { container } = showState({ frames: [frame({ x: { v: 2 } })], heap: {} });
+    expect(container.innerHTML).not.toMatch(/flash-/);
+  });
+});
+
+describe("selection (F33)", () => {
+  const state: State = {
+    frames: [frame({ a: { r: 1 }, b: { r: 2 }, n: { v: 1 } })],
+    heap: { "1": list(1), "2": list(2) },
+  };
+
+  test("a click on a variable marks it, its object and its arrow; a click on the background clears", async () => {
+    const { container } = showState(state);
+    const vars = container.querySelectorAll<HTMLElement>("[data-var]");
+    await act(async () => fireEvent.click(vars[0] as HTMLElement));
+    expect(vars[0]?.getAttribute("data-selected")).toBe("true");
+    expect(vars[1]?.getAttribute("data-selected")).toBe("false");
+    expect(box(container, 1).getAttribute("data-selected")).toBe("true");
+    expect(box(container, 2).getAttribute("data-selected")).toBe("false");
+    const arrows = [...container.querySelectorAll("path.arrow")];
+    expect(arrows.map((a) => a.getAttribute("data-active")).sort()).toEqual(["false", "true"]);
+    expect(arrows.filter((a) => a.getAttribute("data-dim") === "true")).toHaveLength(1);
+
+    const viewport = container.firstElementChild as HTMLElement;
+    await act(async () => {
+      fireEvent.pointerDown(viewport, { button: 0, clientX: 5, clientY: 5, pointerId: 1 });
+      fireEvent.pointerUp(viewport, { pointerId: 1 });
+    });
+    expect(useApp.getState().selected).toBeNull();
+    expect(container.querySelectorAll("[data-selected='true']")).toHaveLength(0);
+    expect(container.querySelectorAll("path.arrow[data-active='true']")).toHaveLength(0);
+  });
+
+  test("clicking the selected variable again deselects it, and dragging does not clear", async () => {
+    const { container } = showState(state);
+    const v = container.querySelector<HTMLElement>("[data-var]") as HTMLElement;
+    await act(async () => fireEvent.click(v));
+    await act(async () => fireEvent.click(v));
+    expect(useApp.getState().selected).toBeNull();
+    await act(async () => fireEvent.click(v));
+    const viewport = container.firstElementChild as HTMLElement;
+    await act(async () => {
+      fireEvent.pointerDown(viewport, { button: 0, clientX: 5, clientY: 5, pointerId: 1 });
+      fireEvent.pointerMove(viewport, { clientX: 50, clientY: 50, pointerId: 1 });
+      fireEvent.pointerUp(viewport, { pointerId: 1 });
+    });
+    expect(useApp.getState().selected).not.toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// jsdom has no layout: these tests give elements sizes and rectangles through stubs.
+// ---------------------------------------------------------------------------
+
+interface Stub {
+  /** Size of the box of an object, by oid. */
+  size: (oid: number) => { w: number; h: number };
+  world: { w: number; h: number };
+  viewport: { w: number; h: number };
+  rect: (el: Element) => { x: number; y: number; width: number; height: number } | null;
+}
+let stub: Stub = { size: () => ({ w: 0, h: 0 }), world: { w: 0, h: 0 }, viewport: { w: 0, h: 0 }, rect: () => null };
+const proto = HTMLElement.prototype;
+const originals = {
+  ow: Object.getOwnPropertyDescriptor(proto, "offsetWidth"),
+  oh: Object.getOwnPropertyDescriptor(proto, "offsetHeight"),
+  cw: Object.getOwnPropertyDescriptor(proto, "clientWidth"),
+  ch: Object.getOwnPropertyDescriptor(proto, "clientHeight"),
+  rect: Element.prototype.getBoundingClientRect,
+};
+
+function slotOid(el: HTMLElement): number | null {
+  const box = el.dataset.slot !== undefined ? el.querySelector<HTMLElement>("[data-oid]") : null;
+  return box ? Number(box.dataset.oid) : null;
+}
+const isWorld = (el: HTMLElement): boolean => el.style.transform.includes("scale");
+const isViewport = (el: HTMLElement): boolean => el.classList.contains("dot-grid");
+
+beforeAll(() => {
+  Object.defineProperty(proto, "offsetWidth", {
+    configurable: true,
+    get(this: HTMLElement) {
+      const oid = slotOid(this);
+      return oid !== null ? stub.size(oid).w : isWorld(this) ? stub.world.w : 0;
+    },
+  });
+  Object.defineProperty(proto, "offsetHeight", {
+    configurable: true,
+    get(this: HTMLElement) {
+      const oid = slotOid(this);
+      return oid !== null ? stub.size(oid).h : isWorld(this) ? stub.world.h : 0;
+    },
+  });
+  Object.defineProperty(proto, "clientWidth", { configurable: true, get(this: HTMLElement) { return isViewport(this) ? stub.viewport.w : 0; } });
+  Object.defineProperty(proto, "clientHeight", { configurable: true, get(this: HTMLElement) { return isViewport(this) ? stub.viewport.h : 0; } });
+  Element.prototype.getBoundingClientRect = function (this: Element) {
+    const r = stub.rect(this);
+    return (r ?? { x: 0, y: 0, width: 0, height: 0 }) as DOMRect;
+  };
+});
+afterEach(() => {
+  stub = { size: () => ({ w: 0, h: 0 }), world: { w: 0, h: 0 }, viewport: { w: 0, h: 0 }, rect: () => null };
+});
+afterAll(() => {
+  for (const [k, d] of [["offsetWidth", originals.ow], ["offsetHeight", originals.oh], ["clientWidth", originals.cw], ["clientHeight", originals.ch]] as const) {
+    if (d) Object.defineProperty(proto, k, d);
+  }
+  Element.prototype.getBoundingClientRect = originals.rect;
+});
+
+const pos = (c: HTMLElement, oid: number): { left: string; top: string } => {
+  const style = (box(c, oid).parentElement as HTMLElement).style;
+  return { left: style.left, top: style.top };
+};
+const px = (v: string): number => Number.parseFloat(v);
+const frameOf = (c: HTMLElement): HTMLElement => c.querySelector<HTMLElement>('[style*="scale"]') as HTMLElement;
+const transform = (c: HTMLElement): { x: number; y: number; k: number } => {
+  const m = /translate\(([-\d.e]+)px, ([-\d.e]+)px\) scale\(([-\d.e]+)\)/.exec(frameOf(c).style.transform);
+  if (!m) throw new Error(`transform: ${frameOf(c).style.transform}`);
+  return { x: Number(m[1]), y: Number(m[2]), k: Number(m[3]) };
+};
+const label = (c: HTMLElement): string => c.querySelector(".font-mono.w-10")?.textContent ?? "";
+const settleFrame = (): Promise<void> => act(async () => void (await new Promise((r) => setTimeout(r, 30))));
+
+/** Moves a mounted Viz to another step. */
+const moveTo = (state: State, idx: number): Promise<void> =>
+  act(async () => useApp.setState((s) => ({ prev: s.snap, snap: snap(state, idx), cur: idx, seq: s.seq + 1 })));
+
+describe("stable positions (F34)", () => {
+  const a = list(1);
+  const three = (names: string[]): State => ({
+    frames: [frame(Object.fromEntries(names.map((n) => [n, { r: n.charCodeAt(0) - 96 }])))],
+    heap: Object.fromEntries(names.map((n) => [String(n.charCodeAt(0) - 96), a])),
+  });
+
+  test("a surviving object is drawn at the same pixel position when another one dies", async () => {
+    stub.size = (oid) => ({ w: 100 + oid * 10, h: [0, 40, 120, 60][oid] ?? 0 });
+    const { container } = show(snap(three(["a", "b", "c"]), 0));
+    const before = [1, 2, 3].map((o) => pos(container, o));
+    expect(new Set(before.map((p) => p.top)).size).toBe(3);
+    await moveTo(three(["b", "c"]), 1);
+    expect(pos(container, 2)).toEqual(before[1]);
+    expect(pos(container, 3)).toEqual(before[2]);
+    await moveTo(three(["c"]), 2);
+    expect(pos(container, 3)).toEqual(before[2]);
+  });
+
+  test("a wide object in the first column dying does not pull the objects of the next column left", async () => {
+    // 1 and 3 are roots (rows 0 and 1); 2 is reached from 1 (row 0, col 1); 4 from 3 (row 1, col 1)
+    const chain = (alive: number[]): State => {
+      const heap: Record<string, HeapObject> = {
+        "1": { k: "list", items: [{ r: 2 }], len: 1 },
+        "2": a,
+        "3": { k: "list", items: [{ r: 4 }], len: 1 },
+        "4": a,
+      };
+      const roots = alive.filter((o) => o % 2 === 1);
+      return {
+        frames: [frame(Object.fromEntries(roots.map((o) => [`v${o}`, { r: o }])))],
+        heap: Object.fromEntries(alive.map((o) => [String(o), heap[String(o)] as HeapObject])),
+      };
+    };
+    stub.size = (oid) => (oid === 1 ? { w: 400, h: 50 } : { w: 120, h: 50 });
+    const { container } = show(snap(chain([1, 2, 3, 4]), 0));
+    const before = { 2: pos(container, 2), 3: pos(container, 3), 4: pos(container, 4) };
+    expect(px(before[2].left)).toBeGreaterThan(400);
+    await moveTo(chain([2, 3, 4]), 1);
+    expect(pos(container, 2)).toEqual(before[2]);
+    expect(pos(container, 4)).toEqual(before[4]);
+    expect(pos(container, 3)).toEqual(before[3]);
+  });
+
+  test("a wide object that appears in another row does not move the objects of the existing rows", async () => {
+    const link = (to: number): HeapObject => ({ k: "list", items: [{ r: to }], len: 1 });
+    const people: State = {
+      frames: [frame({ people: { r: 1 } })],
+      heap: { "1": link(2), "2": link(3), "3": a },
+    };
+    // matrix: a new root in a new row, with wide objects in the same columns
+    const withMatrix: State = {
+      frames: [frame({ people: { r: 1 }, matrix: { r: 4 } })],
+      heap: { ...people.heap, "4": link(5), "5": link(6), "6": a },
+    };
+    stub.size = (oid) => ({ w: oid >= 4 ? 400 : 120, h: 50 });
+    const { container } = show(snap(people, 0));
+    const before = [1, 2, 3].map((o) => pos(container, o));
+    await moveTo(withMatrix, 1);
+    expect([1, 2, 3].map((o) => pos(container, o))).toEqual(before);
+    // the new row is placed below, with room for its wide objects
+    expect(px(pos(container, 4).top)).toBeGreaterThan(px(before[0]?.top ?? "0"));
+    expect(px(pos(container, 6).left)).toBeGreaterThanOrEqual(800);
+    await moveTo(people, 2);
+    expect([1, 2, 3].map((o) => pos(container, o))).toEqual(before);
+  });
+
+  test("a small growth of a neighbour does not move the objects after it, a big one moves them without overlap", async () => {
+    const row = (): State => ({
+      frames: [frame({ a: { r: 1 } })],
+      heap: { "1": { k: "list", items: [{ r: 2 }], len: 1 }, "2": { k: "list", items: [{ r: 3 }], len: 1 }, "3": a },
+    });
+    let w2 = 130;
+    stub.size = (oid) => ({ w: oid === 2 ? w2 : 100, h: 40 });
+    const { container } = show(snap(row(), 0));
+    const third = pos(container, 3);
+    w2 = 146.5; // the finding: 130 to 146.5 px
+    await moveTo(row(), 1);
+    expect(pos(container, 3)).toEqual(third);
+    w2 = 400;
+    await moveTo(row(), 2);
+    expect(px(pos(container, 3).left)).toBeGreaterThanOrEqual(px(pos(container, 2).left) + 400);
+  });
+
+  test("the object area is as large as the objects, and a new run starts from scratch", async () => {
+    stub.size = () => ({ w: 100, h: 40 });
+    const { container } = show(snap(three(["a", "b"]), 0));
+    const heapArea = box(container, 1).parentElement?.parentElement as HTMLElement;
+    expect(px(heapArea.style.width)).toBe(100);
+    expect(px(heapArea.style.height)).toBe(40 + 20 + 24 + 40);
+    useApp.setState({ run: { id: 2, files: [] } as never, snap: snap(three(["b"]), 0), layout: new Map() });
+    await act(async () => undefined);
+    expect(pos(container, 2).top).toBe("0px");
+  });
+});
+
+describe("zoom and pan (F33)", () => {
+  const state: State = { frames: [frame({ a: { r: 1 }, n: { v: 1 } })], heap: { "1": list(1) } };
+  // a world that fits the viewport: the first automatic fit leaves 100%
+  beforeEach(() => {
+    stub.world = { w: 100, h: 50 };
+    stub.viewport = { w: 600, h: 400 };
+  });
+
+  test("the zoom buttons change the scale and stop at the limits", async () => {
+    const { container } = showState(state);
+    await settleFrame();
+    expect(label(container)).toBe("100%");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Zoom in" })));
+    expect(label(container)).toBe("125%");
+    expect(transform(container).k).toBeCloseTo(1.25);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Zoom out" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Zoom out" })));
+    expect(label(container)).toBe("80%");
+    for (let i = 0; i < 20; i++) await act(async () => fireEvent.click(screen.getByRole("button", { name: "Zoom in" })));
+    expect(label(container)).toBe("250%");
+    for (let i = 0; i < 30; i++) await act(async () => fireEvent.click(screen.getByRole("button", { name: "Zoom out" })));
+    expect(label(container)).toBe("15%");
+  });
+
+  test("zooming with the buttons keeps the center of the viewport still", async () => {
+    stub.viewport = { w: 600, h: 400 };
+    const { container } = showState(state);
+    await settleFrame();
+    const before = transform(container);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Zoom in" })));
+    const after = transform(container);
+    expect((300 - after.x) / after.k).toBeCloseTo((300 - before.x) / before.k);
+    expect((200 - after.y) / after.k).toBeCloseTo((200 - before.y) / before.k);
+  });
+
+  test("fit scales the world to the viewport and puts the origin back", async () => {
+    stub.world = { w: 1000, h: 500 };
+    stub.viewport = { w: 600, h: 400 };
+    const { container } = showState(state);
+    await settleFrame();
+    const viewport = container.firstElementChild as HTMLElement;
+    await act(async () => {
+      fireEvent.pointerDown(viewport, { button: 0, clientX: 0, clientY: 0, pointerId: 1 });
+      fireEvent.pointerMove(viewport, { clientX: 90, clientY: 70, pointerId: 1 });
+      fireEvent.pointerUp(viewport, { pointerId: 1 });
+    });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Zoom in" })));
+    expect(transform(container).x).not.toBe(32);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Fit to window" })));
+    const t = transform(container);
+    expect(t.k).toBeCloseTo((600 - 64) / 1000);
+    expect([t.x, t.y]).toEqual([32, 32]);
+    expect(label(container)).toBe("54%");
+  });
+
+  test("fit never enlarges a small world beyond 100%", async () => {
+    stub.world = { w: 100, h: 50 };
+    stub.viewport = { w: 600, h: 400 };
+    const { container } = showState(state);
+    await settleFrame();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Fit to window" })));
+    expect(transform(container).k).toBe(1);
+  });
+
+  test("the wheel zooms around the pointer", async () => {
+    const { container } = showState(state);
+    await settleFrame();
+    const viewport = container.firstElementChild as HTMLElement;
+    const v = transform(container);
+    await act(async () => void fireEvent.wheel(viewport, { deltaY: -100, clientX: 200, clientY: 100 }));
+    const t = transform(container);
+    const k = Math.exp(0.15);
+    expect(t.k).toBeCloseTo(k);
+    expect(t.x).toBeCloseTo(200 - ((200 - v.x) / v.k) * k);
+    expect(t.y).toBeCloseTo(100 - ((100 - v.y) / v.k) * k);
+    // the point under the pointer stays under the pointer
+    expect((200 - t.x) / t.k).toBeCloseTo((200 - v.x) / v.k);
+    await act(async () => void fireEvent.wheel(viewport, { deltaY: 100000, clientX: 0, clientY: 0 }));
+    expect(label(container)).toBe("15%");
+  });
+
+  test("a drag on the background moves the world, a drag that starts on a box or a variable does not", async () => {
+    const { container } = showState(state);
+    await settleFrame();
+    const viewport = container.firstElementChild as HTMLElement;
+    const start = transform(container);
+    const drag = async (from: Element): Promise<void> =>
+      act(async () => {
+        fireEvent.pointerDown(from, { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
+        fireEvent.pointerMove(from, { clientX: 60, clientY: 30, pointerId: 1 });
+        fireEvent.pointerUp(from, { pointerId: 1 });
+      });
+    await drag(viewport);
+    expect(transform(container)).toEqual({ ...start, x: start.x + 50, y: start.y + 20 });
+    const moved = transform(container);
+    await drag(box(container, 1));
+    expect(transform(container)).toEqual(moved);
+    await drag(container.querySelector("[data-var]") as Element);
+    expect(transform(container)).toEqual(moved);
+    await drag(container.querySelector(".viz-frame") as Element);
+    expect(transform(container)).toEqual(moved);
+    await act(async () => {
+      fireEvent.pointerDown(viewport, { button: 2, clientX: 0, clientY: 0, pointerId: 1 });
+      fireEvent.pointerMove(viewport, { clientX: 99, clientY: 99, pointerId: 1 });
+    });
+    expect(transform(container)).toEqual(moved);
+  });
+});
+
+describe("values (F26)", () => {
+  test("booleans and None read as Python writes them, in frames and in containers", () => {
+    const state: State = {
+      frames: [frame({ t: { v: true }, f: { v: false }, n: { v: null }, l: { r: 1 } })],
+      heap: { "1": { k: "list", items: [{ v: true }, { v: false }, { v: null }], len: 3 } },
+    };
+    const { container } = showState(state);
+    const vars = [...container.querySelectorAll("[data-var]")].map((v) => v.lastElementChild?.textContent);
+    expect(vars.slice(0, 3)).toEqual(["True", "False", "None"]);
+    expect([...box(container, 1).querySelectorAll(".viz-cell")].map((c) => c.textContent?.replace(/^\d/, ""))).toEqual(["True", "False", "None"]);
+    expect(container.textContent).not.toMatch(/true|false|null/);
+  });
+
+  test("big ints show their digits or, when too long to convert, their digit count", () => {
+    const state: State = {
+      frames: [frame({ big: { v: String(2n ** 70n), t: "int", len: 22 }, huge: { v: "", t: "int", len: 5000 }, ok: { v: 7 } })],
+      heap: {},
+    };
+    const { container } = showState(state);
+    const shown = [...container.querySelectorAll("[data-var]")].map((v) => v.lastElementChild?.textContent);
+    expect(shown[0]).toBe("1180591620717411303424");
+    expect(shown[0]).toHaveLength(22);
+    expect(shown[1]).toBe("int (5000 digits)");
+    expect(shown[2]).toBe("7");
+    const none = showState({ frames: [frame({ huge: { v: "", t: "int", len: 22 } })], heap: {} });
+    expect(none.container.textContent).toContain("int (22 digits)");
+  });
+
+  test("a cut string shows its prefix and the note with the full length; a short one has no note", () => {
+    const state: State = {
+      frames: [frame({ cut: { v: "x".repeat(1000), len: 1500 }, short: { v: "hi", len: 2 }, plain: { v: "yo" } })],
+      heap: {},
+    };
+    const { container } = showState(state);
+    const vars = [...container.querySelectorAll("[data-var]")].map((v) => v.lastElementChild);
+    expect(vars[0]?.textContent).toContain("x".repeat(1000));
+    expect(vars[0]?.textContent).toContain("1500 chars");
+    expect(vars[1]?.textContent).toBe('"hi"');
+    expect(vars[2]?.textContent).toBe('"yo"');
+  });
+
+  test("a lambda's head reads lambda and a def's reads function", () => {
+    const state: State = {
+      frames: [frame({})],
+      heap: {
+        "1": { k: "function", name: "<lambda>", params: ["x"], line: 1 } as HeapObject,
+        "2": { k: "function", name: "square", params: ["n"], line: 3 } as HeapObject,
+      },
+    };
+    const { container } = showState(state);
+    expect(box(container, 1).querySelector(".viz-head span")?.textContent).toBe("lambda");
+    expect(box(container, 2).querySelector(".viz-head span")?.textContent).toBe("function");
+    expect(box(container, 2).textContent).toContain("square(n)");
+    expect(box(container, 1).textContent).toContain("<lambda>(x)");
+  });
+
+  test("a tuple's head reads tuple and its items have index labels", () => {
+    const last = snapshots("aliasing_copy").at(-1) as Snapshot;
+    const { container } = showState(last.state);
+    const tuples = Object.entries(last.state.heap).filter(([, o]) => o.k === "tuple");
+    expect(tuples.length).toBeGreaterThan(0);
+    for (const [oid, o] of tuples) {
+      if (o.k !== "tuple") continue;
+      const b = box(container, Number(oid));
+      expect(b.querySelector(".viz-head span")?.textContent).toBe("tuple");
+      expect([...b.querySelectorAll(".viz-idx")].map((i) => i.textContent)).toEqual(o.items.map((_, i) => String(i)));
+    }
+  });
+});
+
+describe("arrow targets (F25)", () => {
+  /** Boxes at x = 200 * oid, y = 50 * oid, 100 x 40. Dots at x = 10, y = 20 * their position. */
+  function place(): void {
+    stub.rect = (el) => {
+      const h = el as HTMLElement;
+      if (h.dataset.oid) {
+        const oid = Number(h.dataset.oid);
+        return { x: 200 * oid, y: 50 * oid, width: 100, height: 40 };
+      }
+      if (h.dataset.to) {
+        const all = [...document.querySelectorAll("[data-to]")];
+        return { x: 10, y: 20 * all.indexOf(h), width: 8, height: 8 };
+      }
+      return null;
+    };
+  }
+  const ends = (c: HTMLElement): [number, number][] =>
+    [...c.querySelectorAll("path.arrow")].map((p) => {
+      const n = (p.getAttribute("d") ?? "").match(/-?[\d.]+/g)?.map(Number) ?? [];
+      return [n.at(-2) ?? NaN, n.at(-1) ?? NaN];
+    });
+
+  test("every arrow ends at the left edge of the object its dot refers to", () => {
+    place();
+    const state: State = {
+      frames: [frame({ a: { r: 2 }, b: { r: 1 }, c: { r: 3 }, d: { r: 2 } })],
+      heap: { "1": list(1), "2": list(2), "3": list(3) },
+    };
+    const { container } = showState(state);
+    const dots = [...container.querySelectorAll<HTMLElement>("[data-to]")];
+    expect(dots.map((d) => d.dataset.to)).toEqual(["2", "1", "3", "2"]);
+    const got = ends(container);
+    expect(got).toEqual(dots.map((d) => [200 * Number(d.dataset.to) - 1, 50 * Number(d.dataset.to) + 16]));
+    expect(new Set(got.map((e) => e.join())).size).toBe(3);
+  });
+
+  test("a box to the left of its dot is entered from its right edge", () => {
+    stub.rect = (el) => {
+      const h = el as HTMLElement;
+      if (h.dataset.oid) return { x: 0, y: 100, width: 100, height: 40 };
+      if (h.dataset.to) return { x: 400, y: 0, width: 8, height: 8 };
+      return null;
+    };
+    const { container } = showState({ frames: [frame({ a: { r: 1 } })], heap: { "1": list(1) } });
+    expect(ends(container)).toEqual([[101, 116]]);
+  });
+
+  test("a self reference enters the own box from above, its middle", () => {
+    place();
+    const state: State = {
+      frames: [frame({ a: { r: 1 } })],
+      heap: { "1": { k: "list", items: [{ r: 1 }], len: 1 }, "2": list(2, { r: 1 }) },
+    };
+    const { container } = showState(state);
+    const paths = [...container.querySelectorAll("path.arrow")].map((p) => p.getAttribute("d") ?? "");
+    expect(paths).toHaveLength(3);
+    // the dot inside box 1 refers to box 1: the end is above the middle of box 1 (x 200 + 50, y 50 - 1)
+    const own = ends(container).filter(([x, y]) => x === 250 && y === 49);
+    expect(own).toHaveLength(1);
+    // the others end on the left edge of box 1
+    expect(ends(container).filter(([x, y]) => x === 199 && y === 66)).toHaveLength(2);
+  });
+});

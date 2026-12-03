@@ -18,7 +18,7 @@ function checkValue(v: object): void {
   if ("r" in x) expect(typeof x.r).toBe("number");
   if ("f" in x) expect(["nan", "inf", "-inf"]).toContain(x.f);
   if ("v" in x) expect(["object", "boolean", "number", "string"]).toContain(typeof x.v);
-  if ("t" in x) expect(["int", "obj"]).toContain(x.t);
+  if ("t" in x) expect(["int", "float", "obj"]).toContain(x.t);
   if ("len" in x) expect(typeof x.len).toBe("number");
 }
 

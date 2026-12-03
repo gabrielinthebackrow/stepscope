@@ -1,0 +1,93 @@
+{
+  "appName": "Stepscope",
+  "errors": {
+    "needsTauri": "Le finestre di file e il salvataggio sono disponibili solo nell'app desktop."
+  },
+  "top": {
+    "run": "Esegui",
+    "stop": "Stop",
+    "settings": "Impostazioni",
+    "settingsSoon": "Impostazioni (in arrivo)",
+    "open": "Apri file",
+    "save": "Salva",
+    "newFile": "Nuovo file",
+    "recent": "File recenti",
+    "noRecent": "Nessun file recente",
+    "unsaved": "Modifiche non salvate",
+    "close": "Chiudi scheda",
+    "dismiss": "Chiudi"
+  },
+  "closeDialog": {
+    "title": "Modifiche non salvate",
+    "message": "{{name}} ha modifiche non salvate. Salvarle prima di chiudere?",
+    "save": "Salva",
+    "discard": "Non salvare",
+    "cancel": "Annulla"
+  },
+  "status": {
+    "running": "In esecuzione",
+    "input": "In attesa di input",
+    "paused": "In pausa alla soglia di passi",
+    "done": {
+      "ok": "Terminato",
+      "exception": "Eccezione sollevata",
+      "syntax_error": "Errore di sintassi",
+      "limit": "Fermato alla soglia di passi",
+      "error": "Errore interno",
+      "stopped": "Fermato",
+      "crashed": "Processo terminato in modo imprevisto"
+    }
+  },
+  "editor": {
+    "readOnly": "Sola lettura finche' la traccia e' aperta. Modificare la scarta.",
+    "editWarning": "Modificare invalida la traccia. Scartarla per modificare?",
+    "discardAndEdit": "Scarta la traccia e modifica",
+    "keepTrace": "Mantieni la traccia"
+  },
+  "viz": {
+    "empty": "Esegui il programma per vederne la memoria qui.",
+    "globalFrame": "Frame globale",
+    "returnValue": "Restituisce",
+    "line": "riga {{line}}",
+    "instance": "istanza",
+    "class": "classe",
+    "function": "funzione",
+    "generator": "generatore",
+    "genState": {
+      "created": "creato",
+      "suspended": "sospeso",
+      "running": "in esecuzione",
+      "finished": "terminato"
+    },
+    "hugeInt": "int ({{len}} cifre)",
+    "chars": "{{len}} caratteri",
+    "more": "+{{count}} altri",
+    "truncated": "Mostrati {{shown}} elementi su {{total}}",
+    "showingGrid": "Mostrate {{rows}} x {{cols}} su {{fullRows}} x {{fullCols}}",
+    "showingTable": "Mostrate {{rows}} righe su {{fullRows}}, {{cols}} colonne su {{fullCols}}",
+    "section": "Solo la sezione iniziale {{shape}}",
+    "attributes": "Attributi ({{count}})",
+    "zoomIn": "Ingrandisci",
+    "zoomOut": "Riduci",
+    "fit": "Adatta alla finestra"
+  },
+  "timeline": {
+    "first": "Primo passo (Home)",
+    "prev": "Passo precedente (Sinistra)",
+    "next": "Passo successivo (Destra)",
+    "last": "Ultimo passo (Fine)",
+    "play": "Riproduci (Spazio)",
+    "pause": "Pausa (Spazio)",
+    "stepOver": "Step over (Alt+Destra)",
+    "stepOut": "Step out (Maiusc+Alt+Destra)",
+    "speed": "Velocita' di riproduzione",
+    "scrubber": "Timeline",
+    "goTo": "Vai al passo (Ctrl+G)",
+    "goToStep": "Vai al passo (da 1 a {{max}})"
+  },
+  "console": {
+    "title": "Console",
+    "empty": "L'output del programma appare qui.",
+    "tracerOutput": "Output del tracer"
+  }
+}

@@ -175,8 +175,11 @@ class Encoder:
                     digits = math.floor(x) + 1
                 return {"v": "", "t": "int", "len": digits + (o < 0)}  # str() counts the sign
             return {"v": s[:STR_LIMIT], "t": "int", "len": len(s)}
-        if t is float and o - o != 0:  # nan or inf are not valid JSON numbers
-            return {"f": repr(o)}
+        if t is float:
+            if o - o != 0:  # nan or inf are not valid JSON numbers
+                return {"f": repr(o)}
+            if o.is_integer():  # JSON writes 5.0 as 5: tag it, or the reader cannot tell it from an int
+                return {"v": o, "t": "float"}
         return {"v": o}
 
     def _enter(self, o):

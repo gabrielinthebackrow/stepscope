@@ -13,6 +13,7 @@ import type {
 const ARGS: { [C in keyof Commands]: Record<keyof Commands[C]["args"], true> } = {
   start_run: { cfg: true, onEvent: true },
   stop_run: { runId: true },
+  close_run: { runId: true },
   send_input: { runId: true, value: true },
   continue_run: { runId: true, limit: true },
   get_steps: { runId: true, from: true, to: true },
@@ -22,6 +23,7 @@ const ARGS: { [C in keyof Commands]: Record<keyof Commands[C]["args"], true> } =
   get_calls: { runId: true, parent: true, offset: true, limit: true },
   get_exceptions: { runId: true },
   get_files: { runId: true },
+  get_app_interpreter: {},
 };
 
 const RESERVED = ["list_interpreters", "pip_list", "pip_install"] as const;
@@ -57,6 +59,7 @@ const COMMANDS_TABLE = tableRows(between("## Commands", "### Run lifecycle"));
 const RESULT: { [C in keyof Commands]: string } = {
   start_run: "RunId",
   stop_run: "null",
+  close_run: "null",
   send_input: "null",
   continue_run: "null",
   get_steps: "StepBatch",
@@ -66,11 +69,13 @@ const RESULT: { [C in keyof Commands]: string } = {
   get_calls: "CallsPage",
   get_exceptions: "ExceptionRow[]",
   get_files: "TraceFile[]",
+  get_app_interpreter: "string",
 };
 
 test("type level: the documented result names are the result types", () => {
   expectTypeOf<Commands["start_run"]["result"]>().toEqualTypeOf<RunId>();
   expectTypeOf<Commands["stop_run"]["result"]>().toEqualTypeOf<null>();
+  expectTypeOf<Commands["close_run"]["result"]>().toEqualTypeOf<null>();
   expectTypeOf<Commands["send_input"]["result"]>().toEqualTypeOf<null>();
   expectTypeOf<Commands["continue_run"]["result"]>().toEqualTypeOf<null>();
   expectTypeOf<Commands["get_steps"]["result"]>().toEqualTypeOf<StepBatch>();
@@ -80,6 +85,7 @@ test("type level: the documented result names are the result types", () => {
   expectTypeOf<Commands["get_calls"]["result"]>().toEqualTypeOf<CallsPage>();
   expectTypeOf<Commands["get_exceptions"]["result"]>().toEqualTypeOf<ExceptionRow[]>();
   expectTypeOf<Commands["get_files"]["result"]>().toEqualTypeOf<TraceFile[]>();
+  expectTypeOf<Commands["get_app_interpreter"]["result"]>().toEqualTypeOf<string>();
 });
 
 test("ipc.md lists exactly the commands, argument names and results of Commands", () => {

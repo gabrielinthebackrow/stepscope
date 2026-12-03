@@ -1,1 +1,19 @@
 import "@testing-library/jest-dom/vitest";
+import { cleanup } from "@testing-library/react";
+import { afterEach, vi } from "vitest";
+
+// vitest has no globals, so Testing Library neither unmounts nor enables act() by itself.
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+afterEach(cleanup);
+
+// The UI tests run without Tauri: the backend and the plugins are replaced (see test-support.ts).
+vi.mock("@/trace/client", () => ({ command: vi.fn(), startRun: vi.fn(), inTauri: true, isMock: false }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
+vi.mock("@tauri-apps/plugin-fs", () => ({ readTextFile: vi.fn(), writeTextFile: vi.fn() }));
+
+// jsdom has no canvas: a context that accepts every call (a test can replace it, see theme.test.ts).
+HTMLCanvasElement.prototype.getContext = (() =>
+  new Proxy({ getImageData: () => ({ data: [0, 0, 0, 255] }) }, { get: (t, k: string) => (k in t ? t[k as never] : () => undefined), set: () => true })) as never;
+
+// jsdom does not scroll.
+Element.prototype.scrollIntoView = vi.fn();

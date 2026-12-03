@@ -1,0 +1,126 @@
+// Shared helpers for the UI tests: a fixture-backed `command`, and a way to start a run without Tauri.
+// A test file must mock the modules itself (vi.mock is hoisted per file):
+//   vi.mock("@/trace/client", () => ({ command: vi.fn(), startRun: vi.fn(), inTauri: true, isMock: false }));
+import { vi } from "vitest";
+import { run } from "@/controller";
+import { useApp } from "@/store";
+import { command, startRun } from "@/trace/client";
+import { fixtures } from "@/trace/fixtures";
+import { FixtureTrace } from "@/trace/mock";
+import type { Commands, RunEvent } from "@/trace/types";
+
+export interface Backend {
+  trace: FixtureTrace;
+  /** Every command call, in order. */
+  log: { cmd: string; args: Record<string, unknown> }[];
+  /** Sends an event of the current run, as the Rust core would. */
+  emit: (e: RunEvent) => void;
+}
+
+export const initialApp = useApp.getInitialState();
+
+export function fixture(name: string): FixtureTrace {
+  const fx = fixtures.find((f) => f.name === name);
+  if (!fx) throw new Error(`missing fixture ${name}`);
+  return new FixtureTrace(fx);
+}
+
+/** Routes the mocked `command` and `startRun` to a fixture. `readable` limits the visible steps. */
+export function backendFor(name: string, readable?: number): Backend {
+  const trace = fixture(name);
+  if (readable !== undefined) trace.n = readable;
+  const log: Backend["log"] = [];
+  const backend: Backend = { trace, log, emit: () => undefined };
+  const handlers = {
+    get_steps: (a: Commands["get_steps"]["args"]) => trace.getSteps(a.from, a.to),
+    get_output: (a: Commands["get_output"]["args"]) => trace.getOutput(a.upto, a.offset, a.limit),
+    get_timeline: (a: Commands["get_timeline"]["args"]) => trace.getTimeline(a.buckets),
+    find_step: (a: Commands["find_step"]["args"]) => trace.findStep(a.query),
+    get_calls: (a: Commands["get_calls"]["args"]) => trace.getCalls(a.parent, a.offset, a.limit),
+    get_exceptions: () => trace.getExceptions(),
+    get_files: () => trace.getFiles(),
+    get_app_interpreter: () => "/app/python",
+    stop_run: () => null,
+    close_run: () => null,
+    send_input: () => null,
+    continue_run: () => null,
+  } as unknown as Record<string, (a: Record<string, unknown>) => unknown>;
+  vi.mocked(command).mockImplementation((async (cmd: string, args: Record<string, unknown>) => {
+    log.push({ cmd, args });
+    const h = handlers[cmd];
+    if (!h) throw new Error(`unexpected command ${cmd}`);
+    return h(args);
+  }) as unknown as typeof command);
+  vi.mocked(startRun).mockImplementation(async (_cfg, onEvent) => {
+    backend.emit = onEvent;
+    return 1;
+  });
+  return backend;
+}
+
+/**
+ * Runs the active tab against the fixture, delivers `progress` (and `done` unless `live`) and waits
+ * for step 0. The tab gets the fixture's path so that the trace file maps to it.
+ */
+export async function startFixtureRun(name: string, opts: { live?: boolean; readable?: number } = {}): Promise<Backend> {
+  const backend = backendFor(name, opts.readable);
+  const file = backend.trace.fx.files[0];
+  useApp.setState({
+    tabs: [{ id: "t1", path: file?.path ?? "/p/main.py", name: "main.py", text: file?.source ?? "", dirty: false }],
+    activeId: "t1",
+  });
+  await run();
+  const steps = backend.trace.n;
+  backend.emit({ t: "progress", steps });
+  if (!opts.live) backend.emit({ t: "done", status: backend.trace.fx.status as "ok", steps });
+  await vi.waitFor(() => {
+    if (useApp.getState().cur !== 0) throw new Error("step 0 not shown yet");
+  });
+  await vi.waitFor(() => {
+    if ((useApp.getState().run?.files.length ?? 0) === 0) throw new Error("files not loaded yet");
+  });
+  return backend;
+}
+
+export function resetApp(): void {
+  // a fresh layout memory too: the initial one is a Map that earlier tests have filled
+  useApp.setState({ ...initialApp, layout: new Map() }, true);
+  vi.clearAllMocks();
+}
+
+export interface Held {
+  cmd: string;
+  args: Record<string, unknown>;
+  /** Answers the call as the backend would have. */
+  ok: () => void;
+  /** Rejects the call, like Rust does for an unknown run. */
+  fail: (message?: string) => void;
+}
+
+/**
+ * From now on, the calls of `command` that match are not answered until a test says so.
+ * `release()` answers them all (a rejection with the Rust message of an unknown run when `fail`).
+ */
+export function holdReplies(match: (cmd: string, args: Record<string, unknown>) => boolean): {
+  held: Held[];
+  release: (fail?: boolean) => void;
+} {
+  const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+  const held: Held[] = [];
+  vi.mocked(command).mockImplementation(((cmd: string, args: Record<string, unknown>) => {
+    if (!match(cmd, args)) return impl(cmd, args);
+    return new Promise((resolve, reject) =>
+      held.push({ cmd, args, ok: () => resolve(impl(cmd, args)), fail: (m = "unknown run") => reject(m) }),
+    );
+  }) as never);
+  return {
+    held,
+    release: (fail = false) => {
+      vi.mocked(command).mockImplementation(impl as never);
+      for (const h of held) {
+        if (fail) h.fail();
+        else h.ok();
+      }
+    },
+  };
+}

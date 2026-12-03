@@ -55,7 +55,7 @@ def summary(v):
     if v is None or t is bool or (t is int and -MAX_SAFE_INT <= v <= MAX_SAFE_INT):
         return {"v": v}
     if t is float and math.isfinite(v):
-        return {"v": v}
+        return {"v": v, "t": "float"} if v.is_integer() else {"v": v}
     if t is str:
         return {"v": v[:100]}
     return {"v": "<%s>" % type_name(t), "t": "obj"}

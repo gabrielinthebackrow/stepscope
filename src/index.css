@@ -6,11 +6,61 @@
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-border: var(--border);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-fg: var(--accent-fg);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-changed: var(--changed);
 }
 
+/* Neutral surfaces, one accent, red only for exceptions, amber for changed values. */
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
+  color-scheme: light;
+  --background: oklch(0.975 0.003 260);
+  --foreground: oklch(0.22 0.012 260);
+  --surface: oklch(1 0 0);
+  --surface-2: oklch(0.962 0.004 260);
+  --border: oklch(0.915 0.005 260);
+  --muted: oklch(0.5 0.012 260);
+  --accent: oklch(0.54 0.2 262);
+  --accent-soft: oklch(0.54 0.2 262 / 0.1);
+  --accent-fg: oklch(1 0 0);
+  --danger: oklch(0.55 0.21 25);
+  --danger-soft: oklch(0.55 0.21 25 / 0.12);
+  --changed: oklch(0.8 0.16 80);
+  --grid-dot: oklch(0.82 0.005 260);
+  --shadow: 0 1px 2px oklch(0.2 0.02 260 / 0.06);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --background: oklch(0.17 0.006 260);
+    --foreground: oklch(0.94 0.005 260);
+    --surface: oklch(0.21 0.007 260);
+    --surface-2: oklch(0.255 0.008 260);
+    --border: oklch(0.31 0.009 260);
+    --muted: oklch(0.72 0.012 260);
+    --accent: oklch(0.7 0.15 262);
+    --accent-soft: oklch(0.7 0.15 262 / 0.16);
+    --accent-fg: oklch(0.16 0.01 262);
+    --danger: oklch(0.7 0.18 25);
+    --danger-soft: oklch(0.7 0.18 25 / 0.16);
+    --changed: oklch(0.78 0.15 80);
+    --grid-dot: oklch(0.34 0.008 260);
+    --shadow: 0 1px 2px oklch(0 0 0 / 0.3);
+  }
+}
+
+html,
+body,
+#root {
+  height: 100%;
 }
 
 body {
@@ -18,4 +68,179 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-sans);
+  font-size: 13px;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Thin scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-[12px] font-medium text-foreground transition-colors hover:bg-surface-2 disabled:cursor-default disabled:opacity-40 disabled:hover:bg-surface;
+  }
+  .btn-primary {
+    @apply border-transparent bg-accent text-accent-fg hover:bg-accent hover:brightness-110 disabled:hover:bg-accent;
+  }
+  .btn-icon {
+    @apply inline-flex size-7 items-center justify-center rounded-md border border-transparent text-muted transition-colors hover:bg-surface-2 hover:text-foreground disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:text-muted;
+  }
+  .popover {
+    @apply rounded-lg border border-border bg-surface p-1 shadow-lg;
+  }
+
+  /* Visualization */
+  .viz-box {
+    @apply rounded-lg border border-border bg-surface font-mono text-[12px] select-text;
+    box-shadow: var(--shadow);
+  }
+  .viz-box[data-selected="true"] {
+    @apply border-accent;
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .viz-head {
+    @apply flex items-center gap-2 px-2.5 pt-1.5 pb-0.5 font-sans text-[11px] font-medium text-muted;
+  }
+  .viz-body {
+    @apply p-1.5 pt-1;
+  }
+  .viz-chip {
+    @apply rounded bg-surface-2 px-1.5 py-px font-sans text-[10px] font-medium tracking-normal text-muted normal-case;
+  }
+  .viz-cells {
+    @apply flex max-w-[540px] flex-wrap gap-1;
+  }
+  .viz-cell {
+    @apply flex min-h-8 min-w-8 flex-col items-center justify-center rounded-md border border-border bg-surface-2 px-1.5 py-0.5;
+  }
+  .viz-idx {
+    @apply font-sans text-[9px] leading-3 text-muted;
+  }
+  .viz-table {
+    @apply border-separate border-spacing-0 text-left;
+  }
+  .viz-table th {
+    @apply bg-surface-2 px-2 py-1 font-sans text-[10.5px] font-medium text-muted;
+  }
+  .viz-table td {
+    @apply border-t border-border px-2 py-1 align-middle;
+  }
+  .viz-table .num {
+    @apply text-right tabular-nums;
+  }
+  .viz-more {
+    @apply flex min-h-8 items-center rounded-md border border-dashed border-border px-2 font-sans text-[11px] text-muted;
+  }
+  .viz-none {
+    @apply text-muted italic;
+  }
+  .viz-dot {
+    @apply inline-block size-2.5 rounded-full border-2 border-accent bg-surface align-middle;
+  }
+  .viz-frame {
+    @apply w-64 rounded-lg border border-border bg-surface;
+    box-shadow: var(--shadow);
+  }
+  .viz-frame[data-current="true"] {
+    @apply border-accent;
+  }
+  .viz-var {
+    @apply flex cursor-pointer items-center justify-between gap-3 border-t border-border px-2.5 py-1 font-mono text-[12px] hover:bg-surface-2;
+  }
+  .viz-var[data-selected="true"] {
+    @apply bg-accent-soft;
+  }
+
+  /* Changed values flash amber for 600 ms (F31). Two names so that two consecutive steps restart it. */
+  .flash-a {
+    animation: flash-a 600ms ease-out;
+  }
+  .flash-b {
+    animation: flash-b 600ms ease-out;
+  }
+}
+
+@keyframes flash-a {
+  from {
+    background-color: color-mix(in oklch, var(--changed) 55%, transparent);
+    box-shadow: 0 0 0 2px var(--changed);
+  }
+}
+@keyframes flash-b {
+  from {
+    background-color: color-mix(in oklch, var(--changed) 55%, transparent);
+    box-shadow: 0 0 0 2px var(--changed);
+  }
+}
+
+/* Canvas with a light dot grid. Size and offset follow the zoom and the pan (set inline). */
+.dot-grid {
+  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+}
+
+/* Timeline and arrows */
+.arrow {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+  opacity: 0.75;
+  vector-effect: non-scaling-stroke;
+}
+.arrow[data-active="true"] {
+  stroke: var(--accent);
+  stroke-width: 2.25;
+  opacity: 1;
+}
+.arrow[data-dim="true"] {
+  opacity: 0.3;
+}
+
+/* Editor decorations (F23, F5, exceptions) */
+.line-current {
+  background: var(--accent-soft);
+}
+.line-prev {
+  background: color-mix(in oklch, var(--accent) 5%, transparent);
+}
+.glyph-current,
+.glyph-prev {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.glyph-current::before,
+.glyph-prev::before {
+  content: "";
+  border-style: solid;
+  border-width: 5px 0 5px 8px;
+  border-color: transparent transparent transparent var(--accent);
+}
+.glyph-prev::before {
+  opacity: 0.4;
+}
+.glyph-breakpoint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.glyph-breakpoint::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }

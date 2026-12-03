@@ -1,0 +1,136 @@
+/* eslint-disable react-refresh/only-export-components -- a test double, never hot reloaded */
+// A stand-in for @monaco-editor/react: jsdom cannot run Monaco. It records what the Editor pane
+// gives to Monaco (options, decorations, markers) and lets a test fire the editor events.
+// In a test file: vi.mock("@monaco-editor/react", async () => (await import("@/test-monaco")).monacoReactMock);
+import { useEffect, useRef } from "react";
+
+export interface Decoration {
+  range: { startLineNumber: number; endLineNumber: number };
+  options: { className?: string; glyphMarginClassName?: string; glyphMargin?: { position: number } };
+}
+export interface Marker {
+  severity: number;
+  message: string;
+  startLineNumber: number;
+  endLineNumber: number;
+  startColumn: number;
+}
+type MouseEvent = { target: { type: number; position?: { lineNumber: number } }; event: { shiftKey: boolean } };
+
+export const TARGET = { GUTTER_GLYPH_MARGIN: 2, GUTTER_LINE_NUMBERS: 3, CONTENT_TEXT: 6, CONTENT_EMPTY: 7 };
+const LANE = { Left: 1, Center: 2, Right: 3 };
+
+export const fake = {
+  mounts: 0,
+  options: {} as Record<string, unknown>,
+  path: "",
+  language: "",
+  /** The live decorations: every collection that was created and not cleared. */
+  collections: [] as Decoration[][],
+  markers: [] as Marker[],
+  lineCount: 100,
+  mouseDown: null as ((e: MouseEvent) => void) | null,
+  readOnlyEdit: null as (() => void) | null,
+  reset(): void {
+    this.mounts = 0;
+    this.options = {};
+    this.language = "";
+    this.collections = [];
+    this.markers = [];
+    this.lineCount = 100;
+    this.mouseDown = null;
+    this.readOnlyEdit = null;
+  },
+  /** Decorations that are alive, flattened. */
+  get decorations(): Decoration[] {
+    return this.collections.flat();
+  },
+  click(line: number, type: number, shiftKey = false): void {
+    this.mouseDown?.({ target: { type, position: { lineNumber: line } }, event: { shiftKey } });
+  },
+};
+
+class Range {
+  constructor(
+    public startLineNumber: number,
+    public startColumn: number,
+    public endLineNumber: number,
+    public endColumn: number,
+  ) {}
+}
+
+const model = {
+  getLineCount: () => fake.lineCount,
+  getLineFirstNonWhitespaceColumn: () => 5,
+  getLineMaxColumn: () => 40,
+};
+
+const monaco = {
+  Range,
+  Uri: { parse: (s: string) => s },
+  MarkerSeverity: { Error: 8 },
+  editor: {
+    GlyphMarginLane: LANE,
+    MouseTargetType: TARGET,
+    defineTheme: () => undefined,
+    setTheme: () => undefined,
+    getModel: () => null,
+    setModelMarkers: (_m: unknown, _owner: string, markers: Marker[]) => {
+      fake.markers = markers;
+    },
+  },
+};
+
+const editor = {
+  getModel: () => model,
+  revealLineInCenterIfOutsideViewport: () => undefined,
+  onDidAttemptReadOnlyEdit: (cb: () => void) => {
+    fake.readOnlyEdit = cb;
+  },
+  onMouseDown: (cb: (e: MouseEvent) => void) => {
+    fake.mouseDown = cb;
+  },
+  createDecorationsCollection: (list: Decoration[]) => {
+    fake.collections.push(list);
+    return {
+      clear: () => {
+        fake.collections = fake.collections.filter((c) => c !== list);
+      },
+    };
+  },
+};
+
+interface Props {
+  path: string;
+  language: string;
+  value: string;
+  options: Record<string, unknown>;
+  onChange: (v: string) => void;
+  beforeMount: (m: unknown) => void;
+  onMount: (e: unknown, m: unknown) => void;
+}
+
+function StubEditor(props: Props) {
+  const mounted = useRef(false);
+  useEffect(() => {
+    fake.options = props.options;
+    fake.path = props.path;
+    fake.language = props.language;
+    if (mounted.current) return;
+    mounted.current = true;
+    props.beforeMount(monaco);
+    props.onMount(editor, monaco);
+    fake.mounts += 1;
+  });
+  return (
+    <textarea
+      className="inputarea"
+      readOnly={props.options.readOnly === true}
+      value={props.value}
+      onChange={(e) => props.onChange(e.target.value)}
+      data-testid="editor"
+    />
+  );
+}
+
+export const monacoReactMock = { default: StubEditor };

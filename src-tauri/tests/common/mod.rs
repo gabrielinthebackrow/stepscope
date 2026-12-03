@@ -1,0 +1,147 @@
+//! Shared helpers: a runner that uses the real tracer and the bundled Python.
+#![allow(dead_code)]
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use stepscope_lib::pyenv;
+use stepscope_lib::runner::{Run, RunConfig, RunEvent, Runner};
+use tempfile::TempDir;
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
+
+const WAIT: Duration = Duration::from_secs(60);
+
+pub fn resources() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources")
+}
+
+pub fn python() -> PathBuf {
+    let python = pyenv::bundled_python(&resources());
+    assert!(
+        python.exists(),
+        "run `node scripts/fetch-python.mjs` first: {}",
+        python.display()
+    );
+    python
+}
+
+pub struct Harness {
+    pub runner: Runner,
+    pub dir: TempDir,
+}
+
+pub struct Events {
+    rx: UnboundedReceiver<RunEvent>,
+    pub seen: Vec<RunEvent>,
+}
+
+impl Events {
+    /// Reads events up to and including the first one that matches.
+    pub async fn until(&mut self, pred: impl Fn(&RunEvent) -> bool) -> RunEvent {
+        loop {
+            let event = tokio::time::timeout(WAIT, self.rx.recv())
+                .await
+                .unwrap_or_else(|_| panic!("timeout, events so far: {:?}", self.seen))
+                .unwrap_or_else(|| panic!("event stream closed, events so far: {:?}", self.seen));
+            self.seen.push(event.clone());
+            if pred(&event) {
+                return event;
+            }
+        }
+    }
+
+    pub async fn done(&mut self) -> RunEvent {
+        self.until(|e| matches!(e, RunEvent::Done { .. })).await
+    }
+
+    /// Collects whatever arrives during `ms` milliseconds.
+    pub async fn settle(&mut self, ms: u64) {
+        let end = tokio::time::Instant::now() + Duration::from_millis(ms);
+        while let Ok(Some(event)) = tokio::time::timeout_at(end, self.rx.recv()).await {
+            self.seen.push(event);
+        }
+    }
+
+    pub fn done_count(&self) -> usize {
+        self.seen
+            .iter()
+            .filter(|e| matches!(e, RunEvent::Done { .. }))
+            .count()
+    }
+}
+
+pub fn status_of(event: &RunEvent) -> &str {
+    match event {
+        RunEvent::Done { status, .. } => status,
+        other => panic!("not a done event: {other:?}"),
+    }
+}
+
+pub fn steps_of(event: &RunEvent) -> u64 {
+    match event {
+        RunEvent::Done { steps, .. } => *steps,
+        other => panic!("not a done event: {other:?}"),
+    }
+}
+
+impl Harness {
+    pub fn new() -> Self {
+        Self::with_tracer(resources().join("tracer").join("run.py"))
+    }
+
+    pub fn with_tracer(tracer: PathBuf) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("proj")).unwrap();
+        let runner = Runner::new(
+            dir.path().join("runs"),
+            tracer,
+            pyenv::bundled_python(&resources()),
+            dir.path().join("env"),
+        );
+        Harness { runner, dir }
+    }
+
+    pub fn root(&self) -> PathBuf {
+        self.dir.path().join("proj")
+    }
+
+    /// Writes `main.py` and returns a config that runs it with the bundled Python.
+    pub fn config(&self, source: &str) -> RunConfig {
+        let entry = self.root().join("main.py");
+        std::fs::write(&entry, source).unwrap();
+        RunConfig {
+            interpreter: python().to_string_lossy().into_owned(),
+            entry: entry.to_string_lossy().into_owned(),
+            root: self.root().to_string_lossy().into_owned(),
+            single_file: false,
+            args: vec![],
+            limit: 0,
+            preview: 100,
+            primitives: "inline".into(),
+            show_stdlib: false,
+            exclude: vec![],
+        }
+    }
+
+    pub async fn start(&self, cfg: RunConfig) -> (u64, Events) {
+        let (tx, rx) = unbounded_channel();
+        let id = self
+            .runner
+            .start(cfg, move |e| drop(tx.send(e)))
+            .await
+            .unwrap();
+        (id, Events { rx, seen: vec![] })
+    }
+
+    pub async fn run_source(&self, source: &str) -> (u64, Events) {
+        self.start(self.config(source)).await
+    }
+
+    /// Runs a program to its end and returns the run with the readable steps.
+    pub async fn finished(&self, source: &str) -> (Arc<Run>, Events) {
+        let (id, mut events) = self.run_source(source).await;
+        events.done().await;
+        (self.runner.get(id).unwrap(), events)
+    }
+}

@@ -1,0 +1,100 @@
+// UI and run state. Backend access lives in controller.ts.
+import { create } from "zustand";
+import type { Memory } from "@/viz/layout";
+import type { Snapshot } from "@/trace/reconstruct";
+import type { ExceptionRow, RunEvent, RunId, Timeline, TraceFile } from "@/trace/types";
+
+export interface Tab {
+  id: string;
+  /** Absolute path, null for a file that was never saved. */
+  path: string | null;
+  name: string;
+  text: string;
+  dirty: boolean;
+}
+
+export type RunStatus = "running" | "input" | "paused" | "done";
+export type DoneEvent = Extract<RunEvent, { t: "done" }>;
+
+export interface RunInfo {
+  id: RunId;
+  /** Tab that was run. */
+  entryTab: string;
+  /** Text of the entry tab when the run started: a syntax error marker is only valid for it. */
+  source: string;
+  status: RunStatus;
+  /** Readable steps. */
+  steps: number;
+  done: DoneEvent | null;
+  /** Text from the tracer's stderr, not tied to a step. */
+  raw: string;
+  files: TraceFile[];
+  exceptions: ExceptionRow[];
+}
+
+/** A variable picked by a click (F33). */
+export interface Selection {
+  fid: number;
+  name: string;
+}
+
+export interface AppState {
+  tabs: Tab[];
+  activeId: string;
+  /** Breakpoint lines per tab id. */
+  breakpoints: Record<string, number[]>;
+  recent: string[];
+  run: RunInfo | null;
+  /** Current step, null until the first step is readable. */
+  cur: number | null;
+  seq: number;
+  snap: Snapshot | null;
+  /** Snapshot of step `cur - 1`, for changed-value highlighting. */
+  prev: Snapshot | null;
+  timeline: Timeline | null;
+  /** Slots of the objects placed so far in this run (viz/layout). */
+  layout: Memory;
+  playing: boolean;
+  speed: number;
+  selected: Selection | null;
+  goToOpen: boolean;
+  /** Id of a tab with unsaved edits that the user is closing. */
+  closing: string | null;
+  /** The user tried to edit while a trace exists (F6). */
+  editWarning: boolean;
+  error: string | null;
+}
+
+export const useApp = create<AppState>(() => ({
+  tabs: [],
+  activeId: "",
+  breakpoints: {},
+  recent: [],
+  run: null,
+  cur: null,
+  /** Counts the displayed snapshots: the amber flash alternates its class on each one. */
+  seq: 0,
+  snap: null,
+  prev: null,
+  timeline: null,
+  layout: new Map(),
+  playing: false,
+  speed: 1,
+  selected: null,
+  goToOpen: false,
+  closing: null,
+  editWarning: false,
+  error: null,
+}));
+
+export const activeTab = (s: AppState): Tab | undefined => s.tabs.find((t) => t.id === s.activeId);
+
+/** `file_id` of the trace file that is the saved path of a tab. */
+export function fileIdOf(run: RunInfo | null, path: string | null): number | undefined {
+  return path === null ? undefined : run?.files.find((f) => f.path === path)?.id;
+}
+
+/** A run locks the editor (F6) while something is visualized: not for a finished run without steps (syntax error, failed start). */
+export function locksEditor(run: RunInfo | null): boolean {
+  return run !== null && !(run.status === "done" && run.steps === 0);
+}

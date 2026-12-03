@@ -159,3 +159,13 @@ def test_garbage_cycles_beyond_the_first_work_limit_and_through_long_lists_are_r
 class Member:
     def __init__(self, graph):
         self.graph = graph
+
+
+def test_integral_floats_are_tagged_so_json_cannot_turn_them_into_ints():
+    enc = Encoder(100, False, False, lambda path: False)
+    assert enc.value(5.0) == {"v": 5.0, "t": "float"}
+    assert enc.value(-0.0) == {"v": -0.0, "t": "float"}
+    assert enc.value(1e20) == {"v": 1e20, "t": "float"}
+    assert enc.value(2.5) == {"v": 2.5}
+    assert enc.value(5) == {"v": 5}
+    assert enc.value(float("inf")) == {"f": "inf"}

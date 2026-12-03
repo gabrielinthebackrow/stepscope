@@ -21,6 +21,7 @@ Normative contract between the React frontend and the Rust core. The TypeScript 
 |---|---|---|
 | `start_run` | `cfg: RunConfig`, `onEvent: Channel<RunEvent>` | `RunId` |
 | `stop_run` | `runId` | `null` |
+| `close_run` | `runId` | `null` |
 | `send_input` | `runId`, `value: string \| null` | `null` |
 | `continue_run` | `runId`, `limit: number` | `null` |
 | `get_steps` | `runId`, `from`, `to` | `StepBatch` |
@@ -30,6 +31,9 @@ Normative contract between the React frontend and the Rust core. The TypeScript 
 | `get_calls` | `runId`, `parent`, `offset`, `limit` | `CallsPage` |
 | `get_exceptions` | `runId` | `ExceptionRow[]` |
 | `get_files` | `runId` | `TraceFile[]` |
+| `get_app_interpreter` | none | `string` |
+
+`get_app_interpreter` returns the absolute path of the Python of the app environment, the default `RunConfig.interpreter` until interpreter discovery lands (F13, F14).
 
 Reserved, not implemented, do not use: `list_interpreters`, `pip_list`, `pip_install`. Their shapes are defined when the feature lands (TDD 5.1, 5.2).
 
@@ -39,6 +43,7 @@ Reserved, not implemented, do not use: `list_interpreters`, `pip_list`, `pip_ins
 
 - **`start_run(cfg, onEvent)`**: kills the previous tracer process tree if it is still alive (even after its `done`), deletes the previous trace, spawns `<interpreter> -X utf8 -u run.py --db ... --root ... --entry ... --limit ... --preview ... --primitives ... [--show-stdlib] [--exclude d]... [--single-file] -- <args>` with `cfg.root` as the working directory of the process (like `python file.py` run from the project), and returns the new `RunId` right away. Events then arrive on `onEvent`. If spawning fails, the command still resolves, and the events are `error` then `done{status:"error", steps:0}`. If the process cannot be started because `cfg` is malformed (relative path, missing entry file), the command rejects instead.
 - **`stop_run(runId)`**: kills the tracer process and everything it started (subprocesses, multiprocessing workers) whenever it is still alive, even after `done`: a program can keep a non-daemon thread running after the tracer sent `done`. The tree is killed through a new process group or session and `killpg` on Unix, and a Job Object on Windows. Forwarding of `raw_output` and the cleanup of a run never wait for the stderr pipe to reach EOF, because a surviving child keeps it open. The `done` event has status `stopped`, unless `done` was already sent. Then no second `done` is sent and the command just resolves. Closing the app kills the process tree the same way. **UI rule**: there is no event for the process exit, so the UI keeps Stop enabled for as long as the run exists (also after `done`), and a Stop after `done` is allowed to do nothing visible. Committed steps stay readable. At a `limit_reached` pause this is also how the user chooses "stop".
+- **`close_run(runId)`**: the tab of the run was closed, or its trace is discarded. Kills the process tree like `stop_run`, even after `done`, and deletes the trace. The `RunId` is invalid afterwards: every later command with it rejects. Rejects if the run is not the current one. The UI calls it when the entry tab is closed and on "Discard trace and edit".
 - **`send_input(runId, value)`**: answers an `input_request` (the line without the newline). `null` is EOF. Rejects if the run is not waiting for input.
 - **`continue_run(runId, limit)`**: resumes a `limit_reached` pause. `limit` is an absolute step count, not an increment: it must be `0` (no limit) or greater than the step count of the pause (F11 doubling sends `2 * steps`). Rejects if the run is not paused or if `limit` is not greater than that count, since the tracer would pause again after one step.
 
@@ -78,11 +83,11 @@ The tracer's `hello` message is consumed by Rust (protocol version check) and is
 These types come straight from the tracer. Their field names and meaning are in `types.ts`. The points that are easy to miss:
 
 - **Keyframe** `{frames: Frame[], heap}` is at step 0 and every 200th step. **Delta** has the optional keys `frames` (fid list), `fset`, `hset`, `hdel`, applied in this order. `fset` is keyed by fid and `hset` by oid, both as JSON strings. `hdel` holds numbers, so delete with `String(oid)`.
-- **Value** is one of `{v}`, `{r}`, `{f}`. An int beyond 2^53 is `{v: "<digits>", t: "int", len}`. A string over 1000 chars is `{v: <first 1000>, len}`.
+- **Value** is one of `{v}`, `{r}`, `{f}`. An int beyond 2^53 is `{v: "<digits>", t: "int", len}`. A string over 1000 chars is `{v: <first 1000>, len}`. A finite float with an integral value is `{v: 5.0, t: "float"}`: `JSON.parse` turns `5.0` into `5`, so without the tag the reader cannot tell it from the int `5`. Other floats have no `t`.
 - **HeapObject** kinds (`k`): `list`, `tuple`, `set`, `frozenset`, `dict`, `instance`, `class`, `function`, `generator`, `range`, `bytes`, `int`, `float`, `str` (only with `primitives: "heap"`; the same fields as an inline Value, so a non-finite float is `{k: "float", f: "inf"}` without `v`), `ndarray`, `dataframe`, `series`, `opaque`. A deque is a `list` with `cls: "deque"`. Subclasses of builtin containers add `cls` and, when non-empty, `attrs`. Exceptions and bound methods are `opaque`.
 - A `ret` on a frame appears only on a return step that is not an exception unwind.
 - Containers show at most `preview` items and report the real `len`.
-- `opaque.attrs` values are never references and are cut down compared with frame values: a string is cut to 100 chars without `len`, and anything that is not a bool, `None`, a finite float, an int within 2^53 or a string is `{v: "<Type>", t: "obj"}`. That includes an int beyond 2^53 (`{v: "<int>", t: "obj"}`, no digits) and a non-finite float (`{v: "<float>", t: "obj"}`, no `f`).
+- `opaque.attrs` values are never references and are cut down compared with frame values: a string is cut to 100 chars without `len`, and anything that is not a bool, `None`, a finite float (tagged `t: "float"` when integral, as above), an int within 2^53 or a string is `{v: "<Type>", t: "obj"}`. That includes an int beyond 2^53 (`{v: "<int>", t: "obj"}`, no digits) and a non-finite float (`{v: "<float>", t: "obj"}`, no `f`).
 - Previews of `ndarray`, `dataframe` and `series` hold plain JSON cells. Non-finite floats arrive as strings.
 
 ## Differences from the TDD

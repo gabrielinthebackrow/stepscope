@@ -1,0 +1,143 @@
+// Top bar: file tabs, open/save/recent, Run/Stop, settings placeholder (PRD 8.1).
+import { FileCode2, FolderOpen, History, Play, Plus, Save, Settings, Square, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { activateTab, newTab, openFile, openPath, requestClose, run, saveTab, stop } from "@/controller";
+import { cn } from "@/lib/utils";
+import { activeTab, useApp } from "@/store";
+
+function RecentMenu() {
+  const { t } = useTranslation();
+  const recent = useApp((s) => s.recent);
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent): void => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [open]);
+
+  return (
+    <div ref={box} className="relative">
+      <button className="btn-icon" onClick={() => setOpen(!open)} title={t("top.recent")} aria-label={t("top.recent")} aria-expanded={open}>
+        <History size={15} />
+      </button>
+      {open && (
+        <div className="popover absolute top-full left-0 z-40 mt-1 w-72" role="menu">
+          {recent.length === 0 && <div className="px-2 py-1.5 text-[12px] text-muted">{t("top.noRecent")}</div>}
+          {recent.map((p) => (
+            <button
+              key={p}
+              role="menuitem"
+              className="block w-full truncate rounded-md px-2 py-1.5 text-left font-mono text-[11.5px] hover:bg-surface-2"
+              title={p}
+              onClick={() => {
+                setOpen(false);
+                void openPath(p);
+              }}
+            >
+              {p}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function TopBar() {
+  const { t } = useTranslation();
+  const tabs = useApp((s) => s.tabs);
+  const activeId = useApp((s) => s.activeId);
+  const tab = useApp(activeTab);
+  const run_ = useApp((s) => s.run);
+  const status = run_?.status;
+  const done = run_?.done;
+
+  return (
+    <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-surface px-2">
+      <div className="mr-1 flex items-center gap-1.5 pl-1 font-semibold tracking-tight">
+        <span className="size-2.5 rounded-sm bg-accent" aria-hidden />
+        {t("appName")}
+      </div>
+
+      <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto" role="tablist">
+        {tabs.map((tb) => (
+          <div
+            key={tb.id}
+            role="tab"
+            aria-selected={tb.id === activeId}
+            className={cn(
+              "group flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-[12px]",
+              tb.id === activeId
+                ? "border-border bg-background font-medium text-foreground"
+                : "border-transparent text-muted hover:bg-surface-2",
+            )}
+            onClick={() => activateTab(tb.id)}
+          >
+            <FileCode2 size={13} className={tb.id === activeId ? "text-accent" : ""} />
+            <span>{tb.name}</span>
+            {tb.dirty && <span className="size-1.5 rounded-full bg-muted" title={t("top.unsaved")} />}
+            {tabs.length > 1 && (
+              <button
+                className="rounded p-0.5 opacity-0 hover:bg-surface-2 group-hover:opacity-100 focus-visible:opacity-100"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  requestClose(tb.id);
+                }}
+                title={t("top.close")}
+                aria-label={t("top.close")}
+              >
+                <X size={11} />
+              </button>
+            )}
+          </div>
+        ))}
+        <button className="btn-icon" onClick={newTab} title={t("top.newFile")} aria-label={t("top.newFile")}>
+          <Plus size={15} />
+        </button>
+        <button className="btn-icon" onClick={() => void openFile()} title={t("top.open")} aria-label={t("top.open")}>
+          <FolderOpen size={15} />
+        </button>
+        <button
+          className="btn-icon"
+          disabled={!tab}
+          onClick={() => tab && void saveTab(tab.id)}
+          title={t("top.save")}
+          aria-label={t("top.save")}
+        >
+          <Save size={15} />
+        </button>
+        <RecentMenu />
+      </div>
+
+      {status && (
+        <span
+          className={cn(
+            "rounded-full border px-2 py-0.5 text-[11px] font-medium",
+            done?.status === "exception" || done?.status === "syntax_error"
+              ? "border-danger/40 bg-danger-soft text-danger"
+              : "border-border text-muted",
+          )}
+        >
+          {status === "done" && done ? t(`status.done.${done.status}`) : t(`status.${status}`)}
+        </span>
+      )}
+      <button className="btn btn-primary" onClick={() => void run()} title={`${t("top.run")} (Ctrl+Enter)`}>
+        <Play size={13} fill="currentColor" />
+        {t("top.run")}
+      </button>
+      <button className="btn" disabled={!run_} onClick={() => void stop()} title={`${t("top.stop")} (Esc)`}>
+        <Square size={12} fill="currentColor" />
+        {t("top.stop")}
+      </button>
+      <button className="btn-icon" title={t("top.settingsSoon")} aria-label={t("top.settings")}>
+        <Settings size={16} />
+      </button>
+    </header>
+  );
+}

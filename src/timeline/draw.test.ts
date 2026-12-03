@@ -1,0 +1,110 @@
+import { describe, expect, test } from "vitest";
+import { recorder, type Op } from "@/test-canvas";
+import type { Timeline, TimelineBucket } from "@/trace/types";
+import { BAND_H, draw, HEIGHT, STRIP_H, stepAt, type Colors } from "./draw";
+
+const colors: Colors = { accent: "ACCENT", danger: "DANGER", muted: "MUTED", border: "BORDER" };
+
+const bucket = (b: Partial<TimelineBucket> = {}): TimelineBucket => ({
+  max_depth: 1,
+  exception: false,
+  output: false,
+  call: false,
+  ...b,
+});
+
+function render(buckets: TimelineBucket[], steps: number, cur: number | null, width = 100, breakpoints: number[] = []) {
+  const { ctx, ops } = recorder();
+  const timeline: Timeline = { steps, buckets };
+  draw({ ctx, width, colors, timeline, cur, breakpoints });
+  return ops;
+}
+const rects = (ops: Op[]): Op[] => ops.filter((o) => o.op === "fillRect");
+
+describe("stepAt", () => {
+  test("maps a pixel to the step under it", () => {
+    expect(stepAt(0, 100, 10)).toBe(0);
+    expect(stepAt(9.9, 100, 10)).toBe(0);
+    expect(stepAt(10, 100, 10)).toBe(1);
+    expect(stepAt(50, 100, 10)).toBe(5);
+    expect(stepAt(99.9, 100, 10)).toBe(9);
+  });
+
+  test("is clamped to the first and the last step", () => {
+    expect(stepAt(-20, 100, 10)).toBe(0);
+    expect(stepAt(100, 100, 10)).toBe(9);
+    expect(stepAt(500, 100, 10)).toBe(9);
+  });
+
+  test("one pixel can cover many steps and one step many pixels", () => {
+    expect(stepAt(1, 100, 100000)).toBe(1000);
+    expect(stepAt(75, 100, 4)).toBe(3);
+  });
+});
+
+describe("draw", () => {
+  test("draws nothing but the baseline without a timeline", () => {
+    const { ctx, ops } = recorder();
+    draw({ ctx, width: 100, colors, timeline: null, cur: null, breakpoints: [] });
+    expect(rects(ops)).toHaveLength(1);
+    expect(rects(ops)[0]).toMatchObject({ args: [0, STRIP_H - 1, 100, 1], fill: "BORDER" });
+  });
+
+  test("an exception bucket gets a red bar over the marker strip, at its own pixels", () => {
+    const ops = rects(render([bucket(), bucket({ exception: true }), bucket(), bucket()], 4, null));
+    const red = ops.filter((o) => o.fill === "DANGER");
+    expect(red).toHaveLength(1);
+    expect(red[0]?.args).toEqual([25, 0, 25, STRIP_H - 1]);
+  });
+
+  test("output and call markers are drawn per bucket in their rows", () => {
+    const ops = rects(render([bucket({ output: true }), bucket({ call: true }), bucket({ output: true, call: true }), bucket()], 4, null));
+    const muted = ops.filter((o) => o.fill === "MUTED" && o.alpha < 1 && o.args[3] === 3);
+    const output = muted.filter((o) => o.args[1] === 3).map((o) => o.args[0]);
+    const call = muted.filter((o) => o.args[1] === STRIP_H - 6).map((o) => o.args[0]);
+    expect(output).toEqual([0, 50]);
+    expect(call).toEqual([25, 50]);
+  });
+
+  test("breakpoints are triangles at the step position", () => {
+    const ops = render([bucket(), bucket()], 10, null, 100, [4]);
+    const moves = ops.filter((o) => o.op === "moveTo");
+    expect(moves).toHaveLength(1);
+    expect(moves[0]?.args[0]).toBeCloseTo(45 - 4);
+    expect(moves[0]?.fill).toBe("ACCENT");
+  });
+
+  test("the depth band is as tall as max_depth over the deepest bucket", () => {
+    const ops = rects(render([bucket({ max_depth: 1 }), bucket({ max_depth: 2 }), bucket({ max_depth: 4 }), bucket({ max_depth: 3 })], 4, null));
+    const bars = ops.filter((o) => o.args[1] !== undefined && o.args[1] >= STRIP_H + 4 - 0.001 && o.args[3] !== 3 && o.args[3] !== STRIP_H - 1);
+    const heights = bars.map((o) => o.args[3]);
+    expect(heights).toEqual([BAND_H / 4, BAND_H / 2, BAND_H, (BAND_H * 3) / 4]);
+    for (const bar of bars) expect((bar.args[1] ?? 0) + (bar.args[3] ?? 0)).toBeCloseTo(STRIP_H + 4 + BAND_H);
+  });
+
+  test("the band is accent for buckets that end before the cursor and muted after", () => {
+    const ops = rects(render([bucket(), bucket(), bucket(), bucket()], 4, 2));
+    const bars = ops.filter((o) => o.args[3] === 2 || (o.args[3] ?? 0) > 3).filter((o) => (o.args[1] ?? 0) > STRIP_H);
+    expect(bars.map((o) => o.fill)).toEqual(["ACCENT", "ACCENT", "MUTED", "MUTED"]);
+  });
+
+  test("the current step is a full-height cursor at the middle of its step, with a handle", () => {
+    const ops = render([bucket(), bucket(), bucket(), bucket()], 4, 2);
+    const cursor = rects(ops).find((o) => o.args[3] === HEIGHT);
+    expect(cursor?.args).toEqual([62.5 - 1, 0, 2, HEIGHT]);
+    expect(cursor?.fill).toBe("ACCENT");
+    const handle = ops.find((o) => o.op === "arc");
+    expect(handle?.args.slice(0, 3)).toEqual([62.5, STRIP_H / 2, 4.5]);
+  });
+
+  test("no cursor without a current step", () => {
+    const ops = render([bucket(), bucket()], 2, null);
+    expect(rects(ops).some((o) => o.args[3] === HEIGHT)).toBe(false);
+    expect(ops.some((o) => o.op === "arc")).toBe(false);
+  });
+
+  test("fewer buckets than pixels: each bucket is wider than a pixel", () => {
+    const ops = rects(render([bucket({ exception: true }), bucket()], 2, null, 200));
+    expect(ops.find((o) => o.fill === "DANGER")?.args[2]).toBe(100);
+  });
+});

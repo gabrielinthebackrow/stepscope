@@ -1,0 +1,313 @@
+// One renderer per HeapObject kind (F26-F30).
+import { useContext, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { cn } from "@/lib/utils";
+import type {
+  DataframeObject,
+  DictObject,
+  HeapObject,
+  InlineValue,
+  NdarrayObject,
+  Oid,
+  OpaqueObject,
+  SeriesObject,
+  SequenceObject,
+  Value,
+} from "@/trace/types";
+import { VizContext } from "./context";
+import { attrChanged, entryChanged, itemChanged } from "./diff";
+import { CellView, ValueView } from "./values";
+
+function Head({ label, chips = [] }: { label: ReactNode; chips?: (string | number)[] }) {
+  return (
+    <div className="viz-head">
+      <span>{label}</span>
+      {chips.map((c) => (
+        <span key={c} className="viz-chip">{c}</span>
+      ))}
+    </div>
+  );
+}
+
+/** Shown when a container reports more items than the preview carries. */
+function More({ shown, total }: { shown: number; total: number }) {
+  const { t } = useTranslation();
+  return <span className="viz-more" title={t("viz.truncated", { shown, total })}>{t("viz.more", { count: total - shown })}</span>;
+}
+
+function Attrs({ attrs, prev }: { attrs: Record<string, Value>; prev?: Record<string, Value> }) {
+  const entries = Object.entries(attrs);
+  if (entries.length === 0) return null;
+  return (
+    <table className="viz-table w-full">
+      <tbody>
+        {entries.map(([name, v]) => (
+          <tr key={name}>
+            <td className="text-muted">{name}</td>
+            <td><ValueView value={v} changed={attrChanged(prev, name, v)} /></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function Sequence({ obj, prev }: { obj: SequenceObject; prev?: SequenceObject }) {
+  const indexed = obj.k === "list" || obj.k === "tuple";
+  return (
+    <>
+      <Head label={obj.cls ?? obj.k} chips={[`len ${obj.len}`]} />
+      <div className="viz-body">
+        <div className="viz-cells">
+          {obj.items.map((v, i) => (
+            <div key={i} className="viz-cell">
+              {indexed && <span className="viz-idx">{i}</span>}
+              <ValueView value={v} changed={itemChanged(prev?.items, i, v, indexed)} />
+            </div>
+          ))}
+          {obj.items.length < obj.len && <More shown={obj.items.length} total={obj.len} />}
+        </div>
+        {obj.attrs && <Attrs attrs={obj.attrs} prev={prev?.attrs} />}
+      </div>
+    </>
+  );
+}
+
+function Dict({ obj, prev }: { obj: DictObject; prev?: DictObject }) {
+  return (
+    <>
+      <Head label={obj.cls ?? "dict"} chips={[`len ${obj.len}`]} />
+      <div className="viz-body">
+        <table className="viz-table w-full">
+          <tbody>
+            {obj.entries.map(([k, v], i) => (
+              <tr key={i}>
+                <td className="text-muted"><ValueView value={k} /></td>
+                <td><ValueView value={v} changed={entryChanged(prev?.entries, k, v)} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {obj.entries.length < obj.len && <More shown={obj.entries.length} total={obj.len} />}
+        {obj.attrs && <Attrs attrs={obj.attrs} prev={prev?.attrs} />}
+      </div>
+    </>
+  );
+}
+
+function Grid({ rows, shape, float }: { rows: NdarrayObject["preview"]; shape: number[]; float: boolean }) {
+  const { t } = useTranslation();
+  const body = Array.isArray(rows) ? rows : [rows];
+  const is2d = Array.isArray(body[0]);
+  const table = (is2d ? body : [body]) as NdarrayObject["preview"][][];
+  const cols = table[0]?.length ?? 0;
+  const shownRows = is2d ? table.length : 1;
+  const [fullRows, fullCols] = shape.length === 1 ? [1, shape[0] ?? 0] : [shape[0] ?? 0, shape[1] ?? 0];
+  const cut = shownRows < fullRows || cols < fullCols;
+  return (
+    <>
+      <table className="viz-table">
+        <tbody>
+          {table.map((r, i) => (
+            <tr key={i}>
+              {is2d && <th>{i}</th>}
+              {r.map((c, j) => (
+                <td key={j} className="num"><CellView cell={c} float={float} /></td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {cut && (
+        <div className="viz-more mt-1">
+          {t("viz.showingGrid", { rows: shownRows, cols, fullRows, fullCols })}
+        </div>
+      )}
+    </>
+  );
+}
+
+function Ndarray({ obj }: { obj: NdarrayObject }) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <Head label="ndarray" chips={[`(${obj.shape.join(", ")})`, obj.dtype]} />
+      <div className="viz-body">
+        {obj.shape.length === 0 ? (
+          <span className="viz-cell"><CellView cell={obj.preview} float={obj.dtype.startsWith("float")} /></span>
+        ) : (
+          <Grid rows={obj.preview} shape={obj.shape} float={obj.dtype.startsWith("float")} />
+        )}
+        {obj.sliceable && <div className="viz-more mt-1">{t("viz.section", { shape: obj.shape.slice(0, 2).join("x") })}</div>}
+      </div>
+    </>
+  );
+}
+
+function Table({ obj }: { obj: DataframeObject | SeriesObject }) {
+  const { t } = useTranslation();
+  const isSeries = obj.k === "series";
+  const [fullRows, fullCols] = isSeries ? [obj.shape[0], 1] : obj.shape;
+  const cut = obj.rows.length < fullRows || obj.columns.length < fullCols;
+  return (
+    <>
+      <Head label={obj.k} chips={[`(${obj.shape.join(", ")})`]} />
+      <div className="viz-body">
+        <table className="viz-table">
+          <thead>
+            <tr>
+              <th />
+              {obj.columns.map((c, j) => (
+                <th key={j} className="text-right">
+                  <div className="text-foreground">{c === "" ? "-" : c}</div>
+                  <div className="font-mono text-[9.5px] font-normal">{obj.dtypes[j]}</div>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {obj.rows.map((r, i) => (
+              <tr key={i}>
+                <td className="text-muted"><CellView cell={obj.index[i] ?? null} /></td>
+                {r.map((c, j) => (
+                  <td key={j} className="num"><CellView cell={c} float={obj.dtypes[j]?.startsWith("float") ?? false} /></td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {cut && (
+          <div className="viz-more mt-1">
+            {t("viz.showingTable", { rows: obj.rows.length, fullRows, cols: obj.columns.length, fullCols })}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+function Opaque({ obj }: { obj: OpaqueObject }) {
+  const { t } = useTranslation();
+  const attrs = Object.entries(obj.attrs ?? {});
+  return (
+    <>
+      <Head label={obj.type} />
+      <div className="viz-body max-w-[420px]">
+        {obj.repr !== undefined && <div className="break-all whitespace-pre-wrap">{obj.repr}</div>}
+        {attrs.length > 0 && (
+          <details className="mt-1">
+            <summary className="cursor-pointer font-sans text-[11px] text-muted">
+              {t("viz.attributes", { count: attrs.length })}
+            </summary>
+            <table className="viz-table mt-1 w-full">
+              <tbody>
+                {attrs.map(([name, v]) => (
+                  <tr key={name}>
+                    <td className="text-muted">{name}</td>
+                    <td><ValueView value={v as InlineValue} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </details>
+        )}
+      </div>
+    </>
+  );
+}
+
+function Body({ obj, prev }: { obj: HeapObject; prev?: HeapObject }) {
+  const { t } = useTranslation();
+  const same = prev?.k === obj.k ? prev : undefined;
+  switch (obj.k) {
+    case "list":
+    case "tuple":
+    case "set":
+    case "frozenset":
+      return <Sequence obj={obj} prev={same as SequenceObject | undefined} />;
+    case "dict":
+      return <Dict obj={obj} prev={same as DictObject | undefined} />;
+    case "instance":
+      return (
+        <>
+          <Head label={obj.cls} chips={[t("viz.instance")]} />
+          <div className="viz-body"><Attrs attrs={obj.attrs} prev={(same as typeof obj | undefined)?.attrs} /></div>
+        </>
+      );
+    case "class":
+      return (
+        <>
+          <Head label={t("viz.class")} />
+          <div className="viz-body">
+            <div className="px-1 pb-1 font-semibold">
+              {obj.name}
+              {obj.bases.length > 0 && <span className="font-normal text-muted">({obj.bases.join(", ")})</span>}
+            </div>
+            <Attrs attrs={obj.attrs} prev={(same as typeof obj | undefined)?.attrs} />
+          </div>
+        </>
+      );
+    case "function":
+      return (
+        <>
+          <Head label={obj.name === "<lambda>" ? "lambda" : t("viz.function")} chips={[t("viz.line", { line: obj.line })]} />
+          <div className="viz-body px-2.5">
+            {obj.name}({obj.params.join(", ")})
+          </div>
+        </>
+      );
+    case "generator":
+      return (
+        <>
+          <Head label={t("viz.generator")} chips={[t(`viz.genState.${obj.state}`)]} />
+          <div className="viz-body px-2.5">{obj.name}</div>
+        </>
+      );
+    case "range":
+      return (
+        <>
+          <Head label="range" />
+          <div className="viz-body px-2.5">{obj.repr}</div>
+        </>
+      );
+    case "bytes":
+      return (
+        <>
+          <Head label="bytes" chips={[`len ${obj.len}`]} />
+          <div className="viz-body px-2.5 break-all">{obj.repr}</div>
+        </>
+      );
+    case "int":
+    case "float":
+    case "str": {
+      const value: Value = "f" in obj ? { f: obj.f } : { v: obj.v ?? null, t: obj.t, len: obj.len };
+      return (
+        <>
+          <Head label={obj.k} />
+          <div className="viz-body px-2.5"><ValueView value={value} /></div>
+        </>
+      );
+    }
+    case "ndarray":
+      return <Ndarray obj={obj} />;
+    case "dataframe":
+    case "series":
+      return <Table obj={obj} />;
+    case "opaque":
+      return <Opaque obj={obj} />;
+  }
+}
+
+export function ObjectBox({ oid, obj }: { oid: Oid; obj: HeapObject }) {
+  const { prev, changes, flash, selectedOid } = useContext(VizContext);
+  const prevObj = prev?.heap[String(oid)];
+  return (
+    <div
+      className={cn("viz-box w-max", changes.objects.has(oid) && flash)}
+      data-oid={oid}
+      data-selected={selectedOid === oid}
+    >
+      <Body obj={obj} prev={prevObj} />
+    </div>
+  );
+}

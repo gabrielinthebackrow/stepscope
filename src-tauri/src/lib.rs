@@ -1,9 +1,513 @@
+pub mod pyenv;
+pub mod runner;
+pub mod trace;
+pub mod tree;
+
+use std::path::PathBuf;
+
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager, Runtime, State};
+
+use runner::{RunConfig, RunEvent, Runner};
+use trace::{FindQuery, Res};
+
+#[tauri::command]
+async fn start_run(
+    runner: State<'_, Runner>,
+    cfg: RunConfig,
+    on_event: Channel<RunEvent>,
+) -> Res<u64> {
+    runner
+        .start(cfg, move |event| {
+            let _ = on_event.send(event);
+        })
+        .await
+}
+
+/// Path of the app environment's Python, the default interpreter for `start_run`.
+#[tauri::command]
+async fn get_app_interpreter(runner: State<'_, Runner>) -> Res<String> {
+    Ok(runner.app_python().to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+async fn stop_run(runner: State<'_, Runner>, run_id: u64) -> Res<()> {
+    runner.get(run_id)?.stop();
+    Ok(())
+}
+
+/// Closing the tab: kills the run and deletes its trace.
+#[tauri::command]
+async fn close_run(runner: State<'_, Runner>, run_id: u64) -> Res<()> {
+    runner.close(run_id)
+}
+
+#[tauri::command]
+async fn send_input(runner: State<'_, Runner>, run_id: u64, value: Option<String>) -> Res<()> {
+    runner.get(run_id)?.send_input(value).await
+}
+
+#[tauri::command]
+async fn continue_run(runner: State<'_, Runner>, run_id: u64, limit: u64) -> Res<()> {
+    runner.get(run_id)?.continue_run(limit).await
+}
+
+#[tauri::command]
+async fn get_steps(
+    runner: State<'_, Runner>,
+    run_id: u64,
+    from: u64,
+    to: u64,
+) -> Res<trace::StepBatch> {
+    runner
+        .get(run_id)?
+        .query(move |db, n| trace::get_steps(db, n, from, to))
+        .await
+}
+
+#[tauri::command]
+async fn get_output(
+    runner: State<'_, Runner>,
+    run_id: u64,
+    upto: u64,
+    offset: u64,
+    limit: u64,
+) -> Res<trace::OutputPage> {
+    runner
+        .get(run_id)?
+        .query(move |db, n| trace::get_output(db, n, upto, offset, limit))
+        .await
+}
+
+#[tauri::command]
+async fn get_timeline(
+    runner: State<'_, Runner>,
+    run_id: u64,
+    buckets: u64,
+) -> Res<trace::Timeline> {
+    runner
+        .get(run_id)?
+        .query(move |db, n| trace::get_timeline(db, n, buckets))
+        .await
+}
+
+#[tauri::command]
+async fn find_step(runner: State<'_, Runner>, run_id: u64, query: FindQuery) -> Res<Option<u64>> {
+    runner
+        .get(run_id)?
+        .query(move |db, n| trace::find_step(db, n, &query))
+        .await
+}
+
+#[tauri::command]
+async fn get_calls(
+    runner: State<'_, Runner>,
+    run_id: u64,
+    parent: u64,
+    offset: u64,
+    limit: u64,
+) -> Res<trace::CallsPage> {
+    runner
+        .get(run_id)?
+        .query(move |db, n| trace::get_calls(db, n, parent, offset, limit))
+        .await
+}
+
+#[tauri::command]
+async fn get_exceptions(runner: State<'_, Runner>, run_id: u64) -> Res<Vec<trace::ExceptionRow>> {
+    runner.get(run_id)?.query(trace::get_exceptions).await
+}
+
+#[tauri::command]
+async fn get_files(runner: State<'_, Runner>, run_id: u64) -> Res<Vec<trace::TraceFile>> {
+    runner.get(run_id)?.query(trace::get_files).await
+}
+
+/// Startup (TDD 5.2, 5.3): removes the traces of dead sessions, registers the runner and
+/// starts creating the app environment, so the first run does not wait for it.
+/// `resources` is the `resources` folder of the bundle.
+fn setup<R: Runtime>(app: &AppHandle<R>, runs_dir: PathBuf, resources: PathBuf, env_dir: PathBuf) {
+    runner::cleanup_stale(&runs_dir);
+    app.manage(Runner::new(
+        runs_dir,
+        resources.join("tracer").join("run.py"),
+        pyenv::bundled_python(&resources),
+        env_dir,
+    ));
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = handle.state::<Runner>().ensure_env().await {
+            eprintln!("{e}");
+        }
+    });
+}
+
+/// App close (TDD 5.3): kills the active run and deletes the traces.
+fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: &tauri::RunEvent) {
+    if let tauri::RunEvent::Exit = event {
+        app.state::<Runner>().shutdown();
+    }
+}
+
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_os::init())
-        .run(tauri::generate_context!())
-        .expect("error while running Stepscope");
+        .setup(|app| {
+            setup(
+                app.handle(),
+                app.path().app_cache_dir()?.join("runs"),
+                app.path().resource_dir()?.join("resources"),
+                app.path().app_data_dir()?.join("env"),
+            );
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_app_interpreter,
+            start_run,
+            stop_run,
+            close_run,
+            send_input,
+            continue_run,
+            get_steps,
+            get_output,
+            get_timeline,
+            find_step,
+            get_calls,
+            get_exceptions,
+            get_files
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building Stepscope");
+    app.run(|app, event| on_run_event(app, &event));
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::mpsc::{channel, Receiver};
+    use std::time::{Duration, Instant};
+
+    use serde_json::{json, Value};
+    use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
+    use tauri::test::{
+        get_ipc_response, mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY,
+    };
+    use tauri::webview::InvokeRequest;
+    use tauri::WebviewWindow;
+
+    use super::*;
+
+    type Window = WebviewWindow<MockRuntime>;
+
+    fn resources() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("resources")
+    }
+
+    fn new_runner(dir: &Path) -> Runner {
+        let resources = resources();
+        Runner::new(
+            dir.join("runs"),
+            resources.join("tracer").join("run.py"),
+            pyenv::bundled_python(&resources),
+            dir.join("env"),
+        )
+    }
+
+    /// The `cfg` argument of start_run as the frontend sends it. Writes `main.py` in `dir/proj`.
+    fn cfg_json(dir: &Path, source: &str) -> Value {
+        let root = dir.join("proj");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("main.py"), source).unwrap();
+        json!({
+            "interpreter": pyenv::bundled_python(&resources()), "entry": root.join("main.py"),
+            "root": root, "single_file": false, "args": [], "limit": 0, "preview": 100,
+            "primitives": "inline", "show_stdlib": false, "exclude": [],
+        })
+    }
+
+    /// Mock app with the real handlers. Channel messages arrive on the returned receiver.
+    fn build_app(runner: Option<Runner>) -> (tauri::App<MockRuntime>, Window, Receiver<Value>) {
+        let (tx, rx) = channel();
+        let mut builder = mock_builder().channel_interceptor(move |_, _, _, body| {
+            if let InvokeResponseBody::Json(text) = body {
+                drop(tx.send(serde_json::from_str(text).unwrap()));
+            }
+            true
+        });
+        if let Some(runner) = runner {
+            builder = builder.manage(runner);
+        }
+        let app = builder
+            .invoke_handler(tauri::generate_handler![
+                get_app_interpreter,
+                start_run,
+                stop_run,
+                close_run,
+                send_input,
+                continue_run,
+                get_steps,
+                get_output,
+                get_timeline,
+                find_step,
+                get_calls,
+                get_exceptions,
+                get_files
+            ])
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        (app, window, rx)
+    }
+
+    fn call(window: &Window, cmd: &str, args: Value) -> Result<Value, Value> {
+        let request = InvokeRequest {
+            cmd: cmd.into(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: "tauri://localhost".parse().unwrap(),
+            body: InvokeBody::Json(args),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.to_string(),
+        };
+        get_ipc_response(window, request).map(|body| body.deserialize().unwrap())
+    }
+
+    /// Reads channel messages up to the first `done`.
+    fn events_until_done(rx: &Receiver<Value>) -> Vec<Value> {
+        let mut events = vec![];
+        loop {
+            events.push(rx.recv_timeout(Duration::from_secs(60)).unwrap());
+            if events.last().unwrap()["t"] == "done" {
+                return events;
+            }
+        }
+    }
+
+    fn wait_for_file(path: &Path) -> String {
+        let end = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < end {
+            if let Ok(text) = std::fs::read_to_string(path) {
+                if !text.is_empty() {
+                    return text;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("{} was not written", path.display());
+    }
+
+    fn wait_until(what: &str, f: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(60);
+        while !f() {
+            assert!(Instant::now() < end, "timeout: {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// A mock app whose runner already ran `x = 1; y = 2` through the start_run command.
+    fn app_with_finished_run() -> (tauri::App<MockRuntime>, Window, u64, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, window, rx) = build_app(Some(new_runner(dir.path())));
+        let cfg = cfg_json(dir.path(), "x = 1\ny = 2\n");
+        let id = call(
+            &window,
+            "start_run",
+            json!({"cfg": cfg, "onEvent": "__CHANNEL__:1"}),
+        )
+        .unwrap();
+        events_until_done(&rx);
+        (app, window, id.as_u64().unwrap(), dir)
+    }
+
+    #[test]
+    fn start_run_binds_cfg_and_channel() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_app, w, rx) = build_app(Some(new_runner(dir.path())));
+        let cfg = cfg_json(dir.path(), "x = 1\n");
+        let id = call(
+            &w,
+            "start_run",
+            json!({"cfg": cfg, "onEvent": "__CHANNEL__:7"}),
+        )
+        .unwrap();
+        assert_eq!(id, json!(1));
+        let events = events_until_done(&rx);
+        let kinds: Vec<_> = events.iter().map(|e| e["t"].as_str().unwrap()).collect();
+        assert_eq!(kinds.last(), Some(&"done"));
+        assert!(
+            kinds.contains(&"progress")
+                && kinds.iter().position(|k| *k == "progress")
+                    < kinds.iter().position(|k| *k == "done")
+        );
+        let done = events.last().unwrap();
+        assert_eq!(
+            (done["status"].as_str(), done["steps"].as_u64().unwrap() > 0),
+            (Some("ok"), true)
+        );
+
+        // A relative entry path rejects with a string.
+        let mut relative = cfg_json(dir.path(), "x = 1\n");
+        relative["entry"] = json!("main.py");
+        let err = call(
+            &w,
+            "start_run",
+            json!({"cfg": relative, "onEvent": "__CHANNEL__:8"}),
+        )
+        .unwrap_err();
+        assert!(err.as_str().unwrap().contains("absolute"));
+        // The binding is camelCase for the argument names, snake_case inside cfg.
+        let mut camel = cfg_json(dir.path(), "x = 1\n");
+        camel["singleFile"] = camel["single_file"].take();
+        assert!(call(
+            &w,
+            "start_run",
+            json!({"cfg": camel, "onEvent": "__CHANNEL__:9"})
+        )
+        .is_err());
+        assert!(call(
+            &w,
+            "start_run",
+            json!({"cfg": cfg_json(dir.path(), "x = 1\n"), "on_event": "__CHANNEL__:9"})
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn every_command_with_a_run_id_rejects_an_unknown_run() {
+        let (_app, w, _id, _dir) = app_with_finished_run();
+        let unknown = json!("unknown run");
+        let cases = [
+            ("stop_run", json!({})),
+            ("close_run", json!({})),
+            ("send_input", json!({"value": null})),
+            ("continue_run", json!({"limit": 0})),
+            ("get_steps", json!({"from": 0, "to": 1})),
+            ("get_output", json!({"upto": 1, "offset": 0, "limit": 10})),
+            ("get_timeline", json!({"buckets": 4})),
+            (
+                "find_step",
+                json!({"query": {"kind": "step_over", "from": 0}}),
+            ),
+            ("get_calls", json!({"parent": 0, "offset": 0, "limit": 10})),
+            ("get_exceptions", json!({})),
+            ("get_files", json!({})),
+        ];
+        for (cmd, mut args) in cases {
+            args["runId"] = json!(999);
+            assert_eq!(call(&w, cmd, args), Err(unknown.clone()), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn commands_map_their_arguments_and_results() {
+        let (_app, w, id, dir) = app_with_finished_run();
+        let run = |extra: Value| {
+            let mut args = extra;
+            args["runId"] = json!(id);
+            args
+        };
+        let steps = call(&w, "get_steps", run(json!({"from": 0, "to": 2}))).unwrap();
+        assert_eq!(steps["keyframe_idx"], 0);
+        assert_eq!(steps["steps"].as_array().unwrap().len(), 2);
+        assert_eq!(steps["steps"][0]["data"]["frames"][0]["name"], "<module>");
+        assert!(call(&w, "get_steps", run(json!({"from": 2, "to": 2}))).is_err());
+
+        let output = call(
+            &w,
+            "get_output",
+            run(json!({"upto": 100, "offset": 0, "limit": 10})),
+        )
+        .unwrap();
+        assert_eq!(output, json!({"chunks": [], "total": 0}));
+        let timeline = call(&w, "get_timeline", run(json!({"buckets": 2}))).unwrap();
+        assert_eq!(timeline["buckets"].as_array().unwrap().len(), 2);
+        let found = call(
+            &w,
+            "find_step",
+            run(json!({"query": {"kind": "step_over", "from": 0}})),
+        )
+        .unwrap();
+        assert!(found.is_u64());
+        let calls = call(
+            &w,
+            "get_calls",
+            run(json!({"parent": 0, "offset": 0, "limit": 10})),
+        )
+        .unwrap();
+        assert_eq!(calls["total"], 1);
+        assert_eq!(
+            call(&w, "get_exceptions", run(json!({}))).unwrap(),
+            json!([])
+        );
+        let files = call(&w, "get_files", run(json!({}))).unwrap();
+        assert!(files[0]["path"].as_str().unwrap().ends_with("main.py"));
+        assert!(call(&w, "send_input", run(json!({"value": null}))).is_err());
+        assert!(call(&w, "continue_run", run(json!({"limit": 0}))).is_err());
+
+        let python = call(&w, "get_app_interpreter", json!({})).unwrap();
+        let expected = pyenv::venv_python(&dir.path().join("env"));
+        assert_eq!(python.as_str().unwrap(), expected.to_string_lossy());
+
+        assert_eq!(call(&w, "stop_run", run(json!({}))), Ok(Value::Null));
+        assert_eq!(call(&w, "close_run", run(json!({}))), Ok(Value::Null));
+        assert_eq!(
+            call(&w, "get_files", run(json!({}))),
+            Err(json!("unknown run"))
+        );
+    }
+
+    #[test]
+    fn setup_cleans_up_creates_the_environment_and_exit_kills_the_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runs, env) = (dir.path().join("runs"), dir.path().join("env"));
+        let python = pyenv::bundled_python(&resources());
+        let mut dead = std::process::Command::new(&python)
+            .args(["-c", "pass"])
+            .spawn()
+            .unwrap();
+        let dead_pid = dead.id();
+        dead.wait().unwrap();
+        let mut live = std::process::Command::new(&python)
+            .args(["-c", "import time; time.sleep(60)"])
+            .spawn()
+            .unwrap();
+        for pid in [dead_pid, live.id()] {
+            std::fs::create_dir_all(runs.join(pid.to_string())).unwrap();
+            std::fs::write(runs.join(pid.to_string()).join("1.sqlite"), b"x").unwrap();
+        }
+
+        let app = mock_builder().build(mock_context(noop_assets())).unwrap();
+        setup(app.handle(), runs.clone(), resources(), env.clone());
+        // TDD 5.3: leftovers of dead sessions go, live ones stay.
+        assert!(!runs.join(dead_pid.to_string()).exists());
+        assert!(runs.join(live.id().to_string()).exists());
+        live.kill().unwrap();
+        live.wait().unwrap();
+        // TDD 5.2: the app environment appears without any start_run.
+        let runner = app.state::<Runner>();
+        wait_until("app environment", || runner.app_python().exists());
+        tauri::async_runtime::block_on(runner.ensure_env()).unwrap();
+
+        // TDD 5.3: closing the app kills the active run and deletes the traces.
+        let pid_file = dir.path().join("pid");
+        let source = format!(
+            "import os, time\nopen({:?}, 'w').write(str(os.getpid()))\nwhile True:\n    time.sleep(0.01)\n",
+            pid_file.to_string_lossy()
+        );
+        let cfg = serde_json::from_value(cfg_json(dir.path(), &source)).unwrap();
+        tauri::async_runtime::block_on(runner.start(cfg, |_| {})).unwrap();
+        let pid: u32 = wait_for_file(&pid_file).parse().unwrap();
+        let own = runs.join(std::process::id().to_string());
+        assert!(own.exists() && tree::process_alive(pid));
+        on_run_event(app.handle(), &tauri::RunEvent::Ready);
+        assert!(tree::process_alive(pid) && own.exists());
+        on_run_event(app.handle(), &tauri::RunEvent::Exit);
+        wait_until("tracer killed", || !tree::process_alive(pid));
+        assert!(!own.exists());
+    }
 }

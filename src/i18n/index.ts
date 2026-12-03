@@ -1,11 +1,15 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
+import en from "./en.json";
+import it from "./it.json";
 
-// NOTE: en.json and it.json arrive with the UI work; only the app title exists for now.
+// F40: the system language when it is Italian or English, English otherwise.
+const system = typeof navigator !== "undefined" && navigator.language.toLowerCase().startsWith("it") ? "it" : "en";
+
 void i18n.use(initReactI18next).init({
-  lng: "en",
+  lng: system,
   fallbackLng: "en",
-  resources: { en: { translation: { appName: "Stepscope" } } },
+  resources: { en: { translation: en }, it: { translation: it } },
   interpolation: { escapeValue: false },
 });
 

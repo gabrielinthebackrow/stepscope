@@ -1,0 +1,66 @@
+// Keyboard shortcuts (TDD 6.4). Arrows, Home, End and Space drive the timeline only when the
+// focus is not in the editor or in a text field.
+
+export type ShortcutAction =
+  | "run"
+  | "stop"
+  | "stepForward"
+  | "stepBack"
+  | "stepOver"
+  | "stepOut"
+  | "first"
+  | "last"
+  | "playPause"
+  | "nextBreakpoint"
+  | "prevBreakpoint"
+  | "goTo";
+
+export interface KeyInfo {
+  key: string;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+}
+
+/** Where the focus is: Monaco, another text field, a button, or elsewhere. */
+export type FocusContext = "editor" | "input" | "button" | "other";
+
+export function focusContext(target: EventTarget | null): FocusContext {
+  if (!(target instanceof HTMLElement)) return "other";
+  // Monaco's focus element: the textarea, or the EditContext div on Chromium (WebView2) when it exists.
+  if (target.classList.contains("inputarea") || target.classList.contains("native-edit-context")) return "editor";
+  if (target.closest(".monaco-editor") || target.isContentEditable) return "input";
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return "input";
+  return target.tagName === "BUTTON" ? "button" : "other";
+}
+
+/** The action of a key press, or null when it is not a shortcut in this focus context. */
+export function resolveShortcut(e: KeyInfo, focus: FocusContext): ShortcutAction | null {
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && !e.altKey && !e.shiftKey) {
+    if (e.key === "Enter") return "run";
+    if (e.key.toLowerCase() === "g") return "goTo";
+    return null;
+  }
+  if (e.key === "F8" && !mod && !e.altKey) return e.shiftKey ? "prevBreakpoint" : "nextBreakpoint";
+  if (e.key === "ArrowRight" && e.altKey && !mod) return e.shiftKey ? "stepOut" : "stepOver";
+  if (mod || e.altKey || e.shiftKey) return null;
+  if (e.key === "Escape") return focus === "input" ? null : "stop";
+  if (focus === "editor" || focus === "input") return null;
+  switch (e.key) {
+    case "ArrowRight":
+      return "stepForward";
+    case "ArrowLeft":
+      return "stepBack";
+    case "Home":
+      return "first";
+    case "End":
+      return "last";
+    case " ":
+      // Also on a focused button: the browser would click it, which is how "click Run, press Space" re-ran the program.
+      return "playPause";
+    default:
+      return null;
+  }
+}

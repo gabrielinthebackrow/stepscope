@@ -99,6 +99,7 @@ PROGRAMS = {
         a = a + 1
         n = float("inf")
         big = 2 ** 70
+        whole = 10 / 2
     """, primitives="heap"),
     "value_kinds": dict(source="""
         import collections
@@ -115,6 +116,7 @@ PROGRAMS = {
         long_text = "x" * 1500
         dq = collections.deque([1, 2])
         ns = types.SimpleNamespace(big=2 ** 70, nan=float("nan"), name="y" * 150, items=[1], ok=3)
+        whole = 10 / 2
     """),
     "syntax_error": dict(source="""
         x = (

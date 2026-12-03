@@ -1,0 +1,572 @@
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
+import { act, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import * as ctl from "./controller";
+import "./i18n";
+import { TopBar } from "./components/TopBar";
+import { useApp } from "./store";
+import { command, startRun } from "./trace/client";
+import { backendFor, holdReplies, resetApp, startFixtureRun } from "./test-support";
+
+const cur = (): number | null => useApp.getState().cur;
+
+beforeEach(() => {
+  localStorage.clear();
+  resetApp();
+});
+afterEach(() => {
+  ctl.stopPlay();
+  vi.useRealTimers();
+});
+
+describe("running", () => {
+  test("a run saves the file, then starts with the app interpreter and the file as entry", async () => {
+    const b = backendFor("recursion");
+    useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x = 1", dirty: true }], activeId: "t1" });
+    await ctl.run();
+    expect(writeTextFile).toHaveBeenCalledWith("/p/main.py", "x = 1");
+    const cfg = vi.mocked(startRun).mock.calls[0]?.[0];
+    expect(cfg).toMatchObject({ interpreter: "/app/python", entry: "/p/main.py", root: "/p", single_file: true });
+    expect(vi.mocked(writeTextFile).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(startRun).mock.invocationCallOrder[0] ?? 0);
+    expect(b.log.map((l) => l.cmd)).toContain("get_app_interpreter");
+    expect(useApp.getState().tabs[0]?.dirty).toBe(false);
+  });
+
+  test("the first progress shows step 0, every progress asks again for files and exceptions", async () => {
+    const b = await startFixtureRun("exception", { live: true, readable: 5 });
+    const count = (cmd: string): number => b.log.filter((l) => l.cmd === cmd).length;
+    const files = count("get_files");
+    const exceptions = count("get_exceptions");
+    expect(files).toBeGreaterThan(0);
+    b.trace.n = 12;
+    b.emit({ t: "progress", steps: 12 });
+    await vi.waitFor(() => expect(count("get_files")).toBeGreaterThan(files));
+    expect(count("get_exceptions")).toBeGreaterThan(exceptions);
+    expect(useApp.getState().run?.steps).toBe(12);
+    expect(useApp.getState().run?.status).toBe("running");
+  });
+
+  test("events that arrive before start_run resolves are held and applied once the run exists", async () => {
+    const b = backendFor("recursion");
+    const n = b.trace.n;
+    vi.mocked(startRun).mockImplementation(async (_cfg, onEvent) => {
+      onEvent({ t: "progress", steps: n });
+      onEvent({ t: "raw_output", text: "early raw" });
+      onEvent({ t: "done", status: "ok", steps: n });
+      return 1;
+    });
+    useApp.setState({ tabs: [{ id: "t1", path: "/project/main.py", name: "main.py", text: "x", dirty: false }], activeId: "t1" });
+    await ctl.run();
+    await vi.waitFor(() => expect(cur()).toBe(0));
+    const run = useApp.getState().run;
+    expect(run).toMatchObject({ id: 1, status: "done", steps: n, raw: "early raw" });
+    expect(run?.done).toMatchObject({ status: "ok", steps: n });
+    await vi.waitFor(() => expect(useApp.getState().run?.files.length).toBeGreaterThan(0));
+    expect(useApp.getState().snap?.meta.idx).toBe(0);
+  });
+
+  test("an error event shows its message, and the done that follows ends the run as an internal error", async () => {
+    backendFor("recursion");
+    vi.mocked(startRun).mockImplementation(async (_cfg, onEvent) => {
+      onEvent({ t: "error", message: "cannot start /nope/python" });
+      onEvent({ t: "done", status: "error", steps: 0 });
+      return 1;
+    });
+    useApp.setState({ tabs: [{ id: "t1", path: "/project/main.py", name: "main.py", text: "x", dirty: false }], activeId: "t1" });
+    render(<TopBar />);
+    await ctl.run();
+    expect(useApp.getState().error).toBe("cannot start /nope/python");
+    const run = useApp.getState().run;
+    expect(run).toMatchObject({ status: "done", steps: 0 });
+    expect(run?.done).toMatchObject({ status: "error", steps: 0 });
+    expect(cur()).toBeNull();
+    expect(await screen.findByText("Internal error")).toBeInTheDocument();
+  });
+
+  test("a rejected start_run reports the message and leaves no run behind", async () => {
+    backendFor("recursion");
+    vi.mocked(startRun).mockRejectedValue(new Error("entry file is missing"));
+    useApp.setState({ tabs: [{ id: "t1", path: "/project/main.py", name: "main.py", text: "x", dirty: false }], activeId: "t1" });
+    await ctl.run();
+    expect(useApp.getState().error).toBe("entry file is missing");
+    expect(useApp.getState().run).toBeNull();
+    expect(cur()).toBeNull();
+    // a plain string rejection (Tauri errors are strings) is reported as it is
+    vi.mocked(startRun).mockRejectedValue("cfg.root must be absolute");
+    await ctl.run();
+    expect(useApp.getState().error).toBe("cfg.root must be absolute");
+    expect(useApp.getState().run).toBeNull();
+  });
+
+  /** Holds the get_files and get_exceptions replies of run 1 from now on, until released. */
+  function holdMeta(): { release: (fail: boolean) => void } {
+    const impl = vi.mocked(command).getMockImplementation() as (...a: unknown[]) => Promise<unknown>;
+    const held: { fail: (e: string) => void; ok: () => void }[] = [];
+    let holding = true;
+    vi.mocked(command).mockImplementation(((cmd: string, args: unknown) => {
+      if (holding && (args as { runId?: number }).runId === 1 && (cmd === "get_files" || cmd === "get_exceptions")) {
+        return new Promise((resolve, reject) => held.push({ fail: reject, ok: () => resolve(impl(cmd, args)) }));
+      }
+      return impl(cmd, args);
+    }) as never);
+    return {
+      release: (fail) => {
+        holding = false;
+        for (const h of held) {
+          if (fail) h.fail("unknown run");
+          else h.ok();
+        }
+      },
+    };
+  }
+
+  test("a query of a discarded run that fails is not reported", async () => {
+    const b = await startFixtureRun("recursion", { live: true, readable: 5 });
+    const meta = holdMeta();
+    b.emit({ t: "progress", steps: 8 });
+    await ctl.discardTrace();
+    meta.release(true);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(useApp.getState().error).toBeNull();
+    expect(useApp.getState().run).toBeNull();
+  });
+
+  test("a get_files or get_exceptions of the current run that fails is reported", async () => {
+    const b = await startFixtureRun("recursion", { live: true, readable: 5 });
+    const meta = holdMeta();
+    b.emit({ t: "progress", steps: 8 });
+    meta.release(true);
+    await vi.waitFor(() => expect(useApp.getState().error).toBe("unknown run"));
+    expect(useApp.getState().run?.id).toBe(1);
+  });
+
+  test("a refresh of the previous run does not keep the next run from loading its files", async () => {
+    const b = await startFixtureRun("recursion", { live: true, readable: 5 });
+    const meta = holdMeta();
+    b.emit({ t: "progress", steps: 8 }); // run 1: files and exceptions asked, the replies are held
+    vi.mocked(startRun).mockImplementation(async (_cfg, onEvent) => {
+      b.emit = onEvent;
+      return 2;
+    });
+    await ctl.run();
+    expect(useApp.getState().run?.id).toBe(2);
+    b.emit({ t: "progress", steps: 8 }); // run 2: its own refresh must run although run 1's is pending
+    await vi.waitFor(() => expect(useApp.getState().run?.files.length).toBeGreaterThan(0));
+    meta.release(true); // run 1's replies fail now
+    await new Promise((r) => setTimeout(r, 20));
+    expect(useApp.getState().error).toBeNull();
+    expect(useApp.getState().run?.id).toBe(2);
+    expect(useApp.getState().run?.files.length).toBeGreaterThan(0);
+  });
+
+  test("a stopped live run keeps its partial trace navigable (F12)", async () => {
+    render(<TopBar />);
+    const b = await startFixtureRun("recursion", { live: true, readable: 20 });
+    await act(async () => b.emit({ t: "done", status: "stopped", steps: 20 }));
+    const run = useApp.getState().run;
+    expect(run?.status).toBe("done");
+    expect(run?.steps).toBe(20);
+    await ctl.goTo(19);
+    expect(cur()).toBe(19);
+    await ctl.last();
+    expect(cur()).toBe(19);
+    await ctl.goTo(3);
+    expect(cur()).toBe(3);
+    expect(screen.getByText("Stopped")).toBeInTheDocument();
+  });
+
+  test("done is recorded and the run stays stoppable", async () => {
+    await startFixtureRun("recursion");
+    expect(useApp.getState().run?.status).toBe("done");
+    await ctl.stop();
+    expect(vi.mocked((await import("./trace/client")).command)).toHaveBeenCalledWith("stop_run", { runId: 1 });
+    expect(useApp.getState().run).not.toBeNull();
+  });
+
+  test("discarding the trace stops the run and drops the late events", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    await ctl.discardTrace();
+    expect(b.log.some((l) => l.cmd === "close_run")).toBe(true);
+    expect(b.log.some((l) => l.cmd === "stop_run")).toBe(false);
+    b.emit({ t: "progress", steps: 10 });
+    b.emit({ t: "raw_output", text: "late" });
+    expect(useApp.getState().run).toBeNull();
+    expect(cur()).toBeNull();
+  });
+});
+
+describe("navigation", () => {
+  test("goTo, first, last and stepBy stay inside [0, steps - 1]", async () => {
+    const b = await startFixtureRun("recursion");
+    const last = b.trace.n - 1;
+    await ctl.goTo(10_000);
+    expect(cur()).toBe(last);
+    await ctl.stepBy(1);
+    expect(cur()).toBe(last);
+    await ctl.goTo(-5);
+    expect(cur()).toBe(0);
+    await ctl.stepBy(-1);
+    expect(cur()).toBe(0);
+    await ctl.last();
+    expect(cur()).toBe(last);
+    await ctl.stepBy(-1);
+    expect(cur()).toBe(last - 1);
+    await ctl.first();
+    expect(cur()).toBe(0);
+    expect(useApp.getState().snap?.meta.idx).toBe(0);
+  });
+
+  test("every displayed snapshot bumps seq, whatever the distance, so the flash can restart", async () => {
+    await startFixtureRun("recursion");
+    const seqs: number[] = [useApp.getState().seq];
+    for (const n of [2, 4, 8, 6]) {
+      await ctl.goTo(n);
+      seqs.push(useApp.getState().seq);
+    }
+    expect(seqs.slice(1).map((s, i) => s - (seqs[i] ?? 0))).toEqual([1, 1, 1, 1]);
+  });
+
+  test("goTo keeps the state of the previous step for the changed-value highlight", async () => {
+    await startFixtureRun("recursion");
+    await ctl.goTo(5);
+    expect(useApp.getState().prev?.meta.idx).toBe(4);
+    await ctl.goTo(0);
+    expect(useApp.getState().prev).toBeNull();
+  });
+
+  test("step over and step out send their query from the current step and follow the answer", async () => {
+    const b = await startFixtureRun("recursion");
+    await ctl.goTo(4);
+    await ctl.stepOver();
+    const over = b.log.findLast((l) => l.cmd === "find_step");
+    expect(over?.args.query).toEqual({ kind: "step_over", from: 4 });
+    const overStep = b.trace.findStep({ kind: "step_over", from: 4 });
+    expect(overStep).not.toBeNull();
+    expect(cur()).toBe(overStep);
+
+    await ctl.goTo(5);
+    await ctl.stepOut();
+    expect(b.log.findLast((l) => l.cmd === "find_step")?.args.query).toEqual({ kind: "step_out", from: 5 });
+    expect(cur()).toBe(b.trace.findStep({ kind: "step_out", from: 5 }));
+  });
+
+  test("an empty answer leaves the current step alone", async () => {
+    const b = await startFixtureRun("recursion");
+    await ctl.last();
+    await ctl.stepOver();
+    expect(b.log.findLast((l) => l.cmd === "find_step")?.args.query).toEqual({ kind: "step_over", from: 293 });
+    expect(cur()).toBe(293);
+  });
+
+  test("a click on a line jumps to its next or previous execution", async () => {
+    const b = await startFixtureRun("recursion");
+    await ctl.goTo(8);
+    await ctl.jumpToLine(2, "next");
+    const q = b.log.findLast((l) => l.cmd === "find_step")?.args.query;
+    expect(q).toEqual({ kind: "line", direction: "next", file_id: 0, line: 2, from: 8 });
+    const next = b.trace.findStep({ kind: "line", direction: "next", file_id: 0, line: 2, from: 8 });
+    expect(cur()).toBe(next);
+    await ctl.jumpToLine(2, "prev");
+    expect(b.log.findLast((l) => l.cmd === "find_step")?.args.query).toMatchObject({ direction: "prev", from: next });
+    expect(cur()).toBe(8);
+  });
+
+  test("a line that never runs again does not move", async () => {
+    await startFixtureRun("recursion");
+    await ctl.goTo(8);
+    await ctl.jumpToLine(99, "prev"); // no such line
+    expect(cur()).toBe(8);
+  });
+
+  test("next and previous breakpoint use the breakpoints of the tabs that the trace knows", async () => {
+    const b = await startFixtureRun("recursion");
+    const before = b.log.length;
+    await ctl.jumpBreakpoint("next");
+    expect(b.log.length).toBe(before); // no breakpoint: no query
+    ctl.toggleBreakpoint("t1", 4);
+    ctl.toggleBreakpoint("other-tab", 7); // not part of the trace
+    await ctl.jumpBreakpoint("next");
+    const q = b.log.findLast((l) => l.cmd === "find_step")?.args.query;
+    expect(q).toEqual({ kind: "breakpoint", direction: "next", breakpoints: [{ file_id: 0, line: 4 }], from: 0 });
+    expect(cur()).toBe(b.trace.findStep(q as never));
+    const hit = cur() as number;
+    await ctl.jumpBreakpoint("prev");
+    const prevQuery = { ...(q as object), direction: "prev", from: hit };
+    expect(b.log.findLast((l) => l.cmd === "find_step")?.args.query).toEqual(prevQuery);
+    expect(cur()).toBe(b.trace.findStep(prevQuery as never) ?? hit);
+  });
+
+  test("breakpoints toggle on and off, per tab", () => {
+    ctl.toggleBreakpoint("a", 3);
+    ctl.toggleBreakpoint("a", 1);
+    ctl.toggleBreakpoint("b", 3);
+    expect(useApp.getState().breakpoints).toEqual({ a: [1, 3], b: [3] });
+    ctl.toggleBreakpoint("a", 3);
+    expect(useApp.getState().breakpoints.a).toEqual([1]);
+  });
+
+  test("breakpointHits lists the steps that hit a breakpoint", async () => {
+    const b = await startFixtureRun("recursion");
+    ctl.toggleBreakpoint("t1", 2);
+    const hits = await ctl.breakpointHits();
+    const expected = b.trace.fx.steps.filter((s) => s.event === 1 && s.line === 2).map((s) => s.idx);
+    expect(hits).toEqual(expected);
+  });
+});
+
+describe("replies that arrive late", () => {
+  const wait = (): Promise<void> => new Promise((r) => setTimeout(r, 20));
+
+  test("an old goTo whose steps arrive last does not move the cursor back", async () => {
+    await startFixtureRun("recursion");
+    const h = holdReplies((c, a) => c === "get_steps" && a.to === 251);
+    const slow = ctl.goTo(250); // a cache miss: its get_steps is held
+    await vi.waitFor(() => expect(h.held).toHaveLength(1));
+    await ctl.goTo(20); // served from the cache around step 0
+    expect(cur()).toBe(20);
+    h.release();
+    await slow;
+    await wait();
+    expect(cur()).toBe(20);
+    expect(useApp.getState().snap?.meta.idx).toBe(20);
+  });
+
+  test("a failing old goTo does not report", async () => {
+    await startFixtureRun("recursion");
+    const h = holdReplies((c, a) => c === "get_steps" && a.to === 251);
+    const slow = ctl.goTo(250);
+    await vi.waitFor(() => expect(h.held).toHaveLength(1));
+    await ctl.goTo(20);
+    h.release(true);
+    await slow;
+    expect(useApp.getState().error).toBeNull();
+  });
+
+  test("find_step of the current run that fails is reported", async () => {
+    await startFixtureRun("recursion", { live: true, readable: 30 });
+    const h = holdReplies((c) => c === "find_step");
+    const p = ctl.stepOver();
+    await vi.waitFor(() => expect(h.held).toHaveLength(1));
+    h.release(true);
+    await p;
+    expect(useApp.getState().error).toBe("unknown run");
+  });
+
+  test("a failing goTo of the current navigation is reported", async () => {
+    await startFixtureRun("recursion");
+    const h = holdReplies((c, a) => c === "get_steps" && a.to === 251);
+    const p = ctl.goTo(250);
+    await vi.waitFor(() => expect(h.held).toHaveLength(1));
+    h.release(true);
+    await p;
+    expect(useApp.getState().error).toBe("unknown run");
+    expect(cur()).not.toBe(250);
+  });
+
+  test("find_step of a discarded run: its failure is not reported", async () => {
+    await startFixtureRun("recursion", { live: true, readable: 30 });
+    const h = holdReplies((c) => c === "find_step");
+    const p = ctl.stepOver();
+    await vi.waitFor(() => expect(h.held).toHaveLength(1));
+    await ctl.discardTrace();
+    h.release(true);
+    await p;
+    expect(useApp.getState().error).toBeNull();
+    expect(useApp.getState().run).toBeNull();
+  });
+
+  test("find_step of a replaced run: neither its failure nor its answer touches the new run", async () => {
+    const b = await startFixtureRun("recursion", { live: true, readable: 30 });
+    const h = holdReplies((c, a) => c === "find_step" && a.runId === 1);
+    const failing = ctl.stepOver();
+    await vi.waitFor(() => expect(h.held).toHaveLength(1));
+    vi.mocked(startRun).mockImplementation(async (_cfg, onEvent) => {
+      b.emit = onEvent;
+      return 2;
+    });
+    await ctl.run();
+    b.emit({ t: "progress", steps: 30 });
+    await vi.waitFor(() => expect(cur()).toBe(0));
+    h.release(true);
+    await failing;
+    expect(useApp.getState().error).toBeNull();
+
+    // the same with an answer: the new run must stay at its step
+    const h2 = holdReplies((c, a) => c === "find_step" && a.runId === 2);
+    const answered = ctl.stepOver();
+    await vi.waitFor(() => expect(h2.held).toHaveLength(1));
+    vi.mocked(startRun).mockImplementation(async (_cfg, onEvent) => {
+      b.emit = onEvent;
+      return 3;
+    });
+    await ctl.run();
+    b.emit({ t: "progress", steps: 30 });
+    await vi.waitFor(() => expect(cur()).toBe(0));
+    h2.release();
+    await answered;
+    await wait();
+    expect(useApp.getState().run?.id).toBe(3);
+    expect(cur()).toBe(0);
+  });
+});
+
+describe("playback", () => {
+  test("advances one step every 1000 / (5 * speed) ms", async () => {
+    vi.useFakeTimers();
+    await startFixtureRun("recursion");
+    ctl.setSpeed(2);
+    ctl.togglePlay();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cur()).toBe(1);
+    await vi.advanceTimersByTimeAsync(99);
+    expect(cur()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(cur()).toBe(2);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(cur()).toBe(5);
+    ctl.togglePlay();
+    expect(useApp.getState().playing).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(cur()).toBe(5);
+  });
+
+  test("a finished run stops at the last step", async () => {
+    vi.useFakeTimers();
+    await startFixtureRun("recursion");
+    await ctl.goTo(291);
+    ctl.togglePlay();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(cur()).toBe(293);
+    expect(useApp.getState().playing).toBe(false);
+  });
+
+  test("a live run keeps waiting at the last readable step and resumes when steps arrive", async () => {
+    vi.useFakeTimers();
+    const b = await startFixtureRun("recursion", { live: true, readable: 30 });
+    await ctl.goTo(28);
+    ctl.togglePlay();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(cur()).toBe(29);
+    expect(useApp.getState().playing).toBe(true);
+    b.trace.n = 60;
+    b.emit({ t: "progress", steps: 60 });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(cur()).toBeGreaterThan(29);
+    ctl.togglePlay();
+  });
+
+  test("play at the end of a finished run starts again from step 0", async () => {
+    vi.useFakeTimers();
+    await startFixtureRun("recursion");
+    await ctl.last();
+    ctl.togglePlay();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(cur()).toBeGreaterThan(0);
+    expect(cur()).toBeLessThan(10);
+    ctl.togglePlay();
+  });
+});
+
+describe("files and tabs", () => {
+  test("opening a file adds a tab and remembers the path, newest first, without duplicates, at most 8", async () => {
+    vi.mocked(readTextFile).mockResolvedValue("print(1)");
+    for (let i = 0; i < 10; i++) await ctl.openPath(`/p/f${i}.py`);
+    await ctl.openPath("/p/f3.py"); // already open: only activates the tab
+    const s = useApp.getState();
+    expect(s.tabs.map((t) => t.name)).toContain("f9.py");
+    expect(s.activeId).toBe(s.tabs.find((t) => t.path === "/p/f3.py")?.id);
+    expect(s.recent).toHaveLength(8);
+    expect(s.recent[0]).toBe("/p/f9.py");
+    expect(JSON.parse(localStorage.getItem("stepscope.recent") ?? "[]")).toEqual(s.recent);
+    // reopening through a save moves a path to the front
+    useApp.setState({ tabs: [{ id: "x", path: "/p/f5.py", name: "f5.py", text: "", dirty: true }], activeId: "x" });
+    await ctl.saveTab("x");
+    expect(useApp.getState().recent.filter((p) => p === "/p/f5.py")).toHaveLength(1);
+    expect(useApp.getState().recent[0]).toBe("/p/f5.py");
+  });
+
+  test("the open dialog opens the picked file, a cancelled dialog does nothing", async () => {
+    vi.mocked(open).mockResolvedValueOnce(null);
+    await ctl.openFile();
+    expect(useApp.getState().tabs).toHaveLength(0);
+    vi.mocked(open).mockResolvedValueOnce("/p/a.py");
+    vi.mocked(readTextFile).mockResolvedValueOnce("a = 1");
+    await ctl.openFile();
+    expect(useApp.getState().tabs[0]).toMatchObject({ path: "/p/a.py", name: "a.py", text: "a = 1", dirty: false });
+  });
+
+  test("a read error is reported and no tab appears", async () => {
+    vi.mocked(readTextFile).mockRejectedValueOnce("forbidden path");
+    await ctl.openPath("/nope.py");
+    expect(useApp.getState().error).toBe("forbidden path");
+    expect(useApp.getState().tabs).toHaveLength(0);
+  });
+
+  test("saving writes the text and clears the dirty flag", async () => {
+    useApp.setState({ tabs: [{ id: "x", path: "/p/a.py", name: "a.py", text: "a = 2", dirty: true }], activeId: "x" });
+    expect(await ctl.saveTab("x")).toBe("/p/a.py");
+    expect(writeTextFile).toHaveBeenCalledWith("/p/a.py", "a = 2");
+    expect(useApp.getState().tabs[0]?.dirty).toBe(false);
+  });
+
+  test("saving a new file asks for a path, a cancelled dialog writes nothing", async () => {
+    useApp.setState({ tabs: [{ id: "x", path: null, name: "untitled.py", text: "z", dirty: true }], activeId: "x" });
+    vi.mocked(save).mockResolvedValueOnce(null);
+    expect(await ctl.saveTab("x")).toBeNull();
+    expect(writeTextFile).not.toHaveBeenCalled();
+    vi.mocked(save).mockResolvedValueOnce("/p/new.py");
+    expect(await ctl.saveTab("x")).toBe("/p/new.py");
+    expect(useApp.getState().tabs[0]).toMatchObject({ path: "/p/new.py", name: "new.py", dirty: false });
+  });
+
+  test("closing the tab of the run closes the run: process killed, trace gone, editor free; other tabs do not", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    useApp.setState((s) => ({ tabs: [...s.tabs, { id: "o", path: null, name: "o.py", text: "", dirty: false }] }));
+    ctl.closeTab("o");
+    expect(b.log.some((l) => l.cmd === "close_run")).toBe(false);
+    expect(useApp.getState().run).not.toBeNull();
+    useApp.setState((s) => ({ tabs: [...s.tabs, { id: "o", path: null, name: "o.py", text: "", dirty: false }] }));
+    ctl.closeTab("t1");
+    expect(useApp.getState().run).toBeNull();
+    expect(useApp.getState().snap).toBeNull();
+    expect(useApp.getState().layout.size).toBe(0);
+    await vi.waitFor(() => expect(b.log.filter((l) => l.cmd === "close_run")).toEqual([{ cmd: "close_run", args: { runId: 1 } }]));
+    b.emit({ t: "progress", steps: 9 });
+    expect(useApp.getState().run).toBeNull();
+  });
+
+  test("closing the last tab does nothing, not even to its run", async () => {
+    const b = await startFixtureRun("recursion");
+    ctl.closeTab("t1");
+    expect(useApp.getState().tabs).toHaveLength(1);
+    expect(useApp.getState().run).not.toBeNull();
+    expect(b.log.some((l) => l.cmd === "close_run")).toBe(false);
+  });
+
+  test("closing: a clean tab closes, a dirty one asks first, the last tab stays", () => {
+    useApp.setState({
+      tabs: [
+        { id: "a", path: null, name: "a.py", text: "", dirty: false },
+        { id: "b", path: null, name: "b.py", text: "", dirty: true },
+      ],
+      activeId: "b",
+    });
+    ctl.requestClose("b");
+    expect(useApp.getState().closing).toBe("b");
+    expect(useApp.getState().tabs).toHaveLength(2);
+    ctl.closeTab("b");
+    expect(useApp.getState().closing).toBeNull();
+    expect(useApp.getState().activeId).toBe("a");
+    ctl.requestClose("a");
+    expect(useApp.getState().tabs).toHaveLength(1);
+  });
+
+  test("editing marks the tab dirty only when the text changes", () => {
+    useApp.setState({ tabs: [{ id: "a", path: null, name: "a.py", text: "x", dirty: false }], activeId: "a" });
+    ctl.editTab("a", "x");
+    expect(useApp.getState().tabs[0]?.dirty).toBe(false);
+    ctl.editTab("a", "xy");
+    expect(useApp.getState().tabs[0]).toMatchObject({ text: "xy", dirty: true });
+  });
+});

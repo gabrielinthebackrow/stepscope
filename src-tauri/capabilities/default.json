@@ -1,7 +1,31 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Minimal permissions for the main window",
-  "windows": ["main"],
-  "permissions": ["core:default", "dialog:default", "fs:default", "store:default", "os:default"]
+  "description": "Main window permissions. Reading and writing .py files: $HOME, plus every path the user picks in a dialog (the dialog plugin adds those to the fs scope).",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "dialog:default",
+    "fs:default",
+    "store:default",
+    "os:default",
+    {
+      "identifier": "fs:allow-read-text-file",
+      "allow": [
+        {
+          "path": "$HOME/**"
+        }
+      ]
+    },
+    {
+      "identifier": "fs:allow-write-text-file",
+      "allow": [
+        {
+          "path": "$HOME/**"
+        }
+      ]
+    }
+  ]
 }

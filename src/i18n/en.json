@@ -1,0 +1,93 @@
+{
+  "appName": "Stepscope",
+  "errors": {
+    "needsTauri": "File dialogs and saving are only available in the desktop app."
+  },
+  "top": {
+    "run": "Run",
+    "stop": "Stop",
+    "settings": "Settings",
+    "settingsSoon": "Settings (coming soon)",
+    "open": "Open file",
+    "save": "Save",
+    "newFile": "New file",
+    "recent": "Recent files",
+    "noRecent": "No recent files",
+    "unsaved": "Unsaved changes",
+    "close": "Close tab",
+    "dismiss": "Dismiss"
+  },
+  "closeDialog": {
+    "title": "Unsaved changes",
+    "message": "{{name}} has unsaved changes. Save them before closing?",
+    "save": "Save",
+    "discard": "Don't save",
+    "cancel": "Cancel"
+  },
+  "status": {
+    "running": "Running",
+    "input": "Waiting for input",
+    "paused": "Paused at step limit",
+    "done": {
+      "ok": "Finished",
+      "exception": "Raised an exception",
+      "syntax_error": "Syntax error",
+      "limit": "Stopped at step limit",
+      "error": "Internal error",
+      "stopped": "Stopped",
+      "crashed": "Process ended unexpectedly"
+    }
+  },
+  "editor": {
+    "readOnly": "Read-only while a trace is open. Editing discards it.",
+    "editWarning": "Editing invalidates the trace. Discard it to edit?",
+    "discardAndEdit": "Discard trace and edit",
+    "keepTrace": "Keep trace"
+  },
+  "viz": {
+    "empty": "Run the program to see its memory here.",
+    "globalFrame": "Global frame",
+    "returnValue": "Returns",
+    "line": "line {{line}}",
+    "instance": "instance",
+    "class": "class",
+    "function": "function",
+    "generator": "generator",
+    "genState": {
+      "created": "created",
+      "suspended": "suspended",
+      "running": "running",
+      "finished": "finished"
+    },
+    "hugeInt": "int ({{len}} digits)",
+    "chars": "{{len}} chars",
+    "more": "+{{count}} more",
+    "truncated": "Showing {{shown}} of {{total}} items",
+    "showingGrid": "Showing {{rows}} x {{cols}} of {{fullRows}} x {{fullCols}}",
+    "showingTable": "Showing {{rows}} of {{fullRows}} rows, {{cols}} of {{fullCols}} columns",
+    "section": "Leading {{shape}} section only",
+    "attributes": "Attributes ({{count}})",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "fit": "Fit to window"
+  },
+  "timeline": {
+    "first": "First step (Home)",
+    "prev": "Previous step (Left)",
+    "next": "Next step (Right)",
+    "last": "Last step (End)",
+    "play": "Play (Space)",
+    "pause": "Pause (Space)",
+    "stepOver": "Step over (Alt+Right)",
+    "stepOut": "Step out (Shift+Alt+Right)",
+    "speed": "Playback speed",
+    "scrubber": "Timeline",
+    "goTo": "Go to step (Ctrl+G)",
+    "goToStep": "Go to step (1 to {{max}})"
+  },
+  "console": {
+    "title": "Console",
+    "empty": "The program output appears here.",
+    "tracerOutput": "Tracer output"
+  }
+}
