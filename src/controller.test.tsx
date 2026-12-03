@@ -585,12 +585,45 @@ describe("navigation work is bounded (review frontend#8, frontend#9, integration
     ctl.togglePlay(); // play again, still waiting
     h.release();
     await vi.advanceTimersByTimeAsync(0);
+    expect(cur()).toBe(201); // the held playback load does not make the new tick wait for the next one
     const at = cur() ?? 0;
     await vi.advanceTimersByTimeAsync(1000);
     // one chain at 1x: one step every 200 ms
     expect((cur() ?? 0) - at).toBeLessThanOrEqual(5);
     expect((cur() ?? 0) - at).toBeGreaterThanOrEqual(4);
     ctl.togglePlay();
+  });
+
+  test("pausing drops a playback seek that is pending behind a load", async () => {
+    vi.useFakeTimers();
+    await startFixtureRun("recursion");
+    const h = holdReplies((c, a) => c === "get_steps" && (a.from as number) >= 200);
+    await ctl.goTo(199);
+    ctl.togglePlay();
+    await vi.advanceTimersByTimeAsync(200);
+    await vi.waitFor(() => expect(h.held.length).toBeGreaterThan(1));
+    ctl.togglePlay(); // pause
+    ctl.togglePlay(); // play again: its tick queues a seek behind the load that is held
+    await vi.advanceTimersByTimeAsync(0);
+    ctl.togglePlay(); // pause again: the queued seek goes
+    const at = cur();
+    h.release();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(cur()).toBe(at);
+  });
+
+  test("pausing keeps a seek of the user that is pending behind a load", async () => {
+    vi.useFakeTimers();
+    await startFixtureRun("recursion");
+    const h = holdReplies((c, a) => c === "get_steps" && (a.from as number) >= 200);
+    const first = ctl.goTo(250);
+    const second = ctl.goTo(260);
+    ctl.stopPlay();
+    h.release();
+    await act(async () => {
+      await Promise.all([first, second]);
+    });
+    expect(cur()).toBe(260);
   });
 
   test("pausing while a step is loading stops the chain: no tick follows", async () => {
@@ -668,6 +701,20 @@ describe("playback", () => {
     expect(cur()).toBeGreaterThanOrEqual(250);
     await vi.advanceTimersByTimeAsync(300);
     expect(cur()).toBeGreaterThan(250);
+  });
+
+  test("pausing does not drop a seek of the user that is loading", async () => {
+    vi.useFakeTimers();
+    await startFixtureRun("recursion");
+    ctl.setSpeed(10);
+    ctl.togglePlay();
+    await vi.advanceTimersByTimeAsync(0);
+    const h2 = holdReplies((c, a) => c === "get_steps" && (a.to as number) - (a.from as number) === 2);
+    const seek = ctl.goTo(250);
+    ctl.stopPlay();
+    await act(async () => h2.release());
+    await seek;
+    expect(cur()).toBe(250);
   });
 
   test("a step over during playback is not lost to a tick", async () => {
@@ -1112,6 +1159,28 @@ describe("minor fixes of the run/save/close code (review fA-4, fA-5)", () => {
     await second;
     expect(closes(b)).toEqual([1]);
     expect(useApp.getState().error).toBe("no interpreter");
+  });
+
+  test("a get_app_interpreter that fails after the launch was cancelled closes the previous run once, and shows no error", async () => {
+    const { b, release, second } = await secondRunWaitingForInterpreter(true);
+    await ctl.stop();
+    release();
+    await second;
+    expect(closes(b)).toEqual([1]);
+    expect(useApp.getState().error).toBeNull();
+  });
+
+  test("a start_run that fails after the launch was cancelled closes the previous run once, and shows no error", async () => {
+    const { b, release, second } = await secondRunWaitingForInterpreter();
+    let fail!: (e: Error) => void;
+    vi.mocked(startRun).mockImplementationOnce(() => new Promise<number>((_, reject) => (fail = reject)));
+    release();
+    await vi.waitFor(() => expect(startRun).toHaveBeenCalledTimes(2));
+    await ctl.stop();
+    fail(new Error("cfg.root must be absolute"));
+    await second;
+    expect(closes(b)).toEqual([1]);
+    expect(useApp.getState().error).toBeNull();
   });
 
   test("a start_run that fails closes the previous run too, and the error is shown", async () => {

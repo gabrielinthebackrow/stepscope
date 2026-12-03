@@ -176,6 +176,60 @@ def test_an_uncaught_exception_whose_context_raises_still_ends_the_run(trace_run
     assert "boom" in printed_err(r)
 
 
+def test_an_uncaught_cause_property_that_raises_still_ends_the_run(trace_run):
+    r = trace_run("""
+        class E(Exception):
+            @property
+            def __cause__(self):
+                raise RuntimeError("no cause")
+        raise E("boom")
+    """)
+    assert r.done["status"] == "exception", r.stderr
+    row = r.trace().exceptions()[-1]
+    assert row["type"] == "E" and row["message"] == "boom"
+    assert 'line 5, in <module>' in row["traceback"] and "boom" in row["traceback"]
+
+
+def test_a_program_frame_below_a_tracer_frame_stays_in_the_uncaught_traceback(trace_run):
+    r = trace_run("""
+        class P:
+            def __str__(self):
+                raise ValueError("p")
+        input(P())
+    """)
+    assert r.done["status"] == "exception", r.stderr
+    text = r.trace().exceptions()[-1]["traceback"]
+    assert "line 3, in __str__" in text and "stepscope_tracer" not in text
+    assert "line 3, in __str__" in printed_err(r) and "stepscope_tracer" not in printed_err(r)
+
+
+def test_library_frames_called_by_a_program_frame_below_a_tracer_frame_stay(trace_run):
+    r = trace_run("""
+        import json
+        class P:
+            def __str__(self):
+                return json.loads("x")
+        input(P())
+    """)
+    assert r.done["status"] == "exception", r.stderr
+    text = r.trace().exceptions()[-1]["traceback"]
+    assert "in __str__" in text and "decoder.py" in text and "stepscope_tracer" not in text
+    assert "decoder.py" in printed_err(r) and "stepscope_tracer" not in printed_err(r)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX signals")
+def test_an_uncaught_traceback_after_sigint_at_an_input_wait_shows_only_program_frames(start):
+    r = start('input("name? ")\n')
+    r.until("input_request")
+    r.proc.send_signal(signal.SIGINT)
+    assert r.until("done")["status"] == "exception"
+    text = r.trace().exceptions()[-1]["traceback"]
+    files = [line.split('"')[1] for line in text.splitlines() if line.startswith("  File ")]
+    assert files and set(files) == {r.entry}
+    assert "stepscope_tracer" not in printed_err(r)
+    r.proc.wait(timeout=30)
+
+
 def test_an_uncaught_traceback_at_eof_shows_only_program_frames(trace_run):
     r = trace_run("""
         x = 1
@@ -212,6 +266,31 @@ def test_an_uncaught_chained_traceback_after_eof_shows_only_program_frames(trace
     text = r.trace().exceptions()[-1]["traceback"]
     assert "During handling" in text and "EOFError" in text and "ValueError" in text
     assert "stepscope_tracer" not in text and "stepscope_tracer" not in printed_err(r)
+
+
+def test_an_uncaught_traceback_through_cause_only_shows_only_program_frames(trace_run):
+    r = trace_run("""
+        try:
+            input("go? ")
+        except EOFError as e:
+            err = e
+        raise ValueError("no input") from err
+    """)
+    assert r.done["status"] == "exception", r.stderr
+    text = r.trace().exceptions()[-1]["traceback"]
+    assert "direct cause" in text and "EOFError" in text and "ValueError" in text
+    assert "stepscope_tracer" not in text and "stepscope_tracer" not in printed_err(r)
+
+
+def test_an_uncaught_traceback_keeps_library_frames_before_the_tracer(trace_run):
+    r = trace_run("""
+        import json
+        json.loads("x")
+    """)
+    assert r.done["status"] == "exception", r.stderr
+    text = r.trace().exceptions()[-1]["traceback"]
+    assert "decoder.py" in text and "stepscope_tracer" not in text
+    assert "decoder.py" in printed_err(r) and "stepscope_tracer" not in printed_err(r)
 
 
 def test_print_diagnostic_survives_an_exception_that_cannot_be_formatted(capsys):

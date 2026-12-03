@@ -186,7 +186,17 @@ export function layout(state: State, memory: Memory): Map<Oid, Slot> {
           break;
         }
       }
-      at ??= firstFree(w, h, 0, Math.max(...[...placed.values()].map((p) => p.col + p.w)));
+      if (!at) {
+        const right = Math.max(...[...placed.values()].map((p) => p.col + p.w));
+        if (right + w <= COLS) {
+          at = firstFree(w, h, 0, right, right);
+        } else {
+          // No new lane fits in the columns: keep stacking in the last lane, below its bottom (even past LANE_ROWS).
+          const last = lanes.filter((l) => l + w <= COLS).at(-1) ?? 0;
+          const bottom = Math.max(0, ...[...placed.entries()].filter(([o, p]) => roots.has(o) && p.col === last).map(([, p]) => p.row + p.h));
+          at = firstFree(w, h, bottom, last, last);
+        }
+      }
       roots.add(root);
       put(root, at);
     }

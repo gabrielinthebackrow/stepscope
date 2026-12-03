@@ -196,6 +196,102 @@ try {
     await page.close();
   }
 
+  // 1c. N2 at 621 objects when a variable points to another object at every step: its arrow is measured again each time.
+  {
+    const page = await openState(
+      browser,
+      served.url,
+      `const heap = { "1": { k: "list", items: Array.from({ length: 20 }, (_, i) => ({ r: 2 + i })), len: 20 } };
+       let oid = 22;
+       for (let i = 0; i < 20; i++) heap[String(2 + i)] = { k: "list", items: Array.from({ length: 30 }, () => ({ r: oid++ })), len: 30 };
+       for (let o = 22; o < oid; o++) heap[String(o)] = { k: "instance", cls: "Cell", attrs: { v: { v: o } } };
+       const states = Array.from({ length: 120 }, (_, n) => ({
+         frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { grid: { r: 1 }, p: { r: 2 + (n % 20) } } }],
+         heap,
+       }));
+       return { states };`,
+    );
+    const result = await page.evaluate(async () => {
+      const key = (k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+      const settle = () =>
+        new Promise((r) => {
+          const c = new MessageChannel();
+          c.port1.onmessage = r;
+          c.port2.postMessage(0);
+        });
+      const arrows = () => [...document.querySelectorAll("path.arrow")].map((p) => p.getAttribute("d")).join("|");
+      key("Home");
+      await new Promise((r) => setTimeout(r, 200));
+      for (let i = 0; i < 100; i++) { // a first pass fills the cache
+        key("ArrowRight");
+        await settle();
+      }
+      key("Home");
+      await new Promise((r) => setTimeout(r, 300));
+      const out = [];
+      let changed = 0;
+      for (let i = 0; i < 100; i++) {
+        const before = arrows();
+        const t0 = performance.now();
+        key("ArrowRight");
+        await settle();
+        void document.body.offsetHeight;
+        out.push(performance.now() - t0);
+        if (arrows() !== before) changed++;
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      return { out, changed, cards: document.querySelectorAll("[data-oid]").length };
+    });
+    const p95 = percentile(result.out, 0.95);
+    console.log(`     621 objects, a variable retargeted each step: p50 ${percentile(result.out, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms (${result.cards} cards, arrows changed in ${result.changed} of 100 steps)`);
+    check(result.cards === 621 && result.changed === 100, "the retargeted arrow is redrawn at every step with 621 objects in view");
+    check(p95 < 16, "N2: a cached step that retargets an arrow updates in under 16 ms (p95) with 621 objects in view");
+    await page.close();
+  }
+
+  // 1d. Arrows follow what moves them inside a card (frontend review, blocking): a reference that moves to another
+  // field of a card of the same size, and a card that grows (ResizeObserver). Page function: where the arrow that starts in card 1 starts.
+  {
+    const page = await openState(
+      browser,
+      served.url,
+      `const node = (left, right) => ({ "1": { k: "instance", cls: "Node", attrs: { left, right } }, "2": { k: "list", items: [{ v: 0 }], len: 1 } });
+       const frames = [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { a: { r: 1 } } }];
+       return { states: [{ frames, heap: node({ r: 2 }, { v: null }) }, { frames, heap: node({ v: null }, { r: 2 }) }] };`,
+    );
+    const start = () =>
+      page.evaluate(() => {
+        const card = document.querySelector('[data-oid="1"]').getBoundingClientRect();
+        for (const path of document.querySelectorAll("path.arrow")) {
+          const m = path.getScreenCTM();
+          const p = path.getPointAtLength(0);
+          const x = m.a * p.x + m.c * p.y + m.e;
+          const y = m.b * p.x + m.d * p.y + m.f;
+          if (x >= card.left && x <= card.right && y >= card.top && y <= card.bottom) return { x, y };
+        }
+        return null;
+      });
+    const before = await start();
+    await page.keyboard.press("ArrowRight");
+    await page.waitForFunction(() => document.body.textContent.includes("2 / 2"));
+    await page.waitForTimeout(200);
+    const swapped = await start();
+    console.log(`     [ref, 0] -> [0, ref]: arrow starts at y ${before?.y.toFixed(1)} then ${swapped?.y.toFixed(1)}`);
+    check(before !== null && swapped !== null && swapped.y - before.y > 5, "an arrow follows its reference to another field of a card of the same size");
+    // A wider value before the dot: the card grows and the dot moves right, as when a field gets a longer value.
+    await page.evaluate(() => {
+      const dot = document.querySelector('[data-oid="1"] [data-to]');
+      const wide = document.createElement("span");
+      wide.style.cssText = "display:inline-block;width:120px";
+      dot.parentElement.insertBefore(wide, dot);
+    });
+    await page.waitForTimeout(200);
+    const grown = await start();
+    console.log(`     card grown by 120 px: arrow starts at x ${swapped?.x.toFixed(1)} then ${grown?.x.toFixed(1)}`);
+    check(swapped !== null && grown !== null && grown.x - swapped.x > 5, "an arrow follows a card that grows (ResizeObserver)");
+    await page.close();
+  }
+
   // 2. A drag over the timeline.
   {
     const page = await open(browser, served.url, "recursion");

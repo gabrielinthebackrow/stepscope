@@ -96,11 +96,11 @@ def scrub_limit_error(tb):
 def scrub_own_frames(tb, is_user_file):
     """Unlink from a traceback what the tracer added: its own frames (the input replacement, the
     limit pause) and the library frames they called. Program frames after them stay (a __str__
-    called from the prompt). The first frame is never ours: it is the program's."""
+    called from the prompt), with the library frames that they called. The first frame is never ours: it is the program's."""
     inside = False
     while tb.tb_next is not None:
         filename = tb.tb_next.tb_frame.f_code.co_filename
-        inside = inside or filename.startswith(PACKAGE_DIR)
+        inside = filename.startswith(PACKAGE_DIR) or (inside and not is_user_file(filename))
         if inside and not is_user_file(filename):
             tb.tb_next = tb.tb_next.tb_next
         else:

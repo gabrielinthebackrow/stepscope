@@ -458,10 +458,13 @@ export async function discardTrace(): Promise<void> {
 // Navigation (F16-F22)
 // ---------------------------------------------------------------------------
 
+/** Who asked for a seek: the user (any navigation) or playback's own tick. */
+type SeekOwner = "play" | "user";
+
 /** The newest seek that needs the backend, waiting for the one in flight: older ones are never loaded. */
-let pendingSeek: { target: number; dir: 1 | -1; token: number } | null = null;
+let pendingSeek: { target: number; dir: 1 | -1; token: number; owner: SeekOwner } | null = null;
 /** The seek being loaded now. */
-let loading: { target: number; token: number } | null = null;
+let loading: { target: number; token: number; owner: SeekOwner } | null = null;
 let draining = false;
 let drained: Promise<void> = Promise.resolve();
 
@@ -503,7 +506,7 @@ function showFirst(): void {
 }
 
 /** Shows step `n`. A cached step is shown at once; a miss waits its turn and only the newest intent is loaded. */
-export function goTo(n: number): Promise<void> {
+export function goTo(n: number, owner: SeekOwner = "user"): Promise<void> {
   const { run: current, cur } = get();
   if (!current || !states || current.steps === 0) return Promise.resolve();
   const target = Math.min(Math.max(Math.trunc(n), 0), current.steps - 1);
@@ -515,7 +518,7 @@ export function goTo(n: number): Promise<void> {
     show(target, hit[0], hit[1]);
     return Promise.resolve();
   }
-  pendingSeek = { target, dir, token };
+  pendingSeek = { target, dir, token, owner };
   if (!draining) {
     draining = true;
     drained = drain();
@@ -570,18 +573,17 @@ export function jumpToLine(line: number, direction: "next" | "prev"): Promise<vo
 let playTimer: number | undefined;
 /** Names the playback chain that may still act: every pause or restart starts a new one. */
 let playGen = 0;
-/** Navigation token of the seek that playback asked for last. */
-let playToken = 0;
 
 /** A navigation of the user (not playback's own seek) is waiting or loading: playback leaves the cursor to it. */
 function userNavigating(): boolean {
-  return finds > 0 || [pendingSeek, loading].some((s) => s !== null && s.token !== playToken);
+  return finds > 0 || [pendingSeek, loading].some((s) => s?.owner === "user");
 }
 
 export function stopPlay(): void {
   playGen++;
-  // A step that playback is still loading is not shown after the pause (unless a newer intent replaced it).
-  if (navToken === playToken) navToken++;
+  // A step that playback asked for and has not shown yet is dropped. A user seek is left alone.
+  if (pendingSeek?.owner === "play") pendingSeek = null;
+  if (loading?.owner === "play" && loading.token === navToken) navToken++;
   clearTimeout(playTimer);
   set({ playing: false });
 }
@@ -598,8 +600,7 @@ export function togglePlay(): void {
     if (c !== null && c >= r.steps - 1) {
       if (r.status === "done") return stopPlay();
     } else if (!userNavigating()) {
-      playToken = navToken + 1; // goTo takes this token
-      await goTo((c ?? -1) + 1);
+      await goTo((c ?? -1) + 1, "play");
       if (gen !== playGen) return;
     }
     playTimer = window.setTimeout(() => void tick(), 1000 / (BASE_RATE * speed));

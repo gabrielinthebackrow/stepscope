@@ -133,6 +133,24 @@ describe("layout", () => {
     for (const [oid, s] of again) expect(s).toEqual(slots.get(oid));
   });
 
+  test("when no new lane fits in the columns, variables keep stacking in the last lane, past LANE_ROWS", () => {
+    const names = Array.from({ length: 45 }, (_, i) => `v${i}`);
+    const frame = { fid: 1, name: "<module>", file_id: 0, line: 1, vars: Object.fromEntries(names.map((n, i) => [n, { r: i + 1 }])) };
+    const heap = Object.fromEntries(names.map((_, i) => [String(i + 1), { k: "list" as const, items: Array.from({ length: 10 }, (_, k) => ({ v: k })), len: 10 }]));
+    const slots = layout({ frames: [frame], heap }, new Map());
+    expect(disjoint(slots)).toBe(true);
+    const cards = names.map((_, i) => slots.get(i + 1) as Slot);
+    const lanes = [...new Set(cards.map((s) => s.col))].sort((a, b) => a - b);
+    expect(lanes.length).toBeLessThanOrEqual(3);
+    expect(cards.map((s) => s.col)).toEqual(cards.map((s) => s.col).sort((a, b) => a - b)); // lanes fill in order
+    for (const lane of lanes) {
+      const rows = cards.filter((s) => s.col === lane).map((s) => s.row);
+      expect(rows, `lane ${lane}`).toEqual([...rows].sort((a, b) => a - b));
+      expect(new Set(rows).size).toBe(rows.length);
+    }
+    expect(Math.max(...cards.map((s) => s.row + s.h))).toBeGreaterThan(LANE_ROWS);
+  });
+
   test("small heaps stay in one column: no variable is beside another, so no arrow crosses a card", () => {
     for (let count = 1; count <= 12; count++) {
       const names = Array.from({ length: count }, (_, i) => `v${i}`);

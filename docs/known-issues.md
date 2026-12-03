@@ -48,6 +48,11 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 - **Card size is an estimate.** The layout reserves the room a card needs from its content (`src/viz/size.ts`), calibrated in Chromium on the fixtures' objects. A card that turns out bigger (a `<details>` of an opaque object that the user opens, an unusual font) is drawn over its neighbours instead of pushing them, because positions must not depend on measured sizes. It is only checked against the fixtures and the synthetic heaps of `scripts/browser-check.mjs`.
 - **A grown card may jump once.** A card that asks for more room than it has and finds it taken (something below a growing list) moves itself to the first free place and stays there, even if it shrinks again. Nothing else moves.
 - **The browser check is not part of `npm test`.** `npm run browser-check` needs Chromium and builds the app (about 30 s); it is run by hand. Not measured: the pointer-to-render p95 with a heap of hundreds of objects.
+- **Deep structures wrap, back arrows cross cards.** Objects reached from a variable (linked lists, trees) wrap at 32 columns and continue on the rows below, so an arrow between reached objects can cross other cards. Only the arrow from a variable to its object, up to one lane, crosses no card (TDD 6.2).
+- **A sequence that outgrows its reserved room moves.** It takes a new place and can end up below the next variable.
+- **N2 is measured in Chromium only.** It is not measured in WebKitGTK, WebView2 or WKWebView, the engines of the packaged app.
+- **Console scrollbar beyond 5,000 chunks.** Past that size the scrollbar covers only the current window of the output, not the whole of it.
+- **Console page loads are not coalesced while scrubbing.** Scrubbing the timeline over long output loads each page it passes, not only the one at the newest cursor position.
 
 ## Integration phase
 
@@ -78,7 +83,7 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 
 ## Tracer minor fixes round (tA-1 to tA-5)
 
-- **Direct reads of fd 0.** `open(0)` or `os.read(0, n)` read the control pipe from Rust, which the tracer does not isolate (only `sys.stdin.fileno()` refuses). The program hangs without an `input_request`, and a later `input` message is swallowed by the router. Moving the control input off fd 0, as was done for fd 1, would fix it.
+- **Direct reads of fd 0.** `open(0)` or `os.read(0, n)` read the control pipe from Rust, which the tracer does not isolate (only `sys.stdin.fileno()`, `sys.stdin.buffer.fileno()` and `sys.__stdin__.fileno()` refuse; TDD 4.6). The program hangs without an `input_request`, and a later `input` message is swallowed by the router. Moving the control input off fd 0, as was done for fd 1, would fix it.
 - **`print_diagnostic` has no end-to-end test.** The guard only runs on an internal tracer fault, which no program can trigger. The test calls it directly with an exception that cannot be formatted.
 - **pytz and dateutil tests are skipped in the plain gate.** `test_a_library_object_holding_a_datetime_with_a_library_tzinfo_is_hidden_too` needs those packages. `tracer/README.md` lists them in the full test command. No CI job is defined yet (TDD 10 step 7). The test cannot check that the library `__repr__` does not run.
 - **Doubled module frame before Python 3.11.** The traceback of a `KeyboardInterrupt` at a limit pause lists the program's frame twice on 3.9 and 3.10 (the exception is raised from the trace function that is called for that frame). Tracer and library frames are dropped on every version.
@@ -87,4 +92,13 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 ## Run/save/close minor fixes round (fA-1 to fA-5)
 
 - **Missing-file detection reads the plugin's error text.** `prepareEntry` recreates a clean tab's file only if the read error contains `(os error 2)` or `(os error 3)`. A change of the `tauri-plugin-fs` message would make Run report an error and write nothing (a safe failure). The tests use the plugin 2.8.0 message shape, not a real window.
-- **One Escape per modal is tested without microtasks.** The `defaultPrevented` rule is tested with a prevented event. The real-browser interleaving (React unmounting the top dialog between two listeners) was reproduced once in headless Chromium and is not in the suite.
+- **One Escape per modal.** The `defaultPrevented` rule is tested with a prevented event and with a top modal that unmounts between two listeners (`src/components/Modal.test.tsx`, a jsdom emulation with `flushSync`, not a real browser dispatch).
+
+## Frontend final round (layout fallback, playback ownership, modal)
+
+- **Modal Tab test is a weak guard.** For Tab, the `stack.at(-1)` check alone keeps the lower modal out (Tab never unmounts the top one), so `src/components/Modal.test.tsx` fails only when both the `defaultPrevented` and the stack checks are removed.
+- **Cancelled `start_run` rejection test is not mutation-checked.** It goes through the same `closePrevious()` calls as the other `run()` failure tests, and no mutant of it was run.
+
+## Traceback scrub round
+
+- **Caught EOFError row keeps tracer frames.** In `try: input() / except EOFError: ...` the stored traceback of the caught `EOFError` row still contains `stepscope_tracer/ipc.py`. Only the `uncaught` row is scrubbed (TDD 4.3). No UI code reads `exceptions.traceback`.
