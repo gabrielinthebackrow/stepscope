@@ -9,7 +9,7 @@ import inspect
 import json
 import math
 import sys
-from collections import deque
+from collections import OrderedDict, deque
 from itertools import chain, islice
 from operator import is_
 from types import CodeType, FrameType, FunctionType, GeneratorType, MemberDescriptorType, ModuleType
@@ -50,6 +50,9 @@ REPR_LIBRARY = frozenset([("builtins", "bytearray"), ("array", "array")])
 # print options of the program only apply to the repr of arrays.
 NUMPY_SCALARS = frozenset(["bool", "bool_"] + ["%s%d" % (k, n) for k in ("int", "uint", "float", "complex")
                                                for n in (8, 16, 32, 64, 128, 256)])
+# Exact key types that the lookups of an OrderedDict iteration hash and compare without code of the program.
+ODICT_KEY_TYPES = frozenset((str, int, float, bytes, bool, type(None)))
+ODICT_KEYS = 1000    # an OrderedDict with more keys is not iterated (the check reads every key)
 CONTAINERS = (list, tuple, dict, set, frozenset, deque)
 NOT_EXPANDED = (ModuleType, CodeType, BuiltinFunctionType)
 STOPS = NOT_EXPANDED + (type, FunctionType, FrameType)
@@ -346,7 +349,7 @@ class Encoder:
         base = BASES[kind]
         n = self.preview
         if kind == "dict":
-            entries = list(islice(base.items(o), n))
+            entries = self._odict_entries(o) if issubclass(t, OrderedDict) else list(islice(base.items(o), n))
             d = {"k": "dict", "entries": [[self.value(k), self.value(v)] for k, v in entries],
                  "len": base.__len__(o)}
         else:
@@ -362,6 +365,20 @@ class Encoder:
             if attrs:
                 d["attrs"] = attrs
         return d
+
+    def _odict_entries(self, o):
+        """The entries in the order of the OrderedDict (move_to_end changes it, not the dict under it).
+
+        Iterating it looks every key up in the dict, which hashes and compares keys: only when every key
+        is of an exact builtin type can that not run code of the program. Otherwise no entries, so that
+        the order of the dict under it is not shown as the real one.
+        """
+        if dict.__len__(o) > ODICT_KEYS:
+            return []
+        for key in dict.__iter__(o):
+            if type(key) not in ODICT_KEY_TYPES:
+                return []
+        return list(islice(OrderedDict.items(o), self.preview))
 
     def _slot_descriptors(self, t):
         names = self.slots.get(t)
