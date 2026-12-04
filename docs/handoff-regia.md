@@ -94,8 +94,8 @@ Workflow agents use Anthropic models only. The independent verification after ea
   - the points are read from `docs/workflows/step4-points.json` (the same 35 points, lane assignment and dependencies).
 - **Relaunch.**
   1. Make sure the main clone is clean on `main`.
-  2. Launch the workflow tool with `scriptPath: <repo>/docs/workflows/step4.js`, `args: {"repo": "<main clone>", "work": "<work dir>"}`, `foreground: true`, `concurrency: 12`, and no budget.
-  3. The script creates the worktrees from `main` and runs stage 1, which has four lanes in parallel. It merges them into `step4` with the full gate, then runs stage 2, which has two lanes. Finally it merges those and fast-forwards `main`.
+  2. Launch the workflow tool from pi with cwd = the main clone, `scriptPath: <repo>/docs/workflows/step4.js`, `args: {"repo": "<main clone>", "work": "<work dir>"}`, `foreground: true`, `concurrency: 8` (VPS, 10 cores), and no budget.
+  3. Each lane runs in a `withWorktree` scope (agents and shell calls have the worktree as cwd; the worktrees live in the workflow run directory under `~/.pi/workflows`). Lane commits go to local branches `step4-laneN` (also pushed). Stage 1 has four lanes in parallel; they merge into `step4` with the full gate, then stage 2 (three lanes, reset to `step4`) runs and merges. Finally `main` fast-forwards to `step4`.
   - If the list changes, regenerate the JSON from the plan section.
 - **Abandoned partial work.** It is in `docs/workflows/step4-aborted/`, unreviewed and not gated. Use it only as a reference or a starting point for the same points:
   - `P1-cancel-gap-unreviewed.patch` and `P2-readonly-folder-save-unreviewed.patch` (written into the main clone by mistake);

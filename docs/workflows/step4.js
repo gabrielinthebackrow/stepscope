@@ -1,14 +1,22 @@
-// Adapt via workflow args: { repo, work }. REPO is the main clone (stays on main, never edited by agents); WORK holds worktrees and large files.
-const REPO = (args && args.repo) || "/home/gabriele/Downloads/stepscope";
-const WORK = (args && args.work) || "/home/gabriele/.cache/stepscope-work";
-const PATHS = `export PATH=$HOME/.cargo/bin:$HOME/.local/bin:$PATH`;
+// Adapt via workflow args: { repo, work, gates }. REPO is the main clone (stays on main, never edited by agents); WORK holds
+// scratch copies and large files. Launch the workflow with pi's cwd = REPO: every lane runs in its own withWorktree scope,
+// which sets the cwd of its agents and shell calls to the worktree (created from REPO's HEAD, so REPO must be clean).
+// Each lane keeps a local branch step4-lane<N> (pushed to origin) at its last commit; merges go to the local branch step4.
+const REPO = (args && args.repo) || "/root/Downloads/stepscope";
+const WORK = (args && args.work) || "/root/.cache/stepscope-work";
+// Orchestrator gates running at once (the agents also run gates inside their turns).
+const GATES = (args && args.gates) || 2;
+// The VPS is about 3 times slower per thread than the reference PC: browser-check scales its N2 budget (16 ms) by this.
+const N2_SCALE = (args && args.n2Scale) || 3;
+const PATHS = `export PATH=$HOME/.cargo/bin:$HOME/.local/bin:$PATH STEPSCOPE_N2_SCALE=${N2_SCALE}`;
 
 const contextFor = (dir) => `Project: Stepscope, a desktop step-by-step Python execution visualizer (like Python Tutor, without limits). Tauri 2 (Rust) + React/TypeScript frontend + Python tracer.
-Working copy: ${dir} (a git worktree of ${REPO} on its own branch). Work only inside ${dir}. Never edit ${REPO} or other worktrees. Do not commit or push: the orchestrator commits after verification.
+Working copy: ${dir} (a git worktree of ${REPO} on its own branch; it is your current directory). Work only inside ${dir}. Never edit ${REPO} or other worktrees. Do not commit or push: the orchestrator commits after verification.
 Spec: ${dir}/docs/PRD.md and ${dir}/docs/TDD.md (Italian; F*/N* are PRD requirement IDs). Write code, comments, test names and new docs in English; UI strings go through src/i18n (en and it). docs/plan-next-steps.md starts with the development Method and the user's Decisions: follow them. Its section "Step 4" has the approved product decisions (Q1-Q18) and the closed list of points: follow the decisions exactly.
-Hard rules: do not change PRD requirements or TDD requirements without the user's approval (implementation details in the TDD may change); in particular do not edit TDD section 4.6. If a point can only be done by changing a requirement, two requirements conflict, or a product choice (look or behavior) is decided neither by PRD/TDD nor by the Step 4 decisions, stop and begin your report with "CONFLICT:" followed by the question and one proposed option.
-Environment: CachyOS Linux, Wayland. Before every shell command run: ${PATHS}. node 22 + npm, Rust stable (clippy), uv with CPython 3.9-3.14 ("uv run --no-project --python 3.9 --with pytest python -m pytest"), Tauri Linux deps, Chromium via playwright for scripts/browser-check.mjs.
-Temporary files: /tmp is a small RAM disk, only small files there. Repository copies, builds, cargo targets and large data go under ${WORK}/<your-agent-name>/ and are removed when done. Stop any long-running process you start.
+Hard rules: do not change PRD requirements or TDD requirements without the user's approval (implementation details in the TDD may change); in particular keep the TDD 4.6 text on raw stdin (decision Q2: fd 0 stays at EOF; T1 may add its echo sentence). If a point can only be done by changing a requirement, two requirements conflict, or a product choice (look or behavior) is decided neither by PRD/TDD nor by the Step 4 decisions, stop and begin your report with "CONFLICT:" followed by the question and one proposed option.
+Environment: headless Linux VPS, 10 cores shared with other lanes (keep test runs to what you need), everything runs as root. Before every shell command run: ${PATHS}. node 22 + npm, Rust stable (clippy), uv with CPython 3.9-3.14 ("uv run --no-project --python 3.9 --with pytest python -m pytest"), Tauri Linux deps, Chromium via playwright for scripts/browser-check.mjs.
+Root bypasses file permissions: a test that depends on them (read-only files or folders) passes vacuously as root. Keep such real-permission cases (skipped as root), and add a variant that does not depend on permissions (for example an injected error) so the acceptance test really fails before the fix on this machine.
+Temporary files: /tmp is a RAM disk, only small files there. Repository copies, builds, cargo targets and large data go under ${WORK}/<your-agent-name>/ and are removed when done. Stop any long-running process you start.
 Rules: simplest working solution, thin diffs, no speculative features, no needless abstractions. Verify by running code; do not guess APIs.`;
 
 const SRC = `The point comes from the closed list in docs/plan-next-steps.md, section "Step 4" (read the Step 4 decisions Q1-Q18 first). The point text below is authoritative, including its acceptance test.`;
@@ -34,11 +42,21 @@ const CHECK_SCHEMA = {
 const CRITERION = `Severity (mandatory): "blocking" only if (a) the point is not done as specified, (b) its acceptance test is missing or does not really fail without the fix, or (c) the change causes a regression an ordinary student program or ordinary app usage can hit. A new problem outside the point is "candidate" (it does not block), unless it is a crash, data loss or wrong state in an ordinary program: then "blocking". Everything else is "minor". At most 8 findings. Do not re-raise items already in docs/known-issues.md or docs/plan-next-steps.md. If the point cannot be satisfied without changing a PRD/TDD requirement or two requirements conflict, set "conflict" to the question.`;
 
 const env = (dir) => `${PATHS}; cd ${dir}`;
+// A semaphore without timers: at most GATES orchestrator gates at once on the 10 cores.
+let gateSlots = GATES;
+const gateWaiters = [];
 async function gate(dir, cmd) {
   // Guard: in the first run, two developers edited REPO instead of their worktree.
   const dirty = await shell(`cd ${REPO} && git status --porcelain`);
   if (dirty.stdout.trim()) return { ok: false, output: `The main clone ${REPO} has uncommitted changes. Agents must never edit it: your changes belong in ${dir}. Changed in ${REPO}:\n${dirty.stdout}` };
-  const r = await shell(`${env(dir)}; ${cmd}`, { timeoutMs: 5400000 });
+  if (gateSlots > 0) gateSlots--; else await new Promise((resolve) => gateWaiters.push(resolve));
+  let r;
+  try {
+    r = await shell(`${env(dir)}; ${cmd}`, { timeoutMs: 5400000 });
+  } finally {
+    const next = gateWaiters.shift();
+    if (next) next(); else gateSlots++;
+  }
   const tail = (s) => (s || "").slice(-5000);
   return { ok: r.exitCode === 0, output: tail(r.stdout) + "\n" + tail(r.stderr) };
 }
@@ -81,7 +99,8 @@ async function closePoint(ph, dev, point, extra) {
 }
 
 async function commitPoint(ph, msg) {
-  await shell(`${env(ph.dir)}; git add -A && (git diff --cached --quiet || git commit -qm ${JSON.stringify(msg)}) && git push -q -u origin ${ph.branch}`, { timeoutMs: 300000 });
+  // The worktree's own branch is the workflow's; the lane branch is a local ref kept at its HEAD (never checked out).
+  await shell(`${env(ph.dir)}; git add -A && (git diff --cached --quiet || git commit -qm ${JSON.stringify(msg)}) && git branch -f ${ph.branch} HEAD && git push -q -f origin HEAD:refs/heads/${ph.branch}`, { timeoutMs: 300000 });
 }
 
 async function runPhase(ph, dev) {
@@ -121,7 +140,7 @@ async function runPhase(ph, dev) {
   if (g.ok) {
     await commitPoint(ph, stopped ? `WIP ${ph.name}: stopped at ${stopped.point}, open items in docs/plan-next-steps.md` : `${ph.name}: candidates and minors in docs/plan-next-steps.md`);
   } else {
-    await shell(`${env(ph.dir)}; git checkout -q -b wip/${ph.branch} && git add -A && git commit -qm "WIP ${ph.name}: gate failing, open items in docs/plan-next-steps.md" && git push -q -u origin wip/${ph.branch} && git checkout -q ${ph.branch}`, { timeoutMs: 300000 });
+    await shell(`${env(ph.dir)}; git add -A && git commit -qm "WIP ${ph.name}: gate failing, open items in docs/plan-next-steps.md" && git branch -f wip/${ph.branch} HEAD && git push -q -f origin HEAD:refs/heads/wip/${ph.branch} && git reset -q --hard HEAD~1`, { timeoutMs: 300000 });
   }
   return { done, stopped, gateOk: g.ok, minors: minors.length, candidates: candidates.length };
 }
@@ -136,80 +155,102 @@ const G_RUST = `${FE} && ${RUST} && ${PY_FAST}`;
 const G_UI = `${FE} && npm run browser-check`;
 const G_UI_RUST = `${FE} && npm run browser-check && ${RUST}`;
 const G_FULL = `${FE} && npm run browser-check && ${RUST} && ${PY_FULL}`;
-const MERGE = `${WORK}/wt-s4m`;
+const G_E2E = `${G_UI_RUST} && npm run e2e`;
+// From the merge of the E2E lane on, the full gate also runs the E2E specs.
+let fullGate = G_FULL;
+const lane = (key, name, gate) => ({ key, name, branch: `step4-lane${key}`, points: PTS[key], gate });
+const S1 = [lane("1", "Step 4 lane 1 Rust and tracer", G_RUST), lane("2", "Step 4 lane 2 console and input", G_UI_RUST), lane("3", "Step 4 lane 3 panels", G_UI), lane("4", "Step 4 lane 4 editor and navigation", G_UI)];
+const S2 = [lane("5", "Step 4 lane 5 panels", G_UI_RUST), lane("6", "Step 4 lane 6 editor", G_UI_RUST), lane("7", "Step 4 lane 7 E2E", G_E2E)];
 
-const lane = (key, name, gate) => {
-  const dir = `${WORK}/wt-s4-${key}`;
-  return { key, name, branch: `step4-lane${key}`, dir, points: PTS[key], gate, ctx: contextFor(dir) };
-};
-const S1 = [lane("1", "Step 4 lane 1 Rust and tracer", G_RUST), lane("2", "Step 4 lane 2 console and input", G_UI), lane("3", "Step 4 lane 3 panels", G_UI), lane("4", "Step 4 lane 4 editor and navigation", G_UI)];
-const S2 = [lane("5", "Step 4 lane 5 panels", G_UI_RUST), lane("6", "Step 4 lane 6 editor", G_UI_RUST)];
-
-const mkWt = (l, base) => `(git worktree remove --force ${l.dir} 2>/dev/null; git branch -D ${l.branch} 2>/dev/null; git worktree add -q -b ${l.branch} ${l.dir} ${base} && cd ${l.dir} && npm ci --silent --no-audit --no-fund >/dev/null && cd ${REPO})`;
-
-// Lane runner with dependency skipping (deps must be closed and merged).
+// Lane runner with dependency skipping (deps must be closed and merged). It runs inside the lane's withWorktree scope:
+// `path` is the worktree (cwd of the shell calls and agents). Stage 2 lanes start from step4, not from REPO's HEAD.
 const closed = new Set();
-async function runLane(l, dev) {
+async function runLane(l, path, base, makeDev) {
+  const setup = await shell(`${PATHS}; ${base ? `git reset -q --hard ${base} && ` : ""}npm ci --silent --no-audit --no-fund >/dev/null && git log --oneline -1`, { timeoutMs: 1800000 });
+  if (setup.exitCode !== 0) return { done: [], stopped: { point: "setup", status: "setup", open: [(setup.stdout + setup.stderr).slice(-1500)] }, gateOk: false, skipped: [] };
   const ready = [];
   const skipped = [];
   for (const p of l.points) {
     const missing = p.deps.filter((d) => !closed.has(d) && !l.points.some((q) => q.id === d));
     if (missing.length) skipped.push(`${p.id} (needs ${missing.join(", ")})`); else ready.push(p);
   }
-  const r = await runPhase({ ...l, points: ready }, dev);
+  log(`${l.name}: worktree ${path} at ${setup.stdout.trim()}`);
+  const r = await runPhase({ ...l, dir: path, ctx: contextFor(path), points: ready }, makeDev());
   return { ...r, skipped };
 }
 
-// Merge a lane branch into step4 with the full gate; roll back on failure.
-async function mergeLane(l, mdev) {
+// Merge a lane branch into step4 with the full gate; roll back on failure. Runs inside the "s4m" withWorktree scope.
+async function mergeLane(l, MERGE, mdev) {
   phase(`Merge lane ${l.key}`);
-  const pre = (await shell(`cd ${MERGE} && git rev-parse HEAD`)).stdout.trim();
+  const pre = (await shell(`git rev-parse HEAD`)).stdout.trim();
+  const rollback = `git merge --abort 2>/dev/null; git reset -q --hard ${pre} && git clean -fdq`;
   const m = await shell(`${env(MERGE)}; git merge --no-edit ${l.branch}`, { timeoutMs: 300000 });
   if (m.exitCode !== 0) {
     await mdev.send(prompt("{ctx}\n\nThe merge of branch {b} into step4 in {dir} has conflicts. Resolve every conflict keeping the behavior of both sides (both branches implement closed points of the Step 4 list; see git log of each side). For docs/plan-next-steps.md keep all sections. Then `git add` the resolved files. Do not commit and do not run the full gate yet; run the tests of the conflicting areas. Report what you resolved.", { ctx: contextFor(MERGE), b: l.branch, dir: MERGE }));
-    const u = await shell(`cd ${MERGE} && git diff --name-only --diff-filter=U | wc -l && git -c core.editor=true commit -q --no-edit`);
+    const u = await shell(`git diff --name-only --diff-filter=U | wc -l && git -c core.editor=true commit -q --no-edit`);
     if (u.exitCode !== 0) {
-      await shell(`cd ${MERGE} && git merge --abort; git reset -q --hard ${pre}`);
+      await shell(rollback);
       return { lane: l.key, merged: false, why: "conflicts not resolved: " + u.stdout + u.stderr };
     }
   }
-  let g = await gate(MERGE, G_FULL);
+  // A lane may add packages (N2): the merge worktree installs what the merged lockfile says.
+  const full = l.key === "7" ? `${G_FULL} && npm run e2e` : fullGate;
+  let g = await gate(MERGE, `npm ci --silent --no-audit --no-fund >/dev/null && ${full}`);
   for (let k = 0; k < 2 && !g.ok; k++) {
-    await mdev.send(prompt("{ctx}\n\nAfter merging {b} into step4 the full gate fails. Fix the cause (an interaction between the merged branches, most likely), keep both behaviors, rerun:\n{gate}\n\nOutput tail:\n{out}", { ctx: contextFor(MERGE), b: l.branch, gate: G_FULL, out: g.output }));
-    g = await gate(MERGE, G_FULL);
+    await mdev.send(prompt("{ctx}\n\nAfter merging {b} into step4 the full gate fails. Fix the cause (an interaction between the merged branches, most likely), keep both behaviors, rerun:\n{gate}\n\nOutput tail:\n{out}", { ctx: contextFor(MERGE), b: l.branch, gate: full, out: g.output }));
+    g = await gate(MERGE, full);
   }
   if (!g.ok) {
-    await shell(`cd ${MERGE} && git reset -q --hard ${pre}`);
+    await shell(rollback);
     return { lane: l.key, merged: false, why: "full gate fails after merge: " + g.output.slice(-1500) };
   }
-  await shell(`${env(MERGE)}; git add -A && (git diff --cached --quiet || git commit -qm ${JSON.stringify(`Fix after merging ${l.branch}`)}) && git push -q -u origin step4`, { timeoutMs: 300000 });
+  await shell(`${env(MERGE)}; git add -A && (git diff --cached --quiet || git commit -qm ${JSON.stringify(`Fix after merging ${l.branch}`)}) && git branch -f step4 HEAD && git push -q -f origin HEAD:refs/heads/step4`, { timeoutMs: 300000 });
+  if (l.key === "7") fullGate = full;
   return { lane: l.key, merged: true };
 }
 
 phase("Setup stage 1");
-const setup = await shell(`${PATHS}; cd ${REPO} && test -z "$(git status --porcelain)" && (git worktree remove --force ${MERGE} 2>/dev/null; git branch -D step4 2>/dev/null; git worktree add -q -b step4 ${MERGE} main && cd ${MERGE} && npm ci --silent --no-audit --no-fund >/dev/null && cd ${REPO}) && ${S1.map((l) => mkWt(l, "main")).join(" && ")} && git worktree list`, { timeoutMs: 1800000 });
-if (setup.exitCode !== 0) return { setupFailed: setup.stdout + setup.stderr };
+// withWorktree creates every worktree from REPO's HEAD and needs REPO clean; step4 starts at main.
+const setup = await shell(`cd ${REPO} && test -z "$(git status --porcelain)" && test "$(git rev-parse --abbrev-ref HEAD)" = main && git branch -f step4 main && git log --oneline -1`);
+if (setup.exitCode !== 0) return { setupFailed: "REPO must be clean on main: " + setup.stdout + setup.stderr };
 
-const r1 = await parallel("stage 1", { "1": () => runLane(S1[0], agent.create({ name: "s4-lane1-dev", role: "developer" })), "2": () => runLane(S1[1], agent.create({ name: "s4-lane2-dev", role: "developer" })), "3": () => runLane(S1[2], agent.create({ name: "s4-lane3-dev", role: "developer" })), "4": () => runLane(S1[3], agent.create({ name: "s4-lane4-dev", role: "developer" })) });
-const mdev = agent.create({ name: "s4-merge-dev", role: "developer" });
+const r1 = await parallel("stage 1", {
+  "1": () => withWorktree("s4-lane1", ({ path }) => runLane(S1[0], path, null, () => agent.create({ name: "s4-lane1-dev", role: "developer" }))),
+  "2": () => withWorktree("s4-lane2", ({ path }) => runLane(S1[1], path, null, () => agent.create({ name: "s4-lane2-dev", role: "developer" }))),
+  "3": () => withWorktree("s4-lane3", ({ path }) => runLane(S1[2], path, null, () => agent.create({ name: "s4-lane3-dev", role: "developer" }))),
+  "4": () => withWorktree("s4-lane4", ({ path }) => runLane(S1[3], path, null, () => agent.create({ name: "s4-lane4-dev", role: "developer" }))),
+});
+
+// The merge developer is created once, in the "s4m" scope; every later merge re-enters that same worktree.
+let mdev = null;
+const mergeIn = (l) => withWorktree("s4m", async ({ path }) => {
+  if (!mdev) {
+    const s = await shell(`${PATHS}; git reset -q --hard step4 && npm ci --silent --no-audit --no-fund >/dev/null && git log --oneline -1`, { timeoutMs: 1800000 });
+    if (s.exitCode !== 0) return { lane: l.key, merged: false, why: "merge worktree setup: " + s.stdout + s.stderr };
+    mdev = agent.create({ name: "s4-merge-dev", role: "developer" });
+  }
+  return mergeLane(l, path, mdev);
+});
 const merges = [];
 for (const k of ["1", "3", "2", "4"]) {
   const l = S1.find((x) => x.key === k);
   if (!r1[k].done.length) { merges.push({ lane: k, merged: false, why: "no closed points" }); continue; }
-  const mr = await mergeLane(l, mdev);
+  const mr = await mergeIn(l);
   merges.push(mr);
   if (mr.merged) r1[k].done.forEach((id) => closed.add(id));
 }
 
-phase("Setup stage 2");
-const setup2 = await shell(`${PATHS}; cd ${REPO} && ${S2.map((l) => mkWt(l, "step4")).join(" && ")}`, { timeoutMs: 1800000 });
-if (setup2.exitCode !== 0) return { stage1: r1, merges, setup2Failed: setup2.stdout + setup2.stderr };
-const r2 = await parallel("stage 2", { "5": () => runLane(S2[0], agent.create({ name: "s4-lane5-dev", role: "developer" })), "6": () => runLane(S2[1], agent.create({ name: "s4-lane6-dev", role: "developer" })) });
+phase("Stage 2");
+const r2 = await parallel("stage 2", {
+  "5": () => withWorktree("s4-lane5", ({ path }) => runLane(S2[0], path, "step4", () => agent.create({ name: "s4-lane5-dev", role: "developer" }))),
+  "6": () => withWorktree("s4-lane6", ({ path }) => runLane(S2[1], path, "step4", () => agent.create({ name: "s4-lane6-dev", role: "developer" }))),
+  "7": () => withWorktree("s4-lane7", ({ path }) => runLane(S2[2], path, "step4", () => agent.create({ name: "s4-lane7-dev", role: "developer" }))),
+});
 for (const l of S2) {
   if (!r2[l.key].done.length) { merges.push({ lane: l.key, merged: false, why: "no closed points" }); continue; }
-  merges.push(await mergeLane(l, mdev));
+  merges.push(await mergeIn(l));
 }
 
 phase("Fast-forward main");
-const ff = await shell(`${PATHS}; cd ${REPO} && test -z "$(git status --porcelain)" && git merge -q --ff-only step4 && git push -q && git log --oneline -1`, { timeoutMs: 300000 });
+const ff = await shell(`${PATHS}; cd ${REPO} && test -z "$(git status --porcelain)" && git merge -q --ff-only step4 && git push -q origin main && git log --oneline -1`, { timeoutMs: 300000 });
 return { stage1: r1, stage2: r2, merges, main: ff.exitCode === 0 ? ff.stdout.trim() : "ff failed: " + ff.stdout + ff.stderr };
