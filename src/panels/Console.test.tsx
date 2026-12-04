@@ -261,8 +261,9 @@ describe("a very long output (review frontend#12)", () => {
 
   test("the page cache has a byte budget: pages far from the window are dropped", async () => {
     await startFixtureRun("exception");
-    // a step n has n * 5,000 chunks of 200 characters: every step is a window far from the last one
-    const big = "x".repeat(200);
+    // a step n has n * 5,000 chunks of 200 characters: every step is a window far from the last one. Each chunk is a
+    // line, so no line carries back into the pages before the window (that only made the test slow, not stricter).
+    const big = `${"x".repeat(199)}\n`;
     vi.mocked(command).mockImplementation((async (cmd: string, args: { offset: number; limit: number; upto: number }) => {
       if (cmd !== "get_output") return null;
       const all = (args.upto + 1) * WINDOW * 200;

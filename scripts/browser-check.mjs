@@ -87,6 +87,14 @@ async function openState(browser, url, stateJs) {
   return page;
 }
 
+/**
+ * N2 budget per cached step (ms). STEPSCOPE_N2_SCALE multiplies it on a machine slower than the reference hardware
+ * (the development VPS uses 3); the 16 ms of N2 is checked with the default 1 before a release.
+ */
+const N2_SCALE = Number(process.env.STEPSCOPE_N2_SCALE ?? "1");
+if (!(N2_SCALE >= 1)) throw new Error(`STEPSCOPE_N2_SCALE must be a number >= 1, got ${process.env.STEPSCOPE_N2_SCALE}`);
+const N2_MS = 16 * N2_SCALE;
+
 /** Runs of the retargeted-arrow check (1c): one run of 100 steps is noisy (p95 9-14 ms against 16), so the median of the p95 values decides. */
 const RETARGET_RUNS = 5;
 
@@ -149,7 +157,7 @@ try {
     check(result.renders >= 280, `every key press changed the page (${result.renders} DOM updates for 280 presses)`);
     const p95 = percentile(times, 0.95);
     console.log(`     cached step, key press to layout: p50 ${percentile(times, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms, max ${Math.max(...times).toFixed(1)} ms`);
-    check(p95 < 16, "N2: a cached step updates in under 16 ms (p95)");
+    check(p95 < N2_MS, `N2: a cached step updates in under ${N2_MS} ms (p95)`);
     await page.close();
   }
 
@@ -202,7 +210,7 @@ try {
     const p95 = percentile(result.out, 0.95);
     console.log(`     621 objects, cached step, key press to layout: p50 ${percentile(result.out, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms (${result.cards} cards, step shown: ${result.step})`);
     check(result.cards === 621 && result.step, "the 621 object grid is in view and the steps advanced");
-    check(p95 < 16, "N2: a cached step updates in under 16 ms (p95) with 621 objects in view");
+    check(p95 < N2_MS, `N2: a cached step updates in under ${N2_MS} ms (p95) with 621 objects in view`);
     await page.close();
   }
 
@@ -249,7 +257,7 @@ try {
     const p95 = percentile(result.out, 0.95);
     console.log(`     3,000 objects in one list, cached step, key press to layout: p50 ${percentile(result.out, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms (step shown: ${result.step})`);
     check(result.step, "the steps advanced with 3,000 objects");
-    check(p95 < 16, "N2: a cached step updates in under 16 ms (p95) with a list of 3,000 objects");
+    check(p95 < N2_MS, `N2: a cached step updates in under ${N2_MS} ms (p95) with a list of 3,000 objects`);
     await page.close();
   }
 
@@ -307,7 +315,7 @@ try {
     const p95 = median(p95s);
     console.log(`     621 objects, a variable retargeted each step: p95 of each run of 100 steps ${p95s.map((x) => x.toFixed(1)).join(", ")} ms, median ${p95.toFixed(1)} ms (${result.cards} cards, arrows changed in ${result.changed} of ${100 * RETARGET_RUNS} steps)`);
     check(result.cards === 621 && result.changed === 100 * RETARGET_RUNS, "the retargeted arrow is redrawn at every step with 621 objects in view");
-    check(p95 < 16, "N2: a cached step that retargets an arrow updates in under 16 ms (median of the p95 of 5 runs) with 621 objects in view");
+    check(p95 < N2_MS, `N2: a cached step that retargets an arrow updates in under ${N2_MS} ms (median of the p95 of 5 runs) with 621 objects in view`);
     await page.close();
   }
 
@@ -417,7 +425,7 @@ try {
     console.log(`     30 x 40 grid, a variable retargeted each step: p95 of each run of 100 steps ${p95s.map((x) => x.toFixed(1)).join(", ")} ms, median ${p95.toFixed(1)} ms (${result.cards} cards, arrows changed in ${result.changed} of 300 steps, ${result.reads} get_steps calls)`);
     check(result.cards > 1000 && result.changed === 300 && result.steps.every(Boolean), "the 30 x 40 grid is mounted, the retargeted arrow is redrawn at every step and each pass ends at step 101");
     check(result.reads === 0, "no get_steps call while the cached steps of the 30 x 40 grid are timed");
-    check(p95 < 16, "N2: a cached step that retargets an arrow updates in under 16 ms (median of the p95 of 3 passes) with a 30 x 40 grid in view");
+    check(p95 < N2_MS, `N2: a cached step that retargets an arrow updates in under ${N2_MS} ms (median of the p95 of 3 passes) with a 30 x 40 grid in view`);
     await page.close();
   }
 
