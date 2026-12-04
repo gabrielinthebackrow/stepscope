@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -7,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as ctl from "./controller";
 import "./i18n";
 import { TopBar } from "./components/TopBar";
-import { useApp } from "./store";
+import { locksEditor, useApp } from "./store";
 import { command, startRun } from "./trace/client";
 import { backendFor, holdReplies, resetApp, startFixtureRun } from "./test-support";
 
@@ -64,6 +65,28 @@ describe("running", () => {
     useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x = 1", dirty: false, rev: 0, disk: null }], activeId: "t1" });
     await ctl.run();
     expect(vi.mocked(startRun).mock.calls[0]?.[0]).toEqual(shared("run-config.json"));
+  });
+
+  test("the run is bound to the text that was verified: its SHA-256 goes with the config", async () => {
+    backendFor("recursion");
+    const text = "print('caff\u00e8')\n";
+    useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text, dirty: false, rev: 0, disk: text }], activeId: "t1" });
+    vi.mocked(readSourceFile).mockResolvedValue(text);
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry_sha256: createHash("sha256").update(text, "utf8").digest("hex") });
+  });
+
+  test("a file replaced after the check: the run ends as a file conflict, with no trace and a usable editor", async () => {
+    const b = backendFor("recursion");
+    useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x = 1", dirty: false, rev: 0, disk: "x = 1" }], activeId: "t1" });
+    vi.mocked(readSourceFile).mockResolvedValue("x = 1");
+    await ctl.run();
+    b.emit({ t: "done", status: "source_changed", steps: 0 });
+    await vi.waitFor(() => expect(useApp.getState().conflict).toBe("t1"));
+    expect(useApp.getState().run).toMatchObject({ status: "done", steps: 0 });
+    expect(locksEditor(useApp.getState().run)).toBe(false);
+    expect(useApp.getState().tabs[0]).toMatchObject({ text: "x = 1", dirty: false });
+    expect(writeTextFileAtomic).not.toHaveBeenCalled();
   });
 
   test("the find_step queries the controller builds are exactly the shared examples", async () => {

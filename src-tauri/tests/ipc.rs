@@ -180,7 +180,7 @@ fn shared(name: &str) -> Value {
 fn the_run_config_the_frontend_sends_deserializes() {
     let value = shared("run-config.json");
     let cfg: RunConfig = serde_json::from_value(value.clone()).unwrap();
-    assert_eq!(value.as_object().unwrap().len(), 10);
+    assert_eq!(value.as_object().unwrap().len(), 11);
     assert_eq!(
         (
             cfg.interpreter.as_str(),
@@ -193,6 +193,7 @@ fn the_run_config_the_frontend_sends_deserializes() {
     assert!(cfg.args.is_empty() && cfg.exclude.is_empty());
     assert_eq!((cfg.limit, cfg.preview), (1_000_000, 100));
     assert_eq!(cfg.primitives, "inline");
+    assert_eq!(cfg.entry_sha256.as_deref(), value["entry_sha256"].as_str());
 }
 
 #[test]

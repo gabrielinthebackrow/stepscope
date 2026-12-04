@@ -8,5 +8,6 @@
   "preview": 100,
   "primitives": "inline",
   "show_stdlib": false,
-  "exclude": []
+  "exclude": [],
+  "entry_sha256": "8ff436def1451285599a1b1ad70800493b8dcafde2912e1a38345633054e4c26"
 }

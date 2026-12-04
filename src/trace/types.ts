@@ -342,12 +342,19 @@ export interface RunConfig {
   show_stdlib: boolean;
   /** Directory names or root-relative paths. */
   exclude: string[];
+  /**
+   * SHA-256 (lowercase hex) of the UTF-8 text of the entry file that the UI verified. The tracer reads the file once
+   * and refuses any other content with `done{status: "source_changed"}` before running it. Leave it out to skip the check.
+   */
+  entry_sha256?: string;
 }
 
 export type DoneStatus =
   | "ok"
   | "exception"
   | "syntax_error"
+  /** The entry file is not the one that `RunConfig.entry_sha256` names: nothing ran, no steps. */
+  | "source_changed"
   | "limit"
   | "error"
   /** `stop_run` killed the process. */

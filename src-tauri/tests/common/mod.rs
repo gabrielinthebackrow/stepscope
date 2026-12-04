@@ -131,6 +131,7 @@ impl Harness {
             primitives: "inline".into(),
             show_stdlib: false,
             exclude: vec![],
+            entry_sha256: None,
         }
     }
 

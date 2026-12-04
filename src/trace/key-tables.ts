@@ -160,6 +160,7 @@ export const RUN_CONFIG: KeyTable<RunConfig> = {
   primitives: "required",
   show_stdlib: "required",
   exclude: "required",
+  entry_sha256: "optional",
 };
 
 /** One table per RunEvent variant. `done` has optional keys, the others have none. */

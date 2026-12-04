@@ -4,6 +4,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import i18n from "@/i18n";
 import { activeTab, fileIdOf, isLive, useApp, type RunInfo, type Tab } from "@/store";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
+import { sha256Hex } from "@/lib/sha256";
 import { command, inTauri, isMock, startRun } from "@/trace/client";
 import type { Snapshot } from "@/trace/reconstruct";
 import { StateStore } from "@/trace/states";
@@ -363,6 +364,11 @@ function onEvent(id: RunId, e: RunEvent): void {
     case "done":
       if (states) states.steps = e.steps;
       patchRun(id, { status: "done", done: e, steps: e.steps });
+      if (e.status === "source_changed") {
+        // The file was saved by someone else after the check: nothing ran. The user decides, as for any file conflict.
+        const entryTab = get().run?.id === id ? get().run?.entryTab : undefined;
+        if (entryTab && get().tabs.some((t) => t.id === entryTab)) holdForConflict(entryTab);
+      }
       if (get().cur === null && e.steps > 0) showFirst();
       void refreshMeta(id);
       break;
@@ -412,6 +418,7 @@ export async function run(): Promise<void> {
   try {
     let entry = tab.path ?? "";
     let source = tab.text;
+    let entrySha256: string | undefined;
     if (!isMock) {
       const saved = await prepareEntry(tab, live);
       if (!saved || !live()) return;
@@ -420,6 +427,8 @@ export async function run(): Promise<void> {
       if (!now || now.dirty) return;
       entry = saved;
       source = now.text;
+      // Python checks the file against this when it opens it: a save by someone else since the check above is refused.
+      entrySha256 = await sha256Hex(source);
     }
     stopPlay();
     const launch = ++epoch;
@@ -442,6 +451,7 @@ export async function run(): Promise<void> {
       primitives: "inline",
       show_stdlib: false,
       exclude: [],
+      entry_sha256: entrySha256,
     };
     // Events can arrive before start_run resolves: hold them until the run id is known.
     let id: RunId | null = null;

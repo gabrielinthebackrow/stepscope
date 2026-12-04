@@ -1555,3 +1555,34 @@ async fn a_newer_start_that_arrives_right_before_the_spawn_refuses_the_older_one
     assert!(h.runner.get(id).is_ok());
     assert!(!old_marker.exists());
 }
+
+const VERIFIED: &str = "print('verified')\n";
+/// SHA-256 of `VERIFIED`.
+const VERIFIED_SHA256: &str = "17121d1078a8a8c0a3aff8e1d98ff19aef8873246cf94af093b396c1104e8cbb";
+
+#[tokio::test]
+async fn a_file_replaced_after_the_ui_verified_it_is_refused_before_it_runs() {
+    let h = Harness::new();
+    let mut cfg = h.config(VERIFIED);
+    cfg.entry_sha256 = Some(VERIFIED_SHA256.into());
+    // an external save after the check, before the tracer opens the file
+    std::fs::write(&cfg.entry, "print('replacement')\nprint('more')\n").unwrap();
+    let (id, mut events) = h.start(cfg).await;
+    let done = events.done().await;
+    assert_eq!((status_of(&done), steps_of(&done)), ("source_changed", 0));
+    assert!(!format!("{:?}", events.seen).contains("replacement"), "{:?}", events.seen);
+    let run = h.runner.get(id).unwrap();
+    assert_eq!(run.readable(), 0);
+    assert!(trace::get_steps(&run.db, 0, 0, 1).is_err());
+}
+
+#[tokio::test]
+async fn the_file_the_ui_verified_runs() {
+    let h = Harness::new();
+    let mut cfg = h.config(VERIFIED);
+    cfg.entry_sha256 = Some(VERIFIED_SHA256.into());
+    let (id, mut events) = h.start(cfg).await;
+    let done = events.done().await;
+    assert_eq!(status_of(&done), "ok");
+    assert_eq!(output_text(&h.runner.get(id).unwrap()), "verified\n");
+}

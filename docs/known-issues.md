@@ -152,3 +152,9 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 - **The declaration is read from the first 4096 bytes.** A coding comment after a first line longer than that is not seen. The bytes must still be valid UTF-8, so the file is not rewritten with loss.
 - **Saving drops a UTF-8 byte order mark.** The text of the tab has no BOM, as before (Monaco keeps the BOM out of its own text, so a BOM in the tab text made a read-only tab dirty without an edit). Python reads the file the same either way. Keeping the BOM would need a flag per tab.
 - **A tab typed into an untitled buffer is not checked.** A new buffer that gets `# coding: latin-1` typed in is saved as UTF-8 under that declaration.
+
+## Run bound to the verified source round
+
+- **Only the entry file is bound.** `entry_sha256` covers the file that Run saved or compared. In a project run (not a single file, which the UI does not start yet) the other files are read when they are imported, as before.
+- **The traceback text reads the file again.** The source lines in an uncaught exception's traceback come from `linecache`, so a file saved during the run can show other lines there. The stored source, the steps and the output are from the verified bytes.
+- **The digest is computed with the WebView's `crypto.subtle`.** It needs a secure context (Tauri's own origin is one). A WebView without it makes Run fail with an error instead of running unchecked.

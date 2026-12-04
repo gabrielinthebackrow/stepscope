@@ -41,6 +41,9 @@ pub struct RunConfig {
     pub primitives: String,
     pub show_stdlib: bool,
     pub exclude: Vec<String>,
+    /// SHA-256 (hex) of the entry file as the UI verified it; see `--entry-sha256` of run.py.
+    #[serde(default)]
+    pub entry_sha256: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -716,6 +719,9 @@ impl Runner {
         }
         if cfg.single_file {
             cmd.arg("--single-file");
+        }
+        if let Some(digest) = &cfg.entry_sha256 {
+            cmd.args(["--entry-sha256", digest]);
         }
         for dir in &cfg.exclude {
             cmd.args(["--exclude", dir]);

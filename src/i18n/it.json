@@ -33,6 +33,7 @@
       "ok": "Terminato",
       "exception": "Eccezione sollevata",
       "syntax_error": "Errore di sintassi",
+      "source_changed": "File cambiato su disco",
       "limit": "Fermato alla soglia di passi",
       "error": "Errore interno",
       "stopped": "Fermato",

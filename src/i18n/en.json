@@ -33,6 +33,7 @@
       "ok": "Finished",
       "exception": "Raised an exception",
       "syntax_error": "Syntax error",
+      "source_changed": "File changed on disk",
       "limit": "Stopped at step limit",
       "error": "Internal error",
       "stopped": "Stopped",
