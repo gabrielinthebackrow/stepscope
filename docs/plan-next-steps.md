@@ -20,6 +20,502 @@ Findings from the independent review of commit 8b9a8ab (gpt-6.2-sol) that belong
 
 ## Step 4 (console input, step-limit resume, call tree, problems, multi-file)
 
+### Step 4 decisions (approved by the coordinator; the user may still change some, which then become extra points)
+
+- Q1 Typed reply to `input()` is echoed in the console, recorded as stdout of the step (T1).
+- Q2 Raw stdin (`open(0)`, `os.read(0, n)`) stays at EOF. No work in step 4. Do NOT edit TDD 4.6: the change waits for the user's approval.
+- Q3 Step limit lives in the store (default 1,000,000; 0 = none), no editing UI in step 4 (F42 is step 6).
+- Q4 Pause at the limit: a strip above the timeline, visible on every bottom tab, with "Double the limit" (2 x steps at the pause), "Continue without a limit" and "Stop".
+- Q5 Input field: Enter submits (empty line too), EOF button plus Ctrl+D; Esc in the field does not stop the run; the field shows whatever the cursor position.
+- Q6 On `input_request`: switch to the Console tab; focus the field only if focus is not in the editor or another text field.
+- Q7 Auto-switch to Console on input only; no switch to Problems when a run fails, but its tab shows a count badge.
+- Q8 Call tree row `func  line  -> ret` (step on hover); click jumps to `start_step`; highlight the current call if loaded, plus a "Reveal current call" button (R4, N4); no auto-follow; live refresh of expanded nodes throttled to 500 ms.
+- Q9 Problems: one row per propagation (grouped by origin), uncaught pinned first, caught below and paged; click goes to the origin step; traceback on selection; live `caught=false` rows read "propagating" until `done`. Exception steps without a row are ignored.
+- Q10 Caught = same red, dashed, thin, 55% alpha; uncaught = solid red wavy marker. Timeline: caught = short tick, uncaught = full bar with outline. Never amber (PRD 8.2).
+- Q11 While live, every exception draws as caught on the timeline; uncaught is set once the run ends with an uncaught exception.
+- Q12 "Open folder" opens a project; the entry is pinned from the sidebar ("Set as entry"), else the active tab; the Run tooltip names the file. Opening a folder keeps dirty tabs and closes the clean untitled sample. Before Run, other dirty project tabs are saved (usual conflict dialog).
+- Q13 A file stepped into without a tab opens as a read-only "(trace)" tab with the traced source, closed when the trace is discarded; reopened when a step enters it again.
+- Q14 F10 (per-file arguments) is step 6.
+- Q15 No reverse step over/out.
+- Q16 A jump that finds nothing (F8, line click, step out) shows a short status text in the timeline area.
+- Q17 Line click (F21) jumps only on a click without a selection (a drag to copy does not jump).
+- Q18 Save in a read-only folder: in-place write fallback with in-memory rollback on failure; residual crash risk in known-issues.
+- A product choice not covered here or by PRD/TDD: stop and ask (CONFLICT), proposing one option.
+
+### Step 4 closed list
+
+Each point has its acceptance test; it must fail before the change. Q16 and Q17 are points E4 and E5.
+
+
+**Already done, so not points:**
+- Breakpoint gutter, F8 and the timeline breakpoint flags (F5, F17, F20).
+- Step back, forward, first, last and go-to (F16).
+- Step over and step out (F22).
+- Line-click jump (F21), the current/previous line arrows (F23), and live navigation (F8).
+- Play and speed (F19), the depth band (F18), and Stop (F12).
+- Console paging and highlight (F36, output part only).
+- Rust `send_input`, `continue_run`, `get_calls`, `get_exceptions` and `get_exceptions_at` are implemented and tested (`src-tauri/tests/runner.rs`, `trace.rs`, `lib.rs:731,764`). No frontend code calls `send_input`, `continue_run`, `get_calls` or `get_exceptions`.
+- Project mode in the tracer and Rust (`--single-file` flag; `tracer/tests/test_project.py`; `tests/runner.rs:760`).
+
+**Execution plan.** Two stages; inside a lane the points go one after another, one commit per point.
+- Stage 1, four lanes in parallel worktrees from main:
+  - Lane 1 Rust and tracer: P2, R1, R2, R3, R4, R6, R5, T1, T2.
+  - Lane 2 console and input: P1, C1, C3, C5, C2, C4, C6.
+  - Lane 3 panels: N0, N1, N2, N3.
+  - Lane 4 editor and navigation: E3, E2, E5, E4, M1, M4, M5, M3.
+- The lanes merge into the integration branch `step4` in the order 1, 3, 2, 4, with the full gate after each merge.
+- Stage 2, two lanes from `step4`: lane 5 panels (N5, N6, N4, N7) and lane 6 editor (E1, M2, M6). A point whose dependency did not close is skipped and reported.
+- Then the stage-2 lanes merge into `step4` (full gate after each), and `step4` fast-forwards main.
+- `src/controller.ts` and `src/store.ts` are hot spots (lanes 2 and 4). New input and limit actions go in `src/runIo.ts`, with one-line calls from `controller.ts`. New panels go in `src/panels/*`.
+- Every Rust IPC point also updates `src/trace/types.ts`, `key-tables.ts`, `docs/ipc.md`, `src/trace/mock.ts`, `src/test-support.ts` and the contract tests.
+- Dependencies: R1 before E1; R2 before N5; R3 before N6; R4 before N4; R6 before M2; C1 before C2; C3 before C4; N0 before N1 to N6; M4 before M5 and M6.
+
+---
+
+#### P1: Cancellation gap after `await sha256Hex(source)`
+- **Source:** plan Phase A candidates ("Cancellation gap (A4)"); TDD 6.1 "File e finestra" (a launch is cancelled by Stop, Esc or tab close; Stop during preparation keeps the trace on screen).
+- **Current state:** `src/controller.ts:439` `entrySha256 = await sha256Hex(source)` runs after the last `live()` check (`:431`). Lines `:441-446` then call `stopPlay()`, `epoch++`, `states = null`, `navToken++`, `previous = get().run?.id` and `set({run: null, cur: null, ...})`.
+  - If Stop, Esc, a newer Run or a tab close hits during the hash, the old trace on screen is wiped.
+  - `closePrevious()` then closes its id at `:451`, which contradicts docs/ipc.md ("Stop during that preparation keeps the trace that is still shown").
+- **What to do:** after the hash, add `if (!live()) return;` before `stopPlay()`. Nothing is cleared, and `previous` stays unset so nothing is closed.
+- **Acceptance test:** `src/controller.test.tsx`. Mock `@/lib/sha256` with a deferred promise.
+  1. Show a finished run.
+  2. Call `run()`.
+  3. While the hash is pending, call `stop()`, which runs `cancelLaunch`.
+  4. Resolve the hash.
+  - Assert that `get().run` and `cur` are unchanged, `close_run` was not called, `start_run` was not called, and `playing` was not touched.
+  - It fails now because `run` becomes null and `close_run` is sent.
+  - Add a second case with a newer `run()` in place of `stop()`.
+- **Area:** frontend-editor-nav.
+- **Files:** `src/controller.ts`, `src/controller.test.tsx`.
+
+#### P2: Atomic save for a writable file in a read-only folder
+- **Source:** plan Phase A candidate ("Saving into a read-only folder", "Atomic save tests (A2)"); PRD F2. The old plugin write worked here, so this is a regression.
+- **Current state:** `src-tauri/src/atomic_write.rs:42-46` creates the temp file with `create_new` in the target's folder (fails with PermissionDenied in a folder the user cannot write).
+  - The read-only check at `:36-38` looks only at `permissions().readonly()`, i.e. mode bits. A file the user cannot write but whose folder is writable (other owner, mode 0644) is silently replaced by the rename.
+  - The temp name `.{name}.{pid}.{n}.tmp` can exceed NAME_MAX for names near 255 bytes.
+- **What to do (recommended: fallback with rollback, not a message):**
+  1. Test real write access first: `OpenOptions::new().write(true).open(&target)` with no truncate. A PermissionDenied refuses the save, replacing the mode-bit check.
+  2. Cap the temp name length (a fixed prefix plus the counter, with no copy of the long name).
+  3. If creating the temp file fails with PermissionDenied or ReadOnlyFilesystem and the target is writable, fall back to an in-place write. Read the old bytes into memory. Open with write and truncate, then write and `sync_all`. On any failure, rewrite the old bytes and return the error.
+  - A disk backup beside the file is impossible here because the folder is read-only. State the residual risk (a crash mid-write) in `docs/known-issues.md` and `ipc.md`.
+- **Acceptance test:** `src-tauri/tests/atomic_write.rs`. Skip the tests if running as root.
+  - (a) The folder is 0555 and the file 0644: `write_atomic` succeeds, the content is new, and no temp file exists. It fails now with PermissionDenied.
+  - (b) The same layout with a failure injected halfway (a fallback variant of `write_atomic_with`) leaves the old content.
+  - (c) The folder is writable and the file is not writable by us (mode 0444, or another owner): it is refused and the file is unchanged.
+  - (d) A 250-character file name saves.
+  - Add one case through the real `write_text_file_atomic` command in `src-tauri/src/lib.rs` tests.
+- **Area:** rust.
+- **Files:** `src-tauri/src/atomic_write.rs`, `src-tauri/tests/atomic_write.rs`, `src-tauri/src/lib.rs` (test only), `docs/ipc.md`, `docs/known-issues.md`.
+
+---
+
+**Lane TRACER**
+
+#### T1: Echo the typed reply into the console output
+- **Source:** PRD F9, F36, criterion 5; TDD 4.6.
+- **Current state:** `tracer/stepscope_tracer/ipc.py` `_ask` and `stepscope_input` (`:244-300`) write the prompt to stdout but never the reply. Reply text is not recorded in `output`, so the console reads `Name? ` followed by the next line, unlike a terminal.
+- **What to do:** after a non-EOF reply to `input()` or `sys.stdin`, record the reply plus `\n` as a stdout chunk of the current step. Write it to the `output` table only, not to the program's `sys.stdout`. Use the same step as the prompt (the step before the input). Add no new stream value.
+- **Acceptance test:** `tracer/tests/test_stdio.py`. Run `n = input("Name? "); print(n)` with reply `Ada`. The reconstructed output up to the end is `Name? Ada\nAda\n`. It currently gives `Name? Ada\n`, because the typed `Ada` is missing. Also cover EOF (no echo) and `sys.stdin.readline()`.
+- **Area:** tracer.
+- **Files:** `tracer/stepscope_tracer/ipc.py`, `tracer/tests/test_stdio.py`, `docs/TDD.md` 4.6.
+
+#### T2: Stdin minors from phase B
+- **Source:** plan Phase B candidates (`Stdin.closed`, test B6).
+- **Current state:** `ipc.py` `Stdin.closed` (`_check` at `:138-140`) stays False when the program closes only `sys.stdin.buffer`. `tests/test_stdio.py:313-328` runs zero-size reads only with an empty buffer.
+- **What to do:** add a `closed` property that reads `buffer.closed`. Add `sys.stdin.read(1)` before one of the zero-size reads.
+- **Acceptance test:** `tracer/tests/test_stdio.py`. `sys.stdin.buffer.close()` then `sys.stdin.closed` is True, as natively. Also the zero-size read after a buffered read. The first fails now.
+- **Area:** tracer.
+- **Files:** `tracer/stepscope_tracer/ipc.py`, `tracer/tests/test_stdio.py`.
+
+
+---
+
+**Lane RUST (sequential: all edit `trace.rs`, `lib.rs`, `types.ts` and `ipc.md`)**
+
+#### R1: Caught vs uncaught flag in the timeline buckets
+- **Source:** PRD F17, F38, criterion 6; TDD 5.1 (`get_timeline` "flag di eccezione"); plan integration#10 (timeline part); known-issues test gap "per-bucket output and call flags".
+- **Current state:** `trace.rs:312-315` marks event 3 and 4 as one `EXCEPTION` flag, and `TimelineBucket` has only `exception`. The `exceptions.caught` column changes until `done`, so it cannot live in the per-step summary cache, which is extended only with new steps.
+- **What to do:** add `uncaught: bool` to `TimelineBucket`, true if the bucket holds a step of the final uncaught propagation (the `caught=0` rows once the last step has event 4).
+  - Compute it once per `get_timeline` call when the last step is event 4, via `SELECT step FROM exceptions WHERE caught = 0 AND step < ?`, and cache it in `TimelineCache`. While the run is live it is false.
+  - `exception` stays true for both.
+  - Update `types.ts`, `key-tables.ts`, `ipc.md` and `mock.ts`.
+- **Acceptance test:** `src-tauri/tests/trace.rs`. Use two traces, one that ends with an uncaught `IndexError` and one with a caught one. For the first, the bucket with the origin or final step has `uncaught: true`. For the second, no bucket does, and `exception` is true. It also asserts the `call` and `output` flags per bucket, which closes the known test gap. `src/trace/types.contract.test.ts` and `tables.contract.test.ts` fail until the new key is documented. Fails now because the field does not exist.
+- **Area:** rust.
+- **Files:** `src-tauri/src/trace.rs`, `src-tauri/tests/trace.rs`, `src/trace/types.ts`, `src/trace/key-tables.ts`, `docs/ipc.md`, `src/trace/mock.ts`, contract tests.
+
+#### R2: Problem groups, paged, without tracebacks
+- **Source:** PRD F38, TDD 6.1 `panels/` (Problemi) and 5.1; plan Step 4 ("Problems"), plan Phase B candidate (rows are missing for some steps).
+- **Current state:** the only list is `get_exceptions`, which returns every row with its traceback (megabytes on a run with many caught exceptions, per `ipc.md`). The frontend never calls it. A propagation is one row per user frame, and the first row has `origin == rowid`. `exceptions` has an index on `step` only (`store.py:21`).
+- **What to do:** add `get_problems(runId, offset, limit) -> {groups, total, uncaught}`.
+  - A group is one propagation: `{origin, first_step, last_step, type, message, caught, frames}`. Its `caught` comes from the last row. `uncaught` is the final group, only when the last step is event 4.
+  - Page by `WHERE rowid = origin`.
+  - Add `CREATE INDEX exceptions_origin ON exceptions(origin)` in `tracer/stepscope_tracer/store.py`, and add it to TDD 4.7, which also lacks `exceptions_step`.
+  - Cap `limit` at 10000, and return empty results at `N = 0`.
+- **Acceptance test:** `src-tauri/tests/trace.rs`. Build rows with two interleaved propagations (a cleanup-block exception between rows of the uncaught one) and one caught group. Assert grouping by origin, the `caught` of each group, `total`, paging, `uncaught`, and empty results at `N = 0`. A tracer test in `tests/test_exceptions.py` checks the index exists. Fails now because the command does not exist.
+- **Area:** rust.
+- **Files:** `src-tauri/src/trace.rs`, `src-tauri/src/lib.rs`, `tracer/stepscope_tracer/store.py`, `tracer/tests/test_exceptions.py`, `types.ts` and contract files, `docs/ipc.md`, `docs/TDD.md` 4.7.
+
+#### R3: Traceback of one problem group on demand
+- **Source:** PRD F38 ("eccezione con traceback"); TDD 5.1.
+- **Current state:** the traceback exists only inside `get_exceptions`.
+- **What to do:** add `get_traceback(runId, origin) -> string | null`, returning the traceback of the last row of that group (the full one, per `ipc.md`). Reject an unknown `runId`; return `null` for an unknown origin.
+- **Acceptance test:** `src-tauri/tests/trace.rs`. For the fixture, the traceback of the uncaught group equals the one in `get_exceptions` for its last row, and `null` for an origin that does not exist. Fails now because the command does not exist.
+- **Area:** rust.
+- **Files:** `src-tauri/src/trace.rs`, `lib.rs`, `types.ts`, contract tests, `ipc.md`.
+
+#### R4: Locate a call in the tree
+- **Source:** PRD F37; TDD 5.1 `get_calls`.
+- **Current state:** `get_calls` lists the children of a parent only. The ancestors of the call under the cursor are in `snap.frames` (`fid` equals `call_id`), but the page offset of a call among its siblings is unknown.
+- **What to do:** add `locate_call(runId, call_id) -> [{id, parent, offset}]`, from the root to the call. `offset` is the number of siblings with a smaller id. Return `[]` for an unknown id or a module-scope frame id.
+- **Acceptance test:** `src-tauri/tests/trace.rs`. On a recursion trace, the offsets agree with the page position that `get_calls` returns for the same parent. A module-scope fid returns `[]`. Fails now because the command does not exist.
+- **Area:** rust.
+- **Files:** `src-tauri/src/trace.rs`, `lib.rs`, `types.ts`, contract tests, `ipc.md`.
+
+#### R5: `get_calls` cost on a very wide parent (measure first)
+- **Source:** PRD F37, N1; criterion 1 (500,000 calls).
+- **Current state:** `trace.rs:490-537`: both the `COUNT(*)` and the page query filter on `start_step < n` and then probe `child_count` per row. With `calls_parent(parent, id)` only, the filter needs a table row per child. A loop that makes 500k calls at module level gives one parent with 500k children, and each page then pays the count.
+- **What to do:** measure at 200k siblings. If a page plus its count takes more than 50 ms in a release build, make the bound an index range (`id` rises with `start_step`) or cache the count per run. Otherwise record the number in known-issues and close.
+- **Acceptance test:** `src-tauri/tests/trace.rs` with 200k generated sibling calls. Assert a page at offset 150k answers within a generous bound, or that `EXPLAIN QUERY PLAN` of the count uses only the index. Record the measured time in the commit.
+- **Area:** rust.
+- **Files:** `src-tauri/src/trace.rs`, `src-tauri/tests/trace.rs`.
+
+#### R6: List the project files for the sidebar
+- **Source:** PRD F3, 8.1; TDD 2 (`src/` has no file tree yet); plan frontend#5 and integration#4.
+- **Current state:** no directory listing exists. `capabilities/default.json` grants only `fs:allow-read-file` under `$HOME/**`.
+- **What to do:** add `list_project_files(root) -> {files: string[], truncated: bool}`.
+  - It returns the `.py` files under `root` as relative paths, sorted.
+  - It skips the tracer's default exclusions (`.venv`, `venv`, `env`, `site-packages`, `__pycache__`; TDD 4.2) and also `.git` and `node_modules`.
+  - It does not follow symlinks out of `root`, and caps at 5000 entries.
+  - It rejects a relative `root`.
+- **Acceptance test:** new case in `src-tauri/tests/trace.rs` (or a new `tests/project.rs`) on a temp folder holding `main.py`, `pkg/mod.py`, `.venv/x.py`, `__pycache__/y.py` and a symlink to a folder outside. Assert the exact list and the cap. Fails now because the command does not exist.
+- **Area:** rust.
+- **Files:** new `src-tauri/src/project.rs`, `src-tauri/src/lib.rs`, `types.ts`, contract tests, `ipc.md`, `capabilities/default.json` only if needed.
+
+---
+
+**Lane CONSOLE/INPUT**
+
+#### C1: Keep input requests in run state and answer them
+- **Source:** PRD F9, F36, criterion 5; TDD 4.6, 6.1 `panels/`; plan frontend#3 and integration#3.
+- **Current state:** `controller.ts:365-367` only sets `status: "input"`. The event's `prompt` is thrown away. No code calls `send_input`. The mock rejects it (`mock.ts:189`). `progress` sets `status: "running"` while a reply is pending (`:358-362`).
+- **What to do:** add `inputs: string[]` (a queue of prompts) to `RunInfo`. Add `submitInput(text)` and `sendEof()` actions in a new `src/runIo.ts`. Both call `send_input` once.
+  - On success, shift the queue and set the status from the queue.
+  - On rejection, keep the queue and call `reportFor`.
+  - Ignore a second submit while one is in flight.
+  - Clear the queue on `done`, Stop, close and a new run.
+  - Answers are scoped to the `runId` that requested them.
+  - Derive the field's visibility from the queue, not from `status`.
+- **Acceptance test:** `src/controller.test.tsx`, with the mocked backend.
+  1. Emit `input_request`; assert the queue is `["Name? "]`.
+  2. Call `submitInput("Ada")` twice quickly; assert one `send_input` call `{runId, value: "Ada"}`, and the queue empty after it resolves.
+  3. `sendEof()` sends `value: null`.
+  4. A rejected send keeps the queue and sets `error`.
+  5. `done` and a new run clear the queue, and a late reply from an old run changes nothing.
+  - Fails now because the actions and the queue do not exist.
+- **Area:** frontend-console-input.
+- **Files:** `src/runIo.ts` (new), `src/controller.ts`, `src/store.ts`, `src/controller.test.tsx`, `src/test-support.ts`.
+
+#### C2: Console input field with Enter and EOF
+- **Source:** PRD F9, F36, criterion 5; TDD 6.1.
+- **Current state:** `Console.tsx` renders output only; there is no textbox or EOF control. `focusContext` treats an `INPUT` as "input", so arrows and Space do not drive the timeline while it has focus.
+- **What to do:** add `src/panels/InputField.tsx`, shown below the console output while `run.inputs.length > 0`.
+  - A text input with the pending prompt as its accessible name (the prompt is already printed in the output).
+  - Enter submits, including an empty line. An EOF button and Ctrl+D send `null`. The field is disabled while a send is in flight.
+  - After a send resolves, keep focus in the field if another request is pending.
+  - It never steals focus from the editor on its own (see Q6).
+- **Acceptance test:** `src/panels/Console.test.tsx` and `src/App.test.tsx`, flow through the real store.
+  1. Emit `input_request`; assert a textbox and an EOF button appear.
+  2. Type `Ada` and press Enter; assert `send_input` is called with `Ada` and the field disappears.
+  3. Press the EOF button; assert `null`.
+  4. A rejection keeps the field and shows the error.
+  - Also assert that Space and arrows typed in the field do not reach the timeline.
+  - Fails now because the field does not exist.
+- **Area:** frontend-console-input.
+- **Files:** `src/panels/InputField.tsx` (new), `src/panels/Console.tsx` (mount point), `src/i18n/en.json`, `it.json`, tests.
+
+#### C3: Step-limit pause actions in the controller
+- **Source:** PRD F11, criterion 5 (resume path); TDD 4.8; plan frontend#4 and integration#3.
+- **Current state:** `controller.ts:368-371` records `status: "paused"` and `steps`, and nothing more. No code calls `continue_run`. The mock rejects it (`mock.ts:190`).
+- **What to do:** add `resumeRun("double" | "unlimited")` in `runIo.ts`.
+  - "double" sends `limit = 2 * run.steps` (the absolute count; `ipc.md`).
+  - "unlimited" sends 0.
+  - The paused state stays visible until `continue_run` resolves, then the status becomes `running`. On rejection the pause stays and the error is reported.
+  - Ignore a second click while one is in flight.
+  - Stop at the pause already works (`stop()` calls `stop_run`).
+- **Acceptance test:** `src/controller.test.tsx`.
+  1. Emit `limit_reached{steps: 1000}`; call `resumeRun("double")`; assert `continue_run {runId, limit: 2000}` and that the status stays `paused` until it resolves.
+  2. `"unlimited"` sends 0.
+  3. A rejection keeps `paused` and sets `error`.
+  4. A double click sends once.
+  - Fails now because the action does not exist.
+- **Area:** frontend-console-input.
+- **Files:** `src/runIo.ts`, `src/controller.ts`, `src/controller.test.tsx`.
+
+#### C4: Pause banner with Double, No limit and Stop
+- **Source:** PRD F11; plan frontend#4.
+- **Current state:** the top bar shows only the "Paused at step limit" badge (`TopBar.tsx:118-122`) plus Stop.
+- **What to do:** a banner (recommended: a strip above the timeline, visible whatever the bottom tab) shown while `status === "paused"`. It reads "Stopped at N steps" with the buttons "Double the limit", "Continue without a limit" and "Stop". It is keyboard reachable.
+- **Acceptance test:** `src/App.test.tsx`.
+  1. Emit `limit_reached`; assert the banner and three buttons.
+  2. Click "Double the limit"; assert `continue_run` with the doubled count.
+  3. Click "Continue without a limit"; assert 0.
+  4. Click "Stop"; assert `stop_run`.
+  5. The banner is gone after `progress`.
+  - Fails now because the banner does not exist.
+- **Area:** frontend-console-input.
+- **Files:** `src/components/LimitBanner.tsx` (new), `src/App.tsx` (one mount line), `src/i18n/*.json`, tests.
+
+#### C5: Step limit comes from state, not a constant
+- **Source:** PRD F11 ("configurabile", "si può disattivare"), F42 (the settings window is step 6); plan frontend#4 ("expose the threshold").
+- **Current state:** `controller.ts:457` hard-codes `limit: 1_000_000`.
+- **What to do:** add `limit: number` (default 1,000,000; 0 means none) to the store, and put it in `RunConfig.limit`. No UI to edit it in step 4: the settings dialog (F42) is step 6, and this point only gives it a place to write. A value is always an integer greater than or equal to 0.
+- **Acceptance test:** `src/controller.test.tsx`. With the default, `startRun` gets `limit: 1000000`. After `useApp.setState({limit: 0})`, it gets 0. `fixtures/ipc/run-config.json` stays equal to the default config. The second case fails now.
+- **Area:** frontend-console-input.
+- **Files:** `src/store.ts`, `src/controller.ts`, `src/controller.test.tsx`.
+
+#### C6: Stderr colour flicker and `errKey` cost in the console
+- **Source:** plan Phase C candidates ("Marker and colour flicker", "errKey cost"); PRD F36, F38.
+- **Current state:** `Console.tsx:159-175` marks new stderr spans muted and italic until `get_exceptions_at` answers, then turns the failing ones red. The `errKey` memo flat-maps every span of the window on every `lines` change, even with no stderr (`:161-164`).
+- **What to do:** draw spans of unknown state in the neutral style, not muted italic, until the reply arrives (or fails). Compute the stderr steps only when `lines` contain a stream-2 span, or compute them in `buildLines`.
+- **Acceptance test:** `src/panels/Console.test.tsx`.
+  - (a) With `get_exceptions_at` held pending, a stderr span has no `text-muted italic` class and no `text-danger`. It currently has `text-muted italic`.
+  - (b) A window with no stderr never calls `get_exceptions_at`.
+- **Area:** frontend-console-input.
+- **Files:** `src/panels/Console.tsx`, `src/panels/lines.ts`, `src/panels/Console.test.tsx`.
+
+---
+
+**Lane PANELS (N0 first; the others touch new files, then merge into the tab strip)**
+
+#### N0: Bottom tab strip (Console, Call tree, Problems)
+- **Source:** PRD 8.1 (pannello inferiore a schede); TDD 6.1 `panels/`; N9.
+- **Current state:** `App.tsx:96-103` renders one hard-coded "Console" tab, with no switching.
+- **What to do:** a real `role="tablist"` with three tabs (arrow keys move between tabs, `aria-selected`, `aria-controls`). Keep Console mounted and hidden when inactive, so its page cache and scroll position survive. Store the active tab in the store. The Call tree and Problems tabs show placeholders until N1 to N6 land. An input request switches to the Console tab (see Q7).
+- **Acceptance test:** `src/App.test.tsx`.
+  - Three tabs exist.
+  - Clicking "Call tree" shows its panel and hides the console, but the console DOM node is still mounted (its scroll position is kept).
+  - ArrowRight on a focused tab moves the selection.
+  - An `input_request` selects Console again.
+  - Fails now because only one tab exists.
+- **Area:** frontend-panels.
+- **Files:** `src/App.tsx`, new `src/components/BottomTabs.tsx`, `src/store.ts` (one field), `src/i18n/*.json`, tests.
+
+#### N1: Call tree data layer (lazy, paged, live)
+- **Source:** PRD F37; TDD 5.1 `get_calls`, 6.1 (Albero delle chiamate, virtualizzato, a richiesta); `docs/ipc.md` (re-query calls on every `progress`).
+- **Current state:** nothing in `src/` calls `get_calls`.
+- **What to do:** add a module `src/panels/calls.ts` with a store of loaded pages per parent (page size 200).
+  - Expanded parents are re-queried on `progress`, throttled to 500 ms and done once more at `done`, because `end_step` and `ret` change until then.
+  - A new run or discard clears it.
+  - A reply for an old run is dropped.
+  - A failure goes through `reportFor`.
+  - The root is `parent = 0`.
+- **Acceptance test:** `src/panels/calls.test.ts`.
+  - Opening a parent loads one page.
+  - Page 2 loads on demand.
+  - A `progress` refreshes expanded parents once within the throttle.
+  - A late reply of a replaced run is ignored.
+  - Fails now because the module does not exist.
+- **Area:** frontend-panels.
+- **Files:** `src/panels/calls.ts` (new), `src/panels/calls.test.ts`.
+
+#### N2: Call tree rendering (virtualized) and jump to a call
+- **Source:** PRD F37 ("clic su un nodo per saltare a quella chiamata"), N1, N9; TDD 3 (`@tanstack/react-virtual`, "to add with the panel") and 6.1.
+- **Current state:** the package is not in `package.json`.
+- **What to do:** add `@tanstack/react-virtual`. Render the flattened visible rows as `role="tree"` with `treeitem` rows.
+  - A row shows the function name, the line, and `→ ret` (running calls show a marker; `end_step` set with `ret` null shows "raised", per `ipc.md`).
+  - Clicking a row calls `goTo(call.start_step)`.
+  - An expander shows for `child_count > 0`.
+  - The keyboard works: Up and Down move, Left and Right collapse and expand, Enter jumps.
+  - Rows are virtualized (a 100k-row tree has a bounded DOM).
+- **Acceptance test:** `src/panels/CallTree.test.tsx` with the recursion fixture.
+  - Rows show `fact` at the right depth with return values.
+  - Clicking a node moves `cur` to its `start_step`.
+  - With 100k mocked children, fewer than 100 rows are in the DOM.
+  - The keyboard path expands and jumps.
+  - Fails now because the component does not exist.
+- **Area:** frontend-panels.
+- **Files:** `package.json`, `src/panels/CallTree.tsx` (new), `src/panels/CallTree.test.tsx`, `src/i18n/*.json`.
+
+#### N3: Highlight the call that owns the current step
+- **Source:** PRD F37; TDD 4.4 (`call_id` equals the frame `fid` and `CallRow.id`).
+- **What to do:** mark the row whose `id` equals `snap.meta.call_id` (`aria-current`) when that node is loaded. A node that is not loaded shows no highlight (R4/N4 covers reveal).
+- **Acceptance test:** `src/panels/CallTree.test.tsx`. After `goTo` inside the second `fact` call, exactly one row has `aria-current`, and it is that call. Fails now.
+- **Area:** frontend-panels.
+- **Files:** `src/panels/CallTree.tsx`, test.
+
+#### N4: "Reveal current call" (needs R4)
+- **Source:** PRD F37 (recursion).
+- **What to do:** a button that calls `locate_call`, expands the path, scrolls the row into view and selects it. No auto-follow (decision Q8).
+- **Acceptance test:** `src/panels/CallTree.test.tsx`. With a collapsed tree and `cur` in a depth-4 call, clicking "Reveal" opens the four ancestors (at the offsets that `locate_call` returned, including a page beyond the first) and the row has `aria-current`. Fails now.
+- **Area:** frontend-panels.
+- **Files:** `src/panels/CallTree.tsx`, `src/panels/calls.ts`, tests.
+
+#### N5: Problems panel, list and jump (needs R2)
+- **Source:** PRD F38, criterion 6; TDD 6.1 (Problemi).
+- **Current state:** no panel.
+- **What to do:** a list of groups from `get_problems`, paged on scroll. Each row shows the type, the message, and a caught or uncaught badge, which is distinguished by shape and text as well as colour (N9).
+  - Uncaught is pinned first.
+  - Clicking a row goes to the group's `first_step` (the origin).
+  - Caught state is final only when `caught` is true or the run is `done`. A live `caught=false` row shows "propagating" (`ipc.md`: the flag can change until `done`).
+  - Refresh on `progress` (throttled) and at `done`.
+  - A badge with the uncaught count on the tab.
+- **Acceptance test:** `src/panels/Problems.test.tsx`. With the exception fixture (one caught `IndexError`, one uncaught), assert two rows, the badges, the uncaught row first, and that clicking each moves `cur` to its origin. Live with `caught=false` shows "propagating", and after `done` shows uncaught. Fails now.
+- **Area:** frontend-panels.
+- **Files:** `src/panels/Problems.tsx` (new), test, `src/i18n/*.json`, `src/store.ts` (badge only if needed).
+
+#### N6: Traceback detail in the Problems panel (needs R3)
+- **Source:** PRD F38, criterion 6 ("mostrato con il traceback").
+- **What to do:** selecting a row loads `get_traceback(origin)` and shows it in a monospaced block. The block has a copy button.
+- **Acceptance test:** `src/panels/Problems.test.tsx`. Selecting the uncaught row shows the `IndexError` traceback text (`Traceback`, the file lines). A failed request is reported. Fails now.
+- **Area:** frontend-panels.
+- **Files:** `src/panels/Problems.tsx`, test.
+
+#### N7: Dead `get_exceptions` helpers in controller tests
+- **Source:** plan Phase C candidate ("Dead `get_exceptions` in controller tests").
+- **Current state:** `src/controller.test.tsx:182-188,215` still mention `get_exceptions`, which the refresh no longer sends.
+- **What to do:** rename the `holdMeta` filter and test names; drop the dead branch.
+- **Acceptance test:** tidy-up. A grep test or review: no `get_exceptions` string is left in `controller.test.tsx` except where used.
+- **Area:** frontend-panels.
+- **Files:** `src/controller.test.tsx`. Do it after C1/C3 to avoid merge conflicts.
+
+---
+
+**Lane EDITOR/NAV**
+
+#### E1: Timeline draws uncaught differently from caught (needs R1)
+- **Source:** PRD F17, F38, criterion 6; plan integration#10.
+- **Current state:** `draw.ts:55-63` paints every `exception` bucket with a full-height red bar.
+- **What to do:**
+  - Caught: a short tick (3 px) in danger at 55% alpha.
+  - Uncaught: the full-height bar plus an outline (so it differs by shape, not by colour alone, N9).
+  - The uncaught bar is drawn after the caught ones, so it stays visible when they share a bucket.
+- **Acceptance test:** `src/timeline/draw.test.ts`. A bucket `{exception: true, uncaught: true}` and one `{exception: true, uncaught: false}` produce different `fillRect` or `strokeRect` calls. A bucket with both flags draws the uncaught style. Fails now because both are drawn alike.
+- **Area:** frontend-editor-nav.
+- **Files:** `src/timeline/draw.ts`, `src/timeline/draw.test.ts`.
+
+#### E2: Editor marks a caught exception differently from the uncaught origin
+- **Source:** PRD F38, criterion 6; TDD 6.1 (`editor/`, sottolineatura delle eccezioni); plan integration#10 and Phase C candidates ("Exception marker test coverage", "Marker and colour flicker").
+- **Current state:** `Editor.tsx:179-189`: every event-3 step and the uncaught origin get the same `MarkerSeverity.Error`. The step underline waits for its `get_exceptions_at` reply and is missing if that fails. The existing test "the current step of an exception event is marked too" pins the undistinguished encoding.
+- **What to do:**
+  - `here` already carries `caught`. Mark a caught step with a different style from the uncaught origin (see Q10 for the style).
+  - Draw the underline with `text: null` while the reply is pending or has failed, instead of drawing nothing.
+  - A caught step with `caught=false` while the run is live is shown as provisional (the same style as caught, until `done`).
+- **Acceptance test:** `src/editor/Editor.test.tsx`.
+  - (a) The marker (or decoration) of a caught step differs from the uncaught origin marker.
+  - (b) The marker is drawn at once when `get_exceptions_at` is pending, and stays when it rejects.
+  - (c) The scenario from Phase C: the final step `{caught: false, origin: 15}` plus an interleaved caught row at 16 gives the origin marker on line 2 with the `IndexError` message and the caught step as a caught marker.
+  - Fails now because the severity is the same.
+- **Area:** frontend-editor-nav.
+- **Files:** `src/editor/Editor.tsx`, `src/editor/theme.ts` and `src/index.css` (the style), `src/editor/Editor.test.tsx`.
+
+#### E3: Pin the exact targets of F8 and Shift+F8
+- **Source:** PRD F20; `known-issues.md` "Test gaps: F8/Shift+F8 exact targets".
+- **Current state:** `controller.test.tsx:374-424` tests `jumpBreakpoint` through the controller, and `shortcuts.test.ts` maps the keys. No test goes from the key to the `find_step` query and the final `cur`.
+- **What to do:** add the test. No code change expected.
+- **Acceptance test:** `src/App.test.tsx`. With breakpoints on two lines of the recursion fixture, F8 from step 0 lands on the first hit after it, and F8 again on the next. Shift+F8 goes back to the exact previous hit, with the `find_step` query `{direction: "prev", ...}`. Check it fails against two mutants: directions swapped, and `from` ignored.
+- **Area:** frontend-editor-nav.
+- **Files:** `src/App.test.tsx`.
+
+#### M1: Open a folder as a project and run it in project mode
+- **Source:** PRD F3, criterion 4; TDD 4.1, 4.2 and 6.1; plan frontend#5, integration#4.
+- **Current state:** `controller.ts:455` always sends `single_file: true` and `root: dirName(entry)`. There is no project state, no "open folder", no entry choice. `@tauri-apps/plugin-dialog` is installed (it can pick a directory).
+- **What to do:** add `project: {root: string, entry: string | null} | null` to the store, and an "Open folder" action: `open({directory: true, recursive: true})` (so the dialog also grants fs read access outside `$HOME`). `run()` sends `single_file: false` and `root = project.root` when the entry file is inside the project root. Otherwise it runs as today. The entry is the pinned file, or the active tab (Q12).
+- **Acceptance test:** `src/controller.test.tsx`.
+  - (a) With a project open and the active tab inside it, `startRun` gets `single_file: false`, `root` equal to the project root and `entry` equal to the tab path.
+  - (b) A tab outside the project root still runs as a single file.
+  - (c) `fixtures/ipc/run-config.json` is unchanged for single-file runs.
+  - Fails now because the flag is always true.
+- **Area:** frontend-editor-nav.
+- **Files:** `src/controller.ts`, `src/store.ts`, `src/components/TopBar.tsx` (one button), `src/controller.test.tsx`, `src/i18n/*.json`.
+
+#### M2: File tree sidebar (needs R6)
+- **Source:** PRD F3, 8.1 ("barra laterale dei file solo quando è aperto un progetto"); TDD 6.1.
+- **What to do:** a left panel, shown only when `project` is set. It lists the files from `list_project_files` as a collapsible tree. A click opens (or activates) the file as a tab. "Set as entry" (a context action) pins the entry, shown with a marker. A project with a truncated list shows a notice.
+- **Acceptance test:** `src/App.test.tsx`. With a project open, the sidebar lists `main.py` and `pkg/mod.py` (but not `.venv` files). A click opens a tab. "Set as entry" makes `run()` use that file. With no project there is no sidebar. Fails now.
+- **Area:** frontend-editor-nav.
+- **Files:** `src/components/FileTree.tsx` (new), `src/App.tsx` (one panel, coordinate with N0), `src/controller.ts`, tests.
+
+#### M3: Save and check the other project files before Run
+- **Source:** PRD F3, F6; TDD 6.1 ("File e finestra") and the known-issues "Only the entry file is bound" (the other modules are read from disk by the tracer).
+- **Current state:** `prepareEntry` (`controller.ts:~395-425`) saves or checks only the entry tab.
+- **What to do:** in project mode, for every other open tab inside the project root: if dirty, save it (the same conflict logic as for the entry); if clean, compare it with the disk. A file the user must decide on stops the run with the conflict dialog.
+- **Acceptance test:** `src/controller.test.tsx`. A project with `main.py` and a dirty `util.py`: `write_text_file_atomic` is called for `util.py` before `start_run`. A `util.py` changed on disk opens the conflict dialog and nothing starts. Fails now because `util.py` is never written.
+- **Area:** frontend-editor-nav.
+- **Files:** `src/controller.ts`, `src/controller.test.tsx`.
+
+#### M4: Show the traced source of a file that has no tab
+- **Source:** PRD F3, criterion 4; plan frontend#5 (display a read-only trace-source tab).
+- **Current state:** `controller.ts:555-559` `show()` activates a tab only if one has the file's path. The frontend ignores `TraceFile.source`. The project fixture test steps into `util.py` while Monaco keeps showing `main.py`.
+- **What to do:** when the stepped file has no tab (or its tab text differs from `TraceFile.source`), open a read-only "trace source" tab built from `TraceFile.source`, named after the file, marked as such. These tabs are closed when the trace is discarded. They are never saved and not dirty.
+- **Acceptance test:** `src/controller.test.tsx` and `src/editor/Editor.test.tsx`, with the project fixture and only `main.py` open. `goTo` at a step inside `util.py` creates a read-only tab with the file's source, activates it, and the editor shows the current-line decoration on the right line. `discardTrace` removes it. Fails now because the editor stays on `main.py`.
+- **Area:** frontend-editor-nav.
+- **Files:** `src/controller.ts`, `src/store.ts` (the `Tab` kind), `src/editor/Editor.tsx`, `src/components/TopBar.tsx`, tests.
+
+#### M5: Breakpoints and line jumps in trace-source tabs
+- **Source:** PRD F5, F20, F21.
+- **Current state:** `breakpointLines()` (`controller.ts:310`) and `jumpToLine` map tabs to file ids through `tab.path`; a tab without a path gets no file id.
+- **What to do:** let a trace-source tab carry its `file_id`, so `fileIdOf`, `breakpointLines` and `jumpToLine` use it. Breakpoint toggles on these tabs are kept for the run.
+- **Acceptance test:** `src/controller.test.tsx`. A breakpoint on a line of a trace-source tab appears in the `breakpoints` argument of `get_timeline` and in F8's `find_step` query. A line click in it sends the right `file_id`. Fails now because the tab has no id mapping.
+- **Area:** frontend-editor-nav.
+- **Files:** `src/store.ts`, `src/controller.ts`, tests.
+
+#### M6: Acceptance criterion 4, end to end
+- **Source:** PRD criterion 4.
+- **What to do:** a test (no new code expected) that runs the real tracer on two modules that import each other, through Rust, and shows both files in the UI.
+- **Acceptance test:** `src-tauri/tests/runner.rs` (project run, `single_file: false`, two files in `get_files`, steps in both) and an `App.test.tsx` case with that trace: stepping from `a.py` into `b.py` switches the editor and the arrow. Fails now at the UI half (M4).
+- **Area:** cross.
+- **Files:** `src-tauri/tests/runner.rs`, `src/App.test.tsx`, `fixtures/`.
+
+---
+
+#### E4: Feedback when a jump finds nothing (Q16)
+- **Source:** PRD F8, F20, F21, F22; decision Q16.
+- **Current state:** `jumpBreakpoint`, `jumpToLine` and step out return silently when `find_step` finds nothing.
+- **What to do:** show a short status text in the timeline area ("No earlier run of this line", "No next breakpoint hit", ...), cleared on the next navigation. i18n en and it.
+- **Acceptance test:** `src/App.test.tsx`: F8 with no later hit shows the text and `cur` is unchanged; the next successful step clears it. Fails now.
+- **Area:** frontend-editor-nav.
+- **Files:** `src/controller.ts`, `src/timeline/*`, `src/i18n/*.json`, tests.
+
+#### E5: Line click jumps only without a selection (Q17)
+- **Source:** PRD F21; decision Q17.
+- **Current state:** any mouse-down on the code text jumps, so a drag-select jumps too.
+- **What to do:** jump on mouse-up only when the selection is empty (a plain click); a drag that selects text does not jump.
+- **Acceptance test:** `src/editor/Editor.test.tsx`: a click without selection calls the jump; a mouse-down/up with a non-empty selection does not. Fails now.
+- **Area:** frontend-editor-nav.
+- **Files:** `src/editor/Editor.tsx`, test.
+
+### Not in step 4
+
+- T3 raw stdin (`open(0)`, `os.read(0, n)`): stays EOF (Q2); the TDD 4.6 wording waits for the user.
+
+**Belongs to later steps**
+- F10 args per file, F11 and F30/F32/F35 editing UI, F40 to F42, F44 shortcut list in settings, F39 export, F45 session and project restore: step 6.
+- F13 to F15 interpreters, packages and the selector; F27 to F29 numpy and pandas views; tracer#7, tracer#8, integration#5, rust#4, rust#9, integration#8 and integration#13 (venv issues): step 5.
+- F43 updater, N7, N8, CI, release matrix, integration#0 and integration#12: step 7.
+- N1/N2 measurements at 1M steps and criteria 1, 2, 3, 8, 9 and 10 (verification across systems); E2E (TDD 8, including an E2E `input()` test); tracer#12, tracer#13 (huge output rows), tracer#14 (deep traceback storage), frontend#17 (cache by bytes), Fit readability; macOS detached children: step 8.
+- Console known issues "scrollbar beyond 5,000 chunks" and "page loads not coalesced while scrubbing": step 8, already accepted in known-issues.
+- Windows and macOS runs of the above: native runners.
+
+**Already done**
+- Criterion 7 (aliasing), criterion 2 (Stop on a loop), and F5, F7, F8, F12, F16 to F23 and the F36 output part (see the list at the top).
+- Rust commands `send_input`, `continue_run`, `get_calls`, `get_exceptions` and `get_exceptions_at`, with their tests.
+- `source_changed` handling, and the B1 EOF for fd 0.
+
+**Phase candidates excluded (not step-4 features)**
+- Phase A: TDD drift on `done` statuses, the split acceptance test for conflicts, A3 encoding tests, A5 conflict-guard test, A6/A7 weak assertions, "Save after the tab closed", "BOM and the entry digest" (only a pasted U+FEFF), and the flaky viz tests.
+- Phase B: recursion on 3.11 (`uncounted`, `PROFILE_ROOM`, B3.1 test), group tests, OrderedDict, Fraction, OSError text, library `__str__`, `SystemExit.code`, delegated re-raise origins, "Repo hygiene" (a note for the owner).
+- Phase C: rustfmt drift, timing-based tests, "Final count read ignores the read guard", stale test-gap wording.
+- Phase D: all viz and layout items.
+- `known-issues`: threads sharing one `sys.stdin` buffer (the PRD runs one thread), `Tracer exceptions` minors, tracer recursion near the limit with stdin reads.
+- Docs minor "TDD drift: `source_changed`" (the exceptions index drift is covered by R2).
+
+**Not in the PRD**
+- Run to cursor, step back over and out (Q15), conditional breakpoints, and searching inside the trace. (The F1 "ricerca" is Monaco's find widget, already there.)
+- Breakpoints that pause a live run: F5 and F20 define them as markers and navigation targets over the recorded trace.
+
+### Source items (from the reviews, merged into the list above)
+
 - **frontend#3** (major, `src/controller.ts:234-235; src/panels/Console.tsx:99-132`)
   - Problem: A Python program that calls input() cannot continue from the UI (F9/F36). This is scheduled in TDD step 4, but blocks a common student program today.
   - Evidence: Ran the real tracer on input('Name? '): it emitted input_request and completed when given a reply. Replayed that event at the frontend IPC boundary: the UI showed Waiting for input, but the console had no textbox or EOF control and discarded the prompt.
