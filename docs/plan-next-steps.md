@@ -20,7 +20,7 @@ Findings from the independent review of commit 8b9a8ab (gpt-6.2-sol) that belong
 
 ## Step 4 (console input, step-limit resume, call tree, problems, multi-file)
 
-### Step 4 decisions (approved by the coordinator; the user may still change some, which then become extra points)
+### Step 4 decisions (approved by the user on 4/12: Q1 and Q4-Q18 as written, Q2 with the TDD 4.6 change, Q3 with the default 10,000)
 
 - Q1 Typed reply to `input()` is echoed in the console, recorded as stdout of the step (T1).
 - Q2 Raw stdin (`open(0)`, `os.read(0, n)`) stays at EOF, a documented limit. No work in step 4. The user approved the TDD 4.6 change: it no longer promises raw stdin.
@@ -64,11 +64,13 @@ Each point has its acceptance test; it must fail before the change. Q16 and Q17 
   - Lane 3 panels: N0, N1, N2, N3.
   - Lane 4 editor and navigation: E3, E2, E5, E4, M1, M4, M5, M3.
 - The lanes merge into the integration branch `step4` in the order 1, 3, 2, 4, with the full gate after each merge.
-- Stage 2, two lanes from `step4`: lane 5 panels (N5, N6, N4, N7) and lane 6 editor (E1, M2, M6). A point whose dependency did not close is skipped and reported.
-- Then the stage-2 lanes merge into `step4` (full gate after each), and `step4` fast-forwards main.
+- Stage 2, three lanes from `step4`: lane 5 panels (N5, N6, N4, N7), lane 6 editor (E1, M2, M6) and lane 7 E2E (X1, X2, X3, X4). A point whose dependency did not close is skipped and reported.
+- Then the stage-2 lanes merge into `step4` (full gate after each; from the lane 7 merge on, the full gate also runs `npm run e2e`), and `step4` fast-forwards main.
+- Gates on the VPS: `STEPSCOPE_N2_SCALE=3` for browser-check (approved by the coordinator; see Step 8). Lane 2 also runs RUST (C5 changes `src-tauri/tests/ipc.rs`). Lane 7 runs `FE && browser-check && RUST && npm run e2e`.
+- P0 (before the lanes, on main): the Console byte-budget test made faster without weakening it, eslint no longer parses `docs/workflows/`, and the `STEPSCOPE_N2_SCALE` budget in browser-check.
 - `src/controller.ts` and `src/store.ts` are hot spots (lanes 2 and 4). New input and limit actions go in `src/runIo.ts`, with one-line calls from `controller.ts`. New panels go in `src/panels/*`.
 - Every Rust IPC point also updates `src/trace/types.ts`, `key-tables.ts`, `docs/ipc.md`, `src/trace/mock.ts`, `src/test-support.ts` and the contract tests.
-- Dependencies: R1 before E1; R2 before N5; R3 before N6; R4 before N4; R6 before M2; C1 before C2; C3 before C4; N0 before N1 to N6; M4 before M5 and M6.
+- Dependencies: R1 before E1; R2 before N5; R3 before N6; R4 before N4; R6 before M2; C1 before C2; C3 before C4; N0 before N1 to N6; M4 before M5 and M6; C1 and C2 before X4; X1 before X2 to X4.
 
 ---
 
@@ -485,6 +487,41 @@ Each point has its acceptance test; it must fail before the change. Q16 and Q17 
 - **Area:** frontend-editor-nav.
 - **Files:** `src/editor/Editor.tsx`, test.
 
+---
+
+**Lane E2E (stage 2; the user moved part of TDD 8 E2E into step 4)**
+
+Common to X1-X4: the real app, driven by WebdriverIO through `tauri-driver` (installed at `~/.cargo/bin/tauri-driver`) and `WebKitWebDriver` (`/usr/bin/WebKitWebDriver`, package `webkitgtk-webdriver`), on Linux under `xvfb-run` when there is no display. Native file dialogs cannot be driven: a spec opens its test program through an existing path, for example a file written under a scratch folder in `$HOME`, put in the recent list (`localStorage` key `stepscope.recent`) and opened from the Recent menu. No product behavior is added for the tests. If `tauri-driver` or `WebKitWebDriver` cannot drive the app on the VPS, stop with CONFLICT and one proposed option; the other lanes go on.
+
+#### X1: E2E harness and the main flow
+- **Source:** TDD 8 (E2E row: "Apri esempio, Esegui, naviga, verifica variabile e freccia"); user decision of 4/12.
+- **Current state:** no E2E test exists; TDD 8 names WebdriverIO and tauri-driver.
+- **What to do:** add WebdriverIO (local runner, mocha) as dev dependencies, `e2e/wdio.conf.*` and `npm run e2e`, which builds the app without a bundle (debug is enough), starts `tauri-driver`, runs `e2e/*.spec.*` and stops every process it started. Spec: the app opens with the sample tab, Run, the run ends, step forward and back with the keyboard, then at a chosen step a variable shows its value and an arrow goes from a variable to its object card.
+- **Acceptance test:** `npm run e2e` passes. Show that the spec fails when its expectation is wrong (for example the expected value of the variable changed in a scratch copy), so it really reads the app.
+- **Area:** e2e.
+- **Files:** `package.json`, `package-lock.json`, `e2e/*` (new), `docs/TDD.md` section 8 (implementation details only).
+
+#### X2: E2E save a file
+- **Source:** PRD F2; user decision of 4/12 ("salva un file").
+- **What to do:** a spec that opens a file (see the common note), edits it in the editor, presses Ctrl+S, and reads the file on disk.
+- **Acceptance test:** the file on disk has the edited text and the tab is no longer dirty. Fails if the save is not done (show it with the save key removed from the spec).
+- **Area:** e2e.
+- **Files:** `e2e/*`.
+
+#### X3: E2E Stop on an infinite loop
+- **Source:** PRD criterion 2, F12; TDD 8.
+- **What to do:** a spec that runs `import time` / `while True: time.sleep(0.01)` (about 100 steps per second, so the 10,000-step limit is not reached first), waits until the step count grows while live, presses Stop.
+- **Acceptance test:** the status shows the run stopped, no tracer process of the run is left (find it through the app's process tree or the run's `STEPSCOPE_RUN` tag, not by name alone: other lanes run tracers on the same machine), and stepping back over the committed steps works.
+- **Area:** e2e.
+- **Files:** `e2e/*`.
+
+#### X4: E2E `input()` from the console (needs C1, C2)
+- **Source:** PRD F9, F36, criterion 5; TDD 8.
+- **What to do:** a spec that runs `n = input("Name? ")` / `print("Hi", n)`, waits for the console input field, types `Ada` and Enter.
+- **Acceptance test:** the run ends with `Hi Ada` in the console; with T1 merged the console also shows `Name? Ada`. Fails without the input field.
+- **Area:** e2e.
+- **Files:** `e2e/*`.
+
 ### Not in step 4
 
 - T3 raw stdin (`open(0)`, `os.read(0, n)`): stays EOF (Q2); TDD 4.6 updated with the user's approval.
@@ -602,6 +639,8 @@ Each point has its acceptance test; it must fail before the change. Q16 and Q17 
 - **AppImage glibc**: see integration#0 above. The extracted AppImage needs `GLIBC_2.44` (bundled WebKitGTK), so it does not start on Ubuntu 24.04 (glibc 2.39). `check-bundle` does not detect this (it runs only the bundled Python): add a loader check of the AppImage binary (for example `ldd` or `objdump -T` against the oldest supported glibc) to the release gate.
 
 ## Step 8 (E2E, performance, hardening)
+
+- **N2 at 16 ms on reference hardware before the release.** The VPS gates run browser-check with `STEPSCOPE_N2_SCALE=3` (budget 48 ms): the VPS (virtualized AMD EPYC 7663, headless, no GPU) is about 2-3 times slower per thread than the PC. Check N2 with the default scale 1 on reference hardware before the release. VPS baseline of 4/12 on main (idle machine): list of 3,000 objects p95 30-31 ms; 621 objects with a retargeted arrow, median p95 18 ms; 30 x 40 grid, median p95 36-37 ms. Report a clear growth against these numbers at the end of any step, even when the gate passes.
 
 - **tracer#12** (improvement, `tracer/stepscope_tracer/encoder.py:614-657; docs/known-issues.md:7`)
   - Problem: The documented retention delay changes observable resource cleanup, not just weak-reference inspection.

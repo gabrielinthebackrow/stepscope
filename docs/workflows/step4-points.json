@@ -239,5 +239,39 @@
     "M4"
    ]
   }
+ ],
+ "7": [
+  {
+   "id": "X1",
+   "title": "E2E harness and the main flow",
+   "body": "Common to X1-X4: the real app, driven by WebdriverIO through `tauri-driver` (installed at `~/.cargo/bin/tauri-driver`) and `WebKitWebDriver` (`/usr/bin/WebKitWebDriver`, package `webkitgtk-webdriver`), on Linux under `xvfb-run` when there is no display. Native file dialogs cannot be driven: a spec opens its test program through an existing path, for example a file written under a scratch folder in `$HOME`, put in the recent list (`localStorage` key `stepscope.recent`) and opened from the Recent menu. No product behavior is added for the tests. If `tauri-driver` or `WebKitWebDriver` cannot drive the app on the VPS, stop with CONFLICT and one proposed option; the other lanes go on.\n\n- **Source:** TDD 8 (E2E row: \"Apri esempio, Esegui, naviga, verifica variabile e freccia\"); user decision of 4/12.\n- **Current state:** no E2E test exists; TDD 8 names WebdriverIO and tauri-driver.\n- **What to do:** add WebdriverIO (local runner, mocha) as dev dependencies, `e2e/wdio.conf.*` and `npm run e2e`, which builds the app without a bundle (debug is enough), starts `tauri-driver`, runs `e2e/*.spec.*` and stops every process it started. Spec: the app opens with the sample tab, Run, the run ends, step forward and back with the keyboard, then at a chosen step a variable shows its value and an arrow goes from a variable to its object card.\n- **Acceptance test:** `npm run e2e` passes. Show that the spec fails when its expectation is wrong (for example the expected value of the variable changed in a scratch copy), so it really reads the app.\n- **Area:** e2e.\n- **Files:** `package.json`, `package-lock.json`, `e2e/*` (new), `docs/TDD.md` section 8 (implementation details only).",
+   "deps": []
+  },
+  {
+   "id": "X2",
+   "title": "E2E save a file",
+   "body": "Common to X1-X4: the real app, driven by WebdriverIO through `tauri-driver` (installed at `~/.cargo/bin/tauri-driver`) and `WebKitWebDriver` (`/usr/bin/WebKitWebDriver`, package `webkitgtk-webdriver`), on Linux under `xvfb-run` when there is no display. Native file dialogs cannot be driven: a spec opens its test program through an existing path, for example a file written under a scratch folder in `$HOME`, put in the recent list (`localStorage` key `stepscope.recent`) and opened from the Recent menu. No product behavior is added for the tests. If `tauri-driver` or `WebKitWebDriver` cannot drive the app on the VPS, stop with CONFLICT and one proposed option; the other lanes go on.\n\n- **Source:** PRD F2; user decision of 4/12 (\"salva un file\").\n- **What to do:** a spec that opens a file (see the common note), edits it in the editor, presses Ctrl+S, and reads the file on disk.\n- **Acceptance test:** the file on disk has the edited text and the tab is no longer dirty. Fails if the save is not done (show it with the save key removed from the spec).\n- **Area:** e2e.\n- **Files:** `e2e/*`.",
+   "deps": [
+    "X1"
+   ]
+  },
+  {
+   "id": "X3",
+   "title": "E2E Stop on an infinite loop",
+   "body": "Common to X1-X4: the real app, driven by WebdriverIO through `tauri-driver` (installed at `~/.cargo/bin/tauri-driver`) and `WebKitWebDriver` (`/usr/bin/WebKitWebDriver`, package `webkitgtk-webdriver`), on Linux under `xvfb-run` when there is no display. Native file dialogs cannot be driven: a spec opens its test program through an existing path, for example a file written under a scratch folder in `$HOME`, put in the recent list (`localStorage` key `stepscope.recent`) and opened from the Recent menu. No product behavior is added for the tests. If `tauri-driver` or `WebKitWebDriver` cannot drive the app on the VPS, stop with CONFLICT and one proposed option; the other lanes go on.\n\n- **Source:** PRD criterion 2, F12; TDD 8.\n- **What to do:** a spec that runs `import time` / `while True: time.sleep(0.01)` (about 100 steps per second, so the 10,000-step limit is not reached first), waits until the step count grows while live, presses Stop.\n- **Acceptance test:** the status shows the run stopped, no tracer process of the run is left (find it through the app's process tree or the run's `STEPSCOPE_RUN` tag, not by name alone: other lanes run tracers on the same machine), and stepping back over the committed steps works.\n- **Area:** e2e.\n- **Files:** `e2e/*`.",
+   "deps": [
+    "X1"
+   ]
+  },
+  {
+   "id": "X4",
+   "title": "E2E `input()` from the console (needs C1, C2)",
+   "body": "Common to X1-X4: the real app, driven by WebdriverIO through `tauri-driver` (installed at `~/.cargo/bin/tauri-driver`) and `WebKitWebDriver` (`/usr/bin/WebKitWebDriver`, package `webkitgtk-webdriver`), on Linux under `xvfb-run` when there is no display. Native file dialogs cannot be driven: a spec opens its test program through an existing path, for example a file written under a scratch folder in `$HOME`, put in the recent list (`localStorage` key `stepscope.recent`) and opened from the Recent menu. No product behavior is added for the tests. If `tauri-driver` or `WebKitWebDriver` cannot drive the app on the VPS, stop with CONFLICT and one proposed option; the other lanes go on.\n\n- **Source:** PRD F9, F36, criterion 5; TDD 8.\n- **What to do:** a spec that runs `n = input(\"Name? \")` / `print(\"Hi\", n)`, waits for the console input field, types `Ada` and Enter.\n- **Acceptance test:** the run ends with `Hi Ada` in the console; with T1 merged the console also shows `Name? Ada`. Fails without the input field.\n- **Area:** e2e.\n- **Files:** `e2e/*`.",
+   "deps": [
+    "X1",
+    "C1",
+    "C2"
+   ]
+  }
  ]
 }
