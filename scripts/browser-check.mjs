@@ -11,7 +11,8 @@
 //      tree arrows may cross cards (D1);
 //   8. an opened attribute list is drawn over its neighbours;
 //   9. a card that moved to grow returns to its place at a step seen before;
-//   10. dict cards with descriptive keys and a long text value do not overlap the next card (D4), and Fit contains both.
+//   10. dict cards with descriptive keys and a long text value do not overlap the next card (D4), and Fit contains both;
+//   11. after a jump between steps that are equal, the arrow of a reference starts at its dot (D5).
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -775,6 +776,48 @@ try {
     console.log(`     a dict of ${entries} entries and the card after it: ${o.n} overlaps at ${o.zoom}, ${fit.inside} of ${fit.cards} cards inside the window after Fit`);
     check(o.n === 0, `a dict of ${entries} entries with descriptive keys does not overlap the card after it`);
     check(fit.cards === 2 && fit.inside === 2, `Fit contains a dict of ${entries} entries and the card after it`);
+    await page.close();
+  }
+
+  // 11. A jump between two steps where nothing changes (`pass` lines on both sides of a mutation) leaves every arrow at its dot,
+  // also when a value before the dot got wider and the card did not change size (D5). The jump (Go to step) does not come
+  // from the step before it in the trace, and no size change is reported by the observer.
+  {
+    const page = await openState(
+      browser,
+      served.url,
+      `const frames = [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { items: { r: 1 }, child: { r: 2 } } }];
+       const state = (n) => ({ frames, heap: { "1": { k: "list", items: [{ v: "x".repeat(240) }, { v: n }, { r: 2 }], len: 3 }, "2": { k: "list", items: [{ v: 42 }], len: 1 } } });
+       return { states: [state(1), state(1), state(1), state(1000000000000001), state(1000000000000001), state(1000000000000001)] };`,
+    );
+    const where = () =>
+      page.evaluate(() => {
+        const dot = document.querySelector('[data-oid="1"] [data-to="2"]').getBoundingClientRect();
+        const card = document.querySelector('[data-oid="1"]').getBoundingClientRect();
+        let best = null;
+        for (const path of document.querySelectorAll("path.arrow")) {
+          const m = path.getScreenCTM();
+          const p = path.getPointAtLength(0);
+          const x = m.a * p.x + m.c * p.y + m.e;
+          const y = m.b * p.x + m.d * p.y + m.f;
+          if (x >= card.left && x <= card.right && y >= card.top && y <= card.bottom) best = { dx: x - (dot.left + dot.width / 2), dy: y - (dot.top + dot.height / 2), dotX: dot.left + dot.width / 2, cardW: card.width, cardH: card.height };
+        }
+        return best;
+      });
+    const jump = async (step) => {
+      await page.keyboard.press("Control+g");
+      await page.keyboard.type(String(step));
+      await page.keyboard.press("Enter");
+      await page.waitForFunction((n) => document.body.textContent.includes(`${n} / 6`), step);
+      await page.waitForTimeout(60);
+      return where();
+    };
+    const seen = [];
+    for (const step of [2, 5, 3, 6, 1, 4]) seen.push([step, await jump(step)]);
+    const line = seen.map(([n, w]) => `${n}: dot x ${w?.dotX.toFixed(1)} off by ${w?.dx.toFixed(1)}, ${w?.dy.toFixed(1)}`).join("; ");
+    console.log(`     jumps between equal steps: ${line}`);
+    check(seen.every(([, w]) => w !== null && Math.abs(w.dx) < 1.5 && Math.abs(w.dy) < 1.5), "after a jump between equal steps the arrow starts at the center of its reference dot");
+    check(new Set(seen.map(([, w]) => `${w?.cardW},${w?.cardH}`)).size === 1 && new Set(seen.map(([, w]) => w?.dotX.toFixed(0))).size > 1, "the dot moved while the card kept its size (the repro does not rely on the card resizing)");
     await page.close();
   }
 } finally {
