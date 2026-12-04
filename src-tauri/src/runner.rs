@@ -116,7 +116,7 @@ pub struct Run {
     /// The pipe readers: a survivor can hold the pipes open forever, so a retired run aborts them.
     readers: Mutex<Vec<AbortHandle>>,
     /// Reads in flight hold it shared. Retiring waits for them, then deletes the trace.
-    reads: tokio::sync::RwLock<()>,
+    reads: Arc<tokio::sync::RwLock<()>>,
     retired: AtomicBool,
     timeline: Arc<Mutex<TimelineCache>>,
 }
@@ -146,7 +146,7 @@ impl Run {
             emit,
             exited,
             readers: Mutex::new(vec![]),
-            reads: tokio::sync::RwLock::new(()),
+            reads: Arc::new(tokio::sync::RwLock::new(())),
             retired: AtomicBool::new(false),
             timeline: Arc::new(Mutex::new(TimelineCache::default())),
         })
@@ -161,12 +161,17 @@ impl Run {
         &self,
         f: impl FnOnce(&Path, u64) -> Res<T> + Send + 'static,
     ) -> Res<T> {
-        let _reading = self.reads.read().await;
+        let reading = self.reads.clone().read_owned().await;
         if self.retired.load(Ordering::SeqCst) {
             return Err("unknown run".into());
         }
         let (db, n) = (self.db.clone(), self.readable());
-        tokio::task::spawn_blocking(move || f(&db, n))
+        // The guard lives as long as the SQLite work, not as long as the caller: a cancelled caller
+        // must not let `retire` delete the trace under the closure.
+        tokio::task::spawn_blocking(move || {
+            let _reading = reading;
+            f(&db, n)
+        })
             .await
             .map_err(|e| e.to_string())?
     }

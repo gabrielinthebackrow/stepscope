@@ -967,6 +967,45 @@ async fn close_waits_for_reads_in_flight_and_reaps_the_process() {
 }
 
 #[tokio::test]
+async fn close_waits_for_a_read_whose_caller_was_cancelled() {
+    let (h, id, mut events) =
+        run_fake("hello()\nc = make_db(3)\nsend(t='progress', steps=3)\ntime.sleep(300)\n").await;
+    events.until(is_progress).await;
+    let run = h.runner.get(id).unwrap();
+    let (held, release) = std::sync::mpsc::channel::<()>();
+    let (started_tx, started) = tokio::sync::oneshot::channel();
+    let mut started_tx = Some(started_tx);
+    let reader = tokio::spawn({
+        let run = run.clone();
+        async move {
+            run.query(move |_, _| {
+                started_tx.take().unwrap().send(()).unwrap();
+                release.recv().unwrap();
+                Ok(())
+            })
+            .await
+        }
+    });
+    started.await.unwrap();
+    // Only the caller goes away: the blocking closure keeps reading.
+    reader.abort();
+    assert!(reader.await.unwrap_err().is_cancelled());
+    let db = run.db.clone();
+    let release = async {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(db.exists(), "the trace was deleted under a running read");
+        held.send(()).unwrap();
+    };
+    let (closed, ()) = tokio::join!(h.runner.close(id), release);
+    closed.unwrap();
+    for suffix in ["", "-wal", "-shm"] {
+        let mut name = db.as_os_str().to_owned();
+        name.push(suffix);
+        assert!(!Path::new(&name).exists(), "{suffix} left behind");
+    }
+}
+
+#[tokio::test]
 async fn shutdown_rejects_starts_in_flight_and_queued() {
     let h = Harness::new();
     let app_python = h.runner.app_python().to_string_lossy().into_owned();
