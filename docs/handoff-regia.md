@@ -103,7 +103,7 @@ Workflow agents use Anthropic models only. The independent verification after ea
 
 ## Open items
 
-- **Q2 (waiting for the user).** Raw stdin (`open(0)`, `os.read(0, n)`) stays at EOF. The TDD 4.6 paragraph that promises raw stdin "in step 4" stays unchanged until the user approves the edit.
+- **Q2 (approved by the user).** Raw stdin (`open(0)`, `os.read(0, n)`) stays at EOF, a documented limit; TDD 4.6 no longer promises it.
 - **User may revise decisions.** The user may still change any of Q1 and Q3-Q18. Each change becomes a point, or a change to a point.
 - **Platform tests.** Windows and macOS testing will be done by people the user knows (no CI runners yet; CI is step 7).
 

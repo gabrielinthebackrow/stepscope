@@ -23,7 +23,7 @@ Findings from the independent review of commit 8b9a8ab (gpt-6.2-sol) that belong
 ### Step 4 decisions (approved by the coordinator; the user may still change some, which then become extra points)
 
 - Q1 Typed reply to `input()` is echoed in the console, recorded as stdout of the step (T1).
-- Q2 Raw stdin (`open(0)`, `os.read(0, n)`) stays at EOF. No work in step 4. Do NOT edit TDD 4.6: the change waits for the user's approval.
+- Q2 Raw stdin (`open(0)`, `os.read(0, n)`) stays at EOF, a documented limit. No work in step 4. The user approved the TDD 4.6 change: it no longer promises raw stdin.
 - Q3 Step limit lives in the store (default 1,000,000; 0 = none), no editing UI in step 4 (F42 is step 6).
 - Q4 Pause at the limit: a strip above the timeline, visible on every bottom tab, with "Double the limit" (2 x steps at the pause), "Continue without a limit" and "Stop".
 - Q5 Input field: Enter submits (empty line too), EOF button plus Ctrl+D; Esc in the field does not stop the run; the field shows whatever the cursor position.
@@ -487,7 +487,7 @@ Each point has its acceptance test; it must fail before the change. Q16 and Q17 
 
 ### Not in step 4
 
-- T3 raw stdin (`open(0)`, `os.read(0, n)`): stays EOF (Q2); the TDD 4.6 wording waits for the user.
+- T3 raw stdin (`open(0)`, `os.read(0, n)`): stays EOF (Q2); TDD 4.6 updated with the user's approval.
 
 **Belongs to later steps**
 - F10 args per file, F11 and F30/F32/F35 editing UI, F40 to F42, F44 shortcut list in settings, F39 export, F45 session and project restore: step 6.
@@ -542,7 +542,7 @@ Each point has its acceptance test; it must fail before the change. Q16 and Q17 
   - Evidence: Ran a project with an entry file and two mutually importing modules using bundled Python. With the UI's flags, SQLite had only the entry file and four steps; in project mode it had all three files and 18 steps. The existing frontend project fixture supplies tabs and a multi-file trace that the real Run action cannot produce.
   - Fix: Add project and entry selection, pass the selected project root with `single_file: false`, and open the traced source when a step enters a file not already in a tab.
 
-- **`open(0)` and a real stdin** (major, `tracer/stepscope_tracer/ipc.py`; `docs/known-issues.md` "Direct reads of fd 0")
+- **`open(0)` and a real stdin** (major, `tracer/stepscope_tracer/ipc.py`; `docs/known-issues.md` "Direct reads of fd 0"). Closed by decision Q2: fd 0 stays at EOF (no hang), a documented limit in TDD 4.6.
   - Problem: fd 0 of the traced process is still the control pipe from Rust. `open(0).readline()` or `os.read(0, n)` hang without an `input_request`, and the next `input` message is swallowed by the router. The console input field of this step would never receive a request for them.
   - Fix: Move the control channel to another descriptor (as was done for fd 1) and give the program a defined stdin: the console input of this step, with EOF. Until then, return EOF at once instead of hanging. Test `open(0).read()`, `os.read(0, n)` and `sys.stdin` against the same input and EOF.
 

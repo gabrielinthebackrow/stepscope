@@ -159,7 +159,7 @@ Effetto collaterale documentato: `__del__` e le callback dei weakref scattano co
 - **All'avvio**:
   - `ctl_out = os.fdopen(os.dup(1), "w")` diventa il canale verso Rust.
   - `os.dup2(2, 1)`: l'output scritto a basso livello sul descrittore 1 (estensioni C, `os.write(1, ...)`) finisce su stderr.
-  - `ctl_in = os.fdopen(os.dup(0), "r")` diventa il canale da Rust; `os.dup2(devnull, 0)` da' al programma il descrittore 0 a EOF (`/dev/null`) finche' lo stdin grezzo non e' supportato (passo 4). Il tracer legge solo `ctl_in`.
+  - `ctl_in = os.fdopen(os.dup(0), "r")` diventa il canale da Rust; `os.dup2(devnull, 0)` da' al programma il descrittore 0 a EOF (`/dev/null`): lo stdin grezzo non e' supportato (limite documentato in known-issues). Il tracer legge solo `ctl_in`.
   - Rust inoltra stderr alla console come output grezzo, non legato a un passo.
 - **Output**: `sys.stdout` e `sys.stderr` sono sostituiti da scrittori che salvano ogni testo nella tabella `output` con il numero di passo corrente.
 - **Input**:
@@ -179,7 +179,7 @@ Effetto collaterale documentato: `__del__` e le callback dei weakref scattano co
   - `stop`
 - **Stop forzato**: Rust termina il processo (kill). Con WAL, i dati gia' committati restano validi.
 
-Limite noto: un programma che legge direttamente dal descrittore 0 (`os.read(0, ...)`) legge il canale di controllo. Viene segnalato in documentazione, non gestito.
+Limite noto: un programma che legge direttamente dal descrittore 0 (`open(0)`, `os.read(0, n)`) trova EOF e non riceve l'input della console, che arriva solo a `input()` e `sys.stdin`. Viene segnalato in documentazione (known-issues), non gestito.
 
 ### 4.7 Archiviazione
 
