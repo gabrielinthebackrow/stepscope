@@ -701,31 +701,46 @@ try {
     await page.close();
   }
 
-  // 9. Going back to a step shows a card where it was: it grew and moved at the next step (a card below blocked it).
+  // 9. Going back to a step shows a card where it was: it grew and moved at the next step (a card below blocked it). The
+  // steps are visited forward (ArrowRight) and backward (ArrowLeft, Home) and the card is where it was at each step.
   {
     const page = await openState(
       browser,
       served.url,
       `const frames = [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { a: { r: 1 }, b: { r: 2 } } }];
        const two = (n) => ({ frames, heap: { "1": { k: "list", items: Array.from({ length: n }, (_, i) => ({ v: i })), len: n }, "2": { k: "list", items: [{ v: 0 }], len: 1 } } });
-       return { states: [two(3), two(60), two(3)] };`,
+       return { states: [two(3), two(60), two(3), two(60)] };`,
     );
     const key = (k) => page.evaluate((k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })), k);
-    const top = async () => {
+    const at = async () => {
       await page.waitForTimeout(200);
       return page.evaluate(() => {
         const slot = document.querySelector('[data-oid="1"]').closest("[data-slot]");
-        return slot.style.top;
+        return `${slot.style.top},${slot.style.left}`;
       });
     };
     await key("Home");
-    const first = await top();
+    const first = await at();
     await key("ArrowRight");
-    const grown = await top();
+    const grown = await at();
     await key("ArrowRight");
-    const back = await top();
-    console.log(`     card top: ${first} at step 0, ${grown} grown, ${back} when it shrinks again`);
-    check(grown !== first && back === first, "a card that moved to grow returns to its place when its step is shown again");
+    const forward = await at();
+    await key("ArrowRight");
+    const forwardGrown = await at();
+    await key("ArrowLeft");
+    const backShrunk = await at();
+    await key("ArrowLeft");
+    const backGrown = await at();
+    await key("ArrowLeft");
+    const backFirst = await at();
+    await key("ArrowRight");
+    await key("ArrowRight");
+    await key("ArrowRight");
+    await key("Home");
+    const home = await at();
+    console.log(`     card top,left: ${first} at step 0, ${grown} grown; forward ${forward}, ${forwardGrown}; back ${backShrunk}, ${backGrown}, ${backFirst}; Home ${home}`);
+    check(grown !== first && forward === first, "a card that moved to grow returns to its place when its step is shown again");
+    check(forwardGrown === grown && backShrunk === first && backGrown === grown && backFirst === first && home === first, "going back with ArrowLeft and Home shows the card at the top and left it had at that step");
     await page.close();
   }
 } finally {

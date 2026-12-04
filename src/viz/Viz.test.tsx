@@ -533,6 +533,14 @@ describe("stable positions (F34, review frontend#13)", () => {
     expect(cell(container, 1)).toEqual(a0);
     await moveTo(two(60), 3);
     expect(cell(container, 1)).toEqual(grown);
+    // and backward, step by step and by a jump to the first step (ArrowLeft, Home): top and left are those of that step
+    await moveTo(two(3), 2);
+    expect(cell(container, 1)).toEqual(a0);
+    await moveTo(two(60), 1);
+    expect(cell(container, 1)).toEqual(grown);
+    await moveTo(two(3), 0);
+    expect(cell(container, 1)).toEqual(a0);
+    expect(cell(container, 2)).toEqual(b0);
   });
 
   test("a card has all its room: no scroll box and no height limit, the area is as big as the slots", () => {
