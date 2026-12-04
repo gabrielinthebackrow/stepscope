@@ -1,0 +1,260 @@
+diff --git a/docs/ipc.md b/docs/ipc.md
+index 0f92625..422fea4 100644
+--- a/docs/ipc.md
++++ b/docs/ipc.md
+@@ -40,7 +40,7 @@ Normative contract between the React frontend and the Rust core. The TypeScript
+ 
+ `get_app_interpreter` returns the absolute path of the Python of the app environment, the default `RunConfig.interpreter` until interpreter discovery lands (F13, F14).
+ 
+-`write_text_file_atomic` saves a file for the editor: `text` goes to a synced temporary file in the folder of `path`, which then replaces the file in one rename. A failed save rejects with `cannot write <path>: <reason>` and leaves the old file as it was and no temporary file. `path` must be absolute; a symlink is written through, the mode of an existing file is kept, a read-only file is refused. It replaces the fs plugin's `writeTextFile`, which truncates the file before writing. The command is not limited to the plugin's scope (the window only loads the app's own pages).
++`write_text_file_atomic` saves a file for the editor: `text` goes to a synced temporary file in the folder of `path`, which then replaces the file in one rename. A failed save rejects with `cannot write <path>: <reason>` and leaves the old file as it was and no temporary file. `path` must be absolute; a symlink is written through, the mode of an existing file is kept, a file the user cannot write (checked by opening it for writing, not by its mode bits) is refused. If the folder cannot take the temporary file (permission denied or read-only filesystem) and the file is writable, the file is rewritten in place: the old bytes are read first and put back if the write or the sync fails; a crash in the middle of that write can still lose the old content, as the fs plugin could. It replaces the fs plugin's `writeTextFile`, which truncates the file before writing. The command is not limited to the plugin's scope (the window only loads the app's own pages).
+ 
+ Reserved, not implemented, do not use: `list_interpreters`, `pip_list`, `pip_install`. Their shapes are defined when the feature lands (TDD 5.1, 5.2).
+ 
+diff --git a/docs/known-issues.md b/docs/known-issues.md
+index 1d892d8..895985b 100644
+--- a/docs/known-issues.md
++++ b/docs/known-issues.md
+@@ -144,6 +144,7 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
+ ## Atomic save round
+ 
+ - **Not tested natively on Windows or macOS.** `write_text_file_atomic` is tested on Linux (Rust integration tests with an injected failure after a partial write, and the command in a mock app). Windows needs the rename to replace an existing file, which `std::fs::rename` does; that was not run there.
++- **A save into a read-only folder is not atomic.** A writable file in a folder the user cannot write is rewritten in place (no temporary file can be created, and a backup beside the file is impossible). On a failure the old bytes are written back from memory, but a crash or power loss in the middle leaves a truncated or partial file, as the old fs plugin write did. Tested on Linux only, and not as root (permissions do not bind it).
+ - **The folder is not synced after the rename.** After a power loss the old file may come back, never a partial one.
+ - **Only the mode of a replaced file is kept.** Owner and extended attributes of a replaced file are not kept (only the mode is); a hard link to the file is broken by the replacement.
+ - **The command ignores the fs plugin's scope.** It writes any absolute path the window asks for (the plugin limited writes to `$HOME` and dialog picks). The window loads only the app's own pages.
+diff --git a/src-tauri/src/atomic_write.rs b/src-tauri/src/atomic_write.rs
+index add5bca..258f4c2 100644
+--- a/src-tauri/src/atomic_write.rs
++++ b/src-tauri/src/atomic_write.rs
+@@ -1,8 +1,10 @@
+ //! Saving without ever leaving a half-written file in place of the old one: the text goes to a
+ //! synced temporary file in the same folder, which then replaces the file in one rename. A failure
+ //! at any point leaves the old file as it was. (The fs plugin truncates the destination first.)
++//! In a folder the user cannot write, a writable file is rewritten in place instead, and the old
++//! bytes are put back if that fails.
+ use std::fs::{self, File, OpenOptions};
+-use std::io::{self, Write};
++use std::io::{self, Seek, SeekFrom, Write};
+ use std::path::{Path, PathBuf};
+ use std::sync::atomic::{AtomicU64, Ordering};
+ 
+@@ -26,22 +28,34 @@ pub fn write_atomic_with(
+     }
+     // A symlink is written through, so that it stays a link. A path that does not exist yet is new.
+     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+-    let name = target
+-        .file_name()
+-        .ok_or_else(|| invalid("the path has no file name"))?
+-        .to_string_lossy();
++    if target.file_name().is_none() {
++        return Err(invalid("the path has no file name"));
++    }
++    //NOTE: a fixed prefix, so that a name near NAME_MAX still leaves room for the temporary's.
+     let temp: PathBuf = target.with_file_name(format!(
+-        ".{name}.{}.{}.tmp",
++        ".stepscope.{}.{}.tmp",
+         std::process::id(),
+         NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+     ));
+     let existing = fs::metadata(&target).ok().filter(|m| m.is_file());
+-    // The plugin could not write a read-only file; a rename would silently replace it.
+-    if existing.as_ref().is_some_and(|m| m.permissions().readonly()) {
+-        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
++    // The plugin could not write a file we cannot write; a rename would silently replace it.
++    if existing.is_some() {
++        OpenOptions::new().write(true).open(&target)?;
+     }
+ 
+-    let mut file = OpenOptions::new().write(true).create_new(true).open(&temp)?;
++    let mut file = match OpenOptions::new().write(true).create_new(true).open(&temp) {
++        Ok(file) => file,
++        Err(e)
++            if existing.is_some()
++                && matches!(
++                    e.kind(),
++                    io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
++                ) =>
++        {
++            return write_in_place(&target, fill);
++        }
++        Err(e) => return Err(e),
++    };
+     let written = (|| {
+         if let Some(meta) = &existing {
+             file.set_permissions(meta.permissions())?;
+@@ -57,3 +71,26 @@ pub fn write_atomic_with(
+     }
+     result
+ }
++
++/// The folder cannot take a temporary file: the file is rewritten where it is. A crash in the middle
++/// can still lose the old content; any other failure puts the old bytes back.
++fn write_in_place(
++    target: &Path,
++    fill: impl FnOnce(&mut File) -> io::Result<()>,
++) -> io::Result<()> {
++    let old = fs::read(target)?;
++    let mut file = OpenOptions::new().write(true).truncate(true).open(target)?;
++    let written = fill(&mut file).and_then(|()| file.sync_all());
++    if written.is_err() {
++        //NOTE: if the restore fails too, the file stays as it is and the first error is the one reported.
++        drop(restore(&mut file, &old));
++    }
++    written
++}
++
++fn restore(file: &mut File, old: &[u8]) -> io::Result<()> {
++    file.set_len(0)?;
++    file.seek(SeekFrom::Start(0))?;
++    file.write_all(old)?;
++    file.sync_all()
++}
+diff --git a/src-tauri/src/lib.rs b/src-tauri/src/lib.rs
+index 1ae69cf..3a7470f 100644
+--- a/src-tauri/src/lib.rs
++++ b/src-tauri/src/lib.rs
+@@ -687,6 +687,24 @@ mod tests {
+         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+     }
+ 
++    #[cfg(unix)]
++    #[test]
++    fn write_text_file_atomic_writes_a_writable_file_in_a_read_only_folder() {
++        use std::os::unix::fs::PermissionsExt;
++        let dir = tempfile::tempdir().unwrap();
++        let (_app, w, _rx) = build_app(None);
++        let path = dir.path().join("main.py");
++        std::fs::write(&path, "old").unwrap();
++        let mode = |m| std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(m)).unwrap();
++        mode(0o555);
++        // permissions do not bind root: there the folder is writable and the plain path is taken
++        let result = call(&w, "write_text_file_atomic", json!({"path": &path, "text": "new"}));
++        mode(0o755);
++        assert_eq!(result, Ok(Value::Null));
++        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
++        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
++    }
++
+     /// Reads channel messages up to and including the first one with `t == kind`.
+     fn events_until(rx: &Receiver<Value>, kind: &str) -> Vec<Value> {
+         let mut events = vec![];
+diff --git a/src-tauri/tests/atomic_write.rs b/src-tauri/tests/atomic_write.rs
+index f9e294f..87f6c43 100644
+--- a/src-tauri/tests/atomic_write.rs
++++ b/src-tauri/tests/atomic_write.rs
+@@ -114,3 +114,114 @@ fn a_symlink_is_written_through_and_stays_a_link() {
+     assert_eq!(fs::read_to_string(&real).unwrap(), "y = 1\n");
+     assert_eq!(names(dir.path()), ["link.py", "main.py"]);
+ }
++
++/// A folder the user cannot write (mode 0555); the mode goes back when the test ends.
++#[cfg(unix)]
++struct Locked<'a>(&'a Path);
++
++#[cfg(unix)]
++impl<'a> Locked<'a> {
++    fn new(dir: &'a Path) -> Self {
++        use std::os::unix::fs::PermissionsExt;
++        fs::set_permissions(dir, fs::Permissions::from_mode(0o555)).unwrap();
++        Self(dir)
++    }
++}
++
++#[cfg(unix)]
++impl Drop for Locked<'_> {
++    fn drop(&mut self) {
++        use std::os::unix::fs::PermissionsExt;
++        drop(fs::set_permissions(self.0, fs::Permissions::from_mode(0o755)));
++    }
++}
++
++/// Permissions do not bind root, so the tests of a refusal cannot run as root.
++#[cfg(unix)]
++fn is_root() -> bool {
++    unsafe { libc::geteuid() == 0 }
++}
++
++#[cfg(unix)]
++fn set_mode(path: &Path, mode: u32) {
++    use std::os::unix::fs::PermissionsExt;
++    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
++}
++
++#[cfg(unix)]
++#[test]
++fn a_writable_file_in_a_read_only_folder_is_written_in_place() {
++    if is_root() {
++        return;
++    }
++    let dir = tempfile::tempdir().unwrap();
++    let path = saved(dir.path());
++    set_mode(&path, 0o644);
++    let _locked = Locked::new(dir.path());
++    write_atomic(&path, "y = 1\n").unwrap();
++    assert_eq!(fs::read_to_string(&path).unwrap(), "y = 1\n");
++    assert_eq!(names(dir.path()), ["main.py"]);
++}
++
++#[cfg(unix)]
++#[test]
++fn a_failed_in_place_write_restores_the_old_content() {
++    if is_root() {
++        return;
++    }
++    let dir = tempfile::tempdir().unwrap();
++    let path = saved(dir.path());
++    set_mode(&path, 0o644);
++    let _locked = Locked::new(dir.path());
++    let err = write_atomic_with(&path, |file| {
++        file.write_all(b"print('half of the new")?;
++        Err(io::Error::other("disk full"))
++    })
++    .unwrap_err();
++    assert!(err.to_string().contains("disk full"), "{err}");
++    assert_eq!(fs::read_to_string(&path).unwrap(), ORIGINAL);
++    assert_eq!(names(dir.path()), ["main.py"]);
++}
++
++#[cfg(unix)]
++#[test]
++fn a_file_we_cannot_write_is_refused_even_if_the_mode_has_a_write_bit() {
++    if is_root() {
++        return;
++    }
++    let dir = tempfile::tempdir().unwrap();
++    let path = saved(dir.path());
++    // the owner class applies to us: r--, although group and others could write
++    set_mode(&path, 0o466);
++    let err = write_atomic(&path, "y = 1\n").unwrap_err();
++    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
++    set_mode(&path, 0o644);
++    assert_eq!(fs::read_to_string(&path).unwrap(), ORIGINAL);
++    assert_eq!(names(dir.path()), ["main.py"]);
++}
++
++#[cfg(unix)]
++#[test]
++fn a_read_only_file_in_a_read_only_folder_is_refused() {
++    if is_root() {
++        return;
++    }
++    let dir = tempfile::tempdir().unwrap();
++    let path = saved(dir.path());
++    set_mode(&path, 0o444);
++    let _locked = Locked::new(dir.path());
++    let err = write_atomic(&path, "y = 1\n").unwrap_err();
++    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
++    assert_eq!(fs::read_to_string(&path).unwrap(), ORIGINAL);
++}
++
++#[test]
++fn a_file_name_of_250_characters_is_saved() {
++    let dir = tempfile::tempdir().unwrap();
++    let name = format!("{}.py", "n".repeat(247));
++    let path = dir.path().join(&name);
++    fs::write(&path, ORIGINAL).unwrap();
++    write_atomic(&path, "y = 1\n").unwrap();
++    assert_eq!(fs::read_to_string(&path).unwrap(), "y = 1\n");
++    assert_eq!(names(dir.path()), [name]);
++}

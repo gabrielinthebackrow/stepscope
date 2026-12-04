@@ -1,0 +1,84 @@
+diff --git a/src/controller.test.tsx b/src/controller.test.tsx
+index c9b53bf..1c5a1cb 100644
+--- a/src/controller.test.tsx
++++ b/src/controller.test.tsx
+@@ -8,11 +8,15 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi
+ import * as ctl from "./controller";
+ import "./i18n";
+ import { TopBar } from "./components/TopBar";
++import { sha256Hex } from "@/lib/sha256";
+ import { fileIdOf, locksEditor, useApp } from "./store";
+ import { command, startRun } from "./trace/client";
+ import { fixtures } from "./trace/fixtures";
+ import { backendFor, holdReplies, resetApp, startFixtureRun } from "./test-support";
+ 
++// The real hash, unless a test holds one reply (`mockImplementationOnce`).
++vi.mock("@/lib/sha256", async (importOriginal) => ({ sha256Hex: vi.fn((await importOriginal<typeof import("@/lib/sha256")>()).sha256Hex) }));
++
+ /** Requests shared with src-tauri/tests/ipc.rs, which deserializes the same files. */
+ const shared = (name: string): unknown => JSON.parse(readFileSync(join(import.meta.dirname, "../fixtures/ipc", name), "utf8"));
+ 
+@@ -1444,6 +1448,50 @@ describe("a launch is cancellable from its first await (review: cancelled Run ca
+     expect(useApp.getState().run).toMatchObject({ id: 1, status: "done" });
+   });
+ 
++  describe("while the hash of the source is pending", () => {
++    const startHashed = async (): Promise<{ b: Awaited<ReturnType<typeof startFixtureRun>>; hash: ReturnType<typeof held<string>>; launch: Promise<void> }> => {
++      const b = await startFixtureRun("recursion");
++      useApp.setState({ playing: true });
++      const hash = held<string>();
++      vi.mocked(sha256Hex).mockImplementationOnce(() => hash.promise);
++      const launch = ctl.run();
++      await vi.waitFor(() => expect(sha256Hex).toHaveBeenCalledTimes(2));
++      return { b, hash, launch };
++    };
++
++    test("Stop keeps the trace on screen, closes nothing and starts nothing", async () => {
++      const { b, hash, launch } = await startHashed();
++      const shown = { run: useApp.getState().run, cur: useApp.getState().cur };
++      const starts = vi.mocked(startRun).mock.calls.length;
++      await ctl.stop();
++      hash.resolve("0".repeat(64));
++      await launch;
++      expect(useApp.getState().run).toBe(shown.run);
++      expect(useApp.getState().cur).toBe(shown.cur);
++      expect(useApp.getState().playing).toBe(true);
++      expect(closes(b)).toEqual([]);
++      expect(startRun).toHaveBeenCalledTimes(starts);
++      expect(useApp.getState().starting).toBeNull();
++    });
++
++    test("a newer Run wins: the older one clears nothing and closes nothing", async () => {
++      const { b, hash, launch } = await startHashed();
++      vi.mocked(startRun).mockImplementationOnce(async (_cfg, onEvent) => {
++        b.emit = onEvent;
++        return 2;
++      });
++      await ctl.run();
++      expect(useApp.getState().run).toMatchObject({ id: 2 });
++      expect(closes(b)).toEqual([]); // Rust retires the replaced run when start_run accepts the newer one
++      const starts = vi.mocked(startRun).mock.calls.length;
++      hash.resolve("0".repeat(64));
++      await launch;
++      expect(useApp.getState().run).toMatchObject({ id: 2 });
++      expect(closes(b)).toEqual([]);
++      expect(startRun).toHaveBeenCalledTimes(starts);
++    });
++  });
++
+   test("a slow older Run does not replace the newer Run of another tab", async () => {
+     backendFor("recursion");
+     useApp.setState({ tabs: [main, second], activeId: "t1" });
+diff --git a/src/controller.ts b/src/controller.ts
+index 4d63835..37ef169 100644
+--- a/src/controller.ts
++++ b/src/controller.ts
+@@ -437,6 +437,8 @@ export async function run(): Promise<void> {
+       source = now.text;
+       // Python checks the file against this when it opens it: a save by someone else since the check above is refused.
+       entrySha256 = await sha256Hex(source);
++      // Cancelled during the hash: the trace on screen stays and nothing is closed.
++      if (!live()) return;
+     }
+     stopPlay();
+     const launch = ++epoch;

@@ -1,0 +1,313 @@
+diff --git a/src/App.test.tsx b/src/App.test.tsx
+index 9e48a07..cdd11d2 100644
+--- a/src/App.test.tsx
++++ b/src/App.test.tsx
+@@ -206,6 +206,64 @@ describe("keyboard shortcuts drive the app (TDD 6.4)", () => {
+   });
+ });
+ 
++describe("bottom tab strip (N0)", () => {
++  const strip = (): HTMLElement => screen.getByRole("tablist", { name: "Bottom panels" });
++  const tab = (name: string): HTMLElement => within(strip()).getByRole("tab", { name });
++
++  test("has the Console, Call tree and Problems tabs; Console is selected and controls a tabpanel", () => {
++    render(<App />);
++    const tabs = within(strip()).getAllByRole("tab");
++    expect(tabs.map((t) => t.textContent)).toEqual(["Console", "Call tree", "Problems"]);
++    expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual(["true", "false", "false"]);
++    for (const t of tabs) {
++      const panel = document.getElementById(t.getAttribute("aria-controls") ?? "");
++      expect(panel, t.textContent ?? "").toHaveAttribute("role", "tabpanel");
++      expect(panel).toHaveAttribute("aria-labelledby", t.id);
++    }
++  });
++
++  test("Call tree shows its panel and hides the console, which stays mounted", async () => {
++    render(<App />);
++    const consoleNode = screen.getByTestId("console");
++    await act(async () => fireEvent.click(tab("Call tree")));
++    expect(tab("Call tree")).toHaveAttribute("aria-selected", "true");
++    expect(tab("Console")).toHaveAttribute("aria-selected", "false");
++    expect(screen.getByRole("tabpanel", { name: "Call tree" })).toBeVisible();
++    expect(consoleNode.isConnected).toBe(true);
++    expect(consoleNode).not.toBeVisible();
++    expect(screen.getByTestId("console")).toBe(consoleNode);
++    await act(async () => fireEvent.click(tab("Console")));
++    expect(consoleNode).toBeVisible();
++    expect(screen.getByTestId("console")).toBe(consoleNode);
++  });
++
++  test("ArrowRight on a focused tab selects the next one and does not step the timeline", async () => {
++    await startFixtureRun("recursion");
++    render(<App />);
++    tab("Console").focus();
++    await act(async () => fireEvent.keyDown(tab("Console"), { key: "ArrowRight" }));
++    expect(tab("Call tree")).toHaveAttribute("aria-selected", "true");
++    expect(document.activeElement).toBe(tab("Call tree"));
++    await act(async () => fireEvent.keyDown(tab("Call tree"), { key: "ArrowRight" }));
++    expect(tab("Problems")).toHaveAttribute("aria-selected", "true");
++    await act(async () => fireEvent.keyDown(tab("Problems"), { key: "ArrowRight" }));
++    expect(tab("Console")).toHaveAttribute("aria-selected", "true");
++    await act(async () => fireEvent.keyDown(tab("Console"), { key: "ArrowLeft" }));
++    expect(tab("Problems")).toHaveAttribute("aria-selected", "true");
++    expect(useApp.getState().cur).toBe(0);
++  });
++
++  test("an input request selects the Console again", async () => {
++    const b = await startFixtureRun("recursion", { live: true });
++    render(<App />);
++    await act(async () => fireEvent.click(tab("Problems")));
++    expect(tab("Problems")).toHaveAttribute("aria-selected", "true");
++    await act(async () => b.emit({ t: "input_request", prompt: "Name? " }));
++    expect(tab("Console")).toHaveAttribute("aria-selected", "true");
++    expect(screen.getByTestId("console")).toBeVisible();
++  });
++});
++
+ describe("closing a tab with unsaved edits", () => {
+   const dirty: Tab = { id: "d", path: null, name: "draft.py", text: "x", dirty: true, rev: 0, disk: null };
+ 
+diff --git a/src/App.tsx b/src/App.tsx
+index 23024f0..7a7d01d 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -4,13 +4,13 @@ import { useTranslation } from "react-i18next";
+ import { Group, Panel, Separator } from "react-resizable-panels";
+ import { getCurrentWindow } from "@tauri-apps/api/window";
+ import { CloseDialog } from "@/components/CloseDialog";
++import { BottomTabs } from "@/components/BottomTabs";
+ import { ConflictDialog } from "@/components/ConflictDialog";
+ import { GoToDialog } from "@/components/GoToDialog";
+ import { QuitDialog } from "@/components/QuitDialog";
+ import { TopBar } from "@/components/TopBar";
+ import * as ctl from "@/controller";
+ import { EditorPane } from "@/editor/Editor";
+-import { Console } from "@/panels/Console";
+ import { focusContext, resolveShortcut, type ShortcutAction } from "@/shortcuts";
+ import { useApp } from "@/store";
+ import { inTauri } from "@/trace/client";
+@@ -111,16 +111,7 @@ export default function App() {
+           </Panel>
+           <Separators vertical />
+           <Panel defaultSize="26%" minSize="8%" maxSize="60%">
+-            <section className="flex h-full flex-col bg-surface">
+-              <div className="flex h-8 shrink-0 items-center gap-1 border-b border-border px-2" role="tablist">
+-                <button role="tab" aria-selected className="rounded-md bg-surface-2 px-2.5 py-0.5 text-[12px] font-medium">
+-                  {t("console.title")}
+-                </button>
+-              </div>
+-              <div className="min-h-0 flex-1">
+-                <Console />
+-              </div>
+-            </section>
++            <BottomTabs />
+           </Panel>
+         </Group>
+         <Timeline />
+diff --git a/src/components/BottomTabs.tsx b/src/components/BottomTabs.tsx
+new file mode 100644
+index 0000000..468acd4
+--- /dev/null
++++ b/src/components/BottomTabs.tsx
+@@ -0,0 +1,63 @@
++// Bottom panel strip (PRD 8.1): Console, Call tree, Problems. Every panel stays mounted and is only hidden, so the
++// Console keeps its page cache and scroll position while another tab is shown.
++import { useRef } from "react";
++import { useTranslation } from "react-i18next";
++import { cn } from "@/lib/utils";
++import { Console } from "@/panels/Console";
++import { BOTTOM_TABS, useApp, type BottomTab } from "@/store";
++
++const LABELS: Record<BottomTab, string> = { console: "console.title", calls: "bottomTabs.callTree", problems: "bottomTabs.problems" };
++
++export function BottomTabs() {
++  const { t } = useTranslation();
++  const active = useApp((s) => s.bottomTab);
++  const buttons = useRef<Record<BottomTab, HTMLButtonElement | null>>({ console: null, calls: null, problems: null });
++
++  const select = (tab: BottomTab, focus: boolean): void => {
++    useApp.setState({ bottomTab: tab });
++    if (focus) buttons.current[tab]?.focus();
++  };
++
++  // Arrows wrap around, Home and End jump to the ends (WAI-ARIA tabs); the selection follows the focus.
++  const onKeyDown = (e: React.KeyboardEvent): void => {
++    const at = BOTTOM_TABS.indexOf(active);
++    const next = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: BOTTOM_TABS.length - 1 }[e.key];
++    if (next === undefined) return;
++    e.preventDefault();
++    select(BOTTOM_TABS[(next + BOTTOM_TABS.length) % BOTTOM_TABS.length] as BottomTab, true);
++  };
++
++  return (
++    <section className="flex h-full flex-col bg-surface">
++      {/* data-own-keys: the arrow keys belong to the strip, not to the timeline shortcuts */}
++      <div
++        className="flex h-8 shrink-0 items-center gap-1 border-b border-border px-2"
++        role="tablist"
++        aria-label={t("bottomTabs.label")}
++        data-own-keys
++        onKeyDown={onKeyDown}
++      >
++        {BOTTOM_TABS.map((tab) => (
++          <button
++            key={tab}
++            ref={(el) => void (buttons.current[tab] = el)}
++            id={`bottom-tab-${tab}`}
++            role="tab"
++            aria-selected={tab === active}
++            aria-controls={`bottom-panel-${tab}`}
++            tabIndex={tab === active ? 0 : -1}
++            className={cn("rounded-md px-2.5 py-0.5 text-[12px]", tab === active ? "bg-surface-2 font-medium" : "text-muted hover:bg-surface-2")}
++            onClick={() => select(tab, false)}
++          >
++            {t(LABELS[tab])}
++          </button>
++        ))}
++      </div>
++      {BOTTOM_TABS.map((tab) => (
++        <div key={tab} id={`bottom-panel-${tab}`} role="tabpanel" aria-labelledby={`bottom-tab-${tab}`} hidden={tab !== active} className="min-h-0 flex-1">
++          {tab === "console" ? <Console /> : <p className="px-3 py-2 text-[12px] text-muted">{t(tab === "calls" ? "bottomTabs.callTreeEmpty" : "bottomTabs.problemsEmpty")}</p>}
++        </div>
++      ))}
++    </section>
++  );
++}
+diff --git a/src/controller.ts b/src/controller.ts
+index 4d63835..a3c2de1 100644
+--- a/src/controller.ts
++++ b/src/controller.ts
+@@ -364,6 +364,7 @@ function onEvent(id: RunId, e: RunEvent): void {
+       break;
+     case "input_request":
+       patchRun(id, { status: "input" });
++      if (get().run?.id === id) set({ bottomTab: "console" });
+       break;
+     case "limit_reached":
+       if (states) states.steps = e.steps;
+diff --git a/src/i18n/en.json b/src/i18n/en.json
+index 07e93e8..f0e8c87 100644
+--- a/src/i18n/en.json
++++ b/src/i18n/en.json
+@@ -96,6 +96,13 @@
+     "loading": "Loading output...",
+     "tracerOutput": "Tracer output"
+   },
++  "bottomTabs": {
++    "label": "Bottom panels",
++    "callTree": "Call tree",
++    "problems": "Problems",
++    "callTreeEmpty": "The call tree appears here.",
++    "problemsEmpty": "The exceptions of the run appear here."
++  },
+   "conflictDialog": {
+     "title": "File changed on disk",
+     "message": "{{name}} was changed outside Stepscope after it was opened, or cannot be read now. Reload it from disk, overwrite it with this version, or save this version as another file?",
+diff --git a/src/i18n/it.json b/src/i18n/it.json
+index 359cd44..4c0b6d5 100644
+--- a/src/i18n/it.json
++++ b/src/i18n/it.json
+@@ -96,6 +96,13 @@
+     "loading": "Caricamento dell'output...",
+     "tracerOutput": "Output del tracer"
+   },
++  "bottomTabs": {
++    "label": "Pannelli inferiori",
++    "callTree": "Albero delle chiamate",
++    "problems": "Problemi",
++    "callTreeEmpty": "L'albero delle chiamate appare qui.",
++    "problemsEmpty": "Le eccezioni dell'esecuzione appaiono qui."
++  },
+   "conflictDialog": {
+     "title": "File modificato su disco",
+     "message": "{{name}} e' stato modificato fuori da Stepscope dopo l'apertura, oppure non si puo' leggere ora. Ricaricarlo dal disco, sovrascriverlo con questa versione o salvare questa versione come altro file?",
+diff --git a/src/shortcuts.test.ts b/src/shortcuts.test.ts
+index 6086a39..4a6308d 100644
+--- a/src/shortcuts.test.ts
++++ b/src/shortcuts.test.ts
+@@ -53,6 +53,13 @@ describe("resolveShortcut", () => {
+     expect(resolveShortcut(key("ArrowRight"), "button")).toBe("stepForward");
+   });
+ 
++  test("a tab strip keeps its own arrows, Home and End; Space and the modifier shortcuts still work", () => {
++    for (const k of ["ArrowRight", "ArrowLeft", "Home", "End"]) expect(resolveShortcut(key(k), "tabs"), k).toBeNull();
++    expect(resolveShortcut(key(" "), "tabs")).toBe("playPause");
++    expect(resolveShortcut(key("Escape"), "tabs")).toBe("stop");
++    expect(resolveShortcut(key("ArrowRight", { altKey: true }), "tabs")).toBe("stepOver");
++  });
++
+   test("unrelated keys and combinations are ignored", () => {
+     expect(resolveShortcut(key("a"), "other")).toBeNull();
+     expect(resolveShortcut(key("ArrowRight", { ctrlKey: true }), "other")).toBeNull();
+@@ -81,6 +88,10 @@ describe("focusContext", () => {
+     expect(focusContext(find)).toBe("input");
+     expect(focusContext(document.createElement("input"))).toBe("input");
+     expect(focusContext(document.createElement("button"))).toBe("button");
++    const strip = document.createElement("div");
++    strip.dataset.ownKeys = "";
++    strip.append(document.createElement("button"));
++    expect(focusContext(strip.firstElementChild)).toBe("tabs");
+     expect(focusContext(document.createElement("div"))).toBe("other");
+     expect(focusContext(null)).toBe("other");
+   });
+diff --git a/src/shortcuts.ts b/src/shortcuts.ts
+index 157adb9..5dbfaba 100644
+--- a/src/shortcuts.ts
++++ b/src/shortcuts.ts
+@@ -23,8 +23,8 @@ export interface KeyInfo {
+   shiftKey: boolean;
+ }
+ 
+-/** Where the focus is: Monaco, another text field, a button, or elsewhere. */
+-export type FocusContext = "editor" | "input" | "button" | "other";
++/** Where the focus is: Monaco, another text field, a tab strip that uses the arrow keys itself, a button, or elsewhere. */
++export type FocusContext = "editor" | "input" | "tabs" | "button" | "other";
+ 
+ export function focusContext(target: EventTarget | null): FocusContext {
+   if (!(target instanceof HTMLElement)) return "other";
+@@ -32,6 +32,7 @@ export function focusContext(target: EventTarget | null): FocusContext {
+   if (target.classList.contains("inputarea") || target.classList.contains("native-edit-context")) return "editor";
+   if (target.closest(".monaco-editor") || target.isContentEditable) return "input";
+   if (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return "input";
++  if (target.closest("[data-own-keys]")) return "tabs";
+   return target.tagName === "BUTTON" ? "button" : "other";
+ }
+ 
+@@ -48,6 +49,7 @@ export function resolveShortcut(e: KeyInfo, focus: FocusContext): ShortcutAction
+   if (mod || e.altKey || e.shiftKey) return null;
+   if (e.key === "Escape") return focus === "input" ? null : "stop";
+   if (focus === "editor" || focus === "input") return null;
++  if (focus === "tabs" && e.key !== " ") return null;
+   switch (e.key) {
+     case "ArrowRight":
+       return "stepForward";
+diff --git a/src/store.ts b/src/store.ts
+index d70628c..078c5a9 100644
+--- a/src/store.ts
++++ b/src/store.ts
+@@ -18,6 +18,8 @@ export interface Tab {
+ }
+ 
+ export type RunStatus = "running" | "input" | "paused" | "done";
++export const BOTTOM_TABS = ["console", "calls", "problems"] as const;
++export type BottomTab = (typeof BOTTOM_TABS)[number];
+ export type DoneEvent = Extract<RunEvent, { t: "done" }>;
+ 
+ export interface RunInfo {
+@@ -61,6 +63,8 @@ export interface AppState {
+   speed: number;
+   selected: Selection | null;
+   goToOpen: boolean;
++  /** Panel shown in the bottom strip. */
++  bottomTab: BottomTab;
+   /** Id of a tab with unsaved edits that the user is closing. */
+   closing: string | null;
+   /** Id of a tab whose file changed on disk since the app read it: reload, overwrite or save as. */
+@@ -91,6 +95,7 @@ export const useApp = create<AppState>(() => ({
+   speed: 1,
+   selected: null,
+   goToOpen: false,
++  bottomTab: "console",
+   closing: null,
+   conflict: null,
+   quitting: false,
