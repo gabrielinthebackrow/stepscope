@@ -16,7 +16,7 @@ import type {
 } from "@/trace/types";
 import { VizContext, type VizCtx } from "./context";
 import { attrChanged, entryChanged, itemChanged, same } from "./diff";
-import { BOX_MAX_W } from "./size";
+import { BOX_FRAME, BOX_MAX_W, pairColumns } from "./size";
 import { CellView, ValueView } from "./values";
 
 function Head({ label, chips = [] }: { label: ReactNode; chips?: (string | number)[] }) {
@@ -36,20 +36,32 @@ function More({ shown, total }: { shown: number; total: number }) {
   return <span className="viz-more" title={t("viz.truncated", { shown, total })}>{t("viz.more", { count: total - shown })}</span>;
 }
 
+/** A table of name or key and value, with the column widths that the size estimate assumes (`pairColumns`). */
+function PairsTable({ rows, children }: { rows: [Value | string, Value][]; children: ReactNode }) {
+  const { key, value } = pairColumns(rows, BOX_MAX_W - BOX_FRAME);
+  return (
+    <table className="viz-table min-w-full table-fixed" style={{ width: key + value }}>
+      <colgroup>
+        <col style={{ width: key }} />
+        <col style={{ width: value }} />
+      </colgroup>
+      <tbody>{children}</tbody>
+    </table>
+  );
+}
+
 function Attrs({ attrs, prev }: { attrs: Record<string, Value>; prev?: Record<string, Value> }) {
   const entries = Object.entries(attrs);
   if (entries.length === 0) return null;
   return (
-    <table className="viz-table w-full">
-      <tbody>
-        {entries.map(([name, v]) => (
-          <tr key={name}>
-            <td className="text-muted">{name}</td>
-            <td><ValueView value={v} changed={attrChanged(prev, name, v)} /></td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <PairsTable rows={entries}>
+      {entries.map(([name, v]) => (
+        <tr key={name}>
+          <td className="text-muted break-words">{name}</td>
+          <td><ValueView value={v} changed={attrChanged(prev, name, v)} /></td>
+        </tr>
+      ))}
+    </PairsTable>
   );
 }
 
@@ -79,16 +91,14 @@ function Dict({ obj, prev }: { obj: DictObject; prev?: DictObject }) {
     <>
       <Head label={obj.cls ?? "dict"} chips={[`len ${obj.len}`]} />
       <div className="viz-body">
-        <table className="viz-table w-full">
-          <tbody>
-            {obj.entries.map(([k, v], i) => (
-              <tr key={i}>
-                <td className="text-muted"><ValueView value={k} /></td>
-                <td><ValueView value={v} changed={entryChanged(prev?.entries, k, v)} /></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <PairsTable rows={obj.entries}>
+          {obj.entries.map(([k, v], i) => (
+            <tr key={i}>
+              <td className="text-muted"><ValueView value={k} /></td>
+              <td><ValueView value={v} changed={entryChanged(prev?.entries, k, v)} /></td>
+            </tr>
+          ))}
+        </PairsTable>
         {obj.entries.length < obj.len && <More shown={obj.entries.length} total={obj.len} />}
         {obj.attrs && <Attrs attrs={obj.attrs} prev={prev?.attrs} />}
       </div>

@@ -10,7 +10,8 @@
 //   7. linked lists and trees of instances: no overlap; no arrow over a card for lists (but `cur` into a chain, deferred),
 //      tree arrows may cross cards (D1);
 //   8. an opened attribute list is drawn over its neighbours;
-//   9. a card that moved to grow returns to its place at a step seen before.
+//   9. a card that moved to grow returns to its place at a step seen before;
+//   10. dict cards with descriptive keys and a long text value do not overlap the next card (D4), and Fit contains both.
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -337,12 +338,12 @@ try {
     const swapped = await start();
     console.log(`     [ref, 0] -> [0, ref]: arrow starts at y ${before?.y.toFixed(1)} then ${swapped?.y.toFixed(1)}`);
     check(before !== null && swapped !== null && swapped.y - before.y > 5, "an arrow follows its reference to another field of a card of the same size");
-    // A wider value before the dot: the card grows and the dot moves right, as when a field gets a longer value.
+    // A wider head: the card grows and the columns of its table take the extra width, so the dot moves right (the table has the
+    // width of its estimate, so a wider value in a field is a new state and a new size, not a card that stretches).
     await page.evaluate(() => {
-      const dot = document.querySelector('[data-oid="1"] [data-to]');
       const wide = document.createElement("span");
       wide.style.cssText = "display:inline-block;width:120px";
-      dot.parentElement.insertBefore(wide, dot);
+      document.querySelector('[data-oid="1"] .viz-head').append(wide);
     });
     await page.waitForTimeout(200);
     const grown = await start();
@@ -748,6 +749,32 @@ try {
     console.log(`     card top,left: ${first} at step 0, ${grown} grown; forward ${forward}, ${forwardGrown}; back ${backShrunk}, ${backGrown}, ${backFirst}; Home ${home}`);
     check(grown !== first && forward === first, "a card that moved to grow returns to its place when its step is shown again");
     check(forwardGrown === grown && backShrunk === first && backGrown === grown && backFirst === first && home === first, "going back with ArrowLeft and Home shows the card at the top and left it had at that step");
+    await page.close();
+  }
+
+  // 10. A dict of ordinary entries (descriptive string keys, one long text) is as big as its estimate: the card after it
+  // does not overlap it (D4). The table has the columns that the estimate assumes.
+  for (const entries of [5, 10]) {
+    const page = await openState(
+      browser,
+      served.url,
+      `const keys = ["user name", "home address", "phone number", "e-mail address", "short description", "date of birth", "favourite colour", "country of residence", "marital status", "job title"];
+       const text = "A long text value that has to wrap inside its column of the table, because the card is at most 560 px wide and the text is much longer than that. ".repeat(2);
+       const dict = { k: "dict", entries: keys.slice(0, ${entries}).map((k, i) => [{ v: k }, { v: i === 2 ? text : "value " + i }]), len: ${entries} };
+       const notes = { k: "list", items: [{ v: "next card" }], len: 1 };
+       return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { info: { r: 1 }, notes: { r: 2 } } }], heap: { "1": dict, "2": notes } };`,
+    );
+    const o = await page.evaluate(overlaps);
+    await page.getByRole("button", { name: "Fit to window" }).click();
+    await page.waitForTimeout(400);
+    const fit = await page.evaluate(() => {
+      const vp = document.querySelector(".dot-grid").getBoundingClientRect();
+      const cards = [...document.querySelectorAll("[data-oid]")].map((c) => c.getBoundingClientRect());
+      return { cards: cards.length, inside: cards.filter((c) => c.left >= vp.left - 1 && c.right <= vp.right + 1 && c.top >= vp.top - 1 && c.bottom <= vp.bottom + 1).length };
+    });
+    console.log(`     a dict of ${entries} entries and the card after it: ${o.n} overlaps at ${o.zoom}, ${fit.inside} of ${fit.cards} cards inside the window after Fit`);
+    check(o.n === 0, `a dict of ${entries} entries with descriptive keys does not overlap the card after it`);
+    check(fit.cards === 2 && fit.inside === 2, `Fit contains a dict of ${entries} entries and the card after it`);
     await page.close();
   }
 } finally {

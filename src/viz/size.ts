@@ -17,7 +17,7 @@ const LINE = 18; // line height of 12px text
 /** `.viz-box` is at most this wide (in objects.tsx), and text inside wraps; wide tables (ndarray, dataframe) are not capped. */
 export const BOX_MAX_W = 560;
 const CELLS_MAX_W = 540; // `.viz-cells`
-const BOX_FRAME = 2 + 12; // border and body padding, horizontal
+export const BOX_FRAME = 2 + 12; // border and body padding, horizontal
 const HEAD_H = 24;
 const BODY_PAD_Y = 2 + 10; // border, then the body padding
 const NOTE_W = 300; // a `viz-more` note under a table ("Showing 50 of 60 rows, ...") and its translations
@@ -67,15 +67,31 @@ function wrap(items: Px[], max: number): Px {
   return { w: Math.max(w, lineW), h: h + lineH };
 }
 
+/** Width of a name or key when it may be at most `max` px wide (a name is cut anywhere, as the table cell does). */
+function keyBox(k: Value | string, max: number): Px {
+  if (typeof k !== "string") return valueBox(k, max);
+  const w = Math.min(k.length * MONO + 4, Math.max(max, 16));
+  return { w, h: Math.max(1, Math.ceil((k.length * MONO) / Math.max(w - 4, 1) - 1e-6)) * LINE };
+}
+
+/**
+ * Widths of the two columns of a table of name or key and value, cell padding included. The table is drawn with exactly
+ * these widths (`PairsTable` in objects.tsx), so that it is as big as `pairs` says: the key column takes the widest key,
+ * at most half the card, and the value column the widest value that fits the rest.
+ */
+export function pairColumns(rows: [Value | string, Value][], inner: number): { key: number; value: number } {
+  if (rows.length === 0) return { key: 0, value: 0 };
+  const key = Math.min(Math.max(...rows.map(([k]) => keyBox(k, inner / 2).w)) + 16, inner / 2);
+  const value = Math.max(...rows.map(([, v]) => valueBox(v, inner - key - 16).w)) + 16;
+  return { key, value };
+}
+
 /** Rows of name or key and value, as a table of two columns inside a box at most `BOX_MAX_W` wide. */
 function pairs(rows: [Value | string, Value][], inner: number): Px {
   if (rows.length === 0) return { w: 0, h: 0 };
-  const left = rows.map(([k]) => (typeof k === "string" ? { w: k.length * MONO + 4, h: LINE } : valueBox(k, inner / 2)));
-  const kw = Math.min(Math.max(...left.map((b) => b.w)) + 16, inner / 2);
-  const right = rows.map(([, v]) => valueBox(v, inner - kw - 16));
-  const vw = Math.max(...right.map((b) => b.w)) + 16;
-  const h = rows.reduce((n, _, i) => n + Math.max(left[i]?.h ?? 0, right[i]?.h ?? 0) + ROW_PAD, 0);
-  return { w: kw + vw, h };
+  const { key, value } = pairColumns(rows, inner);
+  const h = rows.reduce((n, [k, v]) => n + Math.max(keyBox(k, key - 16).h, valueBox(v, inner - key - 16).h) + ROW_PAD, 0);
+  return { w: key + value, h };
 }
 
 function more(): Px {
