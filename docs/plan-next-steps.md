@@ -24,7 +24,7 @@ Findings from the independent review of commit 8b9a8ab (gpt-6.2-sol) that belong
 
 - Q1 Typed reply to `input()` is echoed in the console, recorded as stdout of the step (T1).
 - Q2 Raw stdin (`open(0)`, `os.read(0, n)`) stays at EOF, a documented limit. No work in step 4. The user approved the TDD 4.6 change: it no longer promises raw stdin.
-- Q3 Step limit lives in the store (default 1,000,000; 0 = none), no editing UI in step 4 (F42 is step 6).
+- Q3 Step limit lives in the store (default 10,000, PRD F11 changed with the user's approval; 0 = none), no editing UI in step 4 (F42 is step 6).
 - Q4 Pause at the limit: a strip above the timeline, visible on every bottom tab, with "Double the limit" (2 x steps at the pause), "Continue without a limit" and "Stop".
 - Q5 Input field: Enter submits (empty line too), EOF button plus Ctrl+D; Esc in the field does not stop the run; the field shows whatever the cursor position.
 - Q6 On `input_request`: switch to the Console tab; focus the field only if focus is not in the editor or another text field.
@@ -269,10 +269,10 @@ Each point has its acceptance test; it must fail before the change. Q16 and Q17 
 #### C5: Step limit comes from state, not a constant
 - **Source:** PRD F11 ("configurabile", "si può disattivare"), F42 (the settings window is step 6); plan frontend#4 ("expose the threshold").
 - **Current state:** `controller.ts:457` hard-codes `limit: 1_000_000`.
-- **What to do:** add `limit: number` (default 1,000,000; 0 means none) to the store, and put it in `RunConfig.limit`. No UI to edit it in step 4: the settings dialog (F42) is step 6, and this point only gives it a place to write. A value is always an integer greater than or equal to 0.
-- **Acceptance test:** `src/controller.test.tsx`. With the default, `startRun` gets `limit: 1000000`. After `useApp.setState({limit: 0})`, it gets 0. `fixtures/ipc/run-config.json` stays equal to the default config. The second case fails now.
+- **What to do:** add `limit: number` (default 10,000 per PRD F11, changed from 1,000,000 with the user's approval; 0 means none) to the store, and put it in `RunConfig.limit`. No UI to edit it in step 4: the settings dialog (F42) is step 6, and this point only gives it a place to write. A value is always an integer greater than or equal to 0. Update `fixtures/ipc/run-config.json` (`limit: 10000`) and the Rust contract test that reads it (`src-tauri/tests/ipc.rs:194`). Check that no other test depends on 1,000,000 (for example a test program longer than 10,000 steps that now pauses).
+- **Acceptance test:** `src/controller.test.tsx`. With the default, `startRun` gets `limit: 10000`. After `useApp.setState({limit: 0})`, it gets 0. `fixtures/ipc/run-config.json` stays equal to the default config. Both cases fail now.
 - **Area:** frontend-console-input.
-- **Files:** `src/store.ts`, `src/controller.ts`, `src/controller.test.tsx`.
+- **Files:** `src/store.ts`, `src/controller.ts`, `src/controller.test.tsx`, `fixtures/ipc/run-config.json`, `src-tauri/tests/ipc.rs`.
 
 #### C6: Stderr colour flicker and `errKey` cost in the console
 - **Source:** plan Phase C candidates ("Marker and colour flicker", "errKey cost"); PRD F36, F38.

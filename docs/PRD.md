@@ -59,7 +59,7 @@ Thonny offre stepping e vista heap in locale, ma con un'interfaccia datata e sen
 - F8. La traccia arriva in diretta: si possono navigare i passi gia' registrati mentre il programma e' ancora in esecuzione.
 - F9. `input()` funziona: quando il programma chiede un input, la console mostra un campo per rispondere.
 - F10. Argomenti da riga di comando configurabili per ogni file.
-- F11. Soglia di passi configurabile (predefinita 1.000.000). Al raggiungimento l'esecuzione va in pausa e l'utente sceglie se continuare (raddoppiando la soglia) o fermarsi. Si puo' disattivare del tutto.
+- F11. Soglia di passi configurabile (predefinita 10.000). Al raggiungimento l'esecuzione va in pausa e l'utente sceglie se continuare (raddoppiando la soglia) o fermarsi. Si puo' disattivare del tutto.
 - F12. Un programma infinito non blocca l'app: Stop termina il processo in meno di 1 secondo e la traccia registrata fino a quel punto resta navigabile.
 
 ### 6.3 Interprete e pacchetti
