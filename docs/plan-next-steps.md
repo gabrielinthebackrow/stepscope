@@ -141,5 +141,4 @@ Blocking findings of round 6, re-verified after D1 (D2); each has a test that fa
 - `firstFree` linear for the items of one sequence: holds. `layout.test.ts` "a list of 3000 dict items" fails when every item searches from its parent (1,120 ms against 250 ms). The browser-check N2 scene with 3,000 objects stays at p95 under 16 ms.
 - Caches of `Viz.tsx`: sizes per object (`spans`), `where`, the memoized card list and the layout reuse are keyed by object identity and the heap objects are never changed in place (`reconstruct` shares them, the store replaces them), a new run gets a new layout memory, and a layout that only variables change is the same layout. One stale-cache bug found and fixed: the arrows were measured again only for objects that changed against the previous step of the trace (`changes`), so a jump between two steps that differ only in the width of a value before a reference left the arrow where it was (`Viz.test.tsx` "a jump between two steps where nothing changes still moves the arrow"). They are now measured again for objects that are not the ones drawn last.
 
-Minor findings of round 6, open:
-- `scripts/browser-check.mjs`: the retargeted-arrow N2 check (p95 9-14 ms against 16) is a single 100-step run; repeat and take the median.
+Minor findings of round 6: none open (D3.1 to D3.6).

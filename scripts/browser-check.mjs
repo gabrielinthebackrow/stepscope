@@ -20,6 +20,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { median, percentile } from "./stats.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff": "font/woff", ".woff2": "font/woff2", ".json": "application/json" };
@@ -83,7 +84,8 @@ async function openState(browser, url, stateJs) {
   return page;
 }
 
-const percentile = (xs, p) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * p))];
+/** Runs of the retargeted-arrow check (1c): one run of 100 steps is noisy (p95 9-14 ms against 16), so the median of the p95 values decides. */
+const RETARGET_RUNS = 5;
 
 /** Opens the app on a fixture, runs it, and waits until the run is done and step 0 is shown. */
 async function open(browser, url, fixture, size = { width: 1400, height: 900 }) {
@@ -263,7 +265,7 @@ try {
        }));
        return { states };`,
     );
-    const result = await page.evaluate(async () => {
+    const result = await page.evaluate(async (RETARGET_RUNS) => {
       const key = (k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
       const settle = () =>
         new Promise((r) => {
@@ -278,26 +280,31 @@ try {
         key("ArrowRight");
         await settle();
       }
-      key("Home");
-      await new Promise((r) => setTimeout(r, 300));
-      const out = [];
+      const runs = [];
       let changed = 0;
-      for (let i = 0; i < 100; i++) {
-        const before = arrows();
-        const t0 = performance.now();
-        key("ArrowRight");
-        await settle();
-        void document.body.offsetHeight;
-        out.push(performance.now() - t0);
-        if (arrows() !== before) changed++;
-        await new Promise((r) => setTimeout(r, 0));
+      for (let run = 0; run < RETARGET_RUNS; run++) {
+        key("Home");
+        await new Promise((r) => setTimeout(r, 300));
+        const out = [];
+        for (let i = 0; i < 100; i++) {
+          const before = arrows();
+          const t0 = performance.now();
+          key("ArrowRight");
+          await settle();
+          void document.body.offsetHeight;
+          out.push(performance.now() - t0);
+          if (arrows() !== before) changed++;
+          await new Promise((r) => setTimeout(r, 0));
+        }
+        runs.push(out);
       }
-      return { out, changed, cards: document.querySelectorAll("[data-oid]").length };
-    });
-    const p95 = percentile(result.out, 0.95);
-    console.log(`     621 objects, a variable retargeted each step: p50 ${percentile(result.out, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms (${result.cards} cards, arrows changed in ${result.changed} of 100 steps)`);
-    check(result.cards === 621 && result.changed === 100, "the retargeted arrow is redrawn at every step with 621 objects in view");
-    check(p95 < 16, "N2: a cached step that retargets an arrow updates in under 16 ms (p95) with 621 objects in view");
+      return { runs, changed, cards: document.querySelectorAll("[data-oid]").length };
+    }, RETARGET_RUNS);
+    const p95s = result.runs.map((out) => percentile(out, 0.95));
+    const p95 = median(p95s);
+    console.log(`     621 objects, a variable retargeted each step: p95 of each run of 100 steps ${p95s.map((x) => x.toFixed(1)).join(", ")} ms, median ${p95.toFixed(1)} ms (${result.cards} cards, arrows changed in ${result.changed} of ${100 * RETARGET_RUNS} steps)`);
+    check(result.cards === 621 && result.changed === 100 * RETARGET_RUNS, "the retargeted arrow is redrawn at every step with 621 objects in view");
+    check(p95 < 16, "N2: a cached step that retargets an arrow updates in under 16 ms (median of the p95 of 5 runs) with 621 objects in view");
     await page.close();
   }
 
