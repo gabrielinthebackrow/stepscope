@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main window permissions. Reading and writing .py files: $HOME, plus every path the user picks in a dialog (the dialog plugin adds those to the fs scope). Window destroy: the close-request guard closes the window once unsaved tabs are handled.",
+  "description": "Main window permissions. Reading .py files: $HOME, plus every path the user picks in a dialog (the dialog plugin adds those to the fs scope). Saving goes through our own write_text_file_atomic command, not the plugin. Window destroy: the close-request guard closes the window once unsaved tabs are handled.",
   "windows": [
     "main"
   ],
@@ -13,15 +13,7 @@
     "store:default",
     "os:default",
     {
-      "identifier": "fs:allow-read-text-file",
-      "allow": [
-        {
-          "path": "$HOME/**"
-        }
-      ]
-    },
-    {
-      "identifier": "fs:allow-write-text-file",
+      "identifier": "fs:allow-read-file",
       "allow": [
         {
           "path": "$HOME/**"

@@ -224,7 +224,15 @@ export function EditorPane() {
             hideCursorInOverviewRuler: true,
             guides: { indentation: false },
           }}
-          onChange={(value) => editTab(tab.id, value ?? "")}
+          onChange={(value) => {
+            // The wrapper replaces this callback after it has switched the model: the tab captured by this render may be
+            // the previous one. The text belongs to the tab of the model that holds it (the model path is the tab id).
+            // Before onMount the emitting model is unknown: no tab may be guessed (undefined would match the first tab).
+            const uri = m?.editor.getModel()?.uri.toString();
+            if (!m || uri === undefined) return;
+            const owner = useApp.getState().tabs.find((t) => m.monaco.Uri.parse(t.id).toString() === uri);
+            if (owner) editTab(owner.id, value ?? "");
+          }}
           beforeMount={applyMonacoTheme}
           onMount={(editor, monaco) => {
             applyMonacoTheme(monaco);

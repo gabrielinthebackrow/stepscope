@@ -5,6 +5,7 @@ python -X utf8 -u run.py --db <run.sqlite> --root <dir> --entry <file.py> --limi
        [--single-file] -- <user arguments>
 """
 import argparse
+import hashlib
 import os
 import sqlite3
 import sys
@@ -31,6 +32,8 @@ def parse_args(argv):
     p.add_argument("--exclude", action="append", default=[])
     p.add_argument("--single-file", action="store_true",
                    help="trace only the entry file (root is its folder)")
+    p.add_argument("--entry-sha256", help="SHA-256 (hex) of the entry file as the UI verified it, "
+                   "without a byte order mark: any other content is not run")
     p.add_argument("user_args", nargs="*")
     return p.parse_args(argv)
 
@@ -68,10 +71,21 @@ def main():
         sys.exit(1)
 
 
+def entry_digest(data):
+    """SHA-256 of the source as the editor holds it: its text has no byte order mark."""
+    return hashlib.sha256(data[3:] if data.startswith(b"\xef\xbb\xbf") else data).hexdigest()
+
+
 def run(tracer, opts):
     try:
+        # The file is read once: what is checked, compiled and stored as the source are these bytes.
         with open(opts.entry, "rb") as f:
-            code = compile(f.read(), opts.entry, "exec")
+            data = f.read()
+        if opts.entry_sha256 is not None and entry_digest(data) != opts.entry_sha256.lower():
+            tracer.finish("source_changed")  # saved by someone else since the UI checked it: nothing runs
+            return
+        code = compile(data, opts.entry, "exec")
+        tracer.entry_source = data.decode("utf-8", "replace")
     except SyntaxError as e:
         tracer.finish("syntax_error", line=e.lineno, col=e.offset, message=e.msg)
         return

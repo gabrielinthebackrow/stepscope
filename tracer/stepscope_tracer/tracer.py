@@ -250,6 +250,7 @@ class Tracer:
         self.single = opts.single_file
         self.root = real(opts.root)
         self.entry = real(opts.entry)
+        self.entry_source = None  # the bytes that run.py compiled, decoded: the stored source of the entry
         self.excluded_paths = [real(os.path.join(opts.root, x)) for x in opts.exclude]
         self.excluded_names = set(DEFAULT_EXCLUDES)
         self.excluded_names.update(x for x in opts.exclude if "/" not in x and os.sep not in x)
@@ -373,11 +374,14 @@ class Tracer:
         file_id = self.file_ids.get(filename)
         if file_id is None:
             file_id = self.file_ids[filename] = len(self.file_ids)
-            try:
-                with open(filename, "rb") as f:
-                    source = f.read().decode("utf-8", "replace")
-            except OSError:
-                source = ""
+            if self.entry_source is not None and real(filename) == self.entry:
+                source = self.entry_source
+            else:
+                try:
+                    with open(filename, "rb") as f:
+                        source = f.read().decode("utf-8", "replace")
+                except OSError:
+                    source = ""
             self.store.add_file(file_id, filename, source)
         return file_id
 

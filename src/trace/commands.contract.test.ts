@@ -26,6 +26,7 @@ const ARGS: { [C in keyof Commands]: Record<keyof Commands[C]["args"], true> } =
   get_exceptions_at: { runId: true, steps: true },
   get_files: { runId: true },
   get_app_interpreter: {},
+  write_text_file_atomic: { path: true, text: true },
 };
 
 const RESERVED = ["list_interpreters", "pip_list", "pip_install"] as const;
@@ -74,6 +75,7 @@ const RESULT: { [C in keyof Commands]: string } = {
   get_exceptions_at: "ExceptionSummary[]",
   get_files: "TraceFile[]",
   get_app_interpreter: "string",
+  write_text_file_atomic: "null",
 };
 
 test("type level: the documented result names are the result types", () => {
@@ -92,6 +94,7 @@ test("type level: the documented result names are the result types", () => {
   expectTypeOf<Commands["get_exceptions_at"]["result"]>().toEqualTypeOf<ExceptionSummary[]>();
   expectTypeOf<Commands["get_files"]["result"]>().toEqualTypeOf<TraceFile[]>();
   expectTypeOf<Commands["get_app_interpreter"]["result"]>().toEqualTypeOf<string>();
+  expectTypeOf<Commands["write_text_file_atomic"]["result"]>().toEqualTypeOf<null>();
 });
 
 test("ipc.md lists exactly the commands, argument names and results of Commands", () => {

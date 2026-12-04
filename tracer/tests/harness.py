@@ -33,7 +33,7 @@ class Run:
 
     def __init__(self, tmp_path, files, entry="main.py", limit=0, preview=100,
                  primitives="inline", show_stdlib=False, exclude=(), single_file=False,
-                 user_args=(), file_size_limit=None):
+                 user_args=(), file_size_limit=None, entry_sha256=None):
         if isinstance(files, str):
             files = {entry: files}
         self.root = os.path.join(str(tmp_path), "proj")
@@ -51,6 +51,8 @@ class Run:
             cmd.append("--show-stdlib")
         if single_file:
             cmd.append("--single-file")
+        if entry_sha256 is not None:
+            cmd += ["--entry-sha256", entry_sha256]
         for x in exclude:
             cmd += ["--exclude", x]
         cmd += ["--"] + list(user_args)

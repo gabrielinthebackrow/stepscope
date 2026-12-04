@@ -65,6 +65,7 @@ class Range {
 }
 
 const model = {
+  uri: { toString: () => fake.path },
   getValueLength: () => fake.valueLength,
   getLineCount: () => fake.lineCount,
   getLineFirstNonWhitespaceColumn: () => 5,
@@ -73,7 +74,7 @@ const model = {
 
 const monaco = {
   Range,
-  Uri: { parse: (s: string) => s },
+  Uri: { parse: (s: string) => ({ toString: () => s }) },
   MarkerSeverity: { Error: 8 },
   editor: {
     GlyphMarginLane: LANE,

@@ -556,4 +556,22 @@ describe("go to step", () => {
     await act(async () => useApp.setState({ goToOpen: true }));
     expect(screen.getByText("Go to step (1 to 294)")).toBeInTheDocument();
   });
+  test("the step counter reserves the width of its longest label, so the scale does not change while seeking (review frontend#8)", async () => {
+    render(<Timeline />);
+    await startFixtureRun("recursion");
+    const total = 600_200;
+    const counter = (): HTMLElement => screen.getByTitle(/Go to step/);
+    const reserved = (): string => counter().style.minWidth;
+    const set = (cur: number) =>
+      act(async () => useApp.setState((s) => ({ run: s.run && { ...s.run, steps: total }, cur })));
+    await set(0);
+    const atStart = reserved();
+    const longest = `${total.toLocaleString("en")} / ${total.toLocaleString("en")}`;
+    // the reserved width is in characters of the monospaced counter, and covers the widest label
+    expect(Number(/^calc\((\d+)ch/.exec(atStart)?.[1])).toBeGreaterThanOrEqual(longest.length);
+    for (const at of [9, 99, 999, 9_999, 99_999, 460_753, total - 1]) {
+      await set(at);
+      expect(reserved(), `at step ${at + 1}`).toBe(atStart);
+    }
+  });
 });

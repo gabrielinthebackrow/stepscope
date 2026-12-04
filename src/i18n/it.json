@@ -1,7 +1,8 @@
 {
   "appName": "Stepscope",
   "errors": {
-    "needsTauri": "Le finestre di file e il salvataggio sono disponibili solo nell'app desktop."
+    "needsTauri": "Le finestre di file e il salvataggio sono disponibili solo nell'app desktop.",
+    "sourceEncoding": "{{path}} non è un sorgente Python UTF-8 (i byte non sono UTF-8 valido, oppure dichiara un'altra codifica). Stepscope ne cambierebbe i byte al salvataggio, quindi non lo apre."
   },
   "top": {
     "run": "Esegui",
@@ -32,6 +33,7 @@
       "ok": "Terminato",
       "exception": "Eccezione sollevata",
       "syntax_error": "Errore di sintassi",
+      "source_changed": "File cambiato su disco",
       "limit": "Fermato alla soglia di passi",
       "error": "Errore interno",
       "stopped": "Fermato",

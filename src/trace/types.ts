@@ -345,12 +345,19 @@ export interface RunConfig {
   show_stdlib: boolean;
   /** Directory names or root-relative paths. */
   exclude: string[];
+  /**
+   * SHA-256 (lowercase hex) of the UTF-8 text of the entry file that the UI verified. The tracer reads the file once
+   * and refuses any other content with `done{status: "source_changed"}` before running it. Leave it out to skip the check.
+   */
+  entry_sha256?: string;
 }
 
 export type DoneStatus =
   | "ok"
   | "exception"
   | "syntax_error"
+  /** The entry file is not the one that `RunConfig.entry_sha256` names: nothing ran, no steps. */
+  | "source_changed"
   | "limit"
   | "error"
   /** `stop_run` killed the process. */
@@ -419,6 +426,8 @@ export interface Commands {
   get_files: { args: { runId: RunId }; result: TraceFile[] };
   /** Absolute path of the app environment's Python: the default `RunConfig.interpreter`. */
   get_app_interpreter: { args: Record<never, never>; result: string };
+  /** Replaces the file at the absolute `path` with `text` whole or not at all: a failed save leaves the old file. */
+  write_text_file_atomic: { args: { path: string; text: string }; result: null };
 }
 
 /** Reserved names, not implemented yet. Shapes are defined when the feature lands. */

@@ -125,6 +125,9 @@ export function Timeline() {
 
   const live = run !== null && steps > 0;
   const atEnd = cur !== null && cur >= steps - 1;
+  // The counter is monospaced: reserve the width of its longest label ("total / total", at least the old 7 rem), so that the
+  // canvas, which takes the rest of the row, keeps its scale while the digits of the current step grow.
+  const reserved = Math.max(`${fmt(steps)} / ${fmt(steps)}`.length, 13);
 
   return (
     <div className="flex items-center gap-3 border-t border-border bg-surface px-3 py-2">
@@ -188,7 +191,8 @@ export function Timeline() {
       </div>
 
       <button
-        className="min-w-28 rounded-md px-2 py-1 text-right font-mono text-[12px] text-muted tabular-nums hover:bg-surface-2 disabled:hover:bg-transparent"
+        className="rounded-md px-2 py-1 text-right font-mono text-[12px] text-muted tabular-nums hover:bg-surface-2 disabled:hover:bg-transparent"
+        style={{ minWidth: `calc(${reserved}ch + 1rem)` }}
         disabled={!live}
         onClick={() => useApp.setState({ goToOpen: true })}
         title={t("timeline.goTo")}

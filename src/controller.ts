@@ -1,9 +1,10 @@
 // Actions that talk to the backend or to the file system. State lives in store.ts.
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import i18n from "@/i18n";
 import { activeTab, fileIdOf, isLive, useApp, type RunInfo, type Tab } from "@/store";
+import { readSourceFile, writeTextFileAtomic } from "@/fs";
+import { sha256Hex } from "@/lib/sha256";
 import { command, inTauri, isMock, startRun } from "@/trace/client";
 import type { Snapshot } from "@/trace/reconstruct";
 import { StateStore } from "@/trace/states";
@@ -103,7 +104,7 @@ function remember(path: string): void {
 async function load(path: string): Promise<void> {
   const known = get().tabs.find((t) => t.path === path);
   if (known) return activateTab(known.id);
-  const text = await readTextFile(path);
+  const text = await readSourceFile(path);
   const tab: Tab = { id: newId(), path, name: baseName(path), text, dirty: false, rev: 0, disk: text };
   set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
   remember(path);
@@ -149,7 +150,7 @@ export async function openRecent(path: string): Promise<void> {
 /** The text of the file on disk, or null if it is missing (ENOENT, or ERROR_PATH_NOT_FOUND on Windows). Any other failure throws. */
 async function readDisk(path: string): Promise<string | null> {
   try {
-    return await readTextFile(path);
+    return await readSourceFile(path);
   } catch (e) {
     if (/\(os error [23]\)/.test(String(e))) return null;
     throw e;
@@ -158,7 +159,8 @@ async function readDisk(path: string): Promise<string | null> {
 
 /** The file cannot be compared with the buffer (changed, or unreadable): nothing is written until the user decides. */
 function holdForConflict(id: string): null {
-  set({ conflict: id, closing: null, quitting: false });
+  // Only a tab that is still open can show the dialog: a late reply for a closed tab would leave a dead id that locks the UI.
+  if (get().tabs.some((t) => t.id === id)) set({ conflict: id, closing: null, quitting: false });
   return null;
 }
 
@@ -184,19 +186,29 @@ async function write(id: string, forceDialog: boolean, overwrite: boolean, live:
     let path = forceDialog ? null : tab.path;
     path ??= await save({ defaultPath: tab.name, filters: PY_FILTER });
     if (!path) return null;
+    // After every wait: the tab may have been closed (Don't save) or saved elsewhere meanwhile, and then this save is not wanted.
+    const stale = (): boolean => {
+      const now = get().tabs.find((t) => t.id === id);
+      return !now || (path === tab.path && now.path !== tab.path);
+    };
+    if (stale()) return null;
     if (!overwrite && path === tab.path) {
       let onDisk: string | null;
       try {
         onDisk = await readDisk(path);
       } catch (e) {
-        if (!live()) return null; // a launch that was cancelled or superseded reports nothing
+        if (!live() || stale()) return null; // a launch that was cancelled or superseded reports nothing
         report(e);
         return holdForConflict(id);
       }
+      if (stale()) return null;
       if (onDisk !== null && onDisk !== tab.disk) return live() ? holdForConflict(id) : null;
     }
     //NOTE: the file can still change between this check and the write; the window is a few milliseconds.
-    await writeTextFile(path, text);
+    await writeTextFileAtomic(path, text);
+    // A Save As to another path: the trace belongs to the text of the old path, and the file that Monaco shows is now another one.
+    // (A first save, of a tab with no path yet, belongs to the launch that asked for it: that one goes on.)
+    if (tab.path !== null && path !== tab.path) dropLaunchOf(id);
     // Clean only if no edit came after the text that was written.
     set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, path, name: baseName(path), disk: text, dirty: t.rev !== rev } : t)) }));
     remember(path);
@@ -231,7 +243,7 @@ export async function reloadTab(id: string): Promise<void> {
   const { path, rev } = before;
   const gen = ++reloadGen;
   try {
-    const text = await readTextFile(path);
+    const text = await readSourceFile(path);
     const now = get().tabs.find((t) => t.id === id);
     // Cancelled, edited or saved elsewhere meanwhile: the text read no longer belongs here.
     if (gen !== reloadGen || !now || now.path !== path || now.rev !== rev) return;
@@ -360,6 +372,11 @@ function onEvent(id: RunId, e: RunEvent): void {
     case "done":
       if (states) states.steps = e.steps;
       patchRun(id, { status: "done", done: e, steps: e.steps });
+      if (e.status === "source_changed") {
+        // The file was saved by someone else after the check: nothing ran. The user decides, as for any file conflict.
+        const entryTab = get().run?.id === id ? get().run?.entryTab : undefined;
+        if (entryTab && get().tabs.some((t) => t.id === entryTab)) holdForConflict(entryTab);
+      }
       if (get().cur === null && e.steps > 0) showFirst();
       void refreshMeta(id);
       break;
@@ -409,6 +426,7 @@ export async function run(): Promise<void> {
   try {
     let entry = tab.path ?? "";
     let source = tab.text;
+    let entrySha256: string | undefined;
     if (!isMock) {
       const saved = await prepareEntry(tab, live);
       if (!saved || !live()) return;
@@ -417,6 +435,8 @@ export async function run(): Promise<void> {
       if (!now || now.dirty) return;
       entry = saved;
       source = now.text;
+      // Python checks the file against this when it opens it: a save by someone else since the check above is refused.
+      entrySha256 = await sha256Hex(source);
     }
     stopPlay();
     const launch = ++epoch;
@@ -439,6 +459,7 @@ export async function run(): Promise<void> {
       primitives: "inline",
       show_stdlib: false,
       exclude: [],
+      entry_sha256: entrySha256,
     };
     // Events can arrive before start_run resolves: hold them until the run id is known.
     let id: RunId | null = null;
@@ -670,7 +691,7 @@ export function togglePlay(): void {
     playTimer = window.setTimeout(() => void tick(), 1000 / (BASE_RATE * speed));
   };
   if (cur !== null && cur >= current.steps - 1 && current.status === "done") {
-    void goTo(0).then(() => tick());
+    void goTo(0, "play").then(() => tick());
   } else {
     void tick();
   }
