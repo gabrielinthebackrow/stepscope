@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as ctl from "./controller";
 import "./i18n";
 import { TopBar } from "./components/TopBar";
-import { locksEditor, useApp } from "./store";
+import { fileIdOf, locksEditor, useApp } from "./store";
 import { command, startRun } from "./trace/client";
 import { backendFor, holdReplies, resetApp, startFixtureRun } from "./test-support";
 
@@ -1558,5 +1558,61 @@ describe("a late reply for a tab that is gone opens no dialog and writes nothing
     read.resolve("old");
     await saving;
     expect(writeTextFileAtomic).not.toHaveBeenCalled();
+  });
+});
+
+describe("Save As leaves no trace of the old path (review frontend#7)", () => {
+  test("a Save As to another path discards the trace of that tab, and reopening the original shows no arrow", async () => {
+    const b = await startFixtureRun("recursion");
+    const original = useApp.getState().tabs[0]?.path ?? "";
+    expect(useApp.getState().run).not.toBeNull();
+    vi.mocked(save).mockResolvedValueOnce("/p/copy.py");
+    expect(await ctl.saveTab("t1", true)).toBe("/p/copy.py");
+    const s = useApp.getState();
+    expect(s.tabs[0]).toMatchObject({ path: "/p/copy.py", dirty: false });
+    expect(s.run).toBeNull();
+    expect(s.snap).toBeNull();
+    expect(s.cur).toBeNull();
+    expect(closes(b)).toEqual([1]);
+    // the original reopens as a new tab with no run to draw arrows from
+    vi.mocked(readSourceFile).mockResolvedValue("# inserted\nx = 1\n");
+    await ctl.openPath(original);
+    expect(useApp.getState().run).toBeNull();
+    expect(fileIdOf(useApp.getState().run, original)).toBeUndefined();
+  });
+
+  test("a failed Save As keeps the trace and the old path", async () => {
+    const b = await startFixtureRun("recursion");
+    const original = useApp.getState().tabs[0]?.path;
+    vi.mocked(save).mockResolvedValueOnce("/p/copy.py");
+    vi.mocked(writeTextFileAtomic).mockRejectedValueOnce("disk full");
+    expect(await ctl.saveTab("t1", true)).toBeNull();
+    expect(useApp.getState().run).not.toBeNull();
+    expect(useApp.getState().tabs[0]?.path).toBe(original);
+    expect(closes(b)).toEqual([]);
+  });
+
+  test("a cancelled Save As dialog keeps the trace", async () => {
+    await startFixtureRun("recursion");
+    vi.mocked(save).mockResolvedValueOnce(null);
+    expect(await ctl.saveTab("t1", true)).toBeNull();
+    expect(useApp.getState().run).not.toBeNull();
+  });
+
+  test("a plain Save of the same path keeps the trace", async () => {
+    await startFixtureRun("recursion");
+    useApp.setState((s) => ({ tabs: s.tabs.map((t) => ({ ...t, text: "changed", dirty: true, rev: 1 })) }));
+    vi.mocked(readSourceFile).mockResolvedValue(useApp.getState().tabs[0]?.disk ?? "");
+    await ctl.saveTab("t1", false, true);
+    expect(useApp.getState().run).not.toBeNull();
+  });
+
+  test("Save As of another tab keeps the trace of the entry tab", async () => {
+    await startFixtureRun("recursion");
+    useApp.setState((s) => ({ tabs: [...s.tabs, { id: "other", path: "/p/o.py", name: "o.py", text: "o", dirty: false, rev: 0, disk: "o" }] }));
+    vi.mocked(save).mockResolvedValueOnce("/p/o2.py");
+    await ctl.saveTab("other", true);
+    expect(useApp.getState().tabs.find((t) => t.id === "other")?.path).toBe("/p/o2.py");
+    expect(useApp.getState().run).not.toBeNull();
   });
 });

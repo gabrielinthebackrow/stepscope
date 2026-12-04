@@ -206,6 +206,9 @@ async function write(id: string, forceDialog: boolean, overwrite: boolean, live:
     }
     //NOTE: the file can still change between this check and the write; the window is a few milliseconds.
     await writeTextFileAtomic(path, text);
+    // A Save As to another path: the trace belongs to the text of the old path, and the file that Monaco shows is now another one.
+    // (A first save, of a tab with no path yet, belongs to the launch that asked for it: that one goes on.)
+    if (tab.path !== null && path !== tab.path) dropLaunchOf(id);
     // Clean only if no edit came after the text that was written.
     set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, path, name: baseName(path), disk: text, dirty: t.rev !== rev } : t)) }));
     remember(path);
