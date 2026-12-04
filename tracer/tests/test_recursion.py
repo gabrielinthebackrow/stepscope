@@ -213,3 +213,67 @@ def test_a_recursion_that_ends_in_input_fails_at_the_native_depth(tmp_path, trac
                 break
     """}, replies=["Ada"] * 14)
     assert "first failure" in out and "ok 8" in out
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="before 3.11 the native run counts the sum call too and fails at 530")
+def test_a_warmed_recursion_through_sum_map_reaches_the_native_depth(tmp_path, trace_run):
+    out = same_as_native(tmp_path, trace_run, {"main.py": """
+        def walk(n):
+            return 1 + sum(map(walk, (n - 1,))) if n else 0
+        for n in range(25):
+            walk(n)
+        print(walk(530))
+    """})
+    assert out == "530\n"
+
+
+FIRST_FAILURE = """
+    import functools, sys
+    sys.setrecursionlimit(%d)
+    def w(n):
+        return %s
+    for n in range(25):  # warm: the interpreter specializes the calls
+        w(n)
+    ok, failing = 25, %d
+    while failing - ok > 1:
+        mid = (ok + failing) // 2
+        try:
+            w(mid)
+            ok = mid
+        except RecursionError:
+            failing = mid
+    print("first failure", failing)
+"""
+BUILTIN_RECURSIONS = {  # the builtins that the 3.11 interpreter counts even when warm
+    "max": (1000, "1 + max(w(c) for c in (n - 1,)) if n else 0", 700),
+    "any": (200, "any(map(w, (n - 1,))) if n else True", 250),
+    "reduce": (200, "functools.reduce(lambda a, c: a + w(c), (n - 1,), 1) if n else 0", 250),
+}
+
+
+@pytest.mark.parametrize("case", BUILTIN_RECURSIONS.values(), ids=BUILTIN_RECURSIONS.keys())
+def test_recursion_through_a_counted_builtin_fails_at_the_native_depth(tmp_path, trace_run, case):
+    limit, body, top = case
+    out = same_as_native(tmp_path, trace_run, {"main.py": FIRST_FAILURE % (limit, body, top)})
+    assert out.startswith("first failure ")
+
+
+def test_a_recursion_error_inside_builtin_calls_leaves_the_limit_as_natively(tmp_path, trace_run):
+    out = same_as_native(tmp_path, trace_run, {"main.py": """
+        def g(n):
+            print("", end="")
+            return 1 + sum(map(g, (n - 1,))) if n else 0
+        try:
+            g(10 ** 6)
+        except RecursionError:
+            print("too deep")
+        def p(n):
+            return 1 + p(n - 1) if n else 0
+        for n in range(990, 1200):
+            try:
+                p(n)
+            except RecursionError:
+                print("plain first failure", n)
+                break
+    """})
+    assert out.startswith("too deep\nplain first failure ")

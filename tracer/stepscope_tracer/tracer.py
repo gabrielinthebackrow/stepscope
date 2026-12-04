@@ -12,6 +12,11 @@ import threading
 import traceback
 import zlib
 
+try:
+    import ctypes
+except ImportError:  # no ctypes: every C level is charged, as before
+    ctypes = None
+
 from . import viewers
 from .encoder import NO_RET, Encoder
 
@@ -57,7 +62,12 @@ SUSPEND_OPS = RETURN_OPS | _ops("YIELD_VALUE", "YIELD_FROM", "SEND", "RESUME", "
 GENERATOR_FLAGS = (inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR
                    | inspect.CO_ITERABLE_COROUTINE)
 REARM_DEPTH = 100
+COUNT_C_CALLS = sys.version_info[:2] == (3, 11) and ctypes is not None
+BUILTIN_FUNCTION = type(len)
+METH_FASTCALL = 0x80  # the flags of a builtin function: VARARGS 1, NOARGS 4, O 8, FASTCALL 0x80, METHOD 0x200
+METH_CALLING = 0x1 | 0x4 | 0x8 | METH_FASTCALL | 0x200
 RECURSION_HEADROOM = 100
+PROFILE_ROOM = 10  # 3.11: interpreter levels that the profile hook needs below its limit
 PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__)) + os.sep
 DEFAULT_EXCLUDES = (".venv", "venv", "env", "site-packages", "__pycache__")
 
@@ -91,6 +101,21 @@ def brief(o):
     except ValueError:  # huge int
         s = "<int>"
     return s[:100]
+
+
+def uncounted(f):
+    """3.11: 1 if the interpreter does not count the call of builtin function f once specialized, else 0.
+
+    Only a METH_FASTCALL builtin (with or without keywords: sum, sorted, print) is called directly.
+    METH_O (any, all), METH_VARARGS (max, min, reduce) and the others keep their count.
+    The flags are read from the PyMethodDef of the PyCFunctionObject: the header, then m_ml.
+    """
+    if type(f) is not BUILTIN_FUNCTION:
+        return 0
+    size = ctypes.sizeof(ctypes.c_void_p)
+    ml = ctypes.c_void_p.from_address(id(f) + 2 * size).value
+    flags = ctypes.c_int.from_address(ml + 2 * size).value  # ml_name, ml_meth, ml_flags
+    return int(flags & METH_CALLING == METH_FASTCALL)
 
 
 def traceback_text(tb, t, message, source=False, extra=""):
@@ -254,6 +279,10 @@ class Tracer:
         real_set(self.max_depth + RECURSION_HEADROOM)
         self.call_depth = 0  # of the frame global_trace is looking at
         self.base = None  # before 3.12: the interpreter's depth minus the program's, in global_trace
+        self.rearm = False  # the profile hook turns tracing back on after an overflow
+        self.c_levels = 0  # 3.11: METH_FASTCALL builtin functions running, which the interpreter does not charge once specialized
+        if COUNT_C_CALLS:
+            sys.setprofile(self._profile)
         self.frames_below = None  # Python frames under the program's module frame (run.py)
 
         def setrecursionlimit(n):
@@ -301,8 +330,13 @@ class Tracer:
                 start = text.index("depth ") + 6
                 depth = int(text[start:text.index(":", start)])
             if self.base is None:
-                self.base = depth - 1
-            return depth - self.base
+                self.base = depth - 1 - self.c_levels
+            virtual = depth - self.base - self.c_levels
+            if COUNT_C_CALLS and depth > self.max_depth + RECURSION_HEADROOM - PROFILE_ROOM:
+                # The levels that are not charged took the interpreter to its own limit before the
+                # program's. Stop here: an overflow in the profile hook removes it and loses c_levels.
+                return max(virtual, self.max_depth + 1)
+            return virtual
         stack = self.stack
         top = stack[-1].frame if stack else None
         n = 0
@@ -354,7 +388,7 @@ class Tracer:
         if depth > self.max_depth:
             # The program reached its recursion limit. Raising from a trace function
             # switches tracing off, so the profile hook turns it back on.
-            sys.setprofile(self._rearm)
+            self._arm()
             raise RecursionError("maximum recursion depth exceeded")
         ok = self.user_cache.get(filename)
         if ok is None:
@@ -413,15 +447,26 @@ class Tracer:
         If CPython then switches tracing off, the profile hook re-arms it.
         """
         try:
-            sys.setprofile(self._rearm)
+            self._arm()
         except RecursionError:
             pass
 
-    def _rearm(self, frame, event, arg):
-        if sys.gettrace() is None:
-            sys.settrace(self.global_trace)
-        elif len(self.stack) < REARM_DEPTH:
-            sys.setprofile(None)
+    def _arm(self):
+        self.rearm = True
+        sys.setprofile(self._profile)
+
+    def _profile(self, frame, event, arg):
+        """3.11: count the builtin functions that run (c_levels). While armed: turn tracing back on."""
+        if COUNT_C_CALLS and event == "c_call":
+            self.c_levels += uncounted(arg)
+        elif COUNT_C_CALLS and (event == "c_return" or event == "c_exception"):
+            self.c_levels -= uncounted(arg)
+        elif self.rearm:
+            if sys.gettrace() is None:
+                sys.settrace(self.global_trace)
+            elif len(self.stack) < REARM_DEPTH:
+                self.rearm = False
+                sys.setprofile(self._profile if COUNT_C_CALLS else None)
 
     def _sync(self, frame):
         """Drop entries of frames that exited while tracing was off (overflow recovery)."""
