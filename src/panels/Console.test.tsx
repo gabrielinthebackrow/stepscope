@@ -288,7 +288,8 @@ describe("a very long output (review frontend#12)", () => {
     expect(pageCalls()).toBeGreaterThan(mark);
     expect(container.querySelectorAll("[data-line]").length).toBeGreaterThan(0);
     expect(useApp.getState().error).toBeNull();
-  }, 20_000);
+    // About 4 s alone and 11 s with three suites at once on the VPS: the timeout leaves room for the lanes' load.
+  }, 60_000);
 });
 
 /**
