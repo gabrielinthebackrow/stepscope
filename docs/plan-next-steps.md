@@ -158,3 +158,39 @@ Open on purpose, documented in `docs/known-issues.md` (do not chase; stability f
 - A card that outgrows its room, or whose size swings across its home size, moves itself and returns when the step is shown again.
 - The layout memory is not bounded (positions for the whole trace); the cache of states is not bounded by bytes (frontend#17, step 8).
 - Fit shows a long chain or a deep tree whole but small.
+
+## Phase D object graph: status and candidates
+
+Closed: D1, D2, D3.1, D3.2, D3.3, D3.4, D3.5, D3.6, D3.7, D3.8, D3.9, D4, D5, D6, D7, D8, D9. All points closed.
+
+Minor findings:
+
+- Tests: the random-forest test (300 seeded forests, no overlap, `child.row >= parent.row`, `child.col === parent.col + parent.w`) was dropped with the crossing checks in D1; restore it without `routeClear` (`src/viz/layout.test.ts`). The D1 test does not check that a child takes the first free row.
+- Docs: TDD 6.2 "(una riga)" and the known-issues chain entry overclaim: in 44 of 8,207 chain arrows of random heaps (lists before a linked chain) no corridor exists and the arrow curves over a list. Limit the wording to chains built step by step.
+- Docs: `docs/known-issues.md:53` gives "19 items, then 20" as the swinging example; with int items 19 and 20 share a slot. Use 14/18 or 15/16.
+- Docs: `docs/known-issues.md:52` still says an opened `<details>` is drawn over its neighbours; since D6 the attributes open in the `Inspector`.
+- Docs: the TDD 6.2 clause on swinging cards ("salta a ogni passo che oscilla") was not asked for; drop it or keep it. TDD 6.2 line 310 ("le frecce verso corsie successive" may cross) and the `cur` notes in known-issues and browser-check section 7 are stale after D8 (`cur` now has 0 crossings).
+- Docs: the plan's frontend#17 still lists layout retention as a problem (`layout.ts:9-10, 102`); mark it as by design (TDD 6.2, known-issues "Layout memory is not bounded").
+- Docs: the "Open on purpose ... do not chase" list includes items that Step 8 plans to fix (`cur` into a chain, Fit readability, cache by bytes), and omits arrows between items of a sequence that wraps at 32 columns. The D7 line "median p95 about 12.7 ms against 16 before 23 ms" is garbled; write one before/after pair. "Section 1d" is ambiguous (two sections carry that label).
+- Config: `vite.config.ts` has `testTimeout: 30_000`, outside D1; it can hide slow jsdom heap tests. Use per-test timeouts on the big-heap tests or treat it as a separate change.
+- Code: `src/viz/Viz.tsx:309` has a stale comment ("Only the children of an instance or a class have a free gap on their left"); say "may have a free line beside them". `Viz.tsx:333` says both effects run only when `boxKey` changes; only the ResizeObserver effect does.
+- Code: `Viz.tsx` measures arrows twice in one commit when a step changes a reference inside an object (`shape` effect and `drawn` effect). Skip the second when `shape` changed. The result is correct; N2 passes.
+- Code: `Viz.tsx:302` `if (!card && box)`: when culling removed the target card the arrow falls back to a curve that crosses visible cards (60 named lists, 100% zoom, from step 38). Likely fix: drop `&& box`. Not covered by browser-check, which Fits.
+- Code: `Viz.tsx:267` says each arrow gets its own vertical line, but `n % 7` cycles and arrows to the same row in different lanes share a horizontal segment (14 shared pairs in a 30-list trace). Fix the comment or the spacing.
+- Code: `layout.ts:183` `for (const oid of placed.size < present.length ? present : [])` hides a condition; write `if (...) { for ... }`.
+- Tests: the D3.2 `cellsTaken` helper counts `Set.prototype.add` calls, so it passes with 0 if cells stop being stored in a `Set`; add `expect(added).toBeGreaterThan(0)`.
+- Tests: D3.4 memory test uses a `recursion` fixture with one slot per object; add a fixture with a grown or moved card to back "memory grows with distinct slots". The known-issues test only checks "whole trace" and `\d+ MB`.
+- Tests: the backward checks of D3.5 (`Viz.test.tsx:536-543`, browser-check section 9) pass even if layout memory is wiped. Use a state whose step-0 position differs from a fresh placement. The comment says "Home" but the move is one step back; the `left` assertion cannot fail there.
+- Tests: `reaches` has an untested clause (line outside the source and target cards). The culling test pins `MARGIN` only between about 250 and 400; growth factor 1.55 passes because widths are rounded to cells.
+- Tests: `RETARGET_RUNS = 5` is hard-coded in the label (`browser-check.mjs:309`), the TDD sentence and a comment; build the label from `${RETARGET_RUNS}`. The fourth test in `scripts/stats.test.ts` is a source-text regex over a 4000-character window.
+- Tests: `src/viz/docs.test.ts` is brittle: exact Italian phrases, a narrow regex, `sources()` also reads `docs.test.ts` itself, a no-op `(?! is not)` lookahead (use `not.toContain`), single-word names skipped, the header comment is out of date. D9 checks titles and names only, not section numbers or figures.
+- Tests: `src/viz/size.test.ts` hard-codes `BOX_FRAME` (14) though it is exported; one test restates the implementation, and "a key longer than its column wraps" passes without the fix. The real D4 test is browser-check section 10. `size.ts:84` caps the key column at half the card, so dicts with long keys and short values get narrower and taller; the estimate can run one line large.
+- Tests: D5 test goes backwards only with Go to step, never ArrowLeft from a wide step to a narrow one.
+- Tests: D6 section 8b uses the same `attrs` for both namespaces, so a panel stuck on the first object passes; use different field names. No test closes the inspector on a new run (`Viz.tsx:113-115`) or covers the wheel guard (`Viz.tsx:313`). The inspector is fixed at top right and not tied to the card; the card's "Attributes" button has no selected style. Confirm the placement with the user.
+- Tests: the D7 arrow check only asserts that the arrow changed, not where it ends; check the arrow end against the target card rect. Section 1d p95 (about 12.7 ms) has a small margin against 16 ms and can fail on a loaded machine.
+- Tests: the D8 section 6b says "no card moves" but compares no positions; `route.test.ts` "first lane" really tests column 0.
+
+Candidates (outside the list):
+
+- `ObjectBox` memo comparator (`objects.tsx:368`) omits `onInspect`, and `inspect` (`Viz.tsx:115`) closes over `runId`. Safe today only because `controller.ts:430` clears `snap` and `run` together; add a comment or make `inspect` independent of `runId`.
+- The inspector (`absolute top-3 right-3 w-80 z-10`) can cover an "Attributes" button in a large heap until the user pans or closes it; not tested.
