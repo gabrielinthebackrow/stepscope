@@ -684,9 +684,10 @@ describe("arrows follow their dots (F25, review frontend#13)", () => {
     const { container } = showState(node);
     await act(async () => undefined);
     const d = [...container.querySelectorAll<SVGPathElement>("path.arrow")].map((p) => p.getAttribute("d") ?? "").find((x) => x.startsWith("M100.5,50.5"));
-    const m = /^M100\.5,50\.5 H(\S+) Q(\S+),50\.5 \S+ V(\S+) Q\S+ (\S+),215 H83$/.exec(d ?? "");
-    expect(m, d).not.toBeNull();
-    expect(Number(m?.[2])).toBeGreaterThan(82); // right of both cards
+    // D3.5: the exact x of the line: the right edge of the column of the cards, in the gap (the stubbed rects only place the dot and the target)
+    const slot = slotOf(1);
+    const x = (slot.col + slot.w) * UNIT_W - GAP_X / 2;
+    expect(d).toBe(`M100.5,50.5 H${x - 6} Q${x},50.5 ${x},56.5 V209 Q${x},215 ${x - 6},215 H83`);
   });
 
   test("an arrow from an item of a list to a card on its right stays a curve (the gap right of a list is not kept free)", async () => {
@@ -924,6 +925,32 @@ describe("a big heap draws only what is in view (review frontend#13)", () => {
     expect(shown).not.toContain(1);
     expect(shown).toContain(300);
     expect(shown.length).toBeLessThan(400);
+  });
+
+  test("D3.5: a card 200 px outside the viewport is in the DOM and one 400 px outside is not (margin 300 px)", async () => {
+    const state: State = {
+      frames: [frame(Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`v${i}`, { r: i + 1 }])))],
+      heap: Object.fromEntries(Array.from({ length: 100 }, (_, i) => [String(i + 1), list(1)])),
+    };
+    stub.viewport = { w: 800, h: 500 };
+    stub.world = { w: 100, h: 50 }; // fits: 100%
+    const { container } = show(snap(state, 0));
+    await settleFrame();
+    const view = transform(container);
+    expect(view.k).toBe(1);
+    const slots = layout(state, new Map());
+    // distance of the top of a card below the bottom edge of the viewport
+    const below = (oid: number): number => slotXY(slots.get(oid) as never).y + view.y - stub.viewport.h;
+    const oids = [...slots.keys()];
+    const near = oids.find((o) => below(o) >= 200);
+    const far = oids.find((o) => below(o) >= 400);
+    expect(near).toBeDefined();
+    expect(far).toBeDefined();
+    expect(below(near as number)).toBeLessThan(250);
+    expect(below(far as number)).toBeLessThan(500);
+    const shown = drawn(container);
+    expect(shown).toContain(near);
+    expect(shown).not.toContain(far);
   });
 
   const chain = (n: number): State => ({

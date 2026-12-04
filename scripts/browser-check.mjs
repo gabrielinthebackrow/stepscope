@@ -677,15 +677,15 @@ try {
     await page.waitForTimeout(200);
     const rows = await page.evaluate(() => {
       const own = document.querySelector('[data-oid="1"]');
-      const tds = [...own.querySelectorAll("tr td:first-child")];
-      const covered = tds.filter((td) => {
+      const cells = [...own.querySelectorAll("tr td")];
+      const covered = cells.filter((td) => {
         const r = td.getBoundingClientRect();
         return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("[data-oid]") !== own;
       });
-      return { rows: tds.length, covered: covered.length };
+      return { rows: own.querySelectorAll("tr").length, cells: cells.length, covered: covered.length };
     });
-    console.log(`     opened SimpleNamespace next to a list: ${rows.rows} attribute rows, ${rows.covered} covered`);
-    check(rows.rows === 7 && rows.covered === 0, "no attribute row of an opened opaque object is covered by another card");
+    console.log(`     opened SimpleNamespace next to a list: ${rows.rows} attribute rows, ${rows.cells} cells, ${rows.covered} covered`);
+    check(rows.rows === 7 && rows.cells === 14 && rows.covered === 0, "no cell (name or value) of an attribute row of an opened opaque object is covered by another card");
     // Closed again, it stops covering: its slot is no longer raised and the list beside it is on top where they meet.
     await page.locator('[data-oid="1"] summary').click();
     await page.waitForTimeout(200);

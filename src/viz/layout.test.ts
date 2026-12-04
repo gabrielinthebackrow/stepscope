@@ -4,8 +4,9 @@ import { describe, expect, test } from "vitest";
 import { fixtures } from "@/trace/fixtures";
 import { FixtureTrace } from "@/trace/mock";
 import { reconstruct, type Snapshot } from "@/trace/reconstruct";
-import type { State, Value } from "@/trace/types";
+import type { HeapObject, State, Value } from "@/trace/types";
 import { diffStates } from "./diff";
+import { BOX_MAX_W, estimate } from "./size";
 import { COLS, extent, GAP_X, GAP_Y, LANE_ROWS, layout, slotXY, UNIT_H, UNIT_W, type Memory, type Slot } from "./layout";
 
 function allSnapshots(name: string): Snapshot[] {
@@ -188,6 +189,41 @@ describe("layout", () => {
     const after = layout({ frames: [frame], heap: heapOf(4, 2) }, memory);
     expect(after.get(1)).toEqual(before.get(1));
     for (const oid of [2, 3, 4]) expect(after.get(oid)).toEqual(before.get(oid));
+  });
+
+  describe("D3.5: the room a card asks for", () => {
+    const frame = { fid: 1, name: "<module>", file_id: 0, line: 1, vars: { a: { r: 1 } } };
+    const widthOf = (obj: HeapObject): number => layout({ frames: [frame], heap: { "1": obj } }, new Map()).get(1)?.w ?? 0;
+    const cells = (px: number): number => Math.ceil((px + GAP_X) / UNIT_W);
+    const items = (n: number): Value[] => Array.from({ length: n }, (_, i) => ({ v: 1000 + i }));
+    const seq = (k: "list" | "tuple" | "set" | "frozenset", n: number): HeapObject => ({ k, items: items(n), len: n }) as HeapObject;
+    const dict = (n: number): HeapObject => ({ k: "dict", entries: items(n).map((v, i) => [{ v: 100 + i }, v] as [Value, Value]), len: n }) as HeapObject;
+
+    for (const k of ["list", "tuple", "set", "frozenset"] as const) {
+      test(`${k}: a sequence wider than the minimum room keeps half its width again to grow into (factor 1.5)`, () => {
+        for (const n of [5, 6, 7]) {
+          const obj = seq(k, n);
+          const px = estimate(obj).w;
+          expect(px).toBeGreaterThan(5 * UNIT_W);
+          expect(px * 1.5).toBeLessThan(BOX_MAX_W);
+          expect(widthOf(obj), `${n} items`).toBe(cells(px * 1.5));
+        }
+      });
+      test(`${k}: a short sequence keeps at least 5 cells of room`, () => {
+        expect(estimate(seq(k, 1)).w).toBeLessThan(5 * UNIT_W);
+        expect(widthOf(seq(k, 1))).toBe(cells(5 * UNIT_W));
+      });
+    }
+
+    test("a dict and an instance get no room to grow: exactly the width of their content", () => {
+      const d = dict(6);
+      expect(estimate(d).w).toBeGreaterThan(2 * UNIT_W);
+      expect(widthOf(d)).toBe(cells(estimate(d).w));
+      const small = dict(1);
+      expect(widthOf(small)).toBe(cells(estimate(small).w));
+      const inst: HeapObject = { k: "instance", cls: "P", attrs: { x: { v: 1 } } };
+      expect(widthOf(inst)).toBe(cells(estimate(inst).w));
+    });
   });
 
   test("a list of 2 items with a reached list on its right takes 4 items in place", () => {
