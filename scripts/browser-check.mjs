@@ -10,6 +10,7 @@
 //   7. linked lists and trees of instances: no overlap, no arrow over a card (but `cur` into a chain, deferred);
 //   8. an opened attribute list is drawn over its neighbours;
 //   9. a card that moved to grow returns to its place at a step seen before.
+//   10. the step counter does not change the scale of the timeline while seeking (review frontend#8).
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -722,6 +723,39 @@ try {
     const back = await top();
     console.log(`     card top: ${first} at step 0, ${grown} grown, ${back} when it shrinks again`);
     check(grown !== first && back === first, "a card that moved to grow returns to its place when its step is shown again");
+    await page.close();
+  }
+  // 10. The step counter does not change the scale of the timeline while seeking (review frontend#8): on 600,200 steps two
+  // clicks at one point select the same step, and the canvas keeps its width while the digits of the counter grow.
+  {
+    const page = await openState(
+      browser,
+      served.url,
+      `const state = { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { a: { r: 1 } } }], heap: { "1": { k: "list", items: [{ v: 0 }], len: 1 } } };
+       return { states: Array.from({ length: 600200 }, () => state) };`,
+    );
+    await page.waitForFunction(() => /\/ 600[.,]200/.test(document.querySelector('[title^="Go to step"]')?.textContent ?? ""), null, { timeout: 60000 });
+    const canvas = page.locator('[aria-label="Timeline"]');
+    const measure = async () => ({
+      width: await canvas.evaluate((c) => c.getBoundingClientRect().width),
+      counter: await page.locator('[title^="Go to step"]').textContent(),
+    });
+    await page.keyboard.press("Home");
+    const box = await canvas.boundingBox();
+    const x = box.x + box.width * 0.75;
+    const y = box.y + box.height / 2;
+    const before = await measure();
+    await page.mouse.click(x, y);
+    await page.waitForTimeout(300);
+    const first = await measure();
+    await page.mouse.click(x, y);
+    await page.waitForTimeout(300);
+    const second = await measure();
+    console.log(`     canvas ${before.width} px at ${before.counter}, ${first.width} px at ${first.counter}, ${second.width} px at ${second.counter}`);
+    check(
+      before.width === first.width && first.width === second.width && first.counter === second.counter,
+      "two clicks at one point of a 600,200-step timeline: same width of the canvas, same step",
+    );
     await page.close();
   }
 } finally {
