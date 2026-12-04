@@ -1062,6 +1062,37 @@ async fn shutdown_rejects_starts_in_flight_and_queued() {
     assert!(!folder.exists());
 }
 
+#[tokio::test]
+async fn a_start_rejected_by_shutdown_does_not_recreate_the_cache_folder() {
+    let (h, id, mut events) =
+        run_fake("hello()\nc = make_db(3)\nsend(t='progress', steps=3)\ntime.sleep(300)\n").await;
+    events.until(is_progress).await;
+    let run = h.runner.get(id).unwrap();
+    // A read in flight keeps the retirement of the previous run, and so the new start, waiting.
+    let (held, release) = std::sync::mpsc::channel::<()>();
+    let (started_tx, started) = tokio::sync::oneshot::channel();
+    let mut started_tx = Some(started_tx);
+    let reader = tokio::spawn(async move {
+        run.query(move |_, _| {
+            started_tx.take().unwrap().send(()).unwrap();
+            release.recv().unwrap();
+            Ok(())
+        })
+        .await
+    });
+    started.await.unwrap();
+    let steps = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        h.runner.shutdown().await;
+        held.send(()).unwrap();
+    };
+    let (second, ()) = tokio::join!(h.runner.start(h.config("x = 1\n"), |_| {}), steps);
+    assert!(second.is_err(), "{second:?}");
+    reader.await.unwrap().unwrap();
+    let folder = h.dir.path().join("runs").join(std::process::id().to_string());
+    assert!(!folder.exists(), "the rejected start recreated {folder:?}");
+}
+
 /// Starts a sleeping Python that is not in the process group (`start_new_session`), or that
 /// is an orphan of a launcher that already exited. Both write their pid.
 fn detached_program(root: &Path) -> String {

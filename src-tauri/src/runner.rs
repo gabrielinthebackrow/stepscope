@@ -657,9 +657,10 @@ impl Runner {
             previous.retire().await;
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let dir = self.runs_dir.join(std::process::id().to_string());
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let db = dir.join(format!("{id}.sqlite"));
+        let db = self
+            .runs_dir
+            .join(std::process::id().to_string())
+            .join(format!("{id}.sqlite"));
         drop(self.launch_gate.lock().await);
 
         if let Some(mut child) = self.launch(ticket, id, &cfg, db, env, emit)? {
@@ -685,6 +686,11 @@ impl Runner {
         let tag = tag.as_str();
         let mut life = self.life.lock().unwrap();
         life.admit(ticket)?;
+        // Created under the lock that shutdown takes before it removes the folder, and only once admitted:
+        // a start that is rejected leaves nothing behind.
+        if let Some(dir) = db.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
         let mut reap = None;
         let run = match env.and_then(|()| self.spawn(cfg, &db, tag)) {
             Err(message) => failed_run(db, emit, message),
