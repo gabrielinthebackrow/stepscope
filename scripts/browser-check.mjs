@@ -353,6 +353,73 @@ try {
     await page.close();
   }
 
+  // 1d. N2 on a 30 x 40 grid of single-entry dicts (1,200 cards, most of them mounted after Fit) when one variable retargets
+  // at every step (`selected = grid[0][n % 40]`): the heap does not change, so the slots and every card stay, and only the
+  // arrows that the retarget touches are measured again (D7). Three passes of 100 steps, no `get_steps` call while timed.
+  {
+    const page = await openState(
+      browser,
+      served.url,
+      `const heap = { "1": { k: "list", items: Array.from({ length: 30 }, (_, i) => ({ r: 2 + i })), len: 30 } };
+       let oid = 32;
+       for (let i = 0; i < 30; i++) heap[String(2 + i)] = { k: "list", items: Array.from({ length: 40 }, () => ({ r: oid++ })), len: 40 };
+       for (let o = 32; o < oid; o++) heap[String(o)] = { k: "dict", entries: [[{ v: "k" }, { v: o }]], len: 1 };
+       const states = Array.from({ length: 140 }, (_, n) => ({
+         frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { grid: { r: 1 }, selected: { r: 32 + (n % 40) } } }],
+         heap,
+       }));
+       return { states };`,
+    );
+    await page.getByRole("button", { name: "Fit to window" }).click();
+    await page.waitForTimeout(400);
+    const result = await page.evaluate(async (RUNS) => {
+      const key = (k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+      const settle = () =>
+        new Promise((r) => {
+          const c = new MessageChannel();
+          c.port1.onmessage = r;
+          c.port2.postMessage(0);
+        });
+      const arrows = () => [...document.querySelectorAll("path.arrow")].map((p) => p.getAttribute("d")).join("|");
+      key("Home");
+      await new Promise((r) => setTimeout(r, 200));
+      for (let i = 0; i < 100; i++) { // a first pass fills the cache
+        key("ArrowRight");
+        await settle();
+      }
+      const calls = () => window.__calls?.get_steps ?? 0;
+      const reads = calls();
+      const runs = [];
+      const steps = [];
+      let changed = 0;
+      for (let run = 0; run < RUNS; run++) {
+        key("Home");
+        await new Promise((r) => setTimeout(r, 300));
+        const out = [];
+        for (let i = 0; i < 100; i++) {
+          const before = arrows();
+          const t0 = performance.now();
+          key("ArrowRight");
+          await settle();
+          void document.body.offsetHeight;
+          out.push(performance.now() - t0);
+          if (arrows() !== before) changed++;
+          await new Promise((r) => setTimeout(r, 0));
+        }
+        runs.push(out);
+        steps.push(document.body.textContent.includes("101 / 140"));
+      }
+      return { runs, changed, steps, reads: calls() - reads, cards: document.querySelectorAll("[data-oid]").length };
+    }, 3);
+    const p95s = result.runs.map((out) => percentile(out, 0.95));
+    const p95 = median(p95s);
+    console.log(`     30 x 40 grid, a variable retargeted each step: p95 of each run of 100 steps ${p95s.map((x) => x.toFixed(1)).join(", ")} ms, median ${p95.toFixed(1)} ms (${result.cards} cards, arrows changed in ${result.changed} of 300 steps, ${result.reads} get_steps calls)`);
+    check(result.cards > 1000 && result.changed === 300 && result.steps.every(Boolean), "the 30 x 40 grid is mounted, the retargeted arrow is redrawn at every step and each pass ends at step 101");
+    check(result.reads === 0, "no get_steps call while the cached steps of the 30 x 40 grid are timed");
+    check(p95 < 16, "N2: a cached step that retargets an arrow updates in under 16 ms (median of the p95 of 3 passes) with a 30 x 40 grid in view");
+    await page.close();
+  }
+
   // 2. A drag over the timeline.
   {
     const page = await open(browser, served.url, "recursion");

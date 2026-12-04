@@ -188,8 +188,12 @@ export function Viz() {
     requestAnimationFrame(fit);
   }, [snap, runId, fit]);
 
-  // Arrows: measure the dots and the boxes in world coordinates. The track offsets come first.
-  const measure = useCallback(() => {
+  // Paths of the arrows that start in a card, as last measured, by dot. A step that moves no card and changes no object keeps
+  // them: only the arrows that start in a frame (the variables) are measured again (D7).
+  const known = useRef(new Map<Element, string>());
+  // Arrows: measure the dots and the boxes in world coordinates. The track offsets come first. With `reuse`, the arrows of
+  // the dots in cards keep their last path.
+  const measure = useCallback((reuse: boolean) => {
     const w = world.current;
     if (!w) return;
     const wr = w.getBoundingClientRect();
@@ -229,7 +233,16 @@ export function Viz() {
       return line === undefined ? undefined : x0 + line * UNIT_W - GAP_X / 2;
     };
     const out: Arrow[] = [];
+    const last = known.current;
+    const next = new Map<Element, string>();
     w.querySelectorAll<HTMLElement>("[data-to]").forEach((dot) => {
+      const card = dot.closest<HTMLElement>("[data-oid]");
+      const cached = reuse && card ? last.get(dot) : undefined;
+      if (cached !== undefined) {
+        next.set(dot, cached);
+        out.push({ d: cached, active: selKey !== null && dot.dataset.sel === selKey });
+        return;
+      }
       const oid = dot.dataset.to ?? "";
       const box = boxes.get(oid);
       let to: DOMRect;
@@ -244,13 +257,15 @@ export function Viz() {
         const px = estimate(obj);
         to = new DOMRect(heapAt.x + x, heapAt.y + y, px.w, px.h);
       }
-      const card = dot.closest<HTMLElement>("[data-oid]");
       const from = rel(dot);
       // Only the children of an instance or a class have a free gap on their left (TDD 6.2); items of a sequence do not.
       const kind = card ? geometry.current.heap?.[card.dataset.oid ?? ""]?.k : undefined;
       const column = card && (kind === "instance" || kind === "class") ? rel(card) : undefined;
-      out.push({ d: arrowPath(from, to, card === box, column, column ? corridorOf(Number(card?.dataset.oid), Number(oid), heapAt.x) : undefined), active: selKey !== null && dot.dataset.sel === selKey });
+      const d = arrowPath(from, to, card === box, column, column ? corridorOf(Number(card?.dataset.oid), Number(oid), heapAt.x) : undefined);
+      if (card) next.set(dot, d);
+      out.push({ d, active: selKey !== null && dot.dataset.sel === selKey });
     });
+    known.current = next;
     out.sort((a, b) => Number(a.active) - Number(b.active));
     // The same arrows again (most steps move none): keep the state, so React does not draw 600 paths for nothing.
     setArrows((old) => (old.length === out.length && old.every((o, i) => o.d === out[i]?.d && o.active === out[i]?.active) ? old : out));
@@ -275,32 +290,40 @@ export function Viz() {
   }, [shown, heap, fids]);
   // Reading the position of 600 dots forces a layout, which is most of the cost of a step: it is done only when
   // something that moves an arrow changed. A size change (a value that gets wider) is reported by the observer below.
-  const shape = useMemo(() => {
+  const refsShape = useMemo(() => {
     if (!snap) return "";
-    const refs = snap.state.frames.map((f) => `${f.fid}:${Object.entries(f.vars).map(([n, v]) => `${n}=${"r" in v ? v.r : ""}`).join(",")}`);
-    const cards = Object.entries(snap.state.heap).map(([oid, obj]) => {
-      const at = slots?.get(Number(oid));
-      return `${oid}@${at?.row},${at?.col}>${where(obj)}`;
-    });
-    return `${refs.join(";")}|${cards.join(";")}`;
+    return snap.state.frames.map((f) => `${f.fid}:${Object.entries(f.vars).map(([n, v]) => `${n}=${"r" in v ? v.r : ""}`).join(",")}`).join(";");
+  }, [snap]);
+  const cardsShape = useMemo(() => {
+    if (!snap) return "";
+    return Object.entries(snap.state.heap)
+      .map(([oid, obj]) => {
+        const at = slots?.get(Number(oid));
+        return `${oid}@${at?.row},${at?.col}>${where(obj)}`;
+      })
+      .join(";");
   }, [snap, slots]);
+  // What the last measure saw. The paths of the arrows from cards are kept when the cards (their places and the structure of
+  // what they hold), the set of cards drawn and the objects that have references are the same, so a variable that
+  // changes object measures its own arrow only. A value that gets wider moves the dots after it: that is a changed object
+  // with references, drawn again (not "changed at this step": a jump does not come from the step before it in the trace).
+  const measured = useRef<{ cards: string; box: string; heap: State["heap"] | undefined } | null>(null);
   useLayoutEffect(() => {
-    measure();
-  }, [measure, shape, selected, boxKey]);
-  // An object that is not the one drawn last, and has references, is measured again: a value that gets wider moves the dots
-  // after it. (Not "changed at this step": a jump does not come from the step before it in the trace.)
-  const drawn = useRef(heap);
-  useLayoutEffect(() => {
-    const old = drawn.current;
-    drawn.current = heap;
-    if (heap && old !== heap && Object.entries(heap).some(([oid, obj]) => old?.[oid] !== obj && childRefs(obj).length > 0)) measure();
-  }, [heap, measure]);
+    const old = measured.current;
+    const reuse =
+      old !== null &&
+      old.cards === cardsShape &&
+      old.box === boxKey &&
+      (old.heap === heap || (heap !== undefined && old.heap !== undefined && Object.entries(heap).every(([oid, obj]) => old.heap?.[oid] === obj || childRefs(obj).length === 0)));
+    measure(reuse);
+    measured.current = { cards: cardsShape, box: boxKey, heap };
+  }, [measure, refsShape, cardsShape, selected, boxKey, heap]);
 
   // A resize observer follows the size of the cards and frames (one that grows moves the dots in it).
   useLayoutEffect(() => {
     const w = world.current;
     if (!w) return;
-    const ro = new ResizeObserver(measure);
+    const ro = new ResizeObserver(() => measure(false));
     w.querySelectorAll("[data-oid], .viz-frame").forEach((el) => ro.observe(el));
     return () => ro.disconnect();
   }, [measure, boxKey]);

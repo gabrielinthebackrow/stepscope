@@ -773,6 +773,32 @@ describe("arrows follow their dots (F25, review frontend#13)", () => {
     expect(start()).toBeGreaterThan(narrow);
   });
 
+  test("D7: a variable that changes object measures its own arrow only, not the dots of the cards (the heap is the same)", async () => {
+    const heap: State["heap"] = { "1": { k: "list", items: [{ r: 2 }, { r: 3 }], len: 2 }, "2": list(2), "3": list(3) };
+    const step = (b: number, idx: number): Snapshot => snap({ frames: [frame({ a: { r: 1 }, b: { r: b } })], heap }, idx);
+    const reads = new Map<string, number>();
+    stub.world = { w: 800, h: 400 };
+    stub.rect = (el) => {
+      if (el.hasAttribute("data-to")) {
+        const where = el.closest("[data-oid]") ? "card" : "frame";
+        reads.set(where, (reads.get(where) ?? 0) + 1);
+        return { x: 100, y: 50, width: 1, height: 1 };
+      }
+      if (el.hasAttribute("data-oid")) return { x: 400, y: 100, width: 82, height: 30 };
+      return null;
+    };
+    const { container } = show(step(2, 0));
+    await act(async () => undefined);
+    const arrowsOf = (): string[] => [...container.querySelectorAll("path.arrow")].map((p) => p.getAttribute("d") ?? "");
+    const drawn = arrowsOf();
+    expect(drawn).toHaveLength(4);
+    reads.clear();
+    await act(async () => useApp.setState((s) => ({ prev: step(2, 0), snap: step(3, 1), cur: 1, seq: s.seq + 1 })));
+    expect(reads.get("card") ?? 0).toBe(0);
+    expect(reads.get("frame") ?? 0).toBeGreaterThan(0);
+    expect(arrowsOf()).toHaveLength(4);
+  });
+
   test("an attribute that changes from a reference to None and back moves its arrow", async () => {
     place();
     const node = (left: Value, right: Value): State => ({
