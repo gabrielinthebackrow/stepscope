@@ -1,10 +1,9 @@
 // Actions that talk to the backend or to the file system. State lives in store.ts.
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { readTextFile } from "@tauri-apps/plugin-fs";
 import i18n from "@/i18n";
 import { activeTab, fileIdOf, isLive, useApp, type RunInfo, type Tab } from "@/store";
-import { writeTextFileAtomic } from "@/fs";
+import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { command, inTauri, isMock, startRun } from "@/trace/client";
 import type { Snapshot } from "@/trace/reconstruct";
 import { StateStore } from "@/trace/states";
@@ -104,7 +103,7 @@ function remember(path: string): void {
 async function load(path: string): Promise<void> {
   const known = get().tabs.find((t) => t.path === path);
   if (known) return activateTab(known.id);
-  const text = await readTextFile(path);
+  const text = await readSourceFile(path);
   const tab: Tab = { id: newId(), path, name: baseName(path), text, dirty: false, rev: 0, disk: text };
   set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
   remember(path);
@@ -150,7 +149,7 @@ export async function openRecent(path: string): Promise<void> {
 /** The text of the file on disk, or null if it is missing (ENOENT, or ERROR_PATH_NOT_FOUND on Windows). Any other failure throws. */
 async function readDisk(path: string): Promise<string | null> {
   try {
-    return await readTextFile(path);
+    return await readSourceFile(path);
   } catch (e) {
     if (/\(os error [23]\)/.test(String(e))) return null;
     throw e;
@@ -232,7 +231,7 @@ export async function reloadTab(id: string): Promise<void> {
   const { path, rev } = before;
   const gen = ++reloadGen;
   try {
-    const text = await readTextFile(path);
+    const text = await readSourceFile(path);
     const now = get().tabs.find((t) => t.id === id);
     // Cancelled, edited or saved elsewhere meanwhile: the text read no longer belongs here.
     if (gen !== reloadGen || !now || now.path !== path || now.rev !== rev) return;

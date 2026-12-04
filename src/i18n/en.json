@@ -1,7 +1,8 @@
 {
   "appName": "Stepscope",
   "errors": {
-    "needsTauri": "File dialogs and saving are only available in the desktop app."
+    "needsTauri": "File dialogs and saving are only available in the desktop app.",
+    "sourceEncoding": "{{path}} is not UTF-8 Python source (its bytes are not valid UTF-8, or it declares another encoding). Stepscope would change its bytes when saving, so it does not open it."
   },
   "top": {
     "run": "Run",

@@ -105,6 +105,22 @@ describe("a programmatic text update belongs to no tab (review frontend#1, criti
     expect(requestQuit()).toBe(true);
   });
 
+  test("a tab read from a file with a byte order mark and shown read-only stays clean", async () => {
+    const { decodeSource } = await vi.importActual<typeof import("@/fs")>("@/fs");
+    const bom = Uint8Array.from([0xef, 0xbb, 0xbf, ...Buffer.from(B, "utf8")]);
+    const monaco = await mountSaved();
+    const text = decodeSource(bom, "/p/bom.py");
+    await act(async () => useApp.setState({ tabs: [...useApp.getState().tabs, saved("t3", "/p/bom.py", text)] }));
+    for (const id of ["t3", "t1", "t3"]) {
+      await act(async () => activateTab(id));
+      await act(async () => undefined);
+    }
+    await vi.waitFor(() => expect(monaco.editor.getEditors()[0]?.getModel()?.uri.toString()).toBe(monaco.Uri.parse("t3").toString()));
+    expect(dirty()).toEqual([]);
+    expect(textOf("t3")).toBe(B);
+    expect(requestQuit()).toBe(true);
+  });
+
   test("a real edit dirties only its own tab", async () => {
     const monaco = await mountSaved();
     await act(async () => newTab());

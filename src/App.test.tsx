@@ -1,8 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { open as pick, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { readTextFile } from "@tauri-apps/plugin-fs";
-import { writeTextFileAtomic } from "@/fs";
+import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "./i18n";
 import App from "./App";
@@ -82,7 +81,7 @@ describe("keyboard shortcuts drive the app (TDD 6.4)", () => {
     const b = await started(true);
     await act(async () => useApp.setState({ run: null }));
     let release!: (text: string) => void;
-    vi.mocked(readTextFile).mockImplementation(() => new Promise<string>((r) => (release = r)));
+    vi.mocked(readSourceFile).mockImplementation(() => new Promise<string>((r) => (release = r)));
     vi.mocked(startRun).mockClear();
     const launch = run();
     await vi.waitFor(() => expect(useApp.getState().starting).not.toBeNull());
@@ -318,7 +317,7 @@ describe("closing a tab with unsaved edits", () => {
 
   test("a file changed on disk keeps the tab and shows the conflict dialog instead", async () => {
     await open({ ...dirty, path: "/p/draft.py", text: "mine", disk: "old" });
-    vi.mocked(readTextFile).mockResolvedValue("theirs");
+    vi.mocked(readSourceFile).mockResolvedValue("theirs");
     await pressSave();
     expect(writeTextFileAtomic).not.toHaveBeenCalled();
     expect(useApp.getState().tabs.map((t) => t.id)).toContain("d");
@@ -439,7 +438,7 @@ describe("closing the window with unsaved tabs (review integration#2)", () => {
   // the same close request as for the window's own close button, so this is the whole routing path on this side.
   test("a close request from the Quit menu or Cmd+Q opens the Quit dialog; a failed save keeps the window and the drafts", async () => {
     useApp.setState({ tabs: [dirtyTab], activeId: "d" });
-    vi.mocked(readTextFile).mockResolvedValue("");
+    vi.mocked(readSourceFile).mockResolvedValue("");
     vi.mocked(writeTextFileAtomic).mockRejectedValueOnce(new Error("disk full"));
     render(<App />);
     expect((await closeRequest()).preventDefault).toHaveBeenCalled();
@@ -453,7 +452,7 @@ describe("closing the window with unsaved tabs (review integration#2)", () => {
 
   test("Save all meets a file changed on disk: the window stays, nothing is written, the conflict dialog opens", async () => {
     useApp.setState({ tabs: [{ ...dirtyTab, disk: "old" }], activeId: "d" });
-    vi.mocked(readTextFile).mockResolvedValue("theirs");
+    vi.mocked(readSourceFile).mockResolvedValue("theirs");
     render(<App />);
     await closeRequest();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save all" })));
@@ -467,7 +466,7 @@ describe("closing the window with unsaved tabs (review integration#2)", () => {
 
   test("Cancel while Save all is writing keeps the window open when the write finishes", async () => {
     useApp.setState({ tabs: [{ ...dirtyTab, text: "A" }, { ...dirtyTab, id: "e", path: "/p/e.py", name: "e.py" }], activeId: "d" });
-    vi.mocked(readTextFile).mockResolvedValue("");
+    vi.mocked(readSourceFile).mockResolvedValue("");
     render(<App />);
     await closeRequest();
     let release!: () => void;
@@ -484,7 +483,7 @@ describe("closing the window with unsaved tabs (review integration#2)", () => {
 
   test("Escape while Save all is writing keeps the window open when the write finishes", async () => {
     useApp.setState({ tabs: [{ ...dirtyTab, text: "A" }], activeId: "d" });
-    vi.mocked(readTextFile).mockResolvedValue("");
+    vi.mocked(readSourceFile).mockResolvedValue("");
     render(<App />);
     await closeRequest();
     let release!: () => void;
@@ -501,7 +500,7 @@ describe("closing the window with unsaved tabs (review integration#2)", () => {
 
   test("Cancel while the only tab is being written keeps the window open", async () => {
     useApp.setState({ tabs: [{ ...dirtyTab, text: "A" }], activeId: "d" });
-    vi.mocked(readTextFile).mockResolvedValue("");
+    vi.mocked(readSourceFile).mockResolvedValue("");
     render(<App />);
     await closeRequest();
     let release!: () => void;
@@ -516,7 +515,7 @@ describe("closing the window with unsaved tabs (review integration#2)", () => {
 
   test("an edit made while the last tab is being written keeps the window open", async () => {
     useApp.setState({ tabs: [{ ...dirtyTab, text: "A" }], activeId: "d" });
-    vi.mocked(readTextFile).mockResolvedValue("");
+    vi.mocked(readSourceFile).mockResolvedValue("");
     render(<App />);
     await closeRequest();
     let release!: () => void;
@@ -541,7 +540,7 @@ describe("closing the window with unsaved tabs (review integration#2)", () => {
 
   test("Save all saves every unsaved tab and then closes; a failed save keeps the window open", async () => {
     useApp.setState({ tabs: [dirtyTab, { ...dirtyTab, id: "e", path: "/p/e.py", name: "e.py" }], activeId: "d" });
-    vi.mocked(readTextFile).mockResolvedValue("");
+    vi.mocked(readSourceFile).mockResolvedValue("");
     render(<App />);
     await closeRequest();
     vi.mocked(writeTextFileAtomic).mockRejectedValueOnce("disk full");
@@ -603,7 +602,7 @@ describe("modal stack, second round", () => {
 
   test("Save all with a window that cannot be destroyed reports the error", async () => {
     useApp.setState({ tabs: [dirty], activeId: "d", quitting: true });
-    vi.mocked(readTextFile).mockResolvedValue("mine");
+    vi.mocked(readSourceFile).mockResolvedValue("mine");
     vi.mocked(getCurrentWindow().destroy).mockRejectedValueOnce(new Error("window is gone"));
     render(<App />);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save all" })));
@@ -640,7 +639,7 @@ describe("modal stack, second round", () => {
 describe("recent files (review frontend#18)", () => {
   test("a recent entry that cannot be read reopens the picker at its location and opens the chosen file", async () => {
     useApp.setState({ recent: ["/mnt/usb/a.py"], tabs: [{ id: "a", path: null, name: "a.py", text: "", dirty: false, rev: 0, disk: null }], activeId: "a" });
-    vi.mocked(readTextFile).mockRejectedValueOnce("forbidden path").mockResolvedValueOnce("a = 1");
+    vi.mocked(readSourceFile).mockRejectedValueOnce("forbidden path").mockResolvedValueOnce("a = 1");
     vi.mocked(pick).mockResolvedValueOnce("/mnt/usb/a.py");
     render(<TopBar />);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Recent files" })));
@@ -653,7 +652,7 @@ describe("recent files (review frontend#18)", () => {
 describe("changed on disk (review frontend#0)", () => {
   async function conflict(): Promise<HTMLElement> {
     useApp.setState({ tabs: [{ id: "d", path: "/p/d.py", name: "d.py", text: "mine", dirty: true, rev: 1, disk: "old" }], activeId: "d" });
-    vi.mocked(readTextFile).mockResolvedValue("theirs");
+    vi.mocked(readSourceFile).mockResolvedValue("theirs");
     render(<App />);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
     const dialog = await screen.findByRole("alertdialog");
@@ -668,7 +667,7 @@ describe("changed on disk (review frontend#0)", () => {
 
   test("the Run button on a dirty tab whose file changed opens the dialog and writes nothing", async () => {
     useApp.setState({ tabs: [{ id: "d", path: "/p/d.py", name: "d.py", text: "mine", dirty: true, rev: 1, disk: "old" }], activeId: "d" });
-    vi.mocked(readTextFile).mockResolvedValue("theirs");
+    vi.mocked(readSourceFile).mockResolvedValue("theirs");
     render(<App />);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: /Run/ })));
     const dialog = await screen.findByRole("alertdialog");
@@ -679,7 +678,7 @@ describe("changed on disk (review frontend#0)", () => {
 
   test("Run on a dirty tab whose file cannot be read opens the dialog, and Overwrite writes the buffer", async () => {
     useApp.setState({ tabs: [{ id: "d", path: "/p/d.py", name: "d.py", text: "mine", dirty: true, rev: 1, disk: "old" }], activeId: "d" });
-    vi.mocked(readTextFile).mockRejectedValue("failed to open file at path: /p/d.py with error: Permission denied (os error 13)");
+    vi.mocked(readSourceFile).mockRejectedValue("failed to open file at path: /p/d.py with error: Permission denied (os error 13)");
     render(<App />);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: /Run/ })));
     const dialog = await screen.findByRole("alertdialog");
@@ -718,7 +717,7 @@ describe("changed on disk (review frontend#0)", () => {
   test("Cancel while Reload from disk is reading: new edits are not replaced nor marked clean", async () => {
     await conflict();
     let release!: (text: string) => void;
-    vi.mocked(readTextFile).mockReturnValueOnce(new Promise<string>((r) => (release = r)));
+    vi.mocked(readSourceFile).mockReturnValueOnce(new Promise<string>((r) => (release = r)));
     await act(async () => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Reload from disk" })));
     await press("Cancel");
     await act(async () => editTab("d", "new work"));
@@ -730,7 +729,7 @@ describe("changed on disk (review frontend#0)", () => {
   test("an edit while Reload from disk is reading (dialog still open) is not replaced either", async () => {
     await conflict();
     let release!: (text: string) => void;
-    vi.mocked(readTextFile).mockReturnValueOnce(new Promise<string>((r) => (release = r)));
+    vi.mocked(readSourceFile).mockReturnValueOnce(new Promise<string>((r) => (release = r)));
     await act(async () => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Reload from disk" })));
     await act(async () => editTab("d", "new work"));
     await act(async () => release("theirs"));

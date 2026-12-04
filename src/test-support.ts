@@ -1,7 +1,7 @@
 // Shared helpers for the UI tests: a fixture-backed `command`, and a way to start a run without Tauri.
 // A test file must mock the modules itself (vi.mock is hoisted per file):
 //   vi.mock("@/trace/client", () => ({ command: vi.fn(), startRun: vi.fn(), inTauri: true, isMock: false }));
-import { readTextFile } from "@tauri-apps/plugin-fs";
+import { readSourceFile } from "@/fs";
 import { vi } from "vitest";
 import { run } from "@/controller";
 import { useApp } from "@/store";
@@ -72,7 +72,7 @@ export async function startFixtureRun(name: string, opts: { live?: boolean; read
     tabs: files.map((f, i) => ({ id: `t${i + 1}`, path: f.path, name: f.path.split("/").at(-1) ?? f.path, text: f.source, dirty: false, rev: 0, disk: f.source })),
     activeId: "t1",
   });
-  vi.mocked(readTextFile).mockImplementation(async (p) => files.find((f) => f.path === p)?.source ?? Promise.reject("failed to open file at path: /p/x.py with error: No such file or directory (os error 2)"));
+  vi.mocked(readSourceFile).mockImplementation(async (p) => files.find((f) => f.path === p)?.source ?? Promise.reject("failed to open file at path: /p/x.py with error: No such file or directory (os error 2)"));
   await run();
   const steps = backend.trace.n;
   backend.emit({ t: "progress", steps });
@@ -91,7 +91,7 @@ export function resetApp(): void {
   useApp.setState({ ...initialApp, layout: new Map() }, true);
   vi.clearAllMocks();
   // no file on disk unless a test says so
-  vi.mocked(readTextFile).mockReset().mockRejectedValue("failed to open file at path: /p/x.py with error: No such file or directory (os error 2)");
+  vi.mocked(readSourceFile).mockReset().mockRejectedValue("failed to open file at path: /p/x.py with error: No such file or directory (os error 2)");
 }
 
 export interface Held {

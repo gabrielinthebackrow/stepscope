@@ -13,8 +13,8 @@ vi.mock("@tauri-apps/api/window", () => {
   const win = { onCloseRequested: vi.fn(async () => () => undefined), destroy: vi.fn(async () => undefined) };
   return { getCurrentWindow: () => win };
 });
-vi.mock("@tauri-apps/plugin-fs", () => ({ readTextFile: vi.fn() }));
-vi.mock("@/fs", () => ({ writeTextFileAtomic: vi.fn() }));
+vi.mock("@tauri-apps/plugin-fs", () => ({ readFile: vi.fn() }));
+vi.mock("@/fs", () => ({ readSourceFile: vi.fn(), writeTextFileAtomic: vi.fn() }));
 
 // jsdom has no canvas: a context that accepts every call (a test can replace it, see theme.test.ts).
 HTMLCanvasElement.prototype.getContext = (() =>

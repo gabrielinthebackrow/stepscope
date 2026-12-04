@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { readTextFile } from "@tauri-apps/plugin-fs";
-import { writeTextFileAtomic } from "@/fs";
+import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as ctl from "./controller";
@@ -655,7 +654,7 @@ describe("the first step of a live run", () => {
     vi.mocked(command).mockImplementation(((cmd: string, args: Record<string, unknown>) =>
       cmd === "get_steps" ? new Promise((r) => setTimeout(() => r(answer(cmd, args)), 15)) : answer(cmd, args)) as never);
     useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: "x" }], activeId: "t1" });
-    vi.mocked(readTextFile).mockResolvedValue("x");
+    vi.mocked(readSourceFile).mockResolvedValue("x");
     await ctl.run();
     // a progress event every 8 ms for 200 ms: the load of step 0 takes 15 ms
     for (let i = 0; i < 25; i++) {
@@ -671,7 +670,7 @@ describe("the first snapshot is a fallback (review frontend step 0)", () => {
   async function liveRun(): Promise<{ b: ReturnType<typeof backendFor>; h: ReturnType<typeof holdReplies> }> {
     const b = backendFor("recursion", 30);
     useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: "x" }], activeId: "t1" });
-    vi.mocked(readTextFile).mockResolvedValue("x");
+    vi.mocked(readSourceFile).mockResolvedValue("x");
     await ctl.run();
     const h = holdReplies((c) => c === "get_steps");
     b.emit({ t: "progress", steps: 30 });
@@ -818,7 +817,7 @@ describe("playback", () => {
 
 describe("files and tabs", () => {
   test("opening a file adds a tab and remembers the path, newest first, without duplicates, at most 8", async () => {
-    vi.mocked(readTextFile).mockResolvedValue("print(1)");
+    vi.mocked(readSourceFile).mockResolvedValue("print(1)");
     for (let i = 0; i < 10; i++) await ctl.openPath(`/p/f${i}.py`);
     await ctl.openPath("/p/f3.py"); // already open: only activates the tab
     const s = useApp.getState();
@@ -839,13 +838,13 @@ describe("files and tabs", () => {
     await ctl.openFile();
     expect(useApp.getState().tabs).toHaveLength(0);
     vi.mocked(open).mockResolvedValueOnce("/p/a.py");
-    vi.mocked(readTextFile).mockResolvedValueOnce("a = 1");
+    vi.mocked(readSourceFile).mockResolvedValueOnce("a = 1");
     await ctl.openFile();
     expect(useApp.getState().tabs[0]).toMatchObject({ path: "/p/a.py", name: "a.py", text: "a = 1", dirty: false, rev: 0, disk: "a = 1" });
   });
 
   test("a read error is reported and no tab appears", async () => {
-    vi.mocked(readTextFile).mockRejectedValueOnce("forbidden path");
+    vi.mocked(readSourceFile).mockRejectedValueOnce("forbidden path");
     await ctl.openPath("/nope.py");
     expect(useApp.getState().error).toBe("forbidden path");
     expect(useApp.getState().tabs).toHaveLength(0);
@@ -933,7 +932,7 @@ describe("saving never loses newer work (review frontend#0, frontend#1)", () => 
   test("Run does not rewrite a clean tab, and does not run it when the file changed on disk", async () => {
     backendFor("recursion");
     useApp.setState({ tabs: [clean], activeId: "t1" });
-    vi.mocked(readTextFile).mockResolvedValue("rev 2");
+    vi.mocked(readSourceFile).mockResolvedValue("rev 2");
     await ctl.run();
     expect(writeTextFileAtomic).not.toHaveBeenCalled();
     expect(startRun).not.toHaveBeenCalled();
@@ -943,7 +942,7 @@ describe("saving never loses newer work (review frontend#0, frontend#1)", () => 
   test("Run of a dirty tab whose file changed on disk does not overwrite it: conflict, buffer kept", async () => {
     backendFor("recursion");
     useApp.setState({ tabs: [{ ...clean, text: "mine", dirty: true, rev: 1, disk: "old" }], activeId: "t1" });
-    vi.mocked(readTextFile).mockResolvedValue("theirs");
+    vi.mocked(readSourceFile).mockResolvedValue("theirs");
     await ctl.run();
     expect(writeTextFileAtomic).not.toHaveBeenCalled();
     expect(startRun).not.toHaveBeenCalled();
@@ -955,7 +954,7 @@ describe("saving never loses newer work (review frontend#0, frontend#1)", () => 
   test("Run of an unchanged clean tab writes nothing and starts", async () => {
     backendFor("recursion");
     useApp.setState({ tabs: [clean], activeId: "t1" });
-    vi.mocked(readTextFile).mockResolvedValue("rev 1");
+    vi.mocked(readSourceFile).mockResolvedValue("rev 1");
     await ctl.run();
     expect(writeTextFileAtomic).not.toHaveBeenCalled();
     expect(startRun).toHaveBeenCalledTimes(1);
@@ -963,7 +962,7 @@ describe("saving never loses newer work (review frontend#0, frontend#1)", () => 
 
   test("saving a dirty tab over a changed file asks first; overwrite writes, reload takes the disk text", async () => {
     useApp.setState({ tabs: [{ ...clean, text: "mine", dirty: true, rev: 1 }], activeId: "t1" });
-    vi.mocked(readTextFile).mockResolvedValue("rev 2");
+    vi.mocked(readSourceFile).mockResolvedValue("rev 2");
     expect(await ctl.saveTab("t1")).toBeNull();
     expect(writeTextFileAtomic).not.toHaveBeenCalled();
     expect(useApp.getState().conflict).toBe("t1");
@@ -980,7 +979,7 @@ describe("saving never loses newer work (review frontend#0, frontend#1)", () => 
   test("Run of a dirty tab whose file cannot be read does not overwrite it: draft kept, conflict dialog, nothing starts", async () => {
     backendFor("recursion");
     useApp.setState({ tabs: [{ ...clean, text: "mine", dirty: true, rev: 1, disk: "old" }], activeId: "t1" });
-    vi.mocked(readTextFile).mockRejectedValue(EACCES);
+    vi.mocked(readSourceFile).mockRejectedValue(EACCES);
     await ctl.run();
     expect(writeTextFileAtomic).not.toHaveBeenCalled();
     expect(startRun).not.toHaveBeenCalled();
@@ -993,7 +992,7 @@ describe("saving never loses newer work (review frontend#0, frontend#1)", () => 
   test("Run of a dirty tab whose file is missing writes it", async () => {
     backendFor("recursion");
     useApp.setState({ tabs: [{ ...clean, text: "mine", dirty: true, rev: 1, disk: "old" }], activeId: "t1" });
-    vi.mocked(readTextFile).mockRejectedValue("failed to open file at path: /p/main.py with error: No such file or directory (os error 2)");
+    vi.mocked(readSourceFile).mockRejectedValue("failed to open file at path: /p/main.py with error: No such file or directory (os error 2)");
     await ctl.run();
     expect(writeTextFileAtomic).toHaveBeenCalledWith("/p/main.py", "mine");
     expect(startRun).toHaveBeenCalled();
@@ -1001,7 +1000,7 @@ describe("saving never loses newer work (review frontend#0, frontend#1)", () => 
 
   test("a save over an unreadable file asks first; an explicit overwrite writes", async () => {
     useApp.setState({ tabs: [{ ...clean, text: "mine", dirty: true, rev: 1 }], activeId: "t1" });
-    vi.mocked(readTextFile).mockRejectedValue(EACCES);
+    vi.mocked(readSourceFile).mockRejectedValue(EACCES);
     expect(await ctl.saveTab("t1")).toBeNull();
     expect(writeTextFileAtomic).not.toHaveBeenCalled();
     expect(useApp.getState().conflict).toBe("t1");
@@ -1012,7 +1011,7 @@ describe("saving never loses newer work (review frontend#0, frontend#1)", () => 
   test("an edit made while the write is pending keeps the tab dirty, and Run does not start", async () => {
     backendFor("recursion");
     useApp.setState({ tabs: [{ ...clean, text: "A", dirty: true, rev: 1 }], activeId: "t1" });
-    vi.mocked(readTextFile).mockResolvedValue("rev 1");
+    vi.mocked(readSourceFile).mockResolvedValue("rev 1");
     const write = held<undefined>();
     vi.mocked(writeTextFileAtomic).mockReturnValueOnce(write.promise as never);
     const running = ctl.run();
@@ -1026,13 +1025,13 @@ describe("saving never loses newer work (review frontend#0, frontend#1)", () => 
 
   test("two saves of one tab write in order", async () => {
     useApp.setState({ tabs: [{ ...clean, text: "A", dirty: true, rev: 1 }], activeId: "t1" });
-    vi.mocked(readTextFile).mockResolvedValue("rev 1");
+    vi.mocked(readSourceFile).mockResolvedValue("rev 1");
     const first = held<undefined>();
     vi.mocked(writeTextFileAtomic).mockReturnValueOnce(first.promise as never);
     const a = ctl.saveTab("t1");
     await vi.waitFor(() => expect(writeTextFileAtomic).toHaveBeenCalledTimes(1));
     ctl.editTab("t1", "B");
-    vi.mocked(readTextFile).mockResolvedValue("A");
+    vi.mocked(readSourceFile).mockResolvedValue("A");
     const b = ctl.saveTab("t1");
     await new Promise((r) => setTimeout(r, 10));
     expect(writeTextFileAtomic).toHaveBeenCalledTimes(1);
@@ -1047,7 +1046,7 @@ describe("reloading a tab that has a trace (review 3)", () => {
   test("Reload from disk discards the trace of that tab first, so the trace and the text agree (F6)", async () => {
     const b = await startFixtureRun("recursion");
     useApp.setState({ conflict: "t1" });
-    vi.mocked(readTextFile).mockResolvedValue("new text");
+    vi.mocked(readSourceFile).mockResolvedValue("new text");
     await ctl.reloadTab("t1");
     expect(useApp.getState().run).toBeNull();
     expect(useApp.getState().snap).toBeNull();
@@ -1060,7 +1059,7 @@ describe("reloading a tab that has a trace (review 3)", () => {
     useApp.setState({ conflict: "t1" });
     const text = useApp.getState().tabs[0]?.text;
     let release!: (t: string) => void;
-    vi.mocked(readTextFile).mockReturnValueOnce(new Promise<string>((r) => (release = r)));
+    vi.mocked(readSourceFile).mockReturnValueOnce(new Promise<string>((r) => (release = r)));
     const reloading = ctl.reloadTab("t1");
     ctl.cancelConflict();
     release("new text");
@@ -1075,7 +1074,7 @@ describe("reloading a tab that has a trace (review 3)", () => {
     useApp.setState({ conflict: "t1" });
     const before = useApp.getState().tabs[0];
     let release!: (t: string) => void;
-    vi.mocked(readTextFile).mockReturnValueOnce(new Promise<string>((r) => (release = r)));
+    vi.mocked(readSourceFile).mockReturnValueOnce(new Promise<string>((r) => (release = r)));
     const reloading = ctl.reloadTab("t1");
     useApp.setState((s) => ({ tabs: s.tabs.map((t) => (t.id === "t1" ? { ...t, path: "/p/other.py" } : t)) }));
     release("new text");
@@ -1086,7 +1085,7 @@ describe("reloading a tab that has a trace (review 3)", () => {
 
   test("a failed read keeps the trace", async () => {
     await startFixtureRun("recursion");
-    vi.mocked(readTextFile).mockRejectedValue("gone");
+    vi.mocked(readSourceFile).mockRejectedValue("gone");
     await ctl.reloadTab("t1");
     expect(useApp.getState().run).not.toBeNull();
     expect(useApp.getState().error).toBe("gone");
@@ -1102,7 +1101,7 @@ describe("a launch that has not answered yet (review frontend#2, integration#6)"
       b.emit = onEvent;
       return start.promise;
     });
-    vi.mocked(readTextFile).mockResolvedValue("x");
+    vi.mocked(readSourceFile).mockResolvedValue("x");
     useApp.setState({ tabs: [tab, { ...tab, id: "t2", path: null, name: "o.py" }], activeId: "t1" });
     const launch = ctl.run();
     await vi.waitFor(() => expect(startRun).toHaveBeenCalled());
@@ -1145,7 +1144,7 @@ describe("a launch that has not answered yet (review frontend#2, integration#6)"
   test("Reload from disk of the entry tab during the launch cancels it: no run attached, its id closed", async () => {
     const { b, reply, launch } = await pending();
     useApp.setState({ conflict: "t1" });
-    vi.mocked(readTextFile).mockResolvedValue("x = 9");
+    vi.mocked(readSourceFile).mockResolvedValue("x = 9");
     await ctl.reloadTab("t1");
     expect(useApp.getState().starting).toBeNull();
     reply(7);
@@ -1164,7 +1163,7 @@ describe("a launch that has not answered yet (review frontend#2, integration#6)"
         return first.promise;
       })
       .mockImplementationOnce(async () => 8);
-    vi.mocked(readTextFile).mockResolvedValue("x");
+    vi.mocked(readSourceFile).mockResolvedValue("x");
     useApp.setState({ tabs: [tab], activeId: "t1" });
     const one = ctl.run();
     await vi.waitFor(() => expect(startRun).toHaveBeenCalledTimes(1));
@@ -1189,9 +1188,9 @@ describe("a launch that has not answered yet (review frontend#2, integration#6)"
 
 describe("recent files whose picker grant expired (review frontend#18, integration#14)", () => {
   test("a recent file that cannot be read reopens the picker at its location and opens the chosen file", async () => {
-    vi.mocked(readTextFile).mockRejectedValueOnce("forbidden path");
+    vi.mocked(readSourceFile).mockRejectedValueOnce("forbidden path");
     vi.mocked(open).mockResolvedValueOnce("/mnt/usb/a.py");
-    vi.mocked(readTextFile).mockResolvedValueOnce("a = 1");
+    vi.mocked(readSourceFile).mockResolvedValueOnce("a = 1");
     await ctl.openRecent("/mnt/usb/a.py");
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: "/mnt/usb/a.py" }));
     expect(useApp.getState().tabs[0]).toMatchObject({ path: "/mnt/usb/a.py", text: "a = 1" });
@@ -1199,7 +1198,7 @@ describe("recent files whose picker grant expired (review frontend#18, integrati
   });
 
   test("a cancelled picker reports the original error", async () => {
-    vi.mocked(readTextFile).mockRejectedValueOnce("forbidden path");
+    vi.mocked(readSourceFile).mockRejectedValueOnce("forbidden path");
     vi.mocked(open).mockResolvedValueOnce(null);
     await ctl.openRecent("/mnt/usb/a.py");
     expect(useApp.getState().error).toBe("forbidden path");
@@ -1221,7 +1220,7 @@ describe("minor fixes of the run/save/close code (review fA-4, fA-5)", () => {
   test("Run of a clean tab whose file is gone recreates it from the buffer", async () => {
     backendFor("recursion");
     useApp.setState({ tabs: [clean], activeId: "t1" });
-    vi.mocked(readTextFile).mockRejectedValue("failed to open file at path: /p/main.py with error: No such file or directory (os error 2)");
+    vi.mocked(readSourceFile).mockRejectedValue("failed to open file at path: /p/main.py with error: No such file or directory (os error 2)");
     await ctl.run();
     expect(writeTextFileAtomic).toHaveBeenCalledWith("/p/main.py", "x");
     expect(startRun).toHaveBeenCalled();
@@ -1230,7 +1229,7 @@ describe("minor fixes of the run/save/close code (review fA-4, fA-5)", () => {
   test("Run of a clean tab whose file cannot be read for another reason reports it, writes nothing and does not start", async () => {
     backendFor("recursion");
     useApp.setState({ tabs: [clean], activeId: "t1" });
-    vi.mocked(readTextFile).mockRejectedValue("failed to open file at path: /p/main.py with error: Permission denied (os error 13)");
+    vi.mocked(readSourceFile).mockRejectedValue("failed to open file at path: /p/main.py with error: Permission denied (os error 13)");
     await ctl.run();
     expect(writeTextFileAtomic).not.toHaveBeenCalled();
     expect(startRun).not.toHaveBeenCalled();
@@ -1320,7 +1319,7 @@ describe("a launch is cancellable from its first await (review: cancelled Run ca
     backendFor("recursion");
     useApp.setState({ tabs: [main], activeId: "t1" });
     const read = held<string>();
-    vi.mocked(readTextFile).mockImplementation(() => read.promise);
+    vi.mocked(readSourceFile).mockImplementation(() => read.promise);
     const launch = ctl.run();
     await vi.waitFor(() => expect(useApp.getState().starting).toBe("t1"));
     expect(screen.getByRole("button", { name: /Stop/ })).toBeEnabled();
@@ -1335,7 +1334,7 @@ describe("a launch is cancellable from its first await (review: cancelled Run ca
   test("Stop during the preparation keeps the trace that was already shown", async () => {
     const b = await startFixtureRun("recursion", { live: true });
     const read = held<string>();
-    vi.mocked(readTextFile).mockImplementation(() => read.promise);
+    vi.mocked(readSourceFile).mockImplementation(() => read.promise);
     const launch = ctl.run();
     await vi.waitFor(() => expect(useApp.getState().starting).toBe("t1"));
     await ctl.stop();
@@ -1354,7 +1353,7 @@ describe("a launch is cancellable from its first await (review: cancelled Run ca
     backendFor("recursion");
     useApp.setState({ tabs: [main, second], activeId: "t1" });
     const read = held<string>();
-    vi.mocked(readTextFile).mockImplementation(async (p) => (p === "/p/main.py" ? read.promise : "y"));
+    vi.mocked(readSourceFile).mockImplementation(async (p) => (p === "/p/main.py" ? read.promise : "y"));
     const older = ctl.run();
     await vi.waitFor(() => expect(useApp.getState().starting).toBe("t1"));
     ctl.activateTab("t2");
@@ -1371,7 +1370,7 @@ describe("a launch is cancellable from its first await (review: cancelled Run ca
     backendFor("recursion");
     useApp.setState({ tabs: [main], activeId: "t1" });
     const read = held<string>();
-    vi.mocked(readTextFile).mockImplementation(() => read.promise);
+    vi.mocked(readSourceFile).mockImplementation(() => read.promise);
     const launch = ctl.run();
     await vi.waitFor(() => expect(useApp.getState().starting).toBe("t1"));
     await ctl.stop();
@@ -1384,7 +1383,7 @@ describe("a launch is cancellable from its first await (review: cancelled Run ca
   test("Stop while start_run is pending also tells Rust to cancel the start", async () => {
     const b = backendFor("recursion");
     vi.mocked(startRun).mockImplementation(() => new Promise<number>(() => undefined));
-    vi.mocked(readTextFile).mockResolvedValue("x");
+    vi.mocked(readSourceFile).mockResolvedValue("x");
     useApp.setState({ tabs: [main], activeId: "t1" });
     void ctl.run();
     await vi.waitFor(() => expect(startRun).toHaveBeenCalled());
@@ -1401,7 +1400,7 @@ describe("a launch is cancellable from its first await (review: cancelled Run ca
     const b = backendFor("recursion");
     useApp.setState({ tabs: [main, second], activeId: "t1" });
     const read = held<string>();
-    vi.mocked(readTextFile).mockImplementation(() => read.promise);
+    vi.mocked(readSourceFile).mockImplementation(() => read.promise);
     const launch = ctl.run();
     await vi.waitFor(() => expect(useApp.getState().starting).toBe("t1"));
     cancel();
@@ -1420,7 +1419,7 @@ describe("a launch is cancellable from its first await (review: cancelled Run ca
   ])("%s while start_run is pending tells Rust to cancel the start", async (_name, cancel) => {
     const b = backendFor("recursion");
     vi.mocked(startRun).mockImplementation(() => new Promise<number>(() => undefined));
-    vi.mocked(readTextFile).mockResolvedValue("x");
+    vi.mocked(readSourceFile).mockResolvedValue("x");
     useApp.setState({ tabs: [main, second], activeId: "t1" });
     void ctl.run();
     await vi.waitFor(() => expect(startRun).toHaveBeenCalled());
@@ -1434,7 +1433,7 @@ describe("a launch is cancellable from its first await (review: cancelled Run ca
     useApp.setState((s) => ({ tabs: [...s.tabs, second] }));
     ctl.activateTab("t2");
     const read = held<string>();
-    vi.mocked(readTextFile).mockImplementation(() => read.promise);
+    vi.mocked(readSourceFile).mockImplementation(() => read.promise);
     const launch = ctl.run();
     await vi.waitFor(() => expect(useApp.getState().starting).toBe("t2"));
     ctl.closeTab("t2");
@@ -1450,13 +1449,13 @@ describe("a launch is cancellable from its first await (review: cancelled Run ca
     const b = backendFor("recursion");
     const first = held<number>();
     vi.mocked(startRun).mockImplementationOnce(() => first.promise);
-    vi.mocked(readTextFile).mockImplementation(async (p) => (p === "/p/main.py" ? "x" : "y"));
+    vi.mocked(readSourceFile).mockImplementation(async (p) => (p === "/p/main.py" ? "x" : "y"));
     useApp.setState({ tabs: [main, second], activeId: "t1" });
     const older = ctl.run();
     await vi.waitFor(() => expect(startRun).toHaveBeenCalledTimes(1));
     ctl.activateTab("t2");
     const read = held<string>();
-    vi.mocked(readTextFile).mockImplementation(() => read.promise);
+    vi.mocked(readSourceFile).mockImplementation(() => read.promise);
     const newer = ctl.run();
     await vi.waitFor(() => expect(useApp.getState().starting).toBe("t2"));
     expect(calls(b, "cancel_start")).toBe(1); // the older start is told not to spawn
@@ -1478,7 +1477,7 @@ describe("a launch is cancellable from its first await (review: cancelled Run ca
     backendFor("recursion");
     useApp.setState({ tabs: [main], activeId: "t1" });
     let fail!: (e: string) => void;
-    vi.mocked(readTextFile).mockImplementation(() => new Promise<string>((_, reject) => (fail = reject)));
+    vi.mocked(readSourceFile).mockImplementation(() => new Promise<string>((_, reject) => (fail = reject)));
     const launch = ctl.run();
     await vi.waitFor(() => expect(useApp.getState().starting).toBe("t1"));
     await ctl.stop();

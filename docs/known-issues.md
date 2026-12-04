@@ -95,7 +95,7 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 
 ## Run/save/close minor fixes round (fA-1 to fA-5)
 
-- **Missing-file detection reads the plugin's error text.** `prepareEntry` recreates a clean tab's file only if the read error contains `(os error 2)` or `(os error 3)`. A change of the `tauri-plugin-fs` message would make Run report an error and write nothing (a safe failure). The tests use the plugin 2.8.0 message shape, not a real window.
+- **Missing-file detection reads the plugin's error text.** `prepareEntry` recreates a clean tab's file only if the read error contains `(os error 2)` or `(os error 3)`. The read is `readFile` of the plugin (`src/fs.ts` `readSourceFile`), which fails with the same text as `readTextFile`. A change of the `tauri-plugin-fs` message would make Run report an error and write nothing (a safe failure). The tests use the plugin 2.8.0 message shape, not a real window.
 - **One Escape per modal.** The `defaultPrevented` rule is tested with a prevented event and with a top modal that unmounts between two listeners (`src/components/Modal.test.tsx`, a jsdom emulation with `flushSync`, not a real browser dispatch).
 
 ## Frontend final round (layout fallback, playback ownership, modal)
@@ -145,3 +145,10 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 - **The folder is not synced after the rename.** After a power loss the old file may come back, never a partial one.
 - **Only the mode of a replaced file is kept.** Owner and extended attributes of a replaced file are not kept (only the mode is); a hard link to the file is broken by the replacement.
 - **The command ignores the fs plugin's scope.** It writes any absolute path the window asks for (the plugin limited writes to `$HOME` and dialog picks). The window loads only the app's own pages.
+
+## Source encoding round
+
+- **Only UTF-8 sources open.** `readSourceFile` reads the bytes and refuses a file that is not valid UTF-8, or whose first two lines declare another encoding (PEP 263), even if it is ASCII so far: the editor saves UTF-8, and a later accent under a `latin-1` declaration would change the program. Latin-1 and CP1252 files are not supported, only refused with a message. Supporting them would need the decoder and the encoder of Python's codecs on both sides.
+- **The declaration is read from the first 4096 bytes.** A coding comment after a first line longer than that is not seen. The bytes must still be valid UTF-8, so the file is not rewritten with loss.
+- **Saving drops a UTF-8 byte order mark.** The text of the tab has no BOM, as before (Monaco keeps the BOM out of its own text, so a BOM in the tab text made a read-only tab dirty without an edit). Python reads the file the same either way. Keeping the BOM would need a flag per tab.
+- **A tab typed into an untitled buffer is not checked.** A new buffer that gets `# coding: latin-1` typed in is saved as UTF-8 under that declaration.
