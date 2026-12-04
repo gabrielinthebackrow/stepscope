@@ -178,8 +178,9 @@ export function layout(state: State, memory: Memory): Map<Oid, Slot> {
   }
   // The other slots of a present object that no other object holds stay reserved while it exists (the biggest first,
   // also over the slot it uses now): a card that is away (it did not fit where it was) finds its home free again, and
-  // one that grows back to a size it had never takes the place of an object that is there now.
-  for (const oid of present) {
+  // one that grows back to a size it had never takes the place of an object that is there now. Only an object that is
+  // placed later (a new one, or one that had to move) can take such a place: with none, there is nothing to protect.
+  for (const oid of placed.size < present.length ? present : []) {
     const at = placed.get(oid);
     const homes = memory.get(oid) ?? [];
     if (homes.length === 0 || (homes.length === 1 && homes[0] === at)) continue; // nothing else to keep

@@ -412,6 +412,44 @@ describe("layout", () => {
     expect(ms).toBeLessThan(250);
   });
 
+  /** Calls of `Set.add` (one per cell taken, and a few per object) while `layout` lays out `state`. */
+  const cellsTaken = (state: State, memory: Memory): number => {
+    const add = Set.prototype.add;
+    let added = 0;
+    Set.prototype.add = function (this: Set<unknown>, v: unknown) {
+      added++;
+      return add.call(this, v);
+    };
+    try {
+      layout(state, memory);
+      return added;
+    } finally {
+      Set.prototype.add = add;
+    }
+  };
+
+  test("D3.2: a step where every object already has its place does not reserve the other slots of the objects (it takes each cell once, however many slots they remember)", () => {
+    const dict = (len: number) => ({ k: "dict" as const, entries: Array.from({ length: len }, (_, i) => [{ v: `key${i}` }, { v: i }] as [Value, Value]), len });
+    const state = (len: number): State => ({ frames: [{ ...roots("a", "b"), vars: { a: { r: 1 }, b: { r: 2 }, c: { r: 3 } } }], heap: { "1": dict(len), "2": dict(len), "3": list(1) } });
+    const memory: Memory = new Map();
+    for (let len = 1; len <= 30; len++) layout(state(len), memory);
+    expect(memory.get(1)?.length).toBeGreaterThan(5); // the case is real: a slot for every growth
+    const once: Memory = new Map();
+    layout(state(30), once); // the same objects with one slot each
+    // the same number of cells taken, whatever else the objects remember
+    expect(cellsTaken(state(30), memory)).toBe(cellsTaken(state(30), once));
+  });
+
+  test("D3.2: with a new object in the step, an object that remembers one slot takes its cells once (the reservation skips it)", () => {
+    const heap = (n: number): State["heap"] => Object.fromEntries(Array.from({ length: n }, (_, i) => [String(i + 1), list(8)]));
+    const state = (n: number): State => ({ frames: [{ ...roots("a"), vars: Object.fromEntries(Array.from({ length: n }, (_, i) => [`v${i}`, { r: i + 1 }])) }], heap: heap(n) });
+    const memory: Memory = new Map();
+    layout(state(40), memory);
+    const added = cellsTaken(state(41), memory); // one more object
+    const cells = [...memory.values()].reduce((n, slots) => n + (slots[0] as Slot).w * (slots[0] as Slot).h, 0);
+    expect(added / cells).toBeLessThan(1.5); // once each, and a few entries in the sets of the roots and the walk (not 3 times)
+  });
+
   test("a list of 3000 dict items is laid out in well under a second (N2: the first view of a step)", () => {
     const n = 3000;
     const heap: State["heap"] = { "1": { k: "list", items: Array.from({ length: n }, (_, i) => ({ r: i + 2 })), len: n } };
