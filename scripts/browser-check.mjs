@@ -599,7 +599,7 @@ try {
           return { n, arrows: paths.length, bad };
         })();
   // [number of variables, least zoom in %]: five to ten two-item lists, and a dozen
-  for (const [count, least] of [[5, 80], [7, 80], [8, 70], [10, 60], [12, 50]]) {
+  for (const [count, least] of [[5, 80], [7, 80], [8, 70], [10, 60], [12, 50], [14, 40], [30, 20], [60, 10]]) {
     const page = await openState(
       browser,
       served.url,
@@ -613,6 +613,31 @@ try {
     console.log(`     ${count} small variables: ${o.cards} cards at ${o.zoom}, ${crossings.arrows} arrows, ${crossings.n} cross a card`);
     check(Number.parseInt(o.zoom, 10) >= least, `Fit leaves ${count} small variables at a readable zoom (at least ${least}%)`);
     check(crossings.arrows === count && crossings.n === 0, `no arrow of ${count} small variables runs over a card that is not its own`);
+    await page.close();
+  }
+
+  // 6b. The same as a user steps through a program that names 14 two-item lists one after the other, forward and back (D8):
+  // at no step does an arrow of a variable run over a card that is not its own, and no card moves.
+  {
+    const page = await openState(
+      browser,
+      served.url,
+      `const heapOf = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [String(i + 1), { k: "list", items: [{ v: i }, { v: i + 1 }], len: 2 }]));
+       const varsOf = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => ["v" + i, { r: i + 1 }]));
+       return { states: Array.from({ length: 14 }, (_, i) => ({ frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: varsOf(i + 1) }], heap: heapOf(i + 1) })) };`,
+    );
+    const key = async (k) => {
+      await page.evaluate((k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })), k);
+      await page.waitForTimeout(60);
+    };
+    const bad = [];
+    for (const k of [...Array(13).fill("ArrowRight"), ...Array(13).fill("ArrowLeft")]) {
+      await key(k);
+      const c = await page.evaluate(crossingsOf);
+      if (c.n !== 0) bad.push(`${c.n} of ${c.arrows}`);
+    }
+    console.log(`     14 named lists, stepped forward and back: steps with an arrow over a card: ${bad.length === 0 ? "none" : bad.join(", ")}`);
+    check(bad.length === 0, "no arrow of a variable runs over a card that is not its own at any step of 14 named lists, forward and back");
     await page.close();
   }
 

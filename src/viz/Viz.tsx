@@ -7,8 +7,9 @@ import type { HeapObject, State } from "@/trace/types";
 import { VizContext, type VizCtx } from "./context";
 import { diffStates } from "./diff";
 import { Frames } from "./Frames";
-import { childRefs, extent, GAP_X, layout, rootRefs, slotXY, UNIT_H, UNIT_W, type Memory, type Slot } from "./layout";
+import { childRefs, extent, GAP_X, GAP_Y, layout, rootRefs, slotXY, UNIT_H, UNIT_W, type Memory, type Slot } from "./layout";
 import { Inspector, ObjectBox } from "./objects";
+import { crossingRow } from "./route";
 import { estimate } from "./size";
 
 interface View {
@@ -93,6 +94,28 @@ function arrowPath(from: DOMRect, to: DOMRect, own: boolean, src: DOMRect | unde
   const x2 = to.x - 1;
   const dx = Math.max(40, Math.abs(x2 - x1) / 2);
   return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${ty} ${x2},${ty}`;
+}
+
+/** A path along the points, alternating horizontal and vertical segments, with rounded corners. */
+function roundedPath(pts: [number, number][], radius: number): string {
+  const first = pts[0] as [number, number];
+  let d = `M${first[0]},${first[1]}`;
+  for (let i = 1; i < pts.length; i++) {
+    const [px, py] = pts[i - 1] as [number, number];
+    const [x, y] = pts[i] as [number, number];
+    const next = pts[i + 1];
+    if (!next) {
+      d += x === px ? ` V${y}` : ` H${x}`;
+      break;
+    }
+    const r = Math.min(radius, Math.hypot(x - px, y - py) / 2, Math.hypot(next[0] - x, next[1] - y) / 2);
+    const dx = Math.sign(x - px);
+    const dy = Math.sign(y - py);
+    const ex = Math.sign(next[0] - x);
+    const ey = Math.sign(next[1] - y);
+    d += ` ${dx !== 0 ? `H${x - dx * r}` : `V${y - dy * r}`} Q${x},${y} ${x + ex * r},${y + ey * r}`;
+  }
+  return d;
 }
 
 export function Viz() {
@@ -232,6 +255,22 @@ export function Viz() {
       const line = lines.sort((p, q) => away(p) - away(q) || q - p).find(clear);
       return line === undefined ? undefined : x0 + line * UNIT_W - GAP_X / 2;
     };
+    let frameDots = 0;
+    const variableRoute = (from: DOMRect, to: DOMRect, oid: number, at: DOMRect, n: number): string | undefined => {
+      const slots = geometry.current.slots;
+      const slot = slots?.get(oid);
+      const b = slots ? crossingRow(slots, oid) : undefined;
+      if (!slot || b === undefined) return undefined;
+      const x1 = from.x + from.width / 2;
+      const y1 = from.y + from.height / 2;
+      const x2 = to.x - 1;
+      const gap = at.x - 8 - (n % 7) * 12; // the vertical line beside the heap: one per arrow, so that two do not run together
+      const lane = at.x + slot.col * UNIT_W - GAP_X / 2; // the gutter left of the target
+      if (gap <= x1 + 6 || lane >= x2) return undefined;
+      const line = at.y + b * UNIT_H - GAP_Y / 2;
+      const ty = to.y + Math.min(16, to.height / 2);
+      return roundedPath([[x1, y1], [gap, y1], [gap, line], [lane, line], [lane, ty], [x2, ty]], 6);
+    };
     const out: Arrow[] = [];
     const last = known.current;
     const next = new Map<Element, string>();
@@ -258,6 +297,15 @@ export function Viz() {
         to = new DOMRect(heapAt.x + x, heapAt.y + y, px.w, px.h);
       }
       const from = rel(dot);
+      // An arrow from a variable to a card of a further lane goes down the gap beside the heap, across the lanes between two
+      // rows where no card is, and into its target from the gutter on its left: it crosses no card (TDD 6.2).
+      if (!card && box) {
+        const route = variableRoute(from, to, Number(oid), heapAt, frameDots++);
+        if (route) {
+          out.push({ d: route, active: selKey !== null && dot.dataset.sel === selKey });
+          return;
+        }
+      }
       // Only the children of an instance or a class have a free gap on their left (TDD 6.2); items of a sequence do not.
       const kind = card ? geometry.current.heap?.[card.dataset.oid ?? ""]?.k : undefined;
       const column = card && (kind === "instance" || kind === "class") ? rel(card) : undefined;
