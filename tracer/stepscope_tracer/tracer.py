@@ -58,6 +58,7 @@ def _ops(*names):
 # so does throw(), hence a generator frame only suspends if no exception arrived since its
 # last line (Entry.raised).
 RETURN_OPS = _ops("RETURN_VALUE", "RETURN_CONST")
+RAISE_OPS = _ops("RAISE_VARARGS", "RERAISE")
 SUSPEND_OPS = RETURN_OPS | _ops("YIELD_VALUE", "YIELD_FROM", "SEND", "RESUME", "LOAD_CONST")
 GENERATOR_FLAGS = (inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR
                    | inspect.CO_ITERABLE_COROUTINE)
@@ -542,8 +543,8 @@ class Tracer:
         if t is RecursionError:
             scrub_limit_error(tb)
         entry = self.stack[-1]
-        if entry.rows and entry.exc is exc and id(tb) == entry.tb:
-            # Raised again (bare raise, end of a finally): it is not caught after all.
+        if entry.rows and entry.exc is exc and (id(tb) == entry.tb or self._came_back(entry.frame, tb, entry.tb)):
+            # Raised again (bare raise, end of a finally, a helper that re-raises): it is not caught after all.
             if entry.handled:
                 self._mark(entry.rows, 0)
                 entry.handled = False
@@ -557,15 +558,42 @@ class Tracer:
             if self._chain_reached():  # what left the callee: this exception propagated, the rest did not
                 absorbed = self._resolve_chain(exc)
             message = self._message(exc)
-            # absorbed[0] is the row written where this exception was raised, whatever happened in between.
-            row = self.store.add_exception(self.n, viewers.name_of(t), message, traceback_text(tb, t, message),
-                                           absorbed[0] if absorbed else None)
-            entry.rows = absorbed + [row]
+            if not absorbed and self._delegated(exc, tb):
+                entry.rows = []  # the frame that holds it takes it back in its own event
+            else:
+                # absorbed[0] is the row written where this exception was raised, whatever happened in between.
+                row = self.store.add_exception(self.n, viewers.name_of(t), message,
+                                               traceback_text(tb, t, message), absorbed[0] if absorbed else None)
+                entry.rows = absorbed + [row]
             entry.exc = exc
             entry.handled = False
         entry.raised = True
         entry.tb = id(tb)
         self._record(EV_EXCEPTION)
+
+    def _came_back(self, frame, tb, last_tb):
+        """The exception comes back to `frame` from a call that raised it again with a bare `raise`
+        (a helper, an __exit__): no frame of the call had an event, `frame` is not raising, and the
+        traceback still ends with last_tb, the one of the event before. An explicit `raise e` has an
+        event of its own, or is raised in `frame`."""
+        if tb is None or self._chain_reached() or frame.f_lasti < 0:
+            return False
+        op = frame.f_code.co_code[frame.f_lasti]
+        if op in RAISE_OPS or op in SUSPEND_OPS:  # raised here, or thrown into a generator
+            return False
+        tb = tb.tb_next
+        while tb is not None:
+            if id(tb) == last_tb:
+                return True
+            tb = tb.tb_next
+        return False
+
+    def _delegated(self, exc, tb):
+        """The exception that arrives in the running frame is one that a frame below holds, raised
+        again by a bare `raise` further up: no row of its own."""
+        frame = self.stack[-1].frame
+        return tb is not None and tb.tb_next is not None and any(
+            e.rows and e.exc is exc and self._came_back(frame, tb, e.tb) for e in self.stack[:-1])
 
     def _mark(self, row_ids, caught):
         self.store.set_caught(row_ids, caught)

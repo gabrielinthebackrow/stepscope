@@ -608,3 +608,72 @@ def test_group_sub_exceptions_are_bounded_and_the_omission_is_shown(trace_run):
     text = r.trace().exceptions()[-1]["traceback"]
     assert "KeyError: 9" in text and "KeyError: 10" not in text
     assert "more sub-exception" in text and len(text) < 20000
+
+
+DELEGATED = {
+    "helper": """
+        def bad():
+            raise ValueError("x")
+        def reraiser():
+            raise
+        try:
+            bad()
+        except ValueError:
+            reraiser()
+    """,
+    "exit": """
+        def bad():
+            raise ValueError("x")
+        class CM:
+            def __enter__(self):
+                return self
+            def __exit__(self, t, v, tb):
+                raise
+        with CM():
+            bad()
+    """,
+    "nested helper": """
+        def bad():
+            raise ValueError("x")
+        def inner():
+            raise
+        def outer():
+            inner()
+        def f():
+            try:
+                bad()
+            except ValueError:
+                outer()
+        f()
+    """,
+}
+
+
+@pytest.mark.parametrize("source", DELEGATED.values(), ids=DELEGATED.keys())
+def test_a_bare_reraise_in_a_helper_keeps_the_original_raise_as_the_origin(trace_run, source):
+    r = trace_run(source)
+    assert r.done["status"] == "exception", r.stderr
+    t = r.trace()
+    first = t.exceptions()[0]["step"]
+    rows = [(e["caught"], e["origin"]) for e in t.exceptions()]
+    assert rows == [(0, first)] * len(rows), rows
+    assert t.exceptions()[0]["traceback"].splitlines()[-1] == "ValueError: x"
+    assert first == t.steps_at(2, "exception")[0]  # the raise in bad()
+
+
+def test_an_explicit_raise_of_the_caught_instance_in_a_helper_is_a_new_origin(trace_run):
+    r = trace_run("""
+        def again(e):
+            raise e
+        try:
+            raise ValueError("x")
+        except ValueError as e:
+            try:
+                again(e)
+            except ValueError:
+                pass
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    steps = [e["step"] for e in t.exceptions()]
+    assert [e["caught"] for e in t.exceptions()] == [1] * len(steps) and len(set(steps)) == len(steps)
