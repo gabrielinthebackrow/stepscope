@@ -7,10 +7,13 @@
 //      the browser, with a bounded DOM (frontend#12);
 //   4. a heap of 621 objects fits the window with every card inside it (frontend#13);
 //   5-6. an ordinary heap and a few small variables: whole cards, readable zoom, no overlap, no arrow over a card;
-//   7. linked lists and trees of instances: no overlap, no arrow over a card (but `cur` into a chain, deferred);
-//   8. an opened attribute list is drawn over its neighbours;
-//   9. a card that moved to grow returns to its place at a step seen before.
-//   10. the step counter does not change the scale of the timeline while seeking (review frontend#8).
+//   7. linked lists and trees of instances: no overlap; no arrow over a card for lists (but `cur` into a chain, deferred),
+//      tree arrows may cross cards (D1);
+//   8. the attributes of an opaque object open in an inspector panel, one at a time, and no card moves (D6);
+//   9. a card that moved to grow returns to its place at a step seen before;
+//   10. dict cards with descriptive keys and a long text value do not overlap the next card (D4), and Fit contains both;
+//   11. after a jump between steps that are equal, the arrow of a reference starts at its dot (D5).
+//   12. the step counter does not change the scale of the timeline while seeking (review frontend#8).
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -20,6 +23,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { median, percentile } from "./stats.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff": "font/woff", ".woff2": "font/woff2", ".json": "application/json" };
@@ -83,7 +87,8 @@ async function openState(browser, url, stateJs) {
   return page;
 }
 
-const percentile = (xs, p) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * p))];
+/** Runs of the retargeted-arrow check (1c): one run of 100 steps is noisy (p95 9-14 ms against 16), so the median of the p95 values decides. */
+const RETARGET_RUNS = 5;
 
 /** Opens the app on a fixture, runs it, and waits until the run is done and step 0 is shown. */
 async function open(browser, url, fixture, size = { width: 1400, height: 900 }) {
@@ -263,7 +268,7 @@ try {
        }));
        return { states };`,
     );
-    const result = await page.evaluate(async () => {
+    const result = await page.evaluate(async (RETARGET_RUNS) => {
       const key = (k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
       const settle = () =>
         new Promise((r) => {
@@ -278,26 +283,31 @@ try {
         key("ArrowRight");
         await settle();
       }
-      key("Home");
-      await new Promise((r) => setTimeout(r, 300));
-      const out = [];
+      const runs = [];
       let changed = 0;
-      for (let i = 0; i < 100; i++) {
-        const before = arrows();
-        const t0 = performance.now();
-        key("ArrowRight");
-        await settle();
-        void document.body.offsetHeight;
-        out.push(performance.now() - t0);
-        if (arrows() !== before) changed++;
-        await new Promise((r) => setTimeout(r, 0));
+      for (let run = 0; run < RETARGET_RUNS; run++) {
+        key("Home");
+        await new Promise((r) => setTimeout(r, 300));
+        const out = [];
+        for (let i = 0; i < 100; i++) {
+          const before = arrows();
+          const t0 = performance.now();
+          key("ArrowRight");
+          await settle();
+          void document.body.offsetHeight;
+          out.push(performance.now() - t0);
+          if (arrows() !== before) changed++;
+          await new Promise((r) => setTimeout(r, 0));
+        }
+        runs.push(out);
       }
-      return { out, changed, cards: document.querySelectorAll("[data-oid]").length };
-    });
-    const p95 = percentile(result.out, 0.95);
-    console.log(`     621 objects, a variable retargeted each step: p50 ${percentile(result.out, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms (${result.cards} cards, arrows changed in ${result.changed} of 100 steps)`);
-    check(result.cards === 621 && result.changed === 100, "the retargeted arrow is redrawn at every step with 621 objects in view");
-    check(p95 < 16, "N2: a cached step that retargets an arrow updates in under 16 ms (p95) with 621 objects in view");
+      return { runs, changed, cards: document.querySelectorAll("[data-oid]").length };
+    }, RETARGET_RUNS);
+    const p95s = result.runs.map((out) => percentile(out, 0.95));
+    const p95 = median(p95s);
+    console.log(`     621 objects, a variable retargeted each step: p95 of each run of 100 steps ${p95s.map((x) => x.toFixed(1)).join(", ")} ms, median ${p95.toFixed(1)} ms (${result.cards} cards, arrows changed in ${result.changed} of ${100 * RETARGET_RUNS} steps)`);
+    check(result.cards === 621 && result.changed === 100 * RETARGET_RUNS, "the retargeted arrow is redrawn at every step with 621 objects in view");
+    check(p95 < 16, "N2: a cached step that retargets an arrow updates in under 16 ms (median of the p95 of 5 runs) with 621 objects in view");
     await page.close();
   }
 
@@ -330,17 +340,84 @@ try {
     const swapped = await start();
     console.log(`     [ref, 0] -> [0, ref]: arrow starts at y ${before?.y.toFixed(1)} then ${swapped?.y.toFixed(1)}`);
     check(before !== null && swapped !== null && swapped.y - before.y > 5, "an arrow follows its reference to another field of a card of the same size");
-    // A wider value before the dot: the card grows and the dot moves right, as when a field gets a longer value.
+    // A wider head: the card grows and the columns of its table take the extra width, so the dot moves right (the table has the
+    // width of its estimate, so a wider value in a field is a new state and a new size, not a card that stretches).
     await page.evaluate(() => {
-      const dot = document.querySelector('[data-oid="1"] [data-to]');
       const wide = document.createElement("span");
       wide.style.cssText = "display:inline-block;width:120px";
-      dot.parentElement.insertBefore(wide, dot);
+      document.querySelector('[data-oid="1"] .viz-head').append(wide);
     });
     await page.waitForTimeout(200);
     const grown = await start();
     console.log(`     card grown by 120 px: arrow starts at x ${swapped?.x.toFixed(1)} then ${grown?.x.toFixed(1)}`);
     check(swapped !== null && grown !== null && grown.x - swapped.x > 5, "an arrow follows a card that grows (ResizeObserver)");
+    await page.close();
+  }
+
+  // 1d. N2 on a 30 x 40 grid of single-entry dicts (1,200 cards, most of them mounted after Fit) when one variable retargets
+  // at every step (`selected = grid[0][n % 40]`): the heap does not change, so the slots and every card stay, and only the
+  // arrows that the retarget touches are measured again (D7). Three passes of 100 steps, no `get_steps` call while timed.
+  {
+    const page = await openState(
+      browser,
+      served.url,
+      `const heap = { "1": { k: "list", items: Array.from({ length: 30 }, (_, i) => ({ r: 2 + i })), len: 30 } };
+       let oid = 32;
+       for (let i = 0; i < 30; i++) heap[String(2 + i)] = { k: "list", items: Array.from({ length: 40 }, () => ({ r: oid++ })), len: 40 };
+       for (let o = 32; o < oid; o++) heap[String(o)] = { k: "dict", entries: [[{ v: "k" }, { v: o }]], len: 1 };
+       const states = Array.from({ length: 140 }, (_, n) => ({
+         frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { grid: { r: 1 }, selected: { r: 32 + (n % 40) } } }],
+         heap,
+       }));
+       return { states };`,
+    );
+    await page.getByRole("button", { name: "Fit to window" }).click();
+    await page.waitForTimeout(400);
+    const result = await page.evaluate(async (RUNS) => {
+      const key = (k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+      const settle = () =>
+        new Promise((r) => {
+          const c = new MessageChannel();
+          c.port1.onmessage = r;
+          c.port2.postMessage(0);
+        });
+      const arrows = () => [...document.querySelectorAll("path.arrow")].map((p) => p.getAttribute("d")).join("|");
+      key("Home");
+      await new Promise((r) => setTimeout(r, 200));
+      for (let i = 0; i < 100; i++) { // a first pass fills the cache
+        key("ArrowRight");
+        await settle();
+      }
+      const calls = () => window.__calls?.get_steps ?? 0;
+      const reads = calls();
+      const runs = [];
+      const steps = [];
+      let changed = 0;
+      for (let run = 0; run < RUNS; run++) {
+        key("Home");
+        await new Promise((r) => setTimeout(r, 300));
+        const out = [];
+        for (let i = 0; i < 100; i++) {
+          const before = arrows();
+          const t0 = performance.now();
+          key("ArrowRight");
+          await settle();
+          void document.body.offsetHeight;
+          out.push(performance.now() - t0);
+          if (arrows() !== before) changed++;
+          await new Promise((r) => setTimeout(r, 0));
+        }
+        runs.push(out);
+        steps.push(document.body.textContent.includes("101 / 140"));
+      }
+      return { runs, changed, steps, reads: calls() - reads, cards: document.querySelectorAll("[data-oid]").length };
+    }, 3);
+    const p95s = result.runs.map((out) => percentile(out, 0.95));
+    const p95 = median(p95s);
+    console.log(`     30 x 40 grid, a variable retargeted each step: p95 of each run of 100 steps ${p95s.map((x) => x.toFixed(1)).join(", ")} ms, median ${p95.toFixed(1)} ms (${result.cards} cards, arrows changed in ${result.changed} of 300 steps, ${result.reads} get_steps calls)`);
+    check(result.cards > 1000 && result.changed === 300 && result.steps.every(Boolean), "the 30 x 40 grid is mounted, the retargeted arrow is redrawn at every step and each pass ends at step 101");
+    check(result.reads === 0, "no get_steps call while the cached steps of the 30 x 40 grid are timed");
+    check(p95 < 16, "N2: a cached step that retargets an arrow updates in under 16 ms (median of the p95 of 3 passes) with a 30 x 40 grid in view");
     await page.close();
   }
 
@@ -523,7 +600,7 @@ try {
           return { n, arrows: paths.length, bad };
         })();
   // [number of variables, least zoom in %]: five to ten two-item lists, and a dozen
-  for (const [count, least] of [[5, 80], [7, 80], [8, 70], [10, 60], [12, 50]]) {
+  for (const [count, least] of [[5, 80], [7, 80], [8, 70], [10, 60], [12, 50], [14, 40], [30, 20], [60, 10]]) {
     const page = await openState(
       browser,
       served.url,
@@ -540,7 +617,33 @@ try {
     await page.close();
   }
 
-  // 7. Linked lists and trees of instances: nothing overlaps and no arrow runs over a card that is not its own.
+  // 6b. The same as a user steps through a program that names 14 two-item lists one after the other, forward and back (D8):
+  // at no step does an arrow of a variable run over a card that is not its own, and no card moves.
+  {
+    const page = await openState(
+      browser,
+      served.url,
+      `const heapOf = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [String(i + 1), { k: "list", items: [{ v: i }, { v: i + 1 }], len: 2 }]));
+       const varsOf = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => ["v" + i, { r: i + 1 }]));
+       return { states: Array.from({ length: 14 }, (_, i) => ({ frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: varsOf(i + 1) }], heap: heapOf(i + 1) })) };`,
+    );
+    const key = async (k) => {
+      await page.evaluate((k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })), k);
+      await page.waitForTimeout(60);
+    };
+    const bad = [];
+    for (const k of [...Array(13).fill("ArrowRight"), ...Array(13).fill("ArrowLeft")]) {
+      await key(k);
+      const c = await page.evaluate(crossingsOf);
+      if (c.n !== 0) bad.push(`${c.n} of ${c.arrows}`);
+    }
+    console.log(`     14 named lists, stepped forward and back: steps with an arrow over a card: ${bad.length === 0 ? "none" : bad.join(", ")}`);
+    check(bad.length === 0, "no arrow of a variable runs over a card that is not its own at any step of 14 named lists, forward and back");
+    await page.close();
+  }
+
+  // 7. Linked lists and trees of instances: nothing overlaps; no arrow of a list runs over a card that is not its own
+  // (tree arrows may cross cards, D1: only their count is checked).
   // (Not covered, see docs/plan-next-steps.md step 8: an arrow from a variable into the middle of a chain still crosses
   // the nodes before it, and Fit shows these structures whole but small.)
   const treeJs = (depth) =>
@@ -568,12 +671,12 @@ try {
     ["a list of 3 instances (its item arrows stay Bezier curves, as before)", studentsJs, 4, 2],
     ["a linked list of 15 nodes", listJs(""), 15, 0],
     ["a linked list of 15 nodes with `cur` into the middle", listJs(", cur: { r: 8 }"), 16, 1],
-    ["a binary tree of depth 3 with a wide node", namedTreeJs(complete(7), wide(7, 3)), 7, 0],
-    ["a binary tree of depth 4 with a wide node", namedTreeJs(complete(15), wide(15, 3)), 15, 0],
-    ["a tree with a wide card under a node that has children", namedTreeJs([[2, 3, 6], [4, 7], [5], [], [], [], []], [1, 1, 1, 40, 1, 40, 40]), 7, 0],
-    ["a binary tree of depth 2", treeJs(2), 3, 0],
-    ["a binary tree of depth 3", treeJs(3), 7, 0],
-    ["a binary tree of depth 4", treeJs(4), 15, 0],
+    ["a binary tree of depth 3 with a wide node", namedTreeJs(complete(7), wide(7, 3)), 7, null],
+    ["a binary tree of depth 4 with a wide node", namedTreeJs(complete(15), wide(15, 3)), 15, null],
+    ["a tree with a wide card under a node that has children", namedTreeJs([[2, 3, 6], [4, 7], [5], [], [], [], []], [1, 1, 1, 40, 1, 40, 40]), 7, null],
+    ["a binary tree of depth 2", treeJs(2), 3, null],
+    ["a binary tree of depth 3", treeJs(3), 7, null],
+    ["a binary tree of depth 4", treeJs(4), 15, null],
   ]) {
     const page = await openState(browser, served.url, js);
     const o = await page.evaluate(overlaps);
@@ -585,7 +688,8 @@ try {
       const d = await page.evaluate(() => [...document.querySelectorAll("path.arrow")].map((p) => p.getAttribute("d")));
       check(d.every((x) => !/ H.* V/.test(x ?? "")), "no arrow of a list of instances is an orthogonal route");
     }
-    check(crossings.arrows === arrows && crossings.n <= allowed, `at most ${allowed} arrow(s) of ${what} run over a card that is not their own`);
+    check(crossings.arrows === arrows, `${what} has ${arrows} arrows`);
+    if (allowed !== null) check(crossings.n <= allowed, `at most ${allowed} arrow(s) of ${what} run over a card that is not their own`);
     await page.close();
   }
 
@@ -638,9 +742,9 @@ try {
          states.push({ frames: [mod], heap: heapOf(i, i) });
        }
        return { states };`;
-    for (const [what, js, cards, arrows] of [
+    for (const [what, js, cards, arrows, noCross = true] of [
       ["a linked list of 15 nodes built with n = Node(i); tail.next = n, stepped from step 0", listStates, 15, 15],
-      ["a binary tree of 7 names built by insert, stepped from step 0", bstStates, 7, 7],
+      ["a binary tree of 7 names built by insert, stepped from step 0", bstStates, 7, 7, false],
       ["a linked list class with method cards and 8 nodes appended through __init__, stepped from step 0", classListStates, 18, 18],
     ]) {
       const page = await openState(browser, served.url, js);
@@ -656,12 +760,14 @@ try {
       console.log(`     ${what}: ${o.cards} cards at ${o.zoom}, ${crossings.arrows} arrows, ${crossings.n} cross a card`);
       for (const d of crossings.bad ?? []) console.log(`       crossing: ${d}`);
       check(o.cards === cards && o.n === 0, `no two cards of ${what} overlap`);
-      check(crossings.arrows === arrows && crossings.n === 0, `no arrow of ${what} runs over a card that is not its own`);
+      check(crossings.arrows === arrows, `${what} has ${arrows} arrows`);
+      if (noCross) check(crossings.n === 0, `no arrow of ${what} runs over a card that is not its own`);
       await page.close();
     }
   }
 
-  // 8. An opened attribute list (F29) is drawn over the cards near it: every row is on top, none is covered.
+  // 8. The attributes of an opaque object (F29) open in the inspector, not in the heap: every row is reachable, the cards
+  // beside the object stay where they are, and closing it removes the panel.
   {
     const page = await openState(
       browser,
@@ -670,62 +776,180 @@ try {
        const heap = { "1": { k: "opaque", type: "SimpleNamespace", attrs }, "2": { k: "list", items: [{ v: 1 }, { v: 2 }], len: 2 } };
        return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { ns: { r: 1 }, xs: { r: 2 } } }], heap };`,
     );
-    await page.locator('[data-oid="1"] summary').click();
+    const slots = () => page.evaluate(() => [...document.querySelectorAll("[data-slot]")].map((s) => `${s.style.left},${s.style.top}`).join(" "));
+    const before = await slots();
+    await page.locator('[data-oid="1"] button[aria-expanded]').click();
     await page.waitForTimeout(200);
     const rows = await page.evaluate(() => {
-      const own = document.querySelector('[data-oid="1"]');
-      const tds = [...own.querySelectorAll("tr td:first-child")];
+      const own = document.querySelector("[data-inspector]");
+      const tds = [...(own?.querySelectorAll("tr td") ?? [])];
       const covered = tds.filter((td) => {
         const r = td.getBoundingClientRect();
-        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("[data-oid]") !== own;
+        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("[data-inspector]") !== own;
       });
-      return { rows: tds.length, covered: covered.length };
+      return { cells: tds.length, covered: covered.length, inCard: document.querySelectorAll('[data-oid="1"] table').length };
     });
-    console.log(`     opened SimpleNamespace next to a list: ${rows.rows} attribute rows, ${rows.covered} covered`);
-    check(rows.rows === 7 && rows.covered === 0, "no attribute row of an opened opaque object is covered by another card");
-    // Closed again, it stops covering: its slot is no longer raised and the list beside it is on top where they meet.
-    await page.locator('[data-oid="1"] summary').click();
-    await page.waitForTimeout(200);
-    const closed = await page.evaluate(() => {
-      const zIndex = getComputedStyle(document.querySelector('[data-oid="1"]').closest("[data-slot]")).zIndex;
-      const list = document.querySelector('[data-oid="2"]');
-      const r = list.getBoundingClientRect();
-      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("[data-oid]");
-      return { zIndex, listOnTop: top === list };
-    });
-    console.log(`     closed again: z-index ${closed.zIndex}, the list is on top: ${closed.listOnTop}`);
-    check(closed.zIndex !== "1" && closed.listOnTop, "a closed opaque card is not drawn over its neighbours any more");
+    console.log(`     opened SimpleNamespace next to a list: ${rows.cells} inspector cells, ${rows.covered} covered, ${rows.inCard} tables in the card`);
+    check(rows.cells === 14 && rows.covered === 0 && rows.inCard === 0, "every cell of the attributes of an opaque object is reachable in the inspector, and none is in the heap");
+    check((await slots()) === before, "opening the attributes moves no card");
+    await page.getByRole("button", { name: "Close attributes" }).click();
+    await page.waitForTimeout(100);
+    const closed = await page.evaluate(() => document.querySelector("[data-inspector]") === null);
+    console.log(`     closed again: the inspector is gone: ${closed}`);
+    check(closed, "closing the inspector removes the panel");
     await page.close();
   }
 
-  // 9. Going back to a step shows a card where it was: it grew and moved at the next step (a card below blocked it).
+  // 8b. Two attribute lists (F29) opened one after the other, in either order: the user can open each one, every cell of the
+  // one opened last is reachable (not covered by another card or list), and no card moves (D6).
+  for (const order of [["2", "1"], ["1", "2"]]) {
+    const page = await openState(
+      browser,
+      served.url,
+      `const attrs = Object.fromEntries(Array.from({ length: 7 }, (_, i) => ["field" + i, { v: i }]));
+       const heap = { "1": { k: "opaque", type: "SimpleNamespace", attrs }, "2": { k: "opaque", type: "SimpleNamespace", attrs } };
+       return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { ns1: { r: 1 }, ns2: { r: 2 } } }], heap };`,
+    );
+    const slots = () => page.evaluate(() => [...document.querySelectorAll("[data-slot]")].map((s) => `${s.style.left},${s.style.top}`).join(" "));
+    const before = await slots();
+    let clicked = 0;
+    for (const oid of order) {
+      try {
+        await page.locator(`[data-oid="${oid}"] summary, [data-oid="${oid}"] button[aria-expanded]`).click({ timeout: 2000 });
+        clicked++;
+      } catch {
+        break;
+      }
+      await page.waitForTimeout(150);
+    }
+    const last = await page.evaluate((id) => {
+      const own = document.querySelector("[data-inspector] table") ?? document.querySelector(`[data-oid="${id}"] table`);
+      const cells = own ? [...own.querySelectorAll("tr td")] : [];
+      const covered = cells.filter((td) => {
+        const r = td.getBoundingClientRect();
+        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("table") !== own;
+      });
+      return { cells: cells.length, covered: covered.length };
+    }, order.at(-1));
+    const stay = (await slots()) === before;
+    console.log(`     two attribute lists, opened ${order.join(" then ")}: ${clicked} opened, the last has ${last.cells} cells, ${last.covered} covered; cards ${stay ? "stay" : "moved"}`);
+    check(clicked === 2, `both attribute lists can be opened one after the other (opened ${order.join(" then ")})`);
+    check(last.cells === 14 && last.covered === 0, `every cell of the attribute list opened last is reachable (opened ${order.join(" then ")})`);
+    check(stay, `opening the attribute lists moves no card (opened ${order.join(" then ")})`);
+    await page.close();
+  }
+
+  // 9. Going back to a step shows a card where it was: it grew and moved at the next step (a card below blocked it). The
+  // steps are visited forward (ArrowRight) and backward (ArrowLeft, Home) and the card is where it was at each step.
   {
     const page = await openState(
       browser,
       served.url,
       `const frames = [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { a: { r: 1 }, b: { r: 2 } } }];
        const two = (n) => ({ frames, heap: { "1": { k: "list", items: Array.from({ length: n }, (_, i) => ({ v: i })), len: n }, "2": { k: "list", items: [{ v: 0 }], len: 1 } } });
-       return { states: [two(3), two(60), two(3)] };`,
+       return { states: [two(3), two(60), two(3), two(60)] };`,
     );
     const key = (k) => page.evaluate((k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })), k);
-    const top = async () => {
+    const at = async () => {
       await page.waitForTimeout(200);
       return page.evaluate(() => {
         const slot = document.querySelector('[data-oid="1"]').closest("[data-slot]");
-        return slot.style.top;
+        return `${slot.style.top},${slot.style.left}`;
       });
     };
     await key("Home");
-    const first = await top();
+    const first = await at();
     await key("ArrowRight");
-    const grown = await top();
+    const grown = await at();
     await key("ArrowRight");
-    const back = await top();
-    console.log(`     card top: ${first} at step 0, ${grown} grown, ${back} when it shrinks again`);
-    check(grown !== first && back === first, "a card that moved to grow returns to its place when its step is shown again");
+    const forward = await at();
+    await key("ArrowRight");
+    const forwardGrown = await at();
+    await key("ArrowLeft");
+    const backShrunk = await at();
+    await key("ArrowLeft");
+    const backGrown = await at();
+    await key("ArrowLeft");
+    const backFirst = await at();
+    await key("ArrowRight");
+    await key("ArrowRight");
+    await key("ArrowRight");
+    await key("Home");
+    const home = await at();
+    console.log(`     card top,left: ${first} at step 0, ${grown} grown; forward ${forward}, ${forwardGrown}; back ${backShrunk}, ${backGrown}, ${backFirst}; Home ${home}`);
+    check(grown !== first && forward === first, "a card that moved to grow returns to its place when its step is shown again");
+    check(forwardGrown === grown && backShrunk === first && backGrown === grown && backFirst === first && home === first, "going back with ArrowLeft and Home shows the card at the top and left it had at that step");
     await page.close();
   }
-  // 10. The step counter does not change the scale of the timeline while seeking (review frontend#8): on 600,200 steps two
+
+  // 10. A dict of ordinary entries (descriptive string keys, one long text) is as big as its estimate: the card after it
+  // does not overlap it (D4). The table has the columns that the estimate assumes.
+  for (const entries of [5, 10]) {
+    const page = await openState(
+      browser,
+      served.url,
+      `const keys = ["user name", "home address", "phone number", "e-mail address", "short description", "date of birth", "favourite colour", "country of residence", "marital status", "job title"];
+       const text = "A long text value that has to wrap inside its column of the table, because the card is at most 560 px wide and the text is much longer than that. ".repeat(2);
+       const dict = { k: "dict", entries: keys.slice(0, ${entries}).map((k, i) => [{ v: k }, { v: i === 2 ? text : "value " + i }]), len: ${entries} };
+       const notes = { k: "list", items: [{ v: "next card" }], len: 1 };
+       return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { info: { r: 1 }, notes: { r: 2 } } }], heap: { "1": dict, "2": notes } };`,
+    );
+    const o = await page.evaluate(overlaps);
+    await page.getByRole("button", { name: "Fit to window" }).click();
+    await page.waitForTimeout(400);
+    const fit = await page.evaluate(() => {
+      const vp = document.querySelector(".dot-grid").getBoundingClientRect();
+      const cards = [...document.querySelectorAll("[data-oid]")].map((c) => c.getBoundingClientRect());
+      return { cards: cards.length, inside: cards.filter((c) => c.left >= vp.left - 1 && c.right <= vp.right + 1 && c.top >= vp.top - 1 && c.bottom <= vp.bottom + 1).length };
+    });
+    console.log(`     a dict of ${entries} entries and the card after it: ${o.n} overlaps at ${o.zoom}, ${fit.inside} of ${fit.cards} cards inside the window after Fit`);
+    check(o.n === 0, `a dict of ${entries} entries with descriptive keys does not overlap the card after it`);
+    check(fit.cards === 2 && fit.inside === 2, `Fit contains a dict of ${entries} entries and the card after it`);
+    await page.close();
+  }
+
+  // 11. A jump between two steps where nothing changes (`pass` lines on both sides of a mutation) leaves every arrow at its dot,
+  // also when a value before the dot got wider and the card did not change size (D5). The jump (Go to step) does not come
+  // from the step before it in the trace, and no size change is reported by the observer.
+  {
+    const page = await openState(
+      browser,
+      served.url,
+      `const frames = [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { items: { r: 1 }, child: { r: 2 } } }];
+       const state = (n) => ({ frames, heap: { "1": { k: "list", items: [{ v: "x".repeat(240) }, { v: n }, { r: 2 }], len: 3 }, "2": { k: "list", items: [{ v: 42 }], len: 1 } } });
+       return { states: [state(1), state(1), state(1), state(1000000000000001), state(1000000000000001), state(1000000000000001)] };`,
+    );
+    const where = () =>
+      page.evaluate(() => {
+        const dot = document.querySelector('[data-oid="1"] [data-to="2"]').getBoundingClientRect();
+        const card = document.querySelector('[data-oid="1"]').getBoundingClientRect();
+        let best = null;
+        for (const path of document.querySelectorAll("path.arrow")) {
+          const m = path.getScreenCTM();
+          const p = path.getPointAtLength(0);
+          const x = m.a * p.x + m.c * p.y + m.e;
+          const y = m.b * p.x + m.d * p.y + m.f;
+          if (x >= card.left && x <= card.right && y >= card.top && y <= card.bottom) best = { dx: x - (dot.left + dot.width / 2), dy: y - (dot.top + dot.height / 2), dotX: dot.left + dot.width / 2, cardW: card.width, cardH: card.height };
+        }
+        return best;
+      });
+    const jump = async (step) => {
+      await page.keyboard.press("Control+g");
+      await page.keyboard.type(String(step));
+      await page.keyboard.press("Enter");
+      await page.waitForFunction((n) => document.body.textContent.includes(`${n} / 6`), step);
+      await page.waitForTimeout(60);
+      return where();
+    };
+    const seen = [];
+    for (const step of [2, 5, 3, 6, 1, 4]) seen.push([step, await jump(step)]);
+    const line = seen.map(([n, w]) => `${n}: dot x ${w?.dotX.toFixed(1)} off by ${w?.dx.toFixed(1)}, ${w?.dy.toFixed(1)}`).join("; ");
+    console.log(`     jumps between equal steps: ${line}`);
+    check(seen.every(([, w]) => w !== null && Math.abs(w.dx) < 1.5 && Math.abs(w.dy) < 1.5), "after a jump between equal steps the arrow starts at the center of its reference dot");
+    check(new Set(seen.map(([, w]) => `${w?.cardW},${w?.cardH}`)).size === 1 && new Set(seen.map(([, w]) => w?.dotX.toFixed(0))).size > 1, "the dot moved while the card kept its size (the repro does not rely on the card resizing)");
+    await page.close();
+  }
+  // 12. The step counter does not change the scale of the timeline while seeking (review frontend#8): on 600,200 steps two
   // clicks at one point select the same step, and the canvas keeps its width while the digits of the counter grow.
   {
     const page = await openState(

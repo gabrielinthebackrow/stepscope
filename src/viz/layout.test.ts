@@ -1,9 +1,12 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { fixtures } from "@/trace/fixtures";
 import { FixtureTrace } from "@/trace/mock";
 import { reconstruct, type Snapshot } from "@/trace/reconstruct";
-import type { State, Value } from "@/trace/types";
+import type { HeapObject, State, Value } from "@/trace/types";
 import { diffStates } from "./diff";
+import { BOX_MAX_W, estimate } from "./size";
 import { COLS, extent, GAP_X, GAP_Y, LANE_ROWS, layout, slotXY, UNIT_H, UNIT_W, type Memory, type Slot } from "./layout";
 
 function allSnapshots(name: string): Snapshot[] {
@@ -40,6 +43,19 @@ describe("layout", () => {
       }
     });
   }
+
+  test("D3.4: the memory grows by objects and distinct slots, not by steps (a second pass over the trace adds nothing)", () => {
+    const snaps = allSnapshots("recursion");
+    const memory: Memory = new Map();
+    for (const { state } of snaps) layout(state, memory);
+    const count = (): number => [...memory.values()].reduce((n, slots) => n + slots.length, 0);
+    const objects = memory.size;
+    const slots = count();
+    expect(objects).toBeGreaterThan(1);
+    for (const { state } of snaps) layout(state, memory);
+    for (const { state } of [...snaps].reverse()) layout(state, memory);
+    expect([memory.size, count()]).toEqual([objects, slots]);
+  });
 
   test("jumping around the trace never moves an object that was already placed", () => {
     const snaps = allSnapshots("recursion");
@@ -175,6 +191,41 @@ describe("layout", () => {
     for (const oid of [2, 3, 4]) expect(after.get(oid)).toEqual(before.get(oid));
   });
 
+  describe("D3.5: the room a card asks for", () => {
+    const frame = { fid: 1, name: "<module>", file_id: 0, line: 1, vars: { a: { r: 1 } } };
+    const widthOf = (obj: HeapObject): number => layout({ frames: [frame], heap: { "1": obj } }, new Map()).get(1)?.w ?? 0;
+    const cells = (px: number): number => Math.ceil((px + GAP_X) / UNIT_W);
+    const items = (n: number): Value[] => Array.from({ length: n }, (_, i) => ({ v: 1000 + i }));
+    const seq = (k: "list" | "tuple" | "set" | "frozenset", n: number): HeapObject => ({ k, items: items(n), len: n }) as HeapObject;
+    const dict = (n: number): HeapObject => ({ k: "dict", entries: items(n).map((v, i) => [{ v: 100 + i }, v] as [Value, Value]), len: n }) as HeapObject;
+
+    for (const k of ["list", "tuple", "set", "frozenset"] as const) {
+      test(`${k}: a sequence wider than the minimum room keeps half its width again to grow into (factor 1.5)`, () => {
+        for (const n of [5, 6, 7]) {
+          const obj = seq(k, n);
+          const px = estimate(obj).w;
+          expect(px).toBeGreaterThan(5 * UNIT_W);
+          expect(px * 1.5).toBeLessThan(BOX_MAX_W);
+          expect(widthOf(obj), `${n} items`).toBe(cells(px * 1.5));
+        }
+      });
+      test(`${k}: a short sequence keeps at least 5 cells of room`, () => {
+        expect(estimate(seq(k, 1)).w).toBeLessThan(5 * UNIT_W);
+        expect(widthOf(seq(k, 1))).toBe(cells(5 * UNIT_W));
+      });
+    }
+
+    test("a dict and an instance get no room to grow: exactly the width of their content", () => {
+      const d = dict(6);
+      expect(estimate(d).w).toBeGreaterThan(2 * UNIT_W);
+      expect(widthOf(d)).toBe(cells(estimate(d).w));
+      const small = dict(1);
+      expect(widthOf(small)).toBe(cells(estimate(small).w));
+      const inst: HeapObject = { k: "instance", cls: "P", attrs: { x: { v: 1 } } };
+      expect(widthOf(inst)).toBe(cells(estimate(inst).w));
+    });
+  });
+
   test("a list of 2 items with a reached list on its right takes 4 items in place", () => {
     const frame = { fid: 1, name: "<module>", file_id: 0, line: 1, vars: { a: { r: 1 } } };
     const items = (n: number) => [{ r: 2 }, ...Array.from({ length: n - 1 }, (_, i) => ({ v: i }))];
@@ -265,6 +316,30 @@ describe("layout", () => {
     }
   });
 
+  test("D3.1: a card whose size swings across its home size, with a card below it, is at its home at the small size and at its other slot at the big one, on every step (docs/known-issues.md)", () => {
+    const heightOf = (n: number): number => (layout({ frames: [roots("a")], heap: { "1": list(n) } }, new Map()).get(1) as Slot).h;
+    let small = 1;
+    while (heightOf(small + 1) === heightOf(small)) small++; // the largest size that has the height of the home
+    const both = (n: number): State => ({ frames: [roots("a", "b")], heap: { "1": list(n), "2": list(1) } });
+    const memory: Memory = new Map();
+    const at = [small, small + 1, small, small + 1, small, small + 1].map((n) => {
+      const slots = layout(both(n), memory);
+      expect(disjoint(slots)).toBe(true);
+      return { a: key(slots.get(1) as Slot), b: key(slots.get(2) as Slot) };
+    });
+    expect(new Set(at.map((s) => s.b)).size).toBe(1); // the card below never moves
+    expect(at[0]?.a).not.toBe(at[1]?.a); // the card is away at the big size ...
+    for (let i = 2; i < at.length; i++) expect(at[i]?.a, `step ${i}`).toBe(at[i % 2]?.a); // ... and jumps on each step that swings
+  });
+
+  test("D3.1: known-issues.md says that a swinging card jumps on every step, not once", () => {
+    const issues = readFileSync(join(import.meta.dirname, "../../docs/known-issues.md"), "utf8");
+    const entry = issues.split("\n").find((l) => l.startsWith("- **") && /grown|swing/i.test(l.slice(0, 80))) ?? "";
+    expect(entry).not.toMatch(/jump once/i);
+    expect(entry).toMatch(/swings? across/i);
+    expect(entry).toMatch(/on every (forward )?step/i);
+  });
+
   for (const name of ["recursion", "class_instances", "libs"]) {
     test(`${name}: laying the trace out again remembers no new slot, and an object that never moves has one`, () => {
       const memory: Memory = new Map();
@@ -336,8 +411,8 @@ describe("layout", () => {
     }
   });
 
-  test("a child never sits behind a wider card of its parent's column: the column moves right of it", () => {
-    // Node 3 is much wider than node 2 (a long string), so it also covers the column where the children of 2 would go.
+  test("D1: a child is in the first free rows of the column right of its parent, even when a wider card reaches into that column (a tree arrow may cross a card)", () => {
+    // Node 3 is much wider than node 2, so it also covers the column where the children of 2 go: the column does not move.
     const heap: State["heap"] = {};
     for (let o = 1; o <= 7; o++) {
       const val = { v: o === 3 ? "a value that is long enough to be wider than three cells" : o };
@@ -347,16 +422,11 @@ describe("layout", () => {
     expect(disjoint(slots)).toBe(true);
     const [two, three] = [slots.get(2) as Slot, slots.get(3) as Slot];
     expect(three.col + three.w).toBeGreaterThan(two.col + two.w + 1); // the case is real: 3 reaches into the children's column
-    for (const o of [4, 5]) {
+    for (let o = 2; o <= 7; o++) {
+      const parent = slots.get(Math.floor(o / 2)) as Slot;
       const child = slots.get(o) as Slot;
-      for (let r = two.row; r <= child.row; r++) {
-        // no card other than the child and its parent has a cell on both sides of the line left of the child on this row
-        for (const [oid, s] of slots) {
-          if (oid === 2 || oid === o) continue;
-          const across = s.row <= r && r < s.row + s.h && s.col < child.col && s.col + s.w > child.col;
-          expect(across, `oid ${oid} runs across the line of the arrow to ${o}`).toBe(false);
-        }
-      }
+      expect(child.col, `oid ${o}`).toBe(parent.col + parent.w);
+      expect(child.row, `oid ${o}`).toBeGreaterThanOrEqual(parent.row);
     }
   });
 
@@ -368,89 +438,8 @@ describe("layout", () => {
         { k: "instance" as const, cls: "T", attrs: { val: { v: "x".repeat(len[i] ?? 1) }, ...Object.fromEntries(k.map((c, j) => [`c${j}`, { r: c }])) } },
       ]),
     );
-  /** The arrow parent -> child leaves along the rows of the parent, goes down the line left of the child and enters it. */
-  const routeClear = (slots: Map<number, Slot>, parent: number, child: number): boolean => {
-    const p = slots.get(parent) as Slot;
-    const c = slots.get(child) as Slot;
-    const to = Math.max(c.row, p.row + p.h - 1);
-    for (const [oid, s] of slots) {
-      if (oid === parent || oid === child) continue;
-      for (let r = p.row; r <= to; r++) {
-        if (r < s.row || r >= s.row + s.h) continue;
-        if (s.col < c.col && s.col + s.w > c.col) return false; // across the line left of the child
-        if (r < p.row + p.h && s.col < c.col && s.col + s.w > p.col + p.w) return false; // on the row of the dot
-      }
-    }
-    return true;
-  };
-  const edges = (kids: number[][]): [number, number][] => kids.flatMap((k, i) => k.map((c) => [i + 1, c] as [number, number]));
-
-  test("a child is put right of a wider card that reaches into its column, with the arrow route free", () => {
-    // depth 4: node 2 has two tall subtrees below it, node 3 is wide and sits under node 2
-    const kids = [[2, 3], [4, 5], [6, 7], [8, 9], [10, 11], [12, 13], [14, 15], [], [], [], [], [], [], [], []];
-    const len = kids.map((_, i) => (i === 2 ? 20 : 1));
-    const slots = layout({ frames: [roots("root")], heap: treeOf(kids, len) }, new Map());
-    expect(disjoint(slots)).toBe(true);
-    for (const [p, c] of edges(kids)) expect(routeClear(slots, p, c), `arrow ${p} -> ${c}`).toBe(true);
-  });
-
-  test("the arrow of every child of a tree of instances crosses no card (a case that crossed one)", () => {
-    const kids = [[2, 3, 6], [4, 7], [5], [], [], [], []];
-    const len = [1, 1, 1, 40, 1, 40, 40];
-    const slots = layout({ frames: [roots("root")], heap: treeOf(kids, len) }, new Map());
-    expect(disjoint(slots)).toBe(true);
-    for (const [p, c] of edges(kids)) expect(routeClear(slots, p, c), `arrow ${p} -> ${c}`).toBe(true);
-  });
-
   /** A frame whose variables, in the order given, refer to the given oids. */
   const frameOf = (oids: number[]) => ({ ...roots("v"), vars: Object.fromEntries(oids.map((o, i) => [`v${i}`, { r: o }])) });
-
-  test("a card placed after the arrow routes of earlier trees stays off them (the routes stay reserved)", () => {
-    const kids = [[2, 3, 5, 6], [4], [7], [8], [], [], [], [], [10], []];
-    const heap = { ...treeOf(kids, kids.map((_, i) => (i === 8 ? 1 : 20))), "11": list(2) };
-    const slots = layout({ frames: [frameOf([1, 6, 9, 11])], heap }, new Map());
-    expect(disjoint(slots)).toBe(true);
-    for (const [p, c] of edges(kids)) expect(routeClear(slots, p, c), `arrow ${p} -> ${c}`).toBe(true);
-    expect((slots.get(11) as Slot).row).toBe(17); // below the route of 9 -> 10, not at row 11 beside 9
-  });
-
-  test("random forests of instances and a list: an arrow crosses no card, or its child sits next to the parent because nothing else was free", () => {
-    let seed = 12345;
-    const rnd = (n: number): number => {
-      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
-      return Math.floor((seed / 2 ** 32) * n);
-    };
-    let blocked = 0;
-    let total = 0;
-    for (let t = 0; t < 300; t++) {
-      const n = 3 + rnd(30);
-      const kids: number[][] = Array.from({ length: n }, () => []);
-      const top = [1];
-      for (let o = 2; o <= n; o++) {
-        if (top.length < 4 && rnd(8) === 0) top.push(o);
-        else kids[rnd(o - 1)]?.push(o);
-      }
-      // A node that was given a parent by the random choice above may sit under a tree root only: that is fine.
-      const len = kids.map(() => 1 + rnd(50));
-      const vars = [...top, n + 1];
-      for (let i = vars.length - 1; i > 0; i--) {
-        const j = rnd(i + 1);
-        [vars[i], vars[j]] = [vars[j] as number, vars[i] as number];
-      }
-      const slots = layout({ frames: [frameOf(vars)], heap: { ...treeOf(kids, len), [String(n + 1)]: list(2) } }, new Map());
-      expect(disjoint(slots)).toBe(true);
-      for (const [p, c] of edges(kids)) {
-        total++;
-        const parent = slots.get(p) as Slot;
-        const child = slots.get(c) as Slot;
-        expect(child.row).toBeGreaterThanOrEqual(parent.row);
-        if (routeClear(slots, p, c)) continue;
-        blocked++;
-        expect(child.col, `forest ${t} arrow ${p} -> ${c}`).toBe(parent.col + parent.w);
-      }
-    }
-    expect(blocked / total).toBeLessThan(0.05);
-  });
 
   test("an object first seen through a variable keeps its place when an instance refers to it later (F34), so its arrow is a back arrow", () => {
     const node = (kid: number | null) => ({ k: "instance" as const, cls: "T", attrs: { next: kid === null ? { v: null } : { r: kid } } });
@@ -459,18 +448,6 @@ describe("layout", () => {
     const linked = layout({ frames: [frameOf([1])], heap: { "1": node(2), "2": node(null) } }, memory);
     expect(linked.get(2)).toEqual(alone.get(2));
     expect((linked.get(2) as Slot).col).toBe(0);
-  });
-
-  test("with no free place for the arrow route (a tall subtree on the parent's rows, a wide sibling under it), the child goes next to its parent below the others and its arrow crosses a card", () => {
-    const kids = [[2, 4, 9], [3, 5, 6], [], [7], [], [8], [], [], []];
-    const slots = layout({ frames: [roots("root")], heap: treeOf(kids, [45, 2, 46, 11, 31, 19, 44, 20, 23]) }, new Map());
-    expect(disjoint(slots)).toBe(true);
-    const parent = slots.get(4) as Slot;
-    const child = slots.get(7) as Slot;
-    expect(child.col).toBe(parent.col + parent.w);
-    expect(child.row).toBeGreaterThan(parent.row + parent.h);
-    expect(routeClear(slots, 4, 7)).toBe(false);
-    for (const [p, c] of edges(kids).filter(([p]) => p !== 4)) expect(routeClear(slots, p, c), `arrow ${p} -> ${c}`).toBe(true);
   });
 
   test("a complete binary tree of 1023 instances is laid out in well under a second (N2: the first view of a step)", () => {
@@ -482,6 +459,44 @@ describe("layout", () => {
     const ms = performance.now() - t0;
     expect(slots.size).toBe(n);
     expect(ms).toBeLessThan(250);
+  });
+
+  /** Calls of `Set.add` (one per cell taken, and a few per object) while `layout` lays out `state`. */
+  const cellsTaken = (state: State, memory: Memory): number => {
+    const add = Set.prototype.add;
+    let added = 0;
+    Set.prototype.add = function (this: Set<unknown>, v: unknown) {
+      added++;
+      return add.call(this, v);
+    };
+    try {
+      layout(state, memory);
+      return added;
+    } finally {
+      Set.prototype.add = add;
+    }
+  };
+
+  test("D3.2: a step where every object already has its place does not reserve the other slots of the objects (it takes each cell once, however many slots they remember)", () => {
+    const dict = (len: number) => ({ k: "dict" as const, entries: Array.from({ length: len }, (_, i) => [{ v: `key${i}` }, { v: i }] as [Value, Value]), len });
+    const state = (len: number): State => ({ frames: [{ ...roots("a", "b"), vars: { a: { r: 1 }, b: { r: 2 }, c: { r: 3 } } }], heap: { "1": dict(len), "2": dict(len), "3": list(1) } });
+    const memory: Memory = new Map();
+    for (let len = 1; len <= 30; len++) layout(state(len), memory);
+    expect(memory.get(1)?.length).toBeGreaterThan(5); // the case is real: a slot for every growth
+    const once: Memory = new Map();
+    layout(state(30), once); // the same objects with one slot each
+    // the same number of cells taken, whatever else the objects remember
+    expect(cellsTaken(state(30), memory)).toBe(cellsTaken(state(30), once));
+  });
+
+  test("D3.2: with a new object in the step, an object that remembers one slot takes its cells once (the reservation skips it)", () => {
+    const heap = (n: number): State["heap"] => Object.fromEntries(Array.from({ length: n }, (_, i) => [String(i + 1), list(8)]));
+    const state = (n: number): State => ({ frames: [{ ...roots("a"), vars: Object.fromEntries(Array.from({ length: n }, (_, i) => [`v${i}`, { r: i + 1 }])) }], heap: heap(n) });
+    const memory: Memory = new Map();
+    layout(state(40), memory);
+    const added = cellsTaken(state(41), memory); // one more object
+    const cells = [...memory.values()].reduce((n, slots) => n + (slots[0] as Slot).w * (slots[0] as Slot).h, 0);
+    expect(added / cells).toBeLessThan(1.5); // once each, and a few entries in the sets of the roots and the walk (not 3 times)
   });
 
   test("a list of 3000 dict items is laid out in well under a second (N2: the first view of a step)", () => {

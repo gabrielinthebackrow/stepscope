@@ -7,8 +7,9 @@ import type { HeapObject, State } from "@/trace/types";
 import { VizContext, type VizCtx } from "./context";
 import { diffStates } from "./diff";
 import { Frames } from "./Frames";
-import { childRefs, extent, GAP_X, layout, rootRefs, slotXY, UNIT_H, UNIT_W, type Memory, type Slot } from "./layout";
-import { ObjectBox } from "./objects";
+import { childRefs, extent, GAP_X, GAP_Y, layout, rootRefs, slotXY, UNIT_H, UNIT_W, type Memory, type Slot } from "./layout";
+import { Inspector, ObjectBox } from "./objects";
+import { crossingRow } from "./route";
 import { estimate } from "./size";
 
 interface View {
@@ -43,7 +44,6 @@ const where = (obj: HeapObject): string => {
 
 const NO_OBJECTS = new Set<number>();
 
-/** The last layout made: a step that changes only variables (the same heap, the same objects they refer to) has the same one. */
 /** The same objects under the same oids (a keyframe copies the index, not the objects). */
 function sameHeap(a: State["heap"], b: State["heap"]): boolean {
   if (a === b) return true;
@@ -51,6 +51,7 @@ function sameHeap(a: State["heap"], b: State["heap"]): boolean {
   return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
 }
 
+/** The last layout made: a step that changes only variables (the same heap, the same objects they refer to) has the same one. */
 let lastLayout: { memory: Memory; heap: State["heap"]; roots: string; slots: Map<number, Slot> } | null = null;
 function layoutOf(state: State, memory: Memory): Map<number, Slot> {
   const roots = rootRefs(state).join(",");
@@ -95,6 +96,28 @@ function arrowPath(from: DOMRect, to: DOMRect, own: boolean, src: DOMRect | unde
   return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${ty} ${x2},${ty}`;
 }
 
+/** A path along the points, alternating horizontal and vertical segments, with rounded corners. */
+function roundedPath(pts: [number, number][], radius: number): string {
+  const first = pts[0] as [number, number];
+  let d = `M${first[0]},${first[1]}`;
+  for (let i = 1; i < pts.length; i++) {
+    const [px, py] = pts[i - 1] as [number, number];
+    const [x, y] = pts[i] as [number, number];
+    const next = pts[i + 1];
+    if (!next) {
+      d += x === px ? ` V${y}` : ` H${x}`;
+      break;
+    }
+    const r = Math.min(radius, Math.hypot(x - px, y - py) / 2, Math.hypot(next[0] - x, next[1] - y) / 2);
+    const dx = Math.sign(x - px);
+    const dy = Math.sign(y - py);
+    const ex = Math.sign(next[0] - x);
+    const ey = Math.sign(next[1] - y);
+    d += ` ${dx !== 0 ? `H${x - dx * r}` : `V${y - dy * r}`} Q${x},${y} ${x + ex * r},${y + ey * r}`;
+  }
+  return d;
+}
+
 export function Viz() {
   const { t } = useTranslation();
   const snap = useApp((s) => s.snap);
@@ -108,6 +131,11 @@ export function Viz() {
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [view, setView] = useState<View>({ x: PAD, y: PAD, k: 1 });
   const [arrows, setArrows] = useState<Arrow[]>([]);
+  // The opaque object whose attributes the inspector shows, in the run it was opened in (one at a time: two open lists
+  // would cover each other).
+  const [inspected, setInspected] = useState<{ run: number | null; oid: number } | null>(null);
+  const inspectedOid = inspected !== null && inspected.run === runId ? inspected.oid : null;
+  const inspect = useCallback((oid: number) => setInspected((now) => (now?.run === runId && now.oid === oid ? null : { run: runId, oid })), [runId]);
   const fittedRun = useRef<number | null>(null);
 
   // The layout memory belongs to the run: positions are kept for the whole trace (F34).
@@ -133,6 +161,7 @@ export function Viz() {
   // Objects in the DOM: those whose slot touches the range, and those that refer to one of them (their dots are the
   // start of arrows that end in view). An arrow to an object that is not drawn ends at its slot (see `measure`).
   const heap = snap?.state.heap;
+  const inspectedObj = inspectedOid === null ? undefined : heap?.[inspectedOid];
   const shown = useMemo(() => {
     if (!range || !slots || !heap) return null;
     const inRange = new Set<number>();
@@ -182,8 +211,12 @@ export function Viz() {
     requestAnimationFrame(fit);
   }, [snap, runId, fit]);
 
-  // Arrows: measure the dots and the boxes in world coordinates. The track offsets come first.
-  const measure = useCallback(() => {
+  // Paths of the arrows that start in a card, as last measured, by dot. A step that moves no card and changes no object keeps
+  // them: only the arrows that start in a frame (the variables) are measured again (D7).
+  const known = useRef(new Map<Element, string>());
+  // Arrows: measure the dots and the boxes in world coordinates. The track offsets come first. With `reuse`, the arrows of
+  // the dots in cards keep their last path.
+  const measure = useCallback((reuse: boolean) => {
     const w = world.current;
     if (!w) return;
     const wr = w.getBoundingClientRect();
@@ -198,9 +231,9 @@ export function Viz() {
     w.querySelectorAll("[data-oid]").forEach((b) => boxes.set((b as HTMLElement).dataset.oid ?? "", b));
     const key = useApp.getState().selected;
     const selKey = key ? `${key.fid}:${key.name}` : null;
-    // x of the vertical line of an orthogonal arrow between two cards of the grid: a line between grid columns that no card
-    // runs across between the rows of the two, with no card on the rows where the arrow leaves the source and enters the
-    // target between those cards and the line. The nearest such line to the source. None: the arrow stays a curve.
+    // x of the vertical line of an orthogonal arrow between two cards of the grid: the edge of one of the two cards that no
+    // card runs across between their rows, with no card on the rows where the arrow leaves the source and enters the target
+    // between those cards and the line. The nearest such line to the source. None: the arrow stays a curve (it may cross cards).
     const corridorOf = (a: number, b: number, x0: number): number | undefined => {
       const all = geometry.current.slots;
       const sa = all?.get(a);
@@ -210,25 +243,45 @@ export function Viz() {
       const bottom = Math.max(sa.row + sa.h, sb.row + 1);
       const near = [...all].filter(([o, s]) => o !== a && o !== b && s.row < bottom && s.row + s.h > top).map(([, s]) => s);
       if (near.length > 200) return undefined;
-      // On which side of a card a line is, and what is between them on the rows where the arrow touches that card.
-      const reaches = (card: typeof sa, r0: number, r1: number, line: number): boolean => {
+      // The line is outside the card, and no card is between them on the rows where the arrow touches that card.
+      const reaches = (card: typeof sa, r1: number, line: number): boolean => {
         const [lo, hi] = line >= card.col + card.w ? [card.col + card.w, line] : [line, card.col];
-        return near.every((s) => s.row >= r1 || s.row + s.h <= r0 || s.col >= hi || s.col + s.w <= lo);
+        return (line <= card.col || line >= card.col + card.w) && near.every((s) => s.row >= r1 || s.row + s.h <= card.row || s.col >= hi || s.col + s.w <= lo);
       };
-      const outside = (card: typeof sa, line: number): boolean => line >= card.col + card.w || line <= card.col;
       const clear = (line: number): boolean =>
-        outside(sa, line) &&
-        outside(sb, line) &&
-        near.every((s) => s.col >= line || s.col + s.w <= line) &&
-        reaches(sa, sa.row, sa.row + sa.h, line) &&
-        reaches(sb, sb.row, sb.row + 1, line);
-      const lines = new Set([sa.col, sa.col + sa.w, sb.col, sb.col + sb.w, ...near.flatMap((s) => [s.col, s.col + s.w])]);
+        near.every((s) => s.col >= line || s.col + s.w <= line) && reaches(sa, sa.row + sa.h, line) && reaches(sb, sb.row + 1, line);
+      const lines = [sa.col, sa.col + sa.w, sb.col, sb.col + sb.w];
       const away = (line: number): number => Math.min(Math.abs(line - sa.col), Math.abs(line - sa.col - sa.w));
-      const line = [...lines].sort((p, q) => away(p) - away(q) || q - p).find(clear);
+      const line = lines.sort((p, q) => away(p) - away(q) || q - p).find(clear);
       return line === undefined ? undefined : x0 + line * UNIT_W - GAP_X / 2;
     };
+    let frameDots = 0;
+    const variableRoute = (from: DOMRect, to: DOMRect, oid: number, at: DOMRect, n: number): string | undefined => {
+      const slots = geometry.current.slots;
+      const slot = slots?.get(oid);
+      const b = slots ? crossingRow(slots, oid) : undefined;
+      if (!slot || b === undefined) return undefined;
+      const x1 = from.x + from.width / 2;
+      const y1 = from.y + from.height / 2;
+      const x2 = to.x - 1;
+      const gap = at.x - 8 - (n % 7) * 12; // the vertical line beside the heap: one per arrow, so that two do not run together
+      const lane = at.x + slot.col * UNIT_W - GAP_X / 2; // the gutter left of the target
+      if (gap <= x1 + 6 || lane >= x2) return undefined;
+      const line = at.y + b * UNIT_H - GAP_Y / 2;
+      const ty = to.y + Math.min(16, to.height / 2);
+      return roundedPath([[x1, y1], [gap, y1], [gap, line], [lane, line], [lane, ty], [x2, ty]], 6);
+    };
     const out: Arrow[] = [];
+    const last = known.current;
+    const next = new Map<Element, string>();
     w.querySelectorAll<HTMLElement>("[data-to]").forEach((dot) => {
+      const card = dot.closest<HTMLElement>("[data-oid]");
+      const cached = reuse && card ? last.get(dot) : undefined;
+      if (cached !== undefined) {
+        next.set(dot, cached);
+        out.push({ d: cached, active: selKey !== null && dot.dataset.sel === selKey });
+        return;
+      }
       const oid = dot.dataset.to ?? "";
       const box = boxes.get(oid);
       let to: DOMRect;
@@ -243,13 +296,24 @@ export function Viz() {
         const px = estimate(obj);
         to = new DOMRect(heapAt.x + x, heapAt.y + y, px.w, px.h);
       }
-      const card = dot.closest<HTMLElement>("[data-oid]");
       const from = rel(dot);
+      // An arrow from a variable to a card of a further lane goes down the gap beside the heap, across the lanes between two
+      // rows where no card is, and into its target from the gutter on its left: it crosses no card (TDD 6.2).
+      if (!card && box) {
+        const route = variableRoute(from, to, Number(oid), heapAt, frameDots++);
+        if (route) {
+          out.push({ d: route, active: selKey !== null && dot.dataset.sel === selKey });
+          return;
+        }
+      }
       // Only the children of an instance or a class have a free gap on their left (TDD 6.2); items of a sequence do not.
       const kind = card ? geometry.current.heap?.[card.dataset.oid ?? ""]?.k : undefined;
       const column = card && (kind === "instance" || kind === "class") ? rel(card) : undefined;
-      out.push({ d: arrowPath(from, to, card === box, column, column ? corridorOf(Number(card?.dataset.oid), Number(oid), heapAt.x) : undefined), active: selKey !== null && dot.dataset.sel === selKey });
+      const d = arrowPath(from, to, card === box, column, column ? corridorOf(Number(card?.dataset.oid), Number(oid), heapAt.x) : undefined);
+      if (card) next.set(dot, d);
+      out.push({ d, active: selKey !== null && dot.dataset.sel === selKey });
     });
+    known.current = next;
     out.sort((a, b) => Number(a.active) - Number(b.active));
     // The same arrows again (most steps move none): keep the state, so React does not draw 600 paths for nothing.
     setArrows((old) => (old.length === out.length && old.every((o, i) => o.d === out[i]?.d && o.active === out[i]?.active) ? old : out));
@@ -274,29 +338,40 @@ export function Viz() {
   }, [shown, heap, fids]);
   // Reading the position of 600 dots forces a layout, which is most of the cost of a step: it is done only when
   // something that moves an arrow changed. A size change (a value that gets wider) is reported by the observer below.
-  const shape = useMemo(() => {
+  const refsShape = useMemo(() => {
     if (!snap) return "";
-    const refs = snap.state.frames.map((f) => `${f.fid}:${Object.entries(f.vars).map(([n, v]) => `${n}=${"r" in v ? v.r : ""}`).join(",")}`);
-    const cards = Object.entries(snap.state.heap).map(([oid, obj]) => {
-      const at = slots?.get(Number(oid));
-      return `${oid}@${at?.row},${at?.col}>${where(obj)}`;
-    });
-    // An object with references that changed is measured again: a value that gets wider moves the dots after it.
-    const moved = [...changes.objects].some((o) => {
-      const obj = snap.state.heap[String(o)];
-      return obj !== undefined && childRefs(obj).length > 0;
-    });
-    return `${refs.join(";")}|${cards.join(";")}|${moved ? seq : ""}`;
-  }, [snap, slots, changes, seq]);
+    return snap.state.frames.map((f) => `${f.fid}:${Object.entries(f.vars).map(([n, v]) => `${n}=${"r" in v ? v.r : ""}`).join(",")}`).join(";");
+  }, [snap]);
+  const cardsShape = useMemo(() => {
+    if (!snap) return "";
+    return Object.entries(snap.state.heap)
+      .map(([oid, obj]) => {
+        const at = slots?.get(Number(oid));
+        return `${oid}@${at?.row},${at?.col}>${where(obj)}`;
+      })
+      .join(";");
+  }, [snap, slots]);
+  // What the last measure saw. The paths of the arrows from cards are kept when the cards (their places and the structure of
+  // what they hold), the set of cards drawn and the objects that have references are the same, so a variable that
+  // changes object measures its own arrow only. A value that gets wider moves the dots after it: that is a changed object
+  // with references, drawn again (not "changed at this step": a jump does not come from the step before it in the trace).
+  const measured = useRef<{ cards: string; box: string; heap: State["heap"] | undefined } | null>(null);
   useLayoutEffect(() => {
-    measure();
-  }, [measure, shape, selected, boxKey]);
+    const old = measured.current;
+    const reuse =
+      old !== null &&
+      old.cards === cardsShape &&
+      old.box === boxKey &&
+      (old.heap === heap || (heap !== undefined && old.heap !== undefined && Object.entries(heap).every(([oid, obj]) => old.heap?.[oid] === obj || childRefs(obj).length === 0)));
+    measure(reuse);
+    measured.current = { cards: cardsShape, box: boxKey, heap };
+  }, [measure, refsShape, cardsShape, selected, boxKey, heap]);
 
   // A resize observer follows the size of the cards and frames (one that grows moves the dots in it).
   useLayoutEffect(() => {
     const w = world.current;
     if (!w) return;
-    const ro = new ResizeObserver(measure);
+    const ro = new ResizeObserver(() => measure(false));
     w.querySelectorAll("[data-oid], .viz-frame").forEach((el) => ro.observe(el));
     return () => ro.disconnect();
   }, [measure, boxKey]);
@@ -306,6 +381,7 @@ export function Viz() {
     const vp = viewport.current;
     if (!vp) return;
     const onWheel = (e: WheelEvent): void => {
+      if ((e.target as HTMLElement).closest("[data-inspector]")) return; // it scrolls
       e.preventDefault();
       const r = vp.getBoundingClientRect();
       const px = e.clientX - r.x;
@@ -321,7 +397,7 @@ export function Viz() {
 
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const onPointerDown = (e: PointerEvent<HTMLDivElement>): void => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest(".viz-box, .viz-frame, button")) return;
+    if (e.button !== 0 || (e.target as HTMLElement).closest(".viz-box, .viz-frame, .popover, button")) return;
     drag.current = { x: e.clientX, y: e.clientY, moved: false };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
@@ -374,11 +450,13 @@ export function Viz() {
               prev={prevHeap?.[oid]}
               flash={flashed.has(Number(oid)) ? flashClass : ""}
               selected={selectedOid === Number(oid)}
+              inspected={inspectedOid === Number(oid)}
+              onInspect={inspect}
             />
           </div>
         );
       }),
-    [heap, slots, shown, prevHeap, flashed, flashClass, selectedOid],
+    [heap, slots, shown, prevHeap, flashed, flashClass, selectedOid, inspectedOid, inspect],
   );
 
   return (
@@ -437,6 +515,7 @@ export function Viz() {
       ) : (
         <div className="absolute inset-0 flex items-center justify-center text-[13px] text-muted">{t("viz.empty")}</div>
       )}
+      {inspectedObj?.k === "opaque" && <Inspector obj={inspectedObj} onClose={() => setInspected(null)} />}
       <div className="popover absolute right-3 bottom-3 flex items-center gap-0.5">
         <button className="btn-icon" onClick={() => zoomBy(1 / 1.25)} title={t("viz.zoomOut")} aria-label={t("viz.zoomOut")}>
           <ZoomOut size={15} />

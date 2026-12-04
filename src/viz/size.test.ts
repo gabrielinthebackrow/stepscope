@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
-import type { HeapObject, State } from "@/trace/types";
+import type { HeapObject, State, Value } from "@/trace/types";
 import { layout } from "./layout";
-import { estimate } from "./size";
+import { BOX_MAX_W, estimate, pairColumns } from "./size";
 
 const opaque = (n: number): HeapObject => ({
   k: "opaque",
@@ -20,5 +20,37 @@ describe("size of an opaque object (TDD 6.2: its attributes are closed and do no
       return layout(state, new Map()).get(1);
     };
     expect(at(7)).toEqual(at(1));
+  });
+});
+
+describe("D4: the columns of a table of pairs (a dict, the attributes of an instance) are one rule for the estimate and the table", () => {
+  const inner = BOX_MAX_W - 14;
+  const dict = (keys: string[], value = "v"): HeapObject => ({ k: "dict", entries: keys.map((k) => [{ v: k }, { v: value }]), len: keys.length });
+
+  test("the key column is as wide as the widest key, at most half the card, and the value column is the rest at most", () => {
+    const narrow = pairColumns([[{ v: "ab" }, { v: 1 }]], inner);
+    const wide = pairColumns([[{ v: "ab" }, { v: 1 }], [{ v: "a key of twenty chars" }, { v: 1 }]], inner);
+    expect(wide.key).toBeGreaterThan(narrow.key);
+    const huge = pairColumns([[{ v: "k".repeat(200) }, { v: "x".repeat(500) }]], inner);
+    expect(huge.key).toBe(inner / 2);
+    expect(huge.key + huge.value).toBeLessThanOrEqual(inner);
+    expect(pairColumns([], inner)).toEqual({ key: 0, value: 0 });
+  });
+
+  test("a key longer than its column wraps, and the estimate counts its lines", () => {
+    const oneLine = estimate(dict(["k"])).h;
+    const wrapped = estimate(dict(["a long key ".repeat(20)])).h;
+    expect(wrapped).toBeGreaterThanOrEqual(oneLine + 2 * 18);
+  });
+
+  test("an attribute name longer than half the card wraps too, and the estimate counts its lines", () => {
+    const inst = (name: string): HeapObject => ({ k: "instance", cls: "P", attrs: { [name]: { v: 1 } } });
+    expect(estimate(inst("a".repeat(100))).h).toBeGreaterThanOrEqual(estimate(inst("a")).h + 2 * 18);
+  });
+
+  test("the estimate of a dict is the width of its two columns plus the frame", () => {
+    const rows: [Value, Value][] = [[{ v: "user name" }, { v: "value" }]];
+    const { key, value } = pairColumns(rows, inner);
+    expect(estimate(dict(["user name"], "value")).w).toBe(Math.min(BOX_MAX_W, Math.max(key + value, 0) + 14));
   });
 });

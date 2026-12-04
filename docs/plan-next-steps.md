@@ -13,7 +13,7 @@ Applies to all Stepscope development from now on.
 
 ## Decisions
 
-- **Trees (graph view):** back to the original PRD/TDD (F34, TDD 6.2 as in commits 075cc4e and 6d566a8). Stability wins: arrows of a tree may pass over other cards, as in Python Tutor. The rule "chains and trees of instances cross no card" added in the Sol2 graph phase is removed from TDD 6.2 and known-issues. Still guaranteed: no overlapping cards, no arrows over other cards for linked lists and variables where this already works, rewind returns cards to their place, N2.
+- **Trees (graph view), done (D1):** back to the original PRD/TDD (F34, TDD 6.2 as in commits 075cc4e and 6d566a8). Stability wins: arrows of a tree may pass over other cards, as in Python Tutor. The rule "chains and trees of instances cross no card" added in the Sol2 graph phase is removed from TDD 6.2 and known-issues. Still guaranteed: no overlapping cards, no arrows over other cards for linked lists and variables where this already works, rewind returns cards to their place, N2. `layout()` no longer searches, reserves or rolls back arrow corridors: children go in the first free rows of the column right of the parent. Orthogonal arrows (`corridorOf` in `Viz.tsx`) and the column for instance children stay because the linked lists need them (stacked nodes next to method cards; a 15-node chain on one row).
 - **N7** (AppImage about 160 MB) and **F29** (repr only for verified types): approved by the user as they are.
 
 Findings from the independent review of commit 8b9a8ab (gpt-6.2-sol) that belong to TDD section 10 steps not started yet. Each item: the problem, the evidence, and the proposed fix as reported.
@@ -122,10 +122,10 @@ Findings from the independent review of commit 8b9a8ab (gpt-6.2-sol) that belong
 - **frontend#17** (improvement, `src/trace/states.ts:6-8, 36-54; src/trace/reconstruct.ts:28-39; src/viz/layout.ts:9-10, 102`)
   - Problem: A 2,000-entry cache does not bound retained bytes. Snapshots copy the whole heap index when a single object changes, and layout separately retains each visited object ID for the entire run.
   - Evidence: In a controlled Chromium test with 1,400 live objects and one changed object per delta, filling the exact 2,000-entry StateStore increased retained JS heap by about 99 MB after forced GC. This measured the cache independently of DOM/rendering memory.
-  - Fix: Budget the cache by bytes, share heap index structure across snapshots or retain keyframes plus compact patches, and bound or compact historical slot metadata. Add a long-trace memory regression test.
+  - Fix: Budget the cache by bytes, share heap index structure across snapshots or retain keyframes plus compact patches. Add a long-trace memory regression test. The slot memory of the layout is not bounded (positions for the whole trace are a TDD 6.2 requirement): see "Layout memory is not bounded" in `docs/known-issues.md`.
 - **frontend (Fit readability and arrows from variables)**
   - Problem: Fit only scales the whole heap. A tall or wide heap is shown whole but cannot be read: the 621-object grid at 8%, a 15-node linked list at 30%, a depth-4 tree at 21%. An arrow from a variable that points into the middle of an instance chain still crosses the nodes before it.
-  - Fix: let Fit keep a readable minimum zoom (or fit to width or height and pan), or pack root lanes to the window's proportions once, at the start of a run. Positions must not depend on the window size within a run (F34). Route arrows from variables to non-lane objects so they enter from above the target's row when that corridor is free. Add the 621 grid, the 15-node list with `cur`, and the depth-4 tree to browser-check, with a minimum zoom and 0 crossings.
+  - Fix: let Fit keep a readable minimum zoom (or fit to width or height and pan), or pack root lanes to the window's proportions once, at the start of a run. Positions must not depend on the window size within a run (F34). Route arrows from variables to non-lane objects so they enter from above the target's row when that corridor is free. Add the 621 grid, the 15-node list with `cur`, and the depth-4 tree to browser-check, with a minimum zoom (0 crossings for the list; tree arrows may cross, D1).
 
 - **Detached children on macOS and native Windows/macOS tests** (major, `src-tauri/src/tree.rs`; `docs/known-issues.md` "Descendants that cannot be found")
   - Problem: Stop and Close signal only the process group on macOS, so a child started with `start_new_session=True` survives. The Linux fix (the `STEPSCOPE_RUN` tag read from `/proc`) does not exist there. This was confirmed from the source and by the same strategy failing on Linux, not on a Mac. The rest of the Windows and macOS behaviour (Job Object assignment, SQLite cleanup, Quit paths, recent files outside `$HOME`) was also verified only through sources and simulated failures.
@@ -134,23 +134,31 @@ Findings from the independent review of commit 8b9a8ab (gpt-6.2-sol) that belong
 
 ## Graph layout: status and open items
 
-The "Sol2 graph" phase (run 19ad5902) stopped after 6 review rounds without passing. The work is committed as WIP: instance chains and trees laid out one column per level, orthogonal arrows routed through a free vertical line, cards returning to remembered slots on rewind, opaque `<details>` drawn on top while open, browser-check scenes for linked list, tree, OOP linked list with method cards, expanded attributes, rewind and a 3,000-object list. The gate (typecheck, lint, vitest, build, browser-check) passes.
+Current state after D1 to D8 (the "Sol2 graph" phase, run 19ad5902, and the fixes that followed). The gate passes: typecheck, lint, vitest, build and `npm run browser-check`. What the layout does is in TDD 6.2 and `docs/known-issues.md`; this section lists what each point closed and what stays open on purpose.
 
-Blocking findings of round 6, fixed by the developer afterwards but **not re-reviewed** (start the next round by verifying them):
-- `src/viz/Viz.tsx` `corridorOf` with `src/viz/layout.ts` (class-children column rule): nodes stacked through `self` in `__init__` next to the method cards of a class had arrows running through the method column. Now the corridor is a vertical line that no card crosses between the two rows; browser-check 7b has the OOP linked list (Node, LinkedList with 6 methods, 8 nodes) with 0 crossings.
-- `src/viz/layout.test.ts`: no test that the older object keeps a remembered place (visit A at S, then B takes S while A is dead, then both alive). Test added.
-- `src/viz/layout.ts` `firstFree`: placing N object items of one sequence was O(N^2) (3,000 dict items 1.3 s). Now each item searches from the previous one; test with 3,000 dict items under 250 ms and a browser-check N2 scene with 3,000 objects (p95 10.8 ms). Viz.tsx also gained caches (sizes per object, `where`, memoized card list, layout reuse when only variables change): review these for stale-cache bugs.
+Closed (each point has a test that fails without its fix, unless it says that the point was already fixed):
+- **D1, trees: stability first.** Back to the original PRD/TDD (F34, TDD 6.2 as in 6d566a8). A child goes in the first free rows of the column right of its parent; no corridor is searched or reserved, and the arrows are computed after the layout, so tree arrows may cross cards, as in Python Tutor. `layout.test.ts` "D1: a child is in the first free rows of the column right of its parent". The rule that chains and trees of instances cross no card was removed.
+- **D2, round-6 blocking fixes re-verified after D1.** `corridorOf` with the method cards of a class (`Viz.test.tsx` "arrows of a linked list class with method cards, stepped from step 0"), the older object keeps its remembered place (`layout.test.ts` "an object that was alive at a step keeps its place when it is back with one that took the place while it was dead"), `firstFree` linear for the items of one sequence (`layout.test.ts` "a list of 3000 dict items"), and the caches of `Viz.tsx` (keyed by object identity; a new run gets a new layout memory). One stale-cache bug was found and fixed there: a jump between two steps that differ only in the width of a value before a reference left the arrow where it was (`Viz.test.tsx` "a jump between two steps where nothing changes still moves the arrow").
+- **D3, minor findings of round 6** (all closed, none open):
+  - D3.1: a card whose size swings across its home size jumps on every step; documented in known-issues (`layout.test.ts` "D3.1: a card whose size swings across its home size").
+  - D3.2: a step where every object already has its place does not reserve the other slots of the objects (`layout.test.ts` "D3.2: a step where every object already has its place").
+  - D3.3: the rewind check also steps back with ArrowLeft and Home (`scripts/browser-check.mjs`, section 9).
+  - D3.4: the malformed TDD sentences are fixed, and the layout memory is not bounded: positions for the whole trace are a TDD 6.2 requirement (known-issues "Layout memory is not bounded", about 30 MB for 200,000 objects with one slot each; the test "D3.4: the memory grows by objects and distinct slots, not by steps").
+  - D3.5: tests for the growth factor 1.5 and no growth room for dicts (`layout.test.ts` "D3.5: the room a card asks for"), the culling `MARGIN` (`Viz.test.tsx` "D3.5: a card 200 px outside the viewport is in the DOM and one 400 px outside is not"), the exact x of the corridor, and every cell of an attribute row in browser-check.
+  - D3.6: the retargeted-arrow N2 check repeats `RETARGET_RUNS` runs of 100 steps and takes the median of their p95 (`scripts/stats.mjs`). D3.7 to D3.9 found nothing more: D3.7 and D3.9 were the layout-memory bullet (done in D3.4), and the list has no bullet 8.
+- **D4, dict cards overlapped the next card.** The estimate and the table now share one column rule: `pairColumns` in `src/viz/size.ts`, drawn by `PairsTable` in `src/viz/objects.tsx` with fixed column widths; wrapped keys count in the height. `size.test.ts` "an attribute name longer than half the card wraps too, and the estimate counts its lines"; browser-check section 10 (a dict of 5 and one of 10 entries plus the next card).
+- **D5, a jump left the arrow on the wrong field.** Already fixed by D2 (the arrows are measured again for objects that are not the ones drawn last); browser-check section 11 now guards it in Chromium.
+- **D6, open Attributes panels covered each other.** The attributes of an opaque object open in one inspector panel (`Inspector` in `src/viz/objects.tsx`), outside the heap and the zoomed world, one at a time; no `details` panel is drawn over the cards any more, and no card moves. `Viz.test.tsx` "the attributes are shown by one inspector, not in the card"; browser-check sections 8 and 8b (two panels, both orders).
+- **D7, a retarget measured the whole graph.** `measure` in `src/viz/Viz.tsx` keeps the paths of the arrows that start in cards when no card moved and no object with references changed, so a variable that changes object measures its own arrow only. `Viz.test.tsx` "D7: a variable that changes object measures its own arrow only"; browser-check section 1d (30 x 40 grid, median p95 about 12.7 ms against 16 before 23 ms).
+- **D8, arrows from variables crossed cards.** An arrow from a variable to a card of a further lane (14 and 60 named lists) goes down the gap beside the heap, across the lanes along a free row boundary (`crossingRow` in `src/viz/route.ts`) and into its target from the gutter on its left. `route.test.ts` "14 named lists: each card of a further lane has a row boundary that no card before it spans"; browser-check sections 6 and 6b (0 crossings, also stepping forward and back).
 
-Minor findings of round 6, open:
-- `src/viz/layout.ts:150-160`, `docs/known-issues.md` ("A grown card may jump once"): a container whose size swings across its home size (14, 18, 14, 18 items with a list below) jumps on every forward step. Retitle the entry and state the case, or limit bouncing.
-- `src/viz/layout.ts:173-178`: the third reservation loop runs over every cell of every present object each step, even with one remembered slot. Skip single-slot objects; 16 dicts growing together cost 11-23 ms per step.
-- `src/viz/layout.ts:191-193, 222`: `lineRows(c, to, -1)` leaves keys at count 0 and `free()` tests `lines.has(...)`, so rolled-back column attempts keep blocking placements. Delete the key at 0 or use a Set.
-- `scripts/browser-check.mjs` section 9 and `src/viz/Viz.test.tsx:525-535`: the rewind check steps forward to an equal state; also step back with ArrowLeft/Home and assert `top` and `left`.
-- `src/viz/layout.ts:186-229`: arrow routes are reserved only within one `layout()` call; objects created later can be placed over earlier routes (2 of 3,436 tree arrows). Note it in TDD 6.2 / known-issues or remember route cells.
-- `docs/TDD.md:312` and the culling paragraph: two malformed sentences.
-- Tests missing: sequence growth factor 1.5 and no growth room for dicts (`layout.ts` `span`); culling MARGIN (card 200 px outside is in the DOM, 400 px is not); cells between a parent and its arrow line stay reserved (`inColumn`); exact x of the own-column corridor; browser-check section 8 checks only the first cell of each attribute row.
-- `scripts/browser-check.mjs`: the retargeted-arrow N2 check (p95 9-14 ms against 16) is a single 100-step run; repeat and take the median.
-- Layout memory keeps one entry per object ever placed (200,000 objects about 80 MB); decide whether to bound it (see also the step 8 memory item above).
+Open on purpose, documented in `docs/known-issues.md` (do not chase; stability first, F34):
+- Arrows of trees of instances may cross cards (D1).
+- The `next` arrows of a chain built through `__init__` that wraps into another lane (`head = Node(i, head)` with 15 nodes) and an arrow from a variable into the middle of a chain (`cur`) may cross cards.
+- Arrows from the items of a list or dict are curves and cross the items before them on the row.
+- A card that outgrows its room, or whose size swings across its home size, moves itself and returns when the step is shown again.
+- The layout memory is not bounded (positions for the whole trace); the cache of states is not bounded by bytes (frontend#17, step 8).
+- Fit shows a long chain or a deep tree whole but small.
 
 ## Phase B tracer: status and candidates
 
@@ -195,3 +203,39 @@ Candidates (outside the list):
 
 - **Final count read ignores the read guard.** `Run::end` (`src-tauri/src/runner.rs:230-234`) runs `trace::committed_steps` in `spawn_blocking` without the `reads` guard, so `retire` can delete the files under it, the C2 pattern. Harmless on Linux; on Windows deletion gives up after `CLEANUP_WAIT` and leaves the files for the next start. Bounded by the 5 s busy timeout; older than this phase.
 - **Stale test gap.** `docs/known-issues.md` "Test gaps" still lists `raw_output` UTF-8 decoding across 8 KB read boundaries as not asserted; C4 added `stderr_text_matches_lossy_decoding_of_the_whole_stream`. Remove or narrow that bullet.
+
+## Phase D object graph: status and candidates
+
+Closed: D1, D2, D3.1, D3.2, D3.3, D3.4, D3.5, D3.6, D3.7, D3.8, D3.9, D4, D5, D6, D7, D8, D9. All points closed.
+
+Minor findings:
+
+- Tests: the random-forest test (300 seeded forests, no overlap, `child.row >= parent.row`, `child.col === parent.col + parent.w`) was dropped with the crossing checks in D1; restore it without `routeClear` (`src/viz/layout.test.ts`). The D1 test does not check that a child takes the first free row.
+- Docs: TDD 6.2 "(una riga)" and the known-issues chain entry overclaim: in 44 of 8,207 chain arrows of random heaps (lists before a linked chain) no corridor exists and the arrow curves over a list. Limit the wording to chains built step by step.
+- Docs: `docs/known-issues.md:53` gives "19 items, then 20" as the swinging example; with int items 19 and 20 share a slot. Use 14/18 or 15/16.
+- Docs: `docs/known-issues.md:52` still says an opened `<details>` is drawn over its neighbours; since D6 the attributes open in the `Inspector`.
+- Docs: the TDD 6.2 clause on swinging cards ("salta a ogni passo che oscilla") was not asked for; drop it or keep it. TDD 6.2 line 310 ("le frecce verso corsie successive" may cross) and the `cur` notes in known-issues and browser-check section 7 are stale after D8 (`cur` now has 0 crossings).
+- Docs: the plan's frontend#17 still lists layout retention as a problem (`layout.ts:9-10, 102`); mark it as by design (TDD 6.2, known-issues "Layout memory is not bounded").
+- Docs: the "Open on purpose ... do not chase" list includes items that Step 8 plans to fix (`cur` into a chain, Fit readability, cache by bytes), and omits arrows between items of a sequence that wraps at 32 columns. The D7 line "median p95 about 12.7 ms against 16 before 23 ms" is garbled; write one before/after pair. "Section 1d" is ambiguous (two sections carry that label).
+- Config: `vite.config.ts` has `testTimeout: 30_000`, outside D1; it can hide slow jsdom heap tests. Use per-test timeouts on the big-heap tests or treat it as a separate change.
+- Code: `src/viz/Viz.tsx:309` has a stale comment ("Only the children of an instance or a class have a free gap on their left"); say "may have a free line beside them". `Viz.tsx:333` says both effects run only when `boxKey` changes; only the ResizeObserver effect does.
+- Code: `Viz.tsx` measures arrows twice in one commit when a step changes a reference inside an object (`shape` effect and `drawn` effect). Skip the second when `shape` changed. The result is correct; N2 passes.
+- Code: `Viz.tsx:302` `if (!card && box)`: when culling removed the target card the arrow falls back to a curve that crosses visible cards (60 named lists, 100% zoom, from step 38). Likely fix: drop `&& box`. Not covered by browser-check, which Fits.
+- Code: `Viz.tsx:267` says each arrow gets its own vertical line, but `n % 7` cycles and arrows to the same row in different lanes share a horizontal segment (14 shared pairs in a 30-list trace). Fix the comment or the spacing.
+- Code: `layout.ts:183` `for (const oid of placed.size < present.length ? present : [])` hides a condition; write `if (...) { for ... }`.
+- Tests: the D3.2 `cellsTaken` helper counts `Set.prototype.add` calls, so it passes with 0 if cells stop being stored in a `Set`; add `expect(added).toBeGreaterThan(0)`.
+- Tests: D3.4 memory test uses a `recursion` fixture with one slot per object; add a fixture with a grown or moved card to back "memory grows with distinct slots". The known-issues test only checks "whole trace" and `\d+ MB`.
+- Tests: the backward checks of D3.5 (`Viz.test.tsx:536-543`, browser-check section 9) pass even if layout memory is wiped. Use a state whose step-0 position differs from a fresh placement. The comment says "Home" but the move is one step back; the `left` assertion cannot fail there.
+- Tests: `reaches` has an untested clause (line outside the source and target cards). The culling test pins `MARGIN` only between about 250 and 400; growth factor 1.55 passes because widths are rounded to cells.
+- Tests: `RETARGET_RUNS = 5` is hard-coded in the label (`browser-check.mjs:309`), the TDD sentence and a comment; build the label from `${RETARGET_RUNS}`. The fourth test in `scripts/stats.test.ts` is a source-text regex over a 4000-character window.
+- Tests: `src/viz/docs.test.ts` is brittle: exact Italian phrases, a narrow regex, `sources()` also reads `docs.test.ts` itself, a no-op `(?! is not)` lookahead (use `not.toContain`), single-word names skipped, the header comment is out of date. D9 checks titles and names only, not section numbers or figures.
+- Tests: `src/viz/size.test.ts` hard-codes `BOX_FRAME` (14) though it is exported; one test restates the implementation, and "a key longer than its column wraps" passes without the fix. The real D4 test is browser-check section 10. `size.ts:84` caps the key column at half the card, so dicts with long keys and short values get narrower and taller; the estimate can run one line large.
+- Tests: D5 test goes backwards only with Go to step, never ArrowLeft from a wide step to a narrow one.
+- Tests: D6 section 8b uses the same `attrs` for both namespaces, so a panel stuck on the first object passes; use different field names. No test closes the inspector on a new run (`Viz.tsx:113-115`) or covers the wheel guard (`Viz.tsx:313`). The inspector is fixed at top right and not tied to the card; the card's "Attributes" button has no selected style. Confirm the placement with the user.
+- Tests: the D7 arrow check only asserts that the arrow changed, not where it ends; check the arrow end against the target card rect. Section 1d p95 (about 12.7 ms) has a small margin against 16 ms and can fail on a loaded machine.
+- Tests: the D8 section 6b says "no card moves" but compares no positions; `route.test.ts` "first lane" really tests column 0.
+
+Candidates (outside the list):
+
+- `ObjectBox` memo comparator (`objects.tsx:368`) omits `onInspect`, and `inspect` (`Viz.tsx:115`) closes over `runId`. Safe today only because `controller.ts:430` clears `snap` and `run` together; add a comment or make `inspect` independent of `runId`.
+- The inspector (`absolute top-3 right-3 w-80 z-10`) can cover an "Attributes" button in a large heap until the user pans or closes it; not tested.
