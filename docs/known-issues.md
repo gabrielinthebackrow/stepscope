@@ -63,9 +63,9 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 - **AppImage size.** The AppImage is about 145 MiB because it bundles the GTK and WebKit libraries. The deb and rpm are about 43 MiB, within PRD N7.
 - **Packaging scripts.**
   - `scripts/check-bundle.mjs`:
-    - looks only in `src-tauri/target/release/bundle`, which misses `--target` builds;
+    - looks in `src-tauri/target/release/bundle` unless given a directory (`node scripts/check-bundle.mjs <dir>`), so `npm run check-bundle` misses `--target` builds;
     - has no timeout on the AppImage mount and child commands;
-    - is not part of the gate or CI.
+    - is not part of CI (there is none yet). It is in the local gate, and it fails when an installer holds tracer files that differ from `tracer/`.
   - `scripts/fetch-python.mjs`:
     - its main guard fails silently when the script is started through a symlinked path;
     - its `TAURI_ENV_TARGET_TRIPLE` fallback is unused by the build.
@@ -133,3 +133,8 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 - **Environment preparation tests wait for the venv folder.** The start and cancel tests in `tests/runner.rs` act once `python -m venv` has created `env/`. It goes on for seconds after that, but there is no hook inside the preparation, so the exact point is not pinned.
 - **Origin of other re-raise forms is not tested.** `except E as e: raise e`, and an exception passing through a generator or a `with` block, have no `origins()` test. The intended origin for them is not specified yet (the line of the first raise, or of the re-raise).
 
+## Bundle tracer check round
+
+- **Only `.py` tracer files are compared.** `check-bundle` expects what `prepare-resources.mjs` ships (`run.py` and `stepscope_tracer/**/*.py`). A non-Python file in the tracer package would be neither shipped nor checked.
+- **The pacman package is a build side effect.** `"targets": "all"` makes `tauri build` write `bundle/pacman/*.tar.gz` on Linux. `check-bundle` now unpacks it like the other installers; it is not in PRD N8 and was not started or installed.
+- **Stub Python in the check-bundle tests.** The tests run `main` on a fake `.tar.gz` with a stub Python, so the real content checks (version, tracing, AppImage mount) are exercised only by `npm run check-bundle` on the built installers.

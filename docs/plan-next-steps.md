@@ -30,6 +30,10 @@ Findings from the independent review of commit 8b9a8ab (gpt-6.2-sol) that belong
   - Evidence: Ran a project with an entry file and two mutually importing modules using bundled Python. With the UI's flags, SQLite had only the entry file and four steps; in project mode it had all three files and 18 steps. The existing frontend project fixture supplies tabs and a multi-file trace that the real Run action cannot produce.
   - Fix: Add project and entry selection, pass the selected project root with `single_file: false`, and open the traced source when a step enters a file not already in a tab.
 
+- **`open(0)` and a real stdin** (major, `tracer/stepscope_tracer/ipc.py`; `docs/known-issues.md` "Direct reads of fd 0")
+  - Problem: fd 0 of the traced process is still the control pipe from Rust. `open(0).readline()` or `os.read(0, n)` hang without an `input_request`, and the next `input` message is swallowed by the router. The console input field of this step would never receive a request for them.
+  - Fix: Move the control channel to another descriptor (as was done for fd 1) and give the program a defined stdin: the console input of this step, with EOF. Until then, return EOF at once instead of hanging. Test `open(0).read()`, `os.read(0, n)` and `sys.stdin` against the same input and EOF.
+
 ## Step 5 (interpreters, packages, numpy/pandas views)
 
 - **tracer#7** (major, `tracer/stepscope_tracer/viewers.py:117-129; docs/PRD.md:87`)
@@ -72,7 +76,7 @@ Findings from the independent review of commit 8b9a8ab (gpt-6.2-sol) that belong
 
 ## Step 7 (CI, release, updater)
 
-- **integration#0** (critical, `src-tauri/tauri.conf.json:26; scripts/check-bundle.mjs:71-83`)
+- **integration#0** (critical, `src-tauri/tauri.conf.json:26; scripts/check-bundle.mjs` `checkContent`)
   - Problem: The supplied AppImage cannot launch on stock Ubuntu 24.04, even though the bundle check passes. This blocks PRD acceptance criterion 9 for that artifact.
   - Evidence: Extracted the AppImage headlessly. Its executable directly needs the bundled WebKitGTK and JavaScriptCore libraries, both of which import GLIBC_2.44 symbols. Ubuntu 24.04 ships glibc 2.39, and the image contains no replacement glibc. On the build host, `npm run check-bundle` exited 0: it exercises the bundled Python, not the application loader.
   - Fix: Build on a Linux baseline no newer than the oldest supported distribution. Gate the release on a loader and installed-app smoke test on stock Ubuntu 24.04, in addition to the size and Python checks.
@@ -81,6 +85,9 @@ Findings from the independent review of commit 8b9a8ab (gpt-6.2-sol) that belong
   - Problem: There is no checked-in cross-platform release pipeline, updater, or installation guide. Windows and macOS installs cannot be accepted from this checkout, and GitHub update proposal and installation are not implemented (PRD §9, F43, N8; acceptance criteria 9-10).
   - Evidence: The reviewed commit has no `.github` workflows, updater dependency/configuration, or update UI. Only Linux artifacts were available. The README gives no installer, FUSE, SmartScreen, or Gatekeeper instructions. The bundle checker assumes an untargeted output directory and its Windows/macOS paths only inspect extracted contents.
   - Fix: Add the tagged build and smoke-test matrix with explicit installer targets, signed update artifacts and confirmation UI. Feed the bundle checker the actual artifact paths, bound subprocess waits, and document platform-specific installation steps.
+
+- **Windows and macOS are not testable from this checkout** (only Linux was built and run). The release matrix must run on native runners: the Job Object and SQLite file sharing on Windows, the Quit menu and Cmd+Q routing (`route_quit`) on macOS, and each installer built and started on its own platform. `scripts/check-bundle.mjs` only lists the unpacked msi, nsis and dmg files; it checks their tracer hashes but cannot run their Python.
+- **AppImage glibc**: see integration#0 above. The extracted AppImage needs `GLIBC_2.44` (bundled WebKitGTK), so it does not start on Ubuntu 24.04 (glibc 2.39). `check-bundle` does not detect this (it runs only the bundled Python): add a loader check of the AppImage binary (for example `ldd` or `objdump -T` against the oldest supported glibc) to the release gate.
 
 ## Step 8 (E2E, performance, hardening)
 
@@ -103,6 +110,10 @@ Findings from the independent review of commit 8b9a8ab (gpt-6.2-sol) that belong
 - **frontend (Fit readability and arrows from variables)**
   - Problem: Fit only scales the whole heap. A tall or wide heap is shown whole but cannot be read: the 621-object grid at 8%, a 15-node linked list at 30%, a depth-4 tree at 21%. An arrow from a variable that points into the middle of an instance chain still crosses the nodes before it.
   - Fix: let Fit keep a readable minimum zoom (or fit to width or height and pan), or pack root lanes to the window's proportions once, at the start of a run. Positions must not depend on the window size within a run (F34). Route arrows from variables to non-lane objects so they enter from above the target's row when that corridor is free. Add the 621 grid, the 15-node list with `cur`, and the depth-4 tree to browser-check, with a minimum zoom and 0 crossings.
+
+- **Detached children on macOS and native Windows/macOS tests** (major, `src-tauri/src/tree.rs`; `docs/known-issues.md` "Descendants that cannot be found")
+  - Problem: Stop and Close signal only the process group on macOS, so a child started with `start_new_session=True` survives. The Linux fix (the `STEPSCOPE_RUN` tag read from `/proc`) does not exist there. This was confirmed from the source and by the same strategy failing on Linux, not on a Mac. The rest of the Windows and macOS behaviour (Job Object assignment, SQLite cleanup, Quit paths, recent files outside `$HOME`) was also verified only through sources and simulated failures.
+  - Fix: Follow the descendants on macOS too (for example the parent chain from `proc_listchildpids` or `sysctl`), or state the limit in the UI until then. Run an E2E test with a detached child on a macOS runner and the Windows/macOS cases above on native runners (step 7 matrix).
 
 ## Graph layout: status and open items
 

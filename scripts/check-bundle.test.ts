@@ -1,0 +1,114 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { main, staleTracerFiles } from "./check-bundle.mjs";
+
+let tmp: string;
+beforeEach(() => {
+  tmp = mkdtempSync(join(tmpdir(), "stepscope-check-bundle-test-"));
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+function put(root: string, files: Record<string, string>) {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+}
+
+describe("staleTracerFiles", () => {
+  // The repository side follows scripts/prepare-resources.mjs: run.py and stepscope_tracer/**/*.py, no __pycache__.
+  const repoFiles = { "run.py": "run", "stepscope_tracer/tracer.py": "new", "tests/test_x.py": "test", "conftest.py": "c" };
+
+  test("identical files are not stale; root helpers, root tests and caches are not expected in the bundle", () => {
+    put(join(tmp, "repo"), { ...repoFiles, "stepscope_tracer/__pycache__/x.py": "cache" });
+    put(join(tmp, "bundle"), { "run.py": "run", "stepscope_tracer/tracer.py": "new" });
+    expect(staleTracerFiles(join(tmp, "bundle"), join(tmp, "repo"))).toEqual([]);
+  });
+
+  test("a file that differs from the repository is reported", () => {
+    put(join(tmp, "repo"), repoFiles);
+    put(join(tmp, "bundle"), { "run.py": "run", "stepscope_tracer/tracer.py": "old" });
+    expect(staleTracerFiles(join(tmp, "bundle"), join(tmp, "repo"))).toEqual(["stepscope_tracer/tracer.py"]);
+  });
+
+  test("a missing file and a file only in the bundle are reported", () => {
+    put(join(tmp, "repo"), repoFiles);
+    put(join(tmp, "bundle"), { "run.py": "run", "stepscope_tracer/gone.py": "x" });
+    expect(staleTracerFiles(join(tmp, "bundle"), join(tmp, "repo"))).toEqual([
+      "stepscope_tracer/gone.py",
+      "stepscope_tracer/tracer.py",
+    ]);
+  });
+
+  test("a tests directory inside stepscope_tracer is shipped, so it is compared at depth", () => {
+    put(join(tmp, "repo"), { "run.py": "run", "stepscope_tracer/sub/tests/t.py": "t" });
+    put(join(tmp, "bundle"), { "run.py": "run" });
+    expect(staleTracerFiles(join(tmp, "bundle"), join(tmp, "repo"))).toEqual(["stepscope_tracer/sub/tests/t.py"]);
+  });
+
+  test("a __pycache__ directory at depth is ignored on both sides", () => {
+    put(join(tmp, "repo"), { "run.py": "run", "stepscope_tracer/sub/__pycache__/a.py": "a" });
+    put(join(tmp, "bundle"), { "run.py": "run", "stepscope_tracer/sub/__pycache__/b.py": "b" });
+    expect(staleTracerFiles(join(tmp, "bundle"), join(tmp, "repo"))).toEqual([]);
+  });
+
+  test("only .py files are compared, as prepare-resources ships only those", () => {
+    put(join(tmp, "repo"), { "run.py": "run", "stepscope_tracer/data.json": "{}" });
+    put(join(tmp, "bundle"), { "run.py": "run", "stepscope_tracer/other.txt": "x" });
+    expect(staleTracerFiles(join(tmp, "bundle"), join(tmp, "repo"))).toEqual([]);
+  });
+});
+
+describe("main", () => {
+  const STUB_PYTHON = `#!/bin/sh
+if [ "$1" = "-c" ]; then echo "(3, 13)"; else echo '{"t":"done","status":"ok"}'; fi
+`;
+
+  /** A pacman-style package (a .tar.gz) with a stub Python, so the Linux content checks run end to end. */
+  function fakeBundle(tracer: Record<string, string>): string {
+    const stage = join(tmp, "stage");
+    const resources = join(stage, "data", "usr", "lib", "Stepscope", "resources");
+    put(join(resources, "tracer"), tracer);
+    put(join(resources, "python", "bin"), { python3: STUB_PYTHON });
+    chmodSync(join(resources, "python", "bin", "python3"), 0o755);
+    symlinkSync("python3", join(resources, "python", "bin", "python3.13"));
+    const bundle = join(tmp, "bundle");
+    mkdirSync(join(bundle, "pacman"), { recursive: true });
+    execFileSync("tar", ["-czf", join(bundle, "pacman", "Fake.tar.gz"), "-C", stage, "data"]);
+    return bundle;
+  }
+
+  const repoTracer = { "run.py": "run", "stepscope_tracer/tracer.py": "new" };
+
+  test("an installer with the current tracer passes", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    put(join(tmp, "repo"), repoTracer);
+    expect(await main(fakeBundle(repoTracer), join(tmp, "repo"))).toBe(false);
+    expect(log).not.toHaveBeenCalledWith(expect.stringContaining("FAIL"));
+  });
+
+  test("an installer with a stale tracer file fails and names the file", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    put(join(tmp, "repo"), repoTracer);
+    const bundle = fakeBundle({ ...repoTracer, "stepscope_tracer/tracer.py": "old" });
+    expect(await main(bundle, join(tmp, "repo"))).toBe(true);
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining("the tracer differs from tracer/ in: stepscope_tracer/tracer.py"),
+    );
+  });
+
+  test("started through a symlink, the script still runs and exits 1 when there is no installer", () => {
+    mkdirSync(join(tmp, "empty"));
+    const link = join(tmp, "link.mjs");
+    symlinkSync(join(import.meta.dirname, "check-bundle.mjs"), link);
+    const result = spawnSync("node", [link, join(tmp, "empty")], { encoding: "utf8" });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("no installer found");
+  });
+});

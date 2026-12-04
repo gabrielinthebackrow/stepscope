@@ -1,19 +1,24 @@
 // Checks the built installers after `tauri build` (PRD N7, F13, TDD 9.3):
 // - size budget. deb, rpm, msi, nsis and dmg use the system webview, so they follow N7 (about
 //   40-60 MB with Python). The AppImage also carries GTK and WebKit (about 100 MB): own budget.
-// - content: every installer is unpacked and must hold the bundled Python and the tracer.
+// - content: every installer is unpacked and must hold the bundled Python and exactly the tracer files
+//   of the repository (same names, same SHA-256): an installer built before a tracer change fails.
+//   The expected files are the ones scripts/prepare-resources.mjs ships: run.py and stepscope_tracer/**/*.py.
+// Usage: node scripts/check-bundle.mjs [bundle directory] (default: src-tauri/target/release/bundle).
 // - Linux installers (AppImage, deb, rpm): the bundled Python runs and traces a program.
 // - AppImage: from its read-only mount the Python creates a venv, and the bundle is not writable.
 // The msi, nsis and dmg content checks list the unpacked files only: they cannot run here.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const MIB = 1024 * 1024;
-const BUDGET_MIB = { ".deb": 60, ".rpm": 60, ".msi": 60, ".exe": 60, ".dmg": 60, ".AppImage": 160 };
-const BUNDLE = join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri", "target", "release", "bundle");
+const BUDGET_MIB = { ".deb": 60, ".rpm": 60, ".msi": 60, ".exe": 60, ".dmg": 60, ".tar.gz": 60, ".AppImage": 160 };
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const BUNDLE = join(ROOT, "src-tauri", "target", "release", "bundle");
 const VERSION_CODE = "import sys; print(sys.version_info[:2])";
 
 /** Installers are files directly inside bundle/<kind>/. Subfolders are build intermediates. */
@@ -36,6 +41,8 @@ function unpack(file, dir) {
     const data = join(dir, member);
     writeFileSync(data, execFileSync("ar", ["p", file, member], { maxBuffer: 1 << 30 }));
     execFileSync("tar", ["-xf", data, "-C", dir]);
+  } else if (file.endsWith(".tar.gz")) {
+    execFileSync("tar", ["-xzf", file, "-C", dir]);
   } else if (file.endsWith(".rpm")) {
     execFileSync("bsdtar", ["-xf", file, "-C", dir]);
   } else {
@@ -57,6 +64,28 @@ function find(dir, suffix) {
   return undefined;
 }
 
+/** Relative paths (`/` separated) of the `.py` files under `dir`, without `__pycache__`. */
+function pyFiles(dir) {
+  return readdirSync(dir, { recursive: true })
+    .map((path) => path.replaceAll("\\", "/"))
+    .filter((path) => path.endsWith(".py") && !path.split("/").includes("__pycache__"));
+}
+
+/** Map of relative path to SHA-256 for `paths` under `dir`. */
+const hashes = (dir, paths) =>
+  new Map(paths.map((p) => [p, createHash("sha256").update(readFileSync(join(dir, p))).digest("hex")]));
+
+/**
+ * Relative paths where the shipped tracer differs from the repository's: changed, missing or extra.
+ * `repoDir` is `tracer/`: only run.py and stepscope_tracer/ are shipped, so only those are expected.
+ */
+export function staleTracerFiles(shippedDir, repoDir) {
+  const wanted = ["run.py", ...pyFiles(join(repoDir, "stepscope_tracer")).map((p) => `stepscope_tracer/${p}`)];
+  const repo = hashes(repoDir, wanted);
+  const shipped = hashes(shippedDir, pyFiles(shippedDir));
+  return [...new Set([...repo.keys(), ...shipped.keys()])].filter((p) => repo.get(p) !== shipped.get(p)).sort();
+}
+
 /** Runs the tracer on a one-line program. Its last message must be `done` with status ok. */
 function checkTracer(python, run, dir) {
   const prog = join(dir, "prog");
@@ -69,7 +98,7 @@ function checkTracer(python, run, dir) {
 }
 
 /** Throws unless the installer ships Python 3.13 and the tracer, and (Linux) both work. */
-function checkContent(file) {
+function checkContent(file, repoDir) {
   const dir = mkdtempSync(join(tmpdir(), "stepscope-bundle-"));
   try {
     unpack(file, dir);
@@ -77,6 +106,8 @@ function checkContent(file) {
     const python = find(dir, windows ? "resources/python/python.exe" : "resources/python/bin/python3.13");
     const run = find(dir, "resources/tracer/run.py");
     if (!python || !run) throw new Error(`missing ${python ? "resources/tracer/run.py" : "the bundled Python"}`);
+    const stale = staleTracerFiles(dirname(run), repoDir);
+    if (stale.length > 0) throw new Error(`the tracer differs from tracer/ in: ${stale.join(", ")}; rebuild the installer`);
     if (windows || file.endsWith(".dmg")) return;
     const out = execFileSync(python, ["-c", VERSION_CODE], { encoding: "utf8" }).trim();
     if (out !== "(3, 13)") throw new Error(`bundled Python printed ${out}, expected (3, 13)`);
@@ -112,21 +143,29 @@ async function checkReadOnlyMount(file) {
   }
 }
 
-const installers = files(BUNDLE).filter((f) => Object.keys(BUDGET_MIB).some((ext) => f.endsWith(ext)));
-if (installers.length === 0) throw new Error(`no installer found under ${BUNDLE}`);
-let failed = false;
-for (const file of installers) {
-  const ext = Object.keys(BUDGET_MIB).find((e) => file.endsWith(e));
-  const size = statSync(file).size / MIB;
-  const over = size > BUDGET_MIB[ext];
-  failed ||= over;
-  console.log(`${over ? "FAIL" : "ok  "} ${file}: ${size.toFixed(1)} MiB (budget ${BUDGET_MIB[ext]})`);
-  try {
-    checkContent(file);
-    if (file.endsWith(".AppImage")) await checkReadOnlyMount(file);
-  } catch (e) {
-    failed = true;
-    console.log(`FAIL ${file}: ${e.message}`);
+/** Checks every installer under `bundle`. Resolves to true when any check failed. */
+export async function main(bundle, repoDir) {
+  const installers = files(bundle).filter((f) => Object.keys(BUDGET_MIB).some((ext) => f.endsWith(ext)));
+  if (installers.length === 0) throw new Error(`no installer found under ${bundle}`);
+  let failed = false;
+  for (const file of installers) {
+    const ext = Object.keys(BUDGET_MIB).find((e) => file.endsWith(e));
+    const size = statSync(file).size / MIB;
+    const over = size > BUDGET_MIB[ext];
+    failed ||= over;
+    console.log(`${over ? "FAIL" : "ok  "} ${file}: ${size.toFixed(1)} MiB (budget ${BUDGET_MIB[ext]})`);
+    try {
+      checkContent(file, repoDir);
+      if (file.endsWith(".AppImage")) await checkReadOnlyMount(file);
+    } catch (e) {
+      failed = true;
+      console.log(`FAIL ${file}: ${e.message}`);
+    }
   }
+  return failed;
 }
-process.exit(failed ? 1 : 0);
+
+// realpath: a script started through a symlinked path must not skip the checks silently.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  process.exit((await main(process.argv[2] ?? BUNDLE, join(ROOT, "tracer"))) ? 1 : 0);
+}

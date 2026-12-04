@@ -358,6 +358,7 @@ Le frecce controllano la timeline solo quando il focus non e' nell'editor.
 - **Release** (`release.yml`, sui tag `v*`):
   - `tauri-action` su ubuntu-22.04, windows-latest e macos-latest; su macos-latest si costruiscono sia aarch64 sia x86_64 con `--target`;
   - per ogni target, `fetch-python.mjs` scarica l'archivio Python corrispondente;
+  - dopo ogni `tauri build`, `scripts/check-bundle.mjs` apre ogni installer e fallisce se i file del tracer (`run.py` e `stepscope_tracer/*.py`) non hanno gli stessi nomi e lo stesso SHA-256 di `tracer/` (un installer costruito prima di una modifica del tracer non passa);
   - la release viene creata come bozza, con `latest.json` per l'updater.
 - **Updater**:
   - `tauri-plugin-updater` con endpoint `https://github.com/<owner>/stepscope/releases/latest/download/latest.json`;
