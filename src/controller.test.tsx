@@ -941,10 +941,11 @@ describe("files and tabs", () => {
   });
 });
 
-const held = <T,>(): { promise: Promise<T>; resolve: (v: T) => void } => {
+const held = <T,>(): { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void } => {
   let resolve!: (v: T) => void;
-  const promise = new Promise<T>((r) => (resolve = r));
-  return { promise, resolve };
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => ((resolve = res), (reject = rej)));
+  return { promise, resolve, reject };
 };
 const closes = (b: { log: { cmd: string; args: Record<string, unknown> }[] }): unknown[] =>
   b.log.filter((l) => l.cmd === "close_run").map((l) => l.args.runId);
@@ -1508,5 +1509,54 @@ describe("a launch is cancellable from its first await (review: cancelled Run ca
     await launch;
     expect(useApp.getState().error).toBeNull();
     expect(useApp.getState().conflict).toBeNull();
+  });
+});
+
+describe("a late reply for a tab that is gone opens no dialog and writes nothing (review frontend#5)", () => {
+  const EACCES = "failed to open file at path: /p/main.py with error: Permission denied (os error 13)";
+  const tab = { id: "t1", path: "/p/main.py", name: "main.py", text: "mine", dirty: false, rev: 0, disk: "mine" };
+  const other = { ...tab, id: "t2", path: "/p/other.py", name: "other.py" };
+  const two = [tab, other];
+
+  test("Run of a clean tab closed while its read is pending, then a read error: no conflict id, no error", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: two, activeId: "t1" });
+    const read = held<string>();
+    vi.mocked(readSourceFile).mockReturnValueOnce(read.promise);
+    const running = ctl.run();
+    await vi.waitFor(() => expect(readSourceFile).toHaveBeenCalled());
+    ctl.closeTab("t1");
+    read.promise.catch(() => undefined);
+    read.reject(EACCES);
+    await running;
+    expect(useApp.getState().conflict).toBeNull();
+    expect(useApp.getState().error).toBeNull();
+    expect(startRun).not.toHaveBeenCalled();
+  });
+
+  test("Close, Save, Don't save, then the read returns an external edit: no conflict id and no write", async () => {
+    useApp.setState({ tabs: [{ ...tab, text: "mine", dirty: true, rev: 1, disk: "old" }, other], activeId: "t1" });
+    ctl.requestClose("t1");
+    const read = held<string>();
+    vi.mocked(readSourceFile).mockReturnValueOnce(read.promise);
+    const saving = ctl.saveAndClose("t1");
+    await vi.waitFor(() => expect(readSourceFile).toHaveBeenCalled());
+    ctl.closeTab("t1"); // the user answered Don't save meanwhile
+    read.resolve("an external edit");
+    await saving;
+    expect(useApp.getState().conflict).toBeNull();
+    expect(writeTextFileAtomic).not.toHaveBeenCalled();
+  });
+
+  test("Close, Save, Don't save, then the file still matches: nothing is written for the closed tab", async () => {
+    useApp.setState({ tabs: [{ ...tab, text: "mine", dirty: true, rev: 1, disk: "old" }, other], activeId: "t1" });
+    const read = held<string>();
+    vi.mocked(readSourceFile).mockReturnValueOnce(read.promise);
+    const saving = ctl.saveAndClose("t1");
+    await vi.waitFor(() => expect(readSourceFile).toHaveBeenCalled());
+    ctl.closeTab("t1");
+    read.resolve("old");
+    await saving;
+    expect(writeTextFileAtomic).not.toHaveBeenCalled();
   });
 });

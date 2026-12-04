@@ -394,6 +394,13 @@ describe("modal dialogs own the keyboard (review frontend#10)", () => {
     expect(fireEvent.keyDown(cancel, { key: "Tab" })).toBe(true);
   });
 
+  test("a conflict of a tab that does not exist leaves the workspace usable (review frontend#5)", async () => {
+    useApp.setState({ tabs: [{ id: "a", path: null, name: "a.py", text: "", dirty: false, rev: 0, disk: null }], activeId: "a", conflict: "gone" });
+    const { container } = render(<App />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(container.querySelector("[inert]")).toBeNull();
+  });
+
   test("the background is inert while a dialog is open and focus returns to where it was", async () => {
     useApp.setState({ tabs: [{ id: "a", path: null, name: "a.py", text: "", dirty: false, rev: 0, disk: null }], activeId: "a" });
     const { container } = render(<App />);

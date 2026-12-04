@@ -159,7 +159,8 @@ async function readDisk(path: string): Promise<string | null> {
 
 /** The file cannot be compared with the buffer (changed, or unreadable): nothing is written until the user decides. */
 function holdForConflict(id: string): null {
-  set({ conflict: id, closing: null, quitting: false });
+  // Only a tab that is still open can show the dialog: a late reply for a closed tab would leave a dead id that locks the UI.
+  if (get().tabs.some((t) => t.id === id)) set({ conflict: id, closing: null, quitting: false });
   return null;
 }
 
@@ -185,15 +186,22 @@ async function write(id: string, forceDialog: boolean, overwrite: boolean, live:
     let path = forceDialog ? null : tab.path;
     path ??= await save({ defaultPath: tab.name, filters: PY_FILTER });
     if (!path) return null;
+    // After every wait: the tab may have been closed (Don't save) or saved elsewhere meanwhile, and then this save is not wanted.
+    const stale = (): boolean => {
+      const now = get().tabs.find((t) => t.id === id);
+      return !now || (path === tab.path && now.path !== tab.path);
+    };
+    if (stale()) return null;
     if (!overwrite && path === tab.path) {
       let onDisk: string | null;
       try {
         onDisk = await readDisk(path);
       } catch (e) {
-        if (!live()) return null; // a launch that was cancelled or superseded reports nothing
+        if (!live() || stale()) return null; // a launch that was cancelled or superseded reports nothing
         report(e);
         return holdForConflict(id);
       }
+      if (stale()) return null;
       if (onDisk !== null && onDisk !== tab.disk) return live() ? holdForConflict(id) : null;
     }
     //NOTE: the file can still change between this check and the write; the window is a few milliseconds.

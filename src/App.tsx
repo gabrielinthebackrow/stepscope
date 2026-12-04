@@ -50,7 +50,8 @@ function Separators({ vertical }: { vertical?: boolean }) {
 export default function App() {
   const { t } = useTranslation();
   const error = useApp((s) => s.error);
-  const dialog = useApp((s) => s.closing !== null || s.goToOpen || s.conflict !== null || s.quitting);
+  // A conflict counts only if its tab exists: the dialog renders nothing otherwise, and the workspace would stay inert.
+  const dialog = useApp((s) => s.closing !== null || s.goToOpen || s.tabs.some((t) => t.id === s.conflict) || s.quitting);
 
   // Closing the window with unsaved tabs asks first.
   useEffect(() => {
