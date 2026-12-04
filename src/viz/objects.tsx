@@ -1,5 +1,6 @@
 // One renderer per HeapObject kind (F26-F30).
 import { memo, useMemo, type ReactNode } from "react";
+import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import type {
@@ -197,37 +198,54 @@ function Table({ obj }: { obj: DataframeObject | SeriesObject }) {
   );
 }
 
-function Opaque({ obj }: { obj: OpaqueObject }) {
+/** The attributes of an opaque object are not in its card (they would cover the cards near it): `Inspector` shows them. */
+function Opaque({ obj, inspected, onInspect }: { obj: OpaqueObject; inspected: boolean; onInspect: () => void }) {
   const { t } = useTranslation();
-  const attrs = Object.entries(obj.attrs ?? {});
+  const count = Object.keys(obj.attrs ?? {}).length;
   return (
     <>
       <Head label={obj.type} />
       <div className="viz-body max-w-[420px]">
         {obj.repr !== undefined && <div className="break-all whitespace-pre-wrap">{obj.repr}</div>}
-        {attrs.length > 0 && (
-          <details className="mt-1">
-            <summary className="cursor-pointer font-sans text-[11px] text-muted">
-              {t("viz.attributes", { count: attrs.length })}
-            </summary>
-            <table className="viz-table mt-1 w-full">
-              <tbody>
-                {attrs.map(([name, v]) => (
-                  <tr key={name}>
-                    <td className="text-muted">{name}</td>
-                    <td><ValueView value={v as InlineValue} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </details>
+        {count > 0 && (
+          <button type="button" className="mt-1 cursor-pointer font-sans text-[11px] text-muted hover:text-foreground" aria-expanded={inspected} onClick={onInspect}>
+            {t("viz.attributes", { count })}
+          </button>
         )}
       </div>
     </>
   );
 }
 
-function Body({ obj, prev }: { obj: HeapObject; prev?: HeapObject }) {
+/** The attributes of the opaque object that the user opened, in a scrollable panel over the top right corner of the view, not in the heap. */
+export function Inspector({ obj, onClose }: { obj: OpaqueObject; onClose: () => void }) {
+  const { t } = useTranslation();
+  const attrs = Object.entries(obj.attrs ?? {});
+  return (
+    <aside className="popover absolute top-3 right-3 z-10 flex max-h-[60%] w-80 max-w-[90%] flex-col p-0 font-mono text-[12px]" data-inspector>
+      <div className="viz-head justify-between">
+        <span>{obj.type}</span>
+        <button type="button" className="btn-icon size-5" onClick={onClose} title={t("viz.closeAttributes")} aria-label={t("viz.closeAttributes")}>
+          <X size={12} />
+        </button>
+      </div>
+      <div className="overflow-auto p-1.5">
+        <table className="viz-table w-full">
+          <tbody>
+            {attrs.map(([name, v]) => (
+              <tr key={name}>
+                <td className="text-muted">{name}</td>
+                <td><ValueView value={v as InlineValue} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </aside>
+  );
+}
+
+function Body({ obj, prev, inspected, onInspect }: { obj: HeapObject; prev?: HeapObject; inspected: boolean; onInspect: () => void }) {
   const { t } = useTranslation();
   const same = prev?.k === obj.k ? prev : undefined;
   switch (obj.k) {
@@ -305,7 +323,7 @@ function Body({ obj, prev }: { obj: HeapObject; prev?: HeapObject }) {
     case "series":
       return <Table obj={obj} />;
     case "opaque":
-      return <Opaque obj={obj} />;
+      return <Opaque obj={obj} inspected={inspected} onInspect={onInspect} />;
   }
 }
 
@@ -317,6 +335,10 @@ interface BoxProps {
   /** The flash class when the object changed at this step, else an empty string. */
   flash: string;
   selected: boolean;
+  /** The attributes of this object are shown by the inspector. */
+  inspected: boolean;
+  /** Opens or closes the inspector on an object (stable). */
+  onInspect: (oid: Oid) => void;
 }
 
 /**
@@ -324,7 +346,7 @@ interface BoxProps {
  * selection change, so a step that changes one variable does not rebuild the other 600 cards (N2).
  */
 export const ObjectBox = memo(
-  function ObjectBox({ oid, obj, prev, flash, selected }: BoxProps) {
+  function ObjectBox({ oid, obj, prev, flash, selected, inspected, onInspect }: BoxProps) {
     // The items read the flash class from the context: the card gives them its own, which only changes with `flash`.
     const ctx = useMemo<VizCtx>(
       () => ({ prev: null, changes: { vars: new Set(), objects: new Set() }, flash, selected: null, selectedOid: null, select: () => undefined }),
@@ -338,10 +360,10 @@ export const ObjectBox = memo(
           data-selected={selected}
           style={obj.k === "ndarray" || obj.k === "dataframe" || obj.k === "series" ? undefined : { maxWidth: BOX_MAX_W }}
         >
-          <Body obj={obj} prev={prev} />
+          <Body obj={obj} prev={prev} inspected={inspected} onInspect={() => onInspect(oid)} />
         </div>
       </VizContext.Provider>
     );
   },
-  (a, b) => a.oid === b.oid && a.flash === b.flash && a.selected === b.selected && (a.obj === b.obj || same(a.obj, b.obj)) && (b.flash === "" || a.prev === b.prev || same(a.prev, b.prev)),
+  (a, b) => a.oid === b.oid && a.flash === b.flash && a.selected === b.selected && a.inspected === b.inspected && (a.obj === b.obj || same(a.obj, b.obj)) && (b.flash === "" || a.prev === b.prev || same(a.prev, b.prev)),
 );

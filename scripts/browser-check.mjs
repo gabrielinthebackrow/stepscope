@@ -9,7 +9,7 @@
 //   5-6. an ordinary heap and a few small variables: whole cards, readable zoom, no overlap, no arrow over a card;
 //   7. linked lists and trees of instances: no overlap; no arrow over a card for lists (but `cur` into a chain, deferred),
 //      tree arrows may cross cards (D1);
-//   8. an opened attribute list is drawn over its neighbours;
+//   8. the attributes of an opaque object open in an inspector panel, one at a time, and no card moves (D6);
 //   9. a card that moved to grow returns to its place at a step seen before;
 //   10. dict cards with descriptive keys and a long text value do not overlap the next card (D4), and Fit contains both;
 //   11. after a jump between steps that are equal, the arrow of a reference starts at its dot (D5).
@@ -673,7 +673,8 @@ try {
     }
   }
 
-  // 8. An opened attribute list (F29) is drawn over the cards near it: every row is on top, none is covered.
+  // 8. The attributes of an opaque object (F29) open in the inspector, not in the heap: every row is reachable, the cards
+  // beside the object stay where they are, and closing it removes the panel.
   {
     const page = await openState(
       browser,
@@ -682,31 +683,66 @@ try {
        const heap = { "1": { k: "opaque", type: "SimpleNamespace", attrs }, "2": { k: "list", items: [{ v: 1 }, { v: 2 }], len: 2 } };
        return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { ns: { r: 1 }, xs: { r: 2 } } }], heap };`,
     );
-    await page.locator('[data-oid="1"] summary').click();
+    const slots = () => page.evaluate(() => [...document.querySelectorAll("[data-slot]")].map((s) => `${s.style.left},${s.style.top}`).join(" "));
+    const before = await slots();
+    await page.locator('[data-oid="1"] button[aria-expanded]').click();
     await page.waitForTimeout(200);
     const rows = await page.evaluate(() => {
-      const own = document.querySelector('[data-oid="1"]');
-      const cells = [...own.querySelectorAll("tr td")];
+      const own = document.querySelector("[data-inspector]");
+      const tds = [...(own?.querySelectorAll("tr td") ?? [])];
+      const covered = tds.filter((td) => {
+        const r = td.getBoundingClientRect();
+        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("[data-inspector]") !== own;
+      });
+      return { cells: tds.length, covered: covered.length, inCard: document.querySelectorAll('[data-oid="1"] table').length };
+    });
+    console.log(`     opened SimpleNamespace next to a list: ${rows.cells} inspector cells, ${rows.covered} covered, ${rows.inCard} tables in the card`);
+    check(rows.cells === 14 && rows.covered === 0 && rows.inCard === 0, "every cell of the attributes of an opaque object is reachable in the inspector, and none is in the heap");
+    check((await slots()) === before, "opening the attributes moves no card");
+    await page.getByRole("button", { name: "Close attributes" }).click();
+    await page.waitForTimeout(100);
+    const closed = await page.evaluate(() => document.querySelector("[data-inspector]") === null);
+    console.log(`     closed again: the inspector is gone: ${closed}`);
+    check(closed, "closing the inspector removes the panel");
+    await page.close();
+  }
+
+  // 8b. Two attribute lists (F29) opened one after the other, in either order: the user can open each one, every cell of the
+  // one opened last is reachable (not covered by another card or list), and no card moves (D6).
+  for (const order of [["2", "1"], ["1", "2"]]) {
+    const page = await openState(
+      browser,
+      served.url,
+      `const attrs = Object.fromEntries(Array.from({ length: 7 }, (_, i) => ["field" + i, { v: i }]));
+       const heap = { "1": { k: "opaque", type: "SimpleNamespace", attrs }, "2": { k: "opaque", type: "SimpleNamespace", attrs } };
+       return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { ns1: { r: 1 }, ns2: { r: 2 } } }], heap };`,
+    );
+    const slots = () => page.evaluate(() => [...document.querySelectorAll("[data-slot]")].map((s) => `${s.style.left},${s.style.top}`).join(" "));
+    const before = await slots();
+    let clicked = 0;
+    for (const oid of order) {
+      try {
+        await page.locator(`[data-oid="${oid}"] summary, [data-oid="${oid}"] button[aria-expanded]`).click({ timeout: 2000 });
+        clicked++;
+      } catch {
+        break;
+      }
+      await page.waitForTimeout(150);
+    }
+    const last = await page.evaluate((id) => {
+      const own = document.querySelector("[data-inspector] table") ?? document.querySelector(`[data-oid="${id}"] table`);
+      const cells = own ? [...own.querySelectorAll("tr td")] : [];
       const covered = cells.filter((td) => {
         const r = td.getBoundingClientRect();
-        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("[data-oid]") !== own;
+        return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("table") !== own;
       });
-      return { rows: own.querySelectorAll("tr").length, cells: cells.length, covered: covered.length };
-    });
-    console.log(`     opened SimpleNamespace next to a list: ${rows.rows} attribute rows, ${rows.cells} cells, ${rows.covered} covered`);
-    check(rows.rows === 7 && rows.cells === 14 && rows.covered === 0, "no cell (name or value) of an attribute row of an opened opaque object is covered by another card");
-    // Closed again, it stops covering: its slot is no longer raised and the list beside it is on top where they meet.
-    await page.locator('[data-oid="1"] summary').click();
-    await page.waitForTimeout(200);
-    const closed = await page.evaluate(() => {
-      const zIndex = getComputedStyle(document.querySelector('[data-oid="1"]').closest("[data-slot]")).zIndex;
-      const list = document.querySelector('[data-oid="2"]');
-      const r = list.getBoundingClientRect();
-      const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest("[data-oid]");
-      return { zIndex, listOnTop: top === list };
-    });
-    console.log(`     closed again: z-index ${closed.zIndex}, the list is on top: ${closed.listOnTop}`);
-    check(closed.zIndex !== "1" && closed.listOnTop, "a closed opaque card is not drawn over its neighbours any more");
+      return { cells: cells.length, covered: covered.length };
+    }, order.at(-1));
+    const stay = (await slots()) === before;
+    console.log(`     two attribute lists, opened ${order.join(" then ")}: ${clicked} opened, the last has ${last.cells} cells, ${last.covered} covered; cards ${stay ? "stay" : "moved"}`);
+    check(clicked === 2, `both attribute lists can be opened one after the other (opened ${order.join(" then ")})`);
+    check(last.cells === 14 && last.covered === 0, `every cell of the attribute list opened last is reachable (opened ${order.join(" then ")})`);
+    check(stay, `opening the attribute lists moves no card (opened ${order.join(" then ")})`);
     await page.close();
   }
 

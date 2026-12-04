@@ -8,7 +8,7 @@ import { VizContext, type VizCtx } from "./context";
 import { diffStates } from "./diff";
 import { Frames } from "./Frames";
 import { childRefs, extent, GAP_X, layout, rootRefs, slotXY, UNIT_H, UNIT_W, type Memory, type Slot } from "./layout";
-import { ObjectBox } from "./objects";
+import { Inspector, ObjectBox } from "./objects";
 import { estimate } from "./size";
 
 interface View {
@@ -108,6 +108,11 @@ export function Viz() {
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [view, setView] = useState<View>({ x: PAD, y: PAD, k: 1 });
   const [arrows, setArrows] = useState<Arrow[]>([]);
+  // The opaque object whose attributes the inspector shows, in the run it was opened in (one at a time: two open lists
+  // would cover each other).
+  const [inspected, setInspected] = useState<{ run: number | null; oid: number } | null>(null);
+  const inspectedOid = inspected !== null && inspected.run === runId ? inspected.oid : null;
+  const inspect = useCallback((oid: number) => setInspected((now) => (now?.run === runId && now.oid === oid ? null : { run: runId, oid })), [runId]);
   const fittedRun = useRef<number | null>(null);
 
   // The layout memory belongs to the run: positions are kept for the whole trace (F34).
@@ -133,6 +138,7 @@ export function Viz() {
   // Objects in the DOM: those whose slot touches the range, and those that refer to one of them (their dots are the
   // start of arrows that end in view). An arrow to an object that is not drawn ends at its slot (see `measure`).
   const heap = snap?.state.heap;
+  const inspectedObj = inspectedOid === null ? undefined : heap?.[inspectedOid];
   const shown = useMemo(() => {
     if (!range || !slots || !heap) return null;
     const inRange = new Set<number>();
@@ -304,6 +310,7 @@ export function Viz() {
     const vp = viewport.current;
     if (!vp) return;
     const onWheel = (e: WheelEvent): void => {
+      if ((e.target as HTMLElement).closest("[data-inspector]")) return; // it scrolls
       e.preventDefault();
       const r = vp.getBoundingClientRect();
       const px = e.clientX - r.x;
@@ -319,7 +326,7 @@ export function Viz() {
 
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const onPointerDown = (e: PointerEvent<HTMLDivElement>): void => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest(".viz-box, .viz-frame, button")) return;
+    if (e.button !== 0 || (e.target as HTMLElement).closest(".viz-box, .viz-frame, .popover, button")) return;
     drag.current = { x: e.clientX, y: e.clientY, moved: false };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
@@ -372,11 +379,13 @@ export function Viz() {
               prev={prevHeap?.[oid]}
               flash={flashed.has(Number(oid)) ? flashClass : ""}
               selected={selectedOid === Number(oid)}
+              inspected={inspectedOid === Number(oid)}
+              onInspect={inspect}
             />
           </div>
         );
       }),
-    [heap, slots, shown, prevHeap, flashed, flashClass, selectedOid],
+    [heap, slots, shown, prevHeap, flashed, flashClass, selectedOid, inspectedOid, inspect],
   );
 
   return (
@@ -435,6 +444,7 @@ export function Viz() {
       ) : (
         <div className="absolute inset-0 flex items-center justify-center text-[13px] text-muted">{t("viz.empty")}</div>
       )}
+      {inspectedObj?.k === "opaque" && <Inspector obj={inspectedObj} onClose={() => setInspected(null)} />}
       <div className="popover absolute right-3 bottom-3 flex items-center gap-0.5">
         <button className="btn-icon" onClick={() => zoomBy(1 / 1.25)} title={t("viz.zoomOut")} aria-label={t("viz.zoomOut")}>
           <ZoomOut size={15} />

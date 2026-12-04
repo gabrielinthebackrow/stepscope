@@ -69,6 +69,7 @@
     "showingTable": "Mostrate {{rows}} righe su {{fullRows}}, {{cols}} colonne su {{fullCols}}",
     "section": "Solo la sezione iniziale {{shape}}",
     "attributes": "Attributi ({{count}})",
+    "closeAttributes": "Chiudi gli attributi",
     "zoomIn": "Ingrandisci",
     "zoomOut": "Riduci",
     "fit": "Adatta alla finestra"

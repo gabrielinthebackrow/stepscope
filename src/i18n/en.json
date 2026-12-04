@@ -69,6 +69,7 @@
     "showingTable": "Showing {{rows}} of {{fullRows}} rows, {{cols}} of {{fullCols}} columns",
     "section": "Leading {{shape}} section only",
     "attributes": "Attributes ({{count}})",
+    "closeAttributes": "Close attributes",
     "zoomIn": "Zoom in",
     "zoomOut": "Zoom out",
     "fit": "Fit to window"

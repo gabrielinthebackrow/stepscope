@@ -240,13 +240,51 @@ describe("numpy and pandas (F27, F28, F29)", () => {
     expect(box(container, 1).textContent).toContain("Showing 2 x 2 of 100 x 100");
   });
 
-  test("an opaque object is a card with its type and a collapsed attribute list", () => {
+  test("an opaque object is a card with its type and an attributes button that opens the inspector", () => {
     const { container } = showState(fixtureState("value_kinds", 16));
     const opaque = [...container.querySelectorAll(".viz-box")].find((b) => b.textContent?.includes("ValueError"));
     expect(opaque?.querySelector(".viz-head")?.textContent).toContain("ValueError");
     const ns = [...container.querySelectorAll(".viz-box")].find((b) => b.textContent?.includes("SimpleNamespace"));
-    expect(ns?.querySelector("details")).not.toBeNull();
-    expect(ns?.querySelector("details")?.hasAttribute("open")).toBe(false);
+    expect(ns?.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded")).toBe("false");
+    expect(ns?.querySelector("table")).toBeNull();
+  });
+});
+
+describe("the attributes of an opaque object (F29, D6)", () => {
+  const attrs = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`f${i}`, { v: i }]));
+  const two = (): State => ({
+    frames: [frame({ a: { r: 1 }, b: { r: 2 } })],
+    heap: { "1": { k: "opaque", type: "NsOne", attrs: attrs(3) }, "2": { k: "opaque", type: "NsTwo", attrs: attrs(5) } },
+  });
+  const inspector = (c: HTMLElement): HTMLElement | null => c.querySelector("[data-inspector]");
+  const open = (c: HTMLElement, oid: number): void => {
+    fireEvent.click(box(c, oid).querySelector("button[aria-expanded]") as HTMLElement);
+  };
+
+  test("the attributes are shown by one inspector, not in the card; opening another object replaces it, and a second click closes it", () => {
+    const { container } = showState(two());
+    expect(inspector(container)).toBeNull();
+    open(container, 1);
+    expect(inspector(container)?.textContent).toContain("NsOne");
+    expect(inspector(container)?.querySelectorAll("tr")).toHaveLength(3);
+    open(container, 2);
+    expect(container.querySelectorAll("[data-inspector]")).toHaveLength(1);
+    expect(inspector(container)?.textContent).toContain("NsTwo");
+    expect(inspector(container)?.querySelectorAll("tr")).toHaveLength(5);
+    expect(box(container, 1).querySelector("table")).toBeNull();
+    open(container, 2);
+    expect(inspector(container)).toBeNull();
+  });
+
+  test("the close button closes it, and opening it moves no card", () => {
+    const { container } = showState(two());
+    const slots = (): string[] => [...container.querySelectorAll<HTMLElement>("[data-slot]")].map((s) => `${s.style.left},${s.style.top}`);
+    const before = slots();
+    open(container, 1);
+    expect(slots()).toEqual(before);
+    fireEvent.click(screen.getByRole("button", { name: "Close attributes" }));
+    expect(inspector(container)).toBeNull();
+    expect(slots()).toEqual(before);
   });
 });
 
