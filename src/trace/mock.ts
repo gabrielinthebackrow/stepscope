@@ -188,6 +188,7 @@ export function createMockBackend(): Backend {
     get_exceptions: async ({ runId }) => current(runId).getExceptions(),
     get_files: async ({ runId }) => current(runId).getFiles(),
     get_app_interpreter: async () => "/usr/bin/python3",
+    write_text_file_atomic: () => Promise.reject("write_text_file_atomic is not available in the dev mock"),
   };
 
   // Calls per command, for scripts/browser-check.mjs.

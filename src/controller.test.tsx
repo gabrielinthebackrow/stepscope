@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
+import { readTextFile } from "@tauri-apps/plugin-fs";
+import { writeTextFileAtomic } from "@/fs";
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as ctl from "./controller";
@@ -30,10 +31,10 @@ describe("running", () => {
     const b = backendFor("recursion");
     useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x = 1", dirty: true, rev: 0, disk: null }], activeId: "t1" });
     await ctl.run();
-    expect(writeTextFile).toHaveBeenCalledWith("/p/main.py", "x = 1");
+    expect(writeTextFileAtomic).toHaveBeenCalledWith("/p/main.py", "x = 1");
     const cfg = vi.mocked(startRun).mock.calls[0]?.[0];
     expect(cfg).toMatchObject({ interpreter: "/app/python", entry: "/p/main.py", root: "/p", single_file: true });
-    expect(vi.mocked(writeTextFile).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(startRun).mock.invocationCallOrder[0] ?? 0);
+    expect(vi.mocked(writeTextFileAtomic).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(startRun).mock.invocationCallOrder[0] ?? 0);
     expect(b.log.map((l) => l.cmd)).toContain("get_app_interpreter");
     expect(useApp.getState().tabs[0]?.dirty).toBe(false);
   });
@@ -43,7 +44,7 @@ describe("running", () => {
     useApp.setState({ tabs: [{ id: "t1", path: null, name: "untitled.py", text: "print(1)", dirty: true, rev: 1, disk: null }], activeId: "t1" });
     vi.mocked(save).mockResolvedValueOnce("/p/new.py");
     await ctl.run();
-    expect(writeTextFile).toHaveBeenCalledWith("/p/new.py", "print(1)");
+    expect(writeTextFileAtomic).toHaveBeenCalledWith("/p/new.py", "print(1)");
     expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/p/new.py", root: "/p" });
     expect(useApp.getState().tabs[0]).toMatchObject({ path: "/p/new.py", dirty: false });
   });
@@ -53,7 +54,7 @@ describe("running", () => {
     useApp.setState({ tabs: [{ id: "t1", path: null, name: "untitled.py", text: "print(1)", dirty: true, rev: 1, disk: null }], activeId: "t1" });
     vi.mocked(save).mockResolvedValueOnce(null);
     await ctl.run();
-    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(writeTextFileAtomic).not.toHaveBeenCalled();
     expect(startRun).not.toHaveBeenCalled();
     expect(useApp.getState().error).toBeNull();
     expect(useApp.getState().starting).toBeNull();
@@ -853,7 +854,7 @@ describe("files and tabs", () => {
   test("saving writes the text and clears the dirty flag", async () => {
     useApp.setState({ tabs: [{ id: "x", path: "/p/a.py", name: "a.py", text: "a = 2", dirty: true, rev: 0, disk: null }], activeId: "x" });
     expect(await ctl.saveTab("x")).toBe("/p/a.py");
-    expect(writeTextFile).toHaveBeenCalledWith("/p/a.py", "a = 2");
+    expect(writeTextFileAtomic).toHaveBeenCalledWith("/p/a.py", "a = 2");
     expect(useApp.getState().tabs[0]?.dirty).toBe(false);
   });
 
@@ -861,7 +862,7 @@ describe("files and tabs", () => {
     useApp.setState({ tabs: [{ id: "x", path: null, name: "untitled.py", text: "z", dirty: true, rev: 0, disk: null }], activeId: "x" });
     vi.mocked(save).mockResolvedValueOnce(null);
     expect(await ctl.saveTab("x")).toBeNull();
-    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(writeTextFileAtomic).not.toHaveBeenCalled();
     vi.mocked(save).mockResolvedValueOnce("/p/new.py");
     expect(await ctl.saveTab("x")).toBe("/p/new.py");
     expect(useApp.getState().tabs[0]).toMatchObject({ path: "/p/new.py", name: "new.py", dirty: false, disk: "z" });
@@ -934,7 +935,7 @@ describe("saving never loses newer work (review frontend#0, frontend#1)", () => 
     useApp.setState({ tabs: [clean], activeId: "t1" });
     vi.mocked(readTextFile).mockResolvedValue("rev 2");
     await ctl.run();
-    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(writeTextFileAtomic).not.toHaveBeenCalled();
     expect(startRun).not.toHaveBeenCalled();
     expect(useApp.getState().conflict).toBe("t1");
   });
@@ -944,7 +945,7 @@ describe("saving never loses newer work (review frontend#0, frontend#1)", () => 
     useApp.setState({ tabs: [{ ...clean, text: "mine", dirty: true, rev: 1, disk: "old" }], activeId: "t1" });
     vi.mocked(readTextFile).mockResolvedValue("theirs");
     await ctl.run();
-    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(writeTextFileAtomic).not.toHaveBeenCalled();
     expect(startRun).not.toHaveBeenCalled();
     expect(useApp.getState().conflict).toBe("t1");
     expect(useApp.getState().tabs[0]).toMatchObject({ text: "mine", dirty: true });
@@ -956,7 +957,7 @@ describe("saving never loses newer work (review frontend#0, frontend#1)", () => 
     useApp.setState({ tabs: [clean], activeId: "t1" });
     vi.mocked(readTextFile).mockResolvedValue("rev 1");
     await ctl.run();
-    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(writeTextFileAtomic).not.toHaveBeenCalled();
     expect(startRun).toHaveBeenCalledTimes(1);
   });
 
@@ -964,10 +965,10 @@ describe("saving never loses newer work (review frontend#0, frontend#1)", () => 
     useApp.setState({ tabs: [{ ...clean, text: "mine", dirty: true, rev: 1 }], activeId: "t1" });
     vi.mocked(readTextFile).mockResolvedValue("rev 2");
     expect(await ctl.saveTab("t1")).toBeNull();
-    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(writeTextFileAtomic).not.toHaveBeenCalled();
     expect(useApp.getState().conflict).toBe("t1");
     expect(await ctl.saveTab("t1", false, true)).toBe("/p/main.py");
-    expect(writeTextFile).toHaveBeenCalledWith("/p/main.py", "mine");
+    expect(writeTextFileAtomic).toHaveBeenCalledWith("/p/main.py", "mine");
     useApp.setState({ conflict: "t1" });
     await ctl.reloadTab("t1");
     expect(useApp.getState().tabs[0]).toMatchObject({ text: "rev 2", disk: "rev 2", dirty: false });
@@ -981,7 +982,7 @@ describe("saving never loses newer work (review frontend#0, frontend#1)", () => 
     useApp.setState({ tabs: [{ ...clean, text: "mine", dirty: true, rev: 1, disk: "old" }], activeId: "t1" });
     vi.mocked(readTextFile).mockRejectedValue(EACCES);
     await ctl.run();
-    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(writeTextFileAtomic).not.toHaveBeenCalled();
     expect(startRun).not.toHaveBeenCalled();
     expect(useApp.getState().conflict).toBe("t1");
     expect(useApp.getState().error).toBe(EACCES);
@@ -994,7 +995,7 @@ describe("saving never loses newer work (review frontend#0, frontend#1)", () => 
     useApp.setState({ tabs: [{ ...clean, text: "mine", dirty: true, rev: 1, disk: "old" }], activeId: "t1" });
     vi.mocked(readTextFile).mockRejectedValue("failed to open file at path: /p/main.py with error: No such file or directory (os error 2)");
     await ctl.run();
-    expect(writeTextFile).toHaveBeenCalledWith("/p/main.py", "mine");
+    expect(writeTextFileAtomic).toHaveBeenCalledWith("/p/main.py", "mine");
     expect(startRun).toHaveBeenCalled();
   });
 
@@ -1002,10 +1003,10 @@ describe("saving never loses newer work (review frontend#0, frontend#1)", () => 
     useApp.setState({ tabs: [{ ...clean, text: "mine", dirty: true, rev: 1 }], activeId: "t1" });
     vi.mocked(readTextFile).mockRejectedValue(EACCES);
     expect(await ctl.saveTab("t1")).toBeNull();
-    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(writeTextFileAtomic).not.toHaveBeenCalled();
     expect(useApp.getState().conflict).toBe("t1");
     expect(await ctl.saveTab("t1", false, true)).toBe("/p/main.py");
-    expect(writeTextFile).toHaveBeenCalledWith("/p/main.py", "mine");
+    expect(writeTextFileAtomic).toHaveBeenCalledWith("/p/main.py", "mine");
   });
 
   test("an edit made while the write is pending keeps the tab dirty, and Run does not start", async () => {
@@ -1013,9 +1014,9 @@ describe("saving never loses newer work (review frontend#0, frontend#1)", () => 
     useApp.setState({ tabs: [{ ...clean, text: "A", dirty: true, rev: 1 }], activeId: "t1" });
     vi.mocked(readTextFile).mockResolvedValue("rev 1");
     const write = held<undefined>();
-    vi.mocked(writeTextFile).mockReturnValueOnce(write.promise as never);
+    vi.mocked(writeTextFileAtomic).mockReturnValueOnce(write.promise as never);
     const running = ctl.run();
-    await vi.waitFor(() => expect(writeTextFile).toHaveBeenCalledWith("/p/main.py", "A"));
+    await vi.waitFor(() => expect(writeTextFileAtomic).toHaveBeenCalledWith("/p/main.py", "A"));
     ctl.editTab("t1", "B");
     write.resolve(undefined);
     await running;
@@ -1027,17 +1028,17 @@ describe("saving never loses newer work (review frontend#0, frontend#1)", () => 
     useApp.setState({ tabs: [{ ...clean, text: "A", dirty: true, rev: 1 }], activeId: "t1" });
     vi.mocked(readTextFile).mockResolvedValue("rev 1");
     const first = held<undefined>();
-    vi.mocked(writeTextFile).mockReturnValueOnce(first.promise as never);
+    vi.mocked(writeTextFileAtomic).mockReturnValueOnce(first.promise as never);
     const a = ctl.saveTab("t1");
-    await vi.waitFor(() => expect(writeTextFile).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(writeTextFileAtomic).toHaveBeenCalledTimes(1));
     ctl.editTab("t1", "B");
     vi.mocked(readTextFile).mockResolvedValue("A");
     const b = ctl.saveTab("t1");
     await new Promise((r) => setTimeout(r, 10));
-    expect(writeTextFile).toHaveBeenCalledTimes(1);
+    expect(writeTextFileAtomic).toHaveBeenCalledTimes(1);
     first.resolve(undefined);
     await Promise.all([a, b]);
-    expect(vi.mocked(writeTextFile).mock.calls.map((c) => c[1])).toEqual(["A", "B"]);
+    expect(vi.mocked(writeTextFileAtomic).mock.calls.map((c) => c[1])).toEqual(["A", "B"]);
     expect(useApp.getState().tabs[0]).toMatchObject({ text: "B", dirty: false, disk: "B" });
   });
 });
@@ -1222,7 +1223,7 @@ describe("minor fixes of the run/save/close code (review fA-4, fA-5)", () => {
     useApp.setState({ tabs: [clean], activeId: "t1" });
     vi.mocked(readTextFile).mockRejectedValue("failed to open file at path: /p/main.py with error: No such file or directory (os error 2)");
     await ctl.run();
-    expect(writeTextFile).toHaveBeenCalledWith("/p/main.py", "x");
+    expect(writeTextFileAtomic).toHaveBeenCalledWith("/p/main.py", "x");
     expect(startRun).toHaveBeenCalled();
   });
 
@@ -1231,7 +1232,7 @@ describe("minor fixes of the run/save/close code (review fA-4, fA-5)", () => {
     useApp.setState({ tabs: [clean], activeId: "t1" });
     vi.mocked(readTextFile).mockRejectedValue("failed to open file at path: /p/main.py with error: Permission denied (os error 13)");
     await ctl.run();
-    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(writeTextFileAtomic).not.toHaveBeenCalled();
     expect(startRun).not.toHaveBeenCalled();
     expect(useApp.getState().error).toBe("failed to open file at path: /p/main.py with error: Permission denied (os error 13)");
     expect(useApp.getState().conflict).toBe("t1");

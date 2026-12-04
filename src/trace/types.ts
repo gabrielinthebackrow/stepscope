@@ -414,6 +414,8 @@ export interface Commands {
   get_files: { args: { runId: RunId }; result: TraceFile[] };
   /** Absolute path of the app environment's Python: the default `RunConfig.interpreter`. */
   get_app_interpreter: { args: Record<never, never>; result: string };
+  /** Replaces the file at the absolute `path` with `text` whole or not at all: a failed save leaves the old file. */
+  write_text_file_atomic: { args: { path: string; text: string }; result: null };
 }
 
 /** Reserved names, not implemented yet. Shapes are defined when the feature lands. */

@@ -138,3 +138,10 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 - **Only `.py` tracer files are compared.** `check-bundle` expects what `prepare-resources.mjs` ships (`run.py` and `stepscope_tracer/**/*.py`). A non-Python file in the tracer package would be neither shipped nor checked.
 - **The pacman package is a build side effect.** `"targets": "all"` makes `tauri build` write `bundle/pacman/*.tar.gz` on Linux. `check-bundle` now unpacks it like the other installers; it is not in PRD N8 and was not started or installed.
 - **Stub Python in the check-bundle tests.** The tests run `main` on a fake `.tar.gz` with a stub Python, so the real content checks (version, tracing, AppImage mount) are exercised only by `npm run check-bundle` on the built installers.
+
+## Atomic save round
+
+- **Not tested natively on Windows or macOS.** `write_text_file_atomic` is tested on Linux (Rust integration tests with an injected failure after a partial write, and the command in a mock app). Windows needs the rename to replace an existing file, which `std::fs::rename` does; that was not run there.
+- **The folder is not synced after the rename.** After a power loss the old file may come back, never a partial one.
+- **Only the mode of a replaced file is kept.** Owner and extended attributes of a replaced file are not kept (only the mode is); a hard link to the file is broken by the replacement.
+- **The command ignores the fs plugin's scope.** It writes any absolute path the window asks for (the plugin limited writes to `$HOME` and dialog picks). The window loads only the app's own pages.

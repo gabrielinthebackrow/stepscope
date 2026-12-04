@@ -1,9 +1,10 @@
 // Actions that talk to the backend or to the file system. State lives in store.ts.
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
+import { readTextFile } from "@tauri-apps/plugin-fs";
 import i18n from "@/i18n";
 import { activeTab, fileIdOf, isLive, useApp, type RunInfo, type Tab } from "@/store";
+import { writeTextFileAtomic } from "@/fs";
 import { command, inTauri, isMock, startRun } from "@/trace/client";
 import type { Snapshot } from "@/trace/reconstruct";
 import { StateStore } from "@/trace/states";
@@ -196,7 +197,7 @@ async function write(id: string, forceDialog: boolean, overwrite: boolean, live:
       if (onDisk !== null && onDisk !== tab.disk) return live() ? holdForConflict(id) : null;
     }
     //NOTE: the file can still change between this check and the write; the window is a few milliseconds.
-    await writeTextFile(path, text);
+    await writeTextFileAtomic(path, text);
     // Clean only if no edit came after the text that was written.
     set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, path, name: baseName(path), disk: text, dirty: t.rev !== rev } : t)) }));
     remember(path);

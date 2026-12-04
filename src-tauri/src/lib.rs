@@ -1,9 +1,10 @@
+pub mod atomic_write;
 pub mod pyenv;
 pub mod runner;
 pub mod trace;
 pub mod tree;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime, State};
@@ -28,6 +29,17 @@ async fn start_run(
 #[tauri::command]
 async fn get_app_interpreter(runner: State<'_, Runner>) -> Res<String> {
     Ok(runner.app_python().to_string_lossy().into_owned())
+}
+
+/// Saves a file whole or not at all (see `atomic_write`). The text is the new content of the file.
+//NOTE: unlike the fs plugin's write, this command is not limited to the plugin's scope: the window only loads the app's own pages.
+#[tauri::command]
+async fn write_text_file_atomic(path: String, text: String) -> Res<()> {
+    let target = path.clone();
+    tauri::async_runtime::spawn_blocking(move || atomic_write::write_atomic(Path::new(&target), &text))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("cannot write {path}: {e}"))
 }
 
 #[tauri::command]
@@ -198,6 +210,7 @@ fn route_quit<R: Runtime>(app: &AppHandle<R>, menu: &tauri::menu::Menu<R>) -> ta
 fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         get_app_interpreter,
+        write_text_file_atomic,
         start_run,
         stop_run,
         cancel_start,
@@ -259,7 +272,6 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
     use std::sync::mpsc::{channel, Receiver};
     use std::time::{Duration, Instant};
 
@@ -476,7 +488,7 @@ mod tests {
             .filter(|l| l.starts_with("  ") && !l.starts_with("   "))
             .filter_map(|l| l.trim().split_once(": {").map(|(name, _)| name))
             .collect();
-        assert_eq!(names.len(), 14, "{names:?}");
+        assert_eq!(names.len(), 15, "{names:?}");
         let (_app, w, _rx) = build_app(None);
         for name in names {
             let err = call(&w, name, json!({})).err().map(|e| e.to_string());
@@ -637,6 +649,24 @@ mod tests {
             call(&w, "get_files", run(json!({}))),
             Err(json!("unknown run"))
         );
+    }
+
+    #[test]
+    fn write_text_file_atomic_replaces_the_file_and_reports_a_failure_as_a_string() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_app, w, _rx) = build_app(None);
+        let path = dir.path().join("main.py");
+        std::fs::write(&path, "old").unwrap();
+        let args = |p: &Path| json!({"path": p, "text": "new"});
+        assert_eq!(call(&w, "write_text_file_atomic", args(&path)), Ok(Value::Null));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+        // a folder where the file should be: an error string, and the folder is untouched
+        let folder = dir.path().join("folder.py");
+        std::fs::create_dir(&folder).unwrap();
+        let err = call(&w, "write_text_file_atomic", args(&folder)).unwrap_err();
+        assert!(err.as_str().unwrap().starts_with("cannot write "), "{err}");
+        assert!(folder.is_dir());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     /// Reads channel messages up to and including the first one with `t == kind`.
