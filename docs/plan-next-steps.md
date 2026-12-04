@@ -150,3 +150,27 @@ Minor findings of round 6, open:
 - Tests missing: sequence growth factor 1.5 and no growth room for dicts (`layout.ts` `span`); culling MARGIN (card 200 px outside is in the DOM, 400 px is not); cells between a parent and its arrow line stay reserved (`inColumn`); exact x of the own-column corridor; browser-check section 8 checks only the first cell of each attribute row.
 - `scripts/browser-check.mjs`: the retargeted-arrow N2 check (p95 9-14 ms against 16) is a single 100-step run; repeat and take the median.
 - Layout memory keeps one entry per object ever placed (200,000 objects about 80 MB); decide whether to bound it (see also the step 8 memory item above).
+
+## Phase B tracer: status and candidates
+
+Closed points: B1, B2, B3 (with B3.1), B4, B5, B6, B7, B8, B9. All points closed.
+
+Minor findings and candidates (none blocking):
+
+- Repo hygiene: the main checkout `/home/gabriele/Downloads/stepscope` has an uncommitted copy of the B1 `tracer/stepscope_tracer/ipc.py` change next to unrelated viz work; remove it there so it does not land in the wrong commit.
+- Docs, B1: `docs/TDD.md:182` (section 4.6) still says a program reading fd 0 reads the control channel; say that direct fd 0 reads see EOF until raw stdin is supported (step 4). The step 4 entry "`open(0)` and a real stdin" (line 49-51 above) still describes the hang; start it from the current state (EOF at once, only the real stdin is left). `docs/ipc.md:91` says the private descriptors are "not inherited by child processes": true for subprocess/exec, not for `os.fork` or multiprocessing with fork.
+- Recursion on 3.11 (`tracer.py:109-117` `uncounted`, `docs/known-issues.md:12`): the FASTCALL rule also skips the charge for a bound method called with keywords (`l.sort(key=w)`) and for star calls (`sum(*[map(w, ...)])`; native fails at 100, traced at 146). Restrict the rule (builtin functions only, no `CALL_FUNCTION_EX`) or document it. Also align the text with measurements (`sorted(key=f)` costs 2 levels per call, `max(genexpr)` 3).
+- `PROFILE_ROOM` (`tracer.py:73`, `:338`): the 10-level margin is checked only at Python call events; the tracer's own frames (`Writer.write`) and `Channel.ask` run unchecked. Add a comment naming them, or a debug check that `sys.getprofile()` is still the profile function.
+- Test, B3.1 (`tests/test_recursion.py`, last test): it prints `print("", end="")`, which `Writer.write` skips; use `print(n, end=" ")` and compare the trailing lines to cover the deeper path.
+- Test, groups (`tests/test_exceptions.py:597-610`): `nest(50)` is the 31st child, so only the 10-per-group cap is tested. Put it first, and add 10 groups of 10, to cover `GROUP_DEPTH` and `GROUP_BUDGET`.
+- Test, B6 (`tests/test_stdio.py:313-328`): zero-size reads run only with an empty buffer; add `sys.stdin.read(1)` before one of them.
+- `Stdin.closed` (`ipc.py`, `_check` at 138-140): stays False when the program closes only `sys.stdin.buffer` (native True). Add a `closed` property that reads `buffer.closed`.
+- Delegated re-raise (B4, `tracer.py:579` `_came_back`, `_on_return`):
+  - A helper or `__exit__` that handled another exception before its bare `raise` still gives a new origin at the call line; same for a bare `raise` in `async __aexit__` on 3.9/3.13/3.14. Resolve the chain of other exceptions before the `_came_back` check.
+  - An explicit re-raise in untraced library code (`Future.set_exception(e)` then `f.result()`) is treated like a bare `raise`: earlier caught rows flip to caught=0, and a user frame that catches it gets no row. Restrict the match or document it; `known-issues` says explicit `raise e` is a new origin, true only for traced helpers.
+  - Steps without a row are more common. `docs/ipc.md:65` ("one row for each user frame") is stale, and `Editor.tsx:166-167` falls back to the generic "Exception" hover. Update the doc or fall back to the row of the same propagation.
+- OrderedDict (B5, `encoder.py:53` `ODICT_KEY_TYPES`): tuple keys (LRU memo `cache[(n, k)]`) show no entries and their values leave the graph; consider a bounded check for tuples and frozensets of builtin scalars. When entries are withheld the card reads like ordinary truncation (`src/viz/objects.tsx:92`, "showing 0 of N"); show a reason.
+- Fraction (B7, `viewers.py:175-193`): components that cannot be turned into text (`Fraction(10**5000 + 1, 3)` on 3.11+, digit limit) give an empty preview; catch in `fraction_repr` and return `<Fraction>`. The `known-issues` sentence says "an `int` subclass"; it should say any component that is not an exact `int` (`np.int64` too).
+- OSError fallback (B8, `tracer.py:661-676`): text differs from CPython in adversarial cases (`filename2` set with `filename` unset prints `: None -> <H>`; `[Errno N]` is used where Windows writes `[WinError N]`; fields assigned after construction can change the layout, e.g. `OSError('x')` with `strerror` set, `URLError` with `filename` set). Cosmetic; clarify in `known-issues`.
+- Library `__str__` (out of B8): a trusted library exception whose `__str__` is Python code reading instance attributes still runs program hooks (`URLError.reason`, `HTTPError.msg` set to a hooked object; `tracer.py:653-665` calls `builtin_str`). General problem for non-`OSError` stdlib exceptions too.
+- `SystemExit.code` (B9, `tracer.py:31`, `:864`): the tracer reads the built-in slot, so an overridden `code` property is ignored (native uses its value as exit code). Add one line to `docs/known-issues.md`.
