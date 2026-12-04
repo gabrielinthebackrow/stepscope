@@ -43,6 +43,19 @@ describe("layout", () => {
     });
   }
 
+  test("D3.4: the memory grows by objects and distinct slots, not by steps (a second pass over the trace adds nothing)", () => {
+    const snaps = allSnapshots("recursion");
+    const memory: Memory = new Map();
+    for (const { state } of snaps) layout(state, memory);
+    const count = (): number => [...memory.values()].reduce((n, slots) => n + slots.length, 0);
+    const objects = memory.size;
+    const slots = count();
+    expect(objects).toBeGreaterThan(1);
+    for (const { state } of snaps) layout(state, memory);
+    for (const { state } of [...snaps].reverse()) layout(state, memory);
+    expect([memory.size, count()]).toEqual([objects, slots]);
+  });
+
   test("jumping around the trace never moves an object that was already placed", () => {
     const snaps = allSnapshots("recursion");
     const memory: Memory = new Map();
