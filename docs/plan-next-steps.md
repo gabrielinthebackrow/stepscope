@@ -160,6 +160,25 @@ Open on purpose, documented in `docs/known-issues.md` (do not chase; stability f
 - The layout memory is not bounded (positions for the whole trace); the cache of states is not bounded by bytes (frontend#17, step 8).
 - Fit shows a long chain or a deep tree whole but small.
 
+## Phase A editor and files: status and candidates
+
+Closed: A1 to A8, all points closed. (This section was rebuilt from the review journal: the developer's own summary was lost.)
+
+Minor findings:
+- **Cancellation gap (A4).** `src/controller.ts` around line 430: `entrySha256 = await sha256Hex(source)` runs after the last `live()` check; check `live()` again before `stopPlay()`, `epoch++` and clearing the run.
+- **TDD drift (A4).** `docs/TDD.md` around line 174 lists `done` statuses without `source_changed`.
+- **Acceptance coverage (A4).** No single test holds `get_app_interpreter`, saves the file externally, releases and expects a conflict; coverage is split between Rust and frontend tests.
+- **Atomic save tests (A2).** The partial-write failure is tested on `write_atomic_with` (`src-tauri/tests/atomic_write.rs`), not through the real `write_text_file_atomic` command. The read-only check in `src-tauri/src/atomic_write.rs` looks only at mode bits, not at actual write access.
+- **Encoding tests (A3).** `src/controller.encoding.test.tsx` "Save over a file that became Latin-1" passes without the fix, and the "became Latin-1" tests use the CP1252 fixture. `src/fs.ts` `decodeSource` refuses a pure-ASCII file that only declares a non-UTF-8 encoding (it could be saved unchanged). A file with a UTF-8 BOM and a non-UTF-8 declaration is accepted; Monaco can drop a leading BOM on save, unlike what the known-issues entry says.
+- **Conflict guard untested (A5).** With the guard in `holdForConflict` (`src/controller.ts:163`) removed, all controller tests pass. The Run + EACCES test already passed before A5 (covered by the A4 `live()` guard).
+- **Weak assertions (A6, A7).** The reopen half of "a Save As to another path discards the trace" asserts nothing new. The timeline unit test (`src/timeline/Timeline.test.tsx` around 559-575) parses the inline `minWidth` string (jsdom has no layout; browser-check 12 covers the width). The comment at `src/timeline/Timeline.tsx:128` says "at least the old 7 rem", but the floor is `calc(13ch + 1rem)`.
+
+Candidates (outside the list):
+- **Saving into a read-only folder.** The atomic save creates its temp file in the target's folder, so a writable file in a folder the user cannot write to can no longer be saved (the plugin could), and names near NAME_MAX may overflow. Document in known-issues or fall back to an in-place write after a backup.
+- **Save after the tab closed.** `write` now drops a save whenever the tab is gone after an await. If a native Save As dialog does not block the window (xdg portal on Wayland), closing the tab during the dialog loses that save.
+- **BOM and the entry digest.** `tracer/run.py` `entry_digest` ignores a leading BOM; `src/lib/sha256.ts` hashes the tab text as it is, so a tab text starting with U+FEFF can be refused as changed.
+- **Flaky viz tests under load.** `src/viz/Viz.test.tsx` failed about 20 tests under full CPU load (a 5 s timeout, then cascading `act()` calls). The `testTimeout: 30_000` in `vite.config.ts` (phase D) should cover it; confirm under load.
+
 ## Phase B tracer: status and candidates
 
 Closed points: B1, B2, B3 (with B3.1), B4, B5, B6, B7, B8, B9. All points closed.
