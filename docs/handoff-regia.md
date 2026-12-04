@@ -69,18 +69,20 @@ Lane gates:
 - Rust and tracer lanes: `FE && RUST && PY_FAST`.
 - UI lanes: `FE && npm run browser-check`, plus `RUST` when a lane touches `src-tauri`.
 
-### Models per role (pi-ext-roles, `~/.pi/agent/pi-ext-roles/settings.json` on the PC)
+### Models per role (pi-ext-roles)
+
+Project-level aliases in `<pi cwd>/.pi/pi-ext-roles/settings.json` (on the VPS: copied into the main clone, excluded via `.git/info/exclude`). They override the user-level file.
 
 | Role | Model |
 |---|---|
-| developer | `cliproxyapi/claude-sonnet-5-5:medium` |
+| developer | `cliproxyapi/claude-sonnet-5-5:high` |
 | reviewer | `cliproxyapi/claude-opus-5-5:high` |
-| tests-expert | `cliproxyapi/gpt-5.6-luna:high` |
+| tests-expert | `cliproxyapi/claude-sonnet-5-5:medium` |
 | scout, summarizer | `cliproxyapi/claude-sonnet-5-5:medium` |
-| oracle | `cliproxyapi/gpt-6.2-sol:high` |
-| researcher | `cliproxyapi/gpt-5.6-luna:xhigh` |
+| oracle | `cliproxyapi/claude-opus-5-5:high` |
+| researcher | `cliproxyapi/claude-haiku-5-5:high` (web: `cliproxyapi/gpt-6-luna:xhigh`) |
 
-The independent verification after each step uses `gpt-6.2-sol:high`. Copy the role files (`~/.pi/agent/pi-ext-roles/roles/*.md`) and the settings to the VPS, or recreate them.
+Workflow agents use Anthropic models only. The independent verification after each step is run by the coordinator with `gpt-6.2-sol:high`.
 
 ## Step 4: closed list and how to relaunch
 
