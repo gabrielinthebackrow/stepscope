@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { fixtures } from "@/trace/fixtures";
 import { FixtureTrace } from "@/trace/mock";
@@ -263,6 +265,30 @@ describe("layout", () => {
       expect(slots.get(2), `dict of ${n}`).toEqual(x);
       expect(disjoint(slots)).toBe(true);
     }
+  });
+
+  test("D3.1: a card whose size swings across its home size, with a card below it, is at its home at the small size and at its other slot at the big one, on every step (docs/known-issues.md)", () => {
+    const heightOf = (n: number): number => (layout({ frames: [roots("a")], heap: { "1": list(n) } }, new Map()).get(1) as Slot).h;
+    let small = 1;
+    while (heightOf(small + 1) === heightOf(small)) small++; // the largest size that has the height of the home
+    const both = (n: number): State => ({ frames: [roots("a", "b")], heap: { "1": list(n), "2": list(1) } });
+    const memory: Memory = new Map();
+    const at = [small, small + 1, small, small + 1, small, small + 1].map((n) => {
+      const slots = layout(both(n), memory);
+      expect(disjoint(slots)).toBe(true);
+      return { a: key(slots.get(1) as Slot), b: key(slots.get(2) as Slot) };
+    });
+    expect(new Set(at.map((s) => s.b)).size).toBe(1); // the card below never moves
+    expect(at[0]?.a).not.toBe(at[1]?.a); // the card is away at the big size ...
+    for (let i = 2; i < at.length; i++) expect(at[i]?.a, `step ${i}`).toBe(at[i % 2]?.a); // ... and jumps on each step that swings
+  });
+
+  test("D3.1: known-issues.md says that a swinging card jumps on every step, not once", () => {
+    const issues = readFileSync(join(import.meta.dirname, "../../docs/known-issues.md"), "utf8");
+    const entry = issues.split("\n").find((l) => l.startsWith("- **") && /grown|swing/i.test(l.slice(0, 80))) ?? "";
+    expect(entry).not.toMatch(/jump once/i);
+    expect(entry).toMatch(/swings? across/i);
+    expect(entry).toMatch(/on every (forward )?step/i);
   });
 
   for (const name of ["recursion", "class_instances", "libs"]) {
