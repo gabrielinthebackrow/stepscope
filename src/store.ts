@@ -2,7 +2,7 @@
 import { create } from "zustand";
 import type { Memory } from "@/viz/layout";
 import type { Snapshot } from "@/trace/reconstruct";
-import type { ExceptionRow, RunEvent, RunId, Timeline, TraceFile } from "@/trace/types";
+import type { RunEvent, RunId, Timeline, TraceFile } from "@/trace/types";
 
 export interface Tab {
   id: string;
@@ -33,7 +33,6 @@ export interface RunInfo {
   /** Text from the tracer's stderr, not tied to a step. */
   raw: string;
   files: TraceFile[];
-  exceptions: ExceptionRow[];
 }
 
 /** A variable picked by a click (F33). */

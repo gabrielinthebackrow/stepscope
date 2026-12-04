@@ -7,6 +7,7 @@ import type {
   CallsPage,
   Commands,
   ExceptionRow,
+  ExceptionSummary,
   FindQuery,
   OutputPage,
   RunEvent,
@@ -110,6 +111,13 @@ export class FixtureTrace {
       .map((e) => ({ ...e, caught: e.caught === 1 }));
   }
 
+  getExceptionsAt(steps: number[]): ExceptionSummary[] {
+    return steps.flatMap((step) => {
+      const row = this.getExceptions().findLast((e) => e.step === step);
+      return row ? [{ step: row.step, type: row.type, message: row.message, caught: row.caught, origin: row.origin }] : [];
+    });
+  }
+
   getFiles(): TraceFile[] {
     return this.n === 0 ? [] : this.fx.files;
   }
@@ -186,6 +194,7 @@ export function createMockBackend(): Backend {
     find_step: async ({ runId, query }) => current(runId).findStep(query),
     get_calls: async ({ runId, parent, offset, limit }) => current(runId).getCalls(parent, offset, limit),
     get_exceptions: async ({ runId }) => current(runId).getExceptions(),
+    get_exceptions_at: async ({ runId, steps }) => current(runId).getExceptionsAt(steps),
     get_files: async ({ runId }) => current(runId).getFiles(),
     get_app_interpreter: async () => "/usr/bin/python3",
   };

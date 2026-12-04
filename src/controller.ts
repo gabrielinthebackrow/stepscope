@@ -319,7 +319,7 @@ function patchRun(id: RunId, patch: Partial<RunInfo>): void {
   set((s) => (s.run?.id === id ? { run: { ...s.run, ...patch } } : s));
 }
 
-/** Reloads files and exceptions (they change while the run goes on, docs/ipc.md). */
+/** Reloads the files (they change while the run goes on, docs/ipc.md). The exception history is not read here: it grows with the run (`get_exceptions_at`). */
 async function refreshMeta(id: RunId): Promise<void> {
   // A refresh of an older run may still be pending: the new run starts its own, and the old one drops out.
   if (meta.id !== id) Object.assign(meta, { id, busy: false, dirty: false });
@@ -331,12 +331,9 @@ async function refreshMeta(id: RunId): Promise<void> {
   try {
     do {
       meta.dirty = false;
-      const [files, exceptions] = await Promise.all([
-        command("get_files", { runId: id }),
-        command("get_exceptions", { runId: id }),
-      ]);
+      const files = await command("get_files", { runId: id });
       if (meta.id !== id) return;
-      patchRun(id, { files, exceptions });
+      patchRun(id, { files });
     } while (meta.dirty);
   } catch (e) {
     reportFor(id, e);
@@ -464,7 +461,7 @@ export async function run(): Promise<void> {
     const store = new StateStore(async (from, to) => command("get_steps", { runId, from, to }));
     states = store;
     launched = true;
-    set({ starting: null, run: { id, entryTab: tab.id, source, status: "running", steps: 0, done: null, raw: "", files: [], exceptions: [] } });
+    set({ starting: null, run: { id, entryTab: tab.id, source, status: "running", steps: 0, done: null, raw: "", files: [] } });
     for (const e of early) onEvent(id, e);
   } catch (e) {
     closePrevious();

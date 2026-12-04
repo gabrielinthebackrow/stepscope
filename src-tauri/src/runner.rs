@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
@@ -116,7 +116,7 @@ pub struct Run {
     /// The pipe readers: a survivor can hold the pipes open forever, so a retired run aborts them.
     readers: Mutex<Vec<AbortHandle>>,
     /// Reads in flight hold it shared. Retiring waits for them, then deletes the trace.
-    reads: tokio::sync::RwLock<()>,
+    reads: Arc<tokio::sync::RwLock<()>>,
     retired: AtomicBool,
     timeline: Arc<Mutex<TimelineCache>>,
 }
@@ -146,7 +146,7 @@ impl Run {
             emit,
             exited,
             readers: Mutex::new(vec![]),
-            reads: tokio::sync::RwLock::new(()),
+            reads: Arc::new(tokio::sync::RwLock::new(())),
             retired: AtomicBool::new(false),
             timeline: Arc::new(Mutex::new(TimelineCache::default())),
         })
@@ -161,12 +161,17 @@ impl Run {
         &self,
         f: impl FnOnce(&Path, u64) -> Res<T> + Send + 'static,
     ) -> Res<T> {
-        let _reading = self.reads.read().await;
+        let reading = self.reads.clone().read_owned().await;
         if self.retired.load(Ordering::SeqCst) {
             return Err("unknown run".into());
         }
         let (db, n) = (self.db.clone(), self.readable());
-        tokio::task::spawn_blocking(move || f(&db, n))
+        // The guard lives as long as the SQLite work, not as long as the caller: a cancelled caller
+        // must not let `retire` delete the trace under the closure.
+        tokio::task::spawn_blocking(move || {
+            let _reading = reading;
+            f(&db, n)
+        })
             .await
             .map_err(|e| e.to_string())?
     }
@@ -228,6 +233,10 @@ impl Run {
             .ok()
             .and_then(Result::ok);
         let mut st = self.state.lock().unwrap();
+        // Retirement is recorded under this lock: a run closed while the count was read ends silently.
+        if self.retired.load(Ordering::SeqCst) {
+            return;
+        }
         if let RunEvent::Done { status, steps, .. } = &mut done {
             *steps = committed.unwrap_or(*steps);
             st.readable = *steps;
@@ -261,8 +270,8 @@ impl Run {
             let mut st = self.state.lock().unwrap();
             st.stopping = true;
             st.done = true;
+            self.retired.store(true, Ordering::SeqCst);
         }
-        self.retired.store(true, Ordering::SeqCst);
         self.kill_tree();
         for reader in self.readers.lock().unwrap().drain(..) {
             reader.abort();
@@ -399,29 +408,53 @@ async fn read_control(run: Arc<Run>, out: ChildStdout) {
         .await;
 }
 
-/// Splits off the longest valid UTF-8 prefix, keeping a truncated trailing character.
+/// Splits off the text of `pending`, each invalid sequence replaced once (as `from_utf8_lossy` does
+/// on the whole stream), and keeps only a truncated trailing character, which the next read may complete.
 fn take_text(pending: &mut Vec<u8>) -> String {
-    let keep_from = match std::str::from_utf8(pending) {
-        Err(e) if e.error_len().is_none() => e.valid_up_to(),
-        _ => pending.len(),
-    };
-    let text = String::from_utf8_lossy(&pending[..keep_from]).into_owned();
-    pending.drain(..keep_from);
+    let mut text = String::new();
+    let mut from = 0;
+    loop {
+        match std::str::from_utf8(&pending[from..]) {
+            Ok(valid) => {
+                text.push_str(valid);
+                from = pending.len();
+                break;
+            }
+            Err(e) => {
+                let end = from + e.valid_up_to();
+                text.push_str(&String::from_utf8_lossy(&pending[from..end]));
+                from = end;
+                let Some(bad) = e.error_len() else { break };
+                text.push(char::REPLACEMENT_CHARACTER);
+                from += bad;
+            }
+        }
+    }
+    pending.drain(..from);
     text
 }
 
 /// Never awaited by anyone: a surviving child can keep the pipe open after the run is over.
-async fn read_stderr(run: Arc<Run>, mut err: ChildStderr) {
+async fn read_stderr(run: Arc<Run>, err: ChildStderr) {
+    forward_text(err, |text| (run.emit)(RunEvent::RawOutput { text })).await;
+}
+
+/// Passes the text of `src` to `send` as it arrives, split at character boundaries.
+async fn forward_text(mut src: impl AsyncRead + Unpin, send: impl Fn(String)) {
     let (mut buf, mut pending) = (vec![0u8; 8192], Vec::new());
-    while let Ok(k) = err.read(&mut buf).await {
+    while let Ok(k) = src.read(&mut buf).await {
         if k == 0 {
             break;
         }
         pending.extend_from_slice(&buf[..k]);
         let text = take_text(&mut pending);
         if !text.is_empty() {
-            (run.emit)(RunEvent::RawOutput { text });
+            send(text);
         }
+    }
+    // The stream ended inside a character: it is invalid, as in a lossy decoding of the whole stream.
+    if !pending.is_empty() {
+        send(String::from_utf8_lossy(&pending).into_owned());
     }
 }
 
@@ -624,9 +657,10 @@ impl Runner {
             previous.retire().await;
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let dir = self.runs_dir.join(std::process::id().to_string());
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let db = dir.join(format!("{id}.sqlite"));
+        let db = self
+            .runs_dir
+            .join(std::process::id().to_string())
+            .join(format!("{id}.sqlite"));
         drop(self.launch_gate.lock().await);
 
         if let Some(mut child) = self.launch(ticket, id, &cfg, db, env, emit)? {
@@ -652,6 +686,11 @@ impl Runner {
         let tag = tag.as_str();
         let mut life = self.life.lock().unwrap();
         life.admit(ticket)?;
+        // Created under the lock that shutdown takes before it removes the folder, and only once admitted:
+        // a start that is rejected leaves nothing behind.
+        if let Some(dir) = db.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
         let mut reap = None;
         let run = match env.and_then(|()| self.spawn(cfg, &db, tag)) {
             Err(message) => failed_run(db, emit, message),
@@ -781,6 +820,44 @@ mod tests {
 
     fn denied() -> Error {
         Error::from(ErrorKind::PermissionDenied)
+    }
+
+    /// Writes `chunks` one at a time, each read on its own, and returns what `forward_text` sent.
+    async fn forwarded(chunks: &[&[u8]]) -> String {
+        let (mut tx, rx) = tokio::io::duplex(64);
+        let out = Mutex::new(String::new());
+        let writer = async {
+            for chunk in chunks {
+                tx.write_all(chunk).await.unwrap();
+                tx.flush().await.unwrap();
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            drop(tx);
+        };
+        let reader = forward_text(rx, |text| out.lock().unwrap().push_str(&text));
+        tokio::join!(writer, reader);
+        out.into_inner().unwrap()
+    }
+
+    #[tokio::test]
+    async fn stderr_text_matches_lossy_decoding_of_the_whole_stream() {
+        let cases: [&[&[u8]]; 4] = [
+            // A character cut by the end of the stream becomes one replacement character.
+            &[b"ok ", &[0xE2, 0x82]],
+            // An invalid byte, then a character split over two writes.
+            &[&[0xFF, 0xE2], &[0x82, 0xAC]],
+            // A valid character split over two writes stays whole.
+            &[&[0xE2, 0x82], &[0xAC, b'x']],
+            &[b"plain", b" text\n"],
+        ];
+        for chunks in cases {
+            let whole: Vec<u8> = chunks.concat();
+            assert_eq!(
+                forwarded(chunks).await,
+                String::from_utf8_lossy(&whole),
+                "{chunks:?}"
+            );
+        }
     }
 
     #[tokio::test(start_paused = true)]

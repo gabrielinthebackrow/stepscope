@@ -39,6 +39,7 @@ export function backendFor(name: string, readable?: number): Backend {
     find_step: (a: Commands["find_step"]["args"]) => trace.findStep(a.query),
     get_calls: (a: Commands["get_calls"]["args"]) => trace.getCalls(a.parent, a.offset, a.limit),
     get_exceptions: () => trace.getExceptions(),
+    get_exceptions_at: (a: Commands["get_exceptions_at"]["args"]) => trace.getExceptionsAt(a.steps),
     get_files: () => trace.getFiles(),
     get_app_interpreter: () => "/app/python",
     stop_run: () => null,

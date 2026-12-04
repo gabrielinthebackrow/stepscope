@@ -240,6 +240,7 @@ Con `--limit 0` non c'e' soglia.
 | `find_step(id, query)` | Ricerca: prossima o precedente esecuzione di una riga, prossimo breakpoint (insieme di righe), step over (`depth <= d`), step out (`depth < d`) |
 | `get_calls(id, parent, offset, limit)` | Albero delle chiamate caricato a richiesta |
 | `get_exceptions(id)` | Elenco delle eccezioni, ogni riga con il passo `origin` in cui l'eccezione e' stata sollevata |
+| `get_exceptions_at(id, steps)` | Ultima riga di eccezione di ciascun passo richiesto, senza traceback: usata dal refresh live al posto di `get_exceptions` |
 | `cancel_start()` | Annulla gli `start_run` non ancora spawnati (Stop durante la preparazione del venv) |
 | `list_interpreters()` | Interprete dell'app, PATH (`python3`, `python`, `py -0p` su Windows), `.venv`/`venv` del progetto, ambienti conda (`conda env list --json`) |
 | `pip_list()` / `pip_install(name)` | Sull'ambiente dell'app, output in streaming sul Channel |

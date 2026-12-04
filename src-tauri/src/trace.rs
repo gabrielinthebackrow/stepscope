@@ -566,6 +566,49 @@ pub fn get_exceptions(db: &Path, n: u64) -> Res<Vec<ExceptionRow>> {
     Ok(rows)
 }
 
+/// An exception row without its traceback, for the steps the UI is showing.
+#[derive(Serialize)]
+pub struct ExceptionAt {
+    step: u64,
+    r#type: String,
+    message: String,
+    caught: bool,
+    origin: u64,
+}
+
+/// The latest exception row of each of `steps` (at most `MAX_PAGE`) that has one: an indexed lookup,
+/// so the cost does not depend on how many exceptions the run raised before.
+pub fn get_exceptions_at(db: &Path, n: u64, steps: &[u64]) -> Res<Vec<ExceptionAt>> {
+    let Some(conn) = open(db, n)? else {
+        return Ok(vec![]);
+    };
+    let mut stmt = conn
+        .prepare(
+            "SELECT e.step, e.type, e.message, e.caught, o.step FROM exceptions e
+             JOIN exceptions o ON o.rowid = e.origin WHERE e.step = ?1 AND e.step < ?2
+             ORDER BY e.rowid DESC LIMIT 1",
+        )
+        .map_err(err)?;
+    let mut rows = vec![];
+    for &step in steps.iter().take(MAX_PAGE as usize) {
+        let found = stmt.query_row([step, n], |r| {
+            Ok(ExceptionAt {
+                step: r.get(0)?,
+                r#type: r.get(1)?,
+                message: r.get(2)?,
+                caught: r.get(3)?,
+                origin: r.get(4)?,
+            })
+        });
+        match found {
+            Ok(row) => rows.push(row),
+            Err(rusqlite::Error::QueryReturnedNoRows) => {}
+            Err(e) => return Err(err(e)),
+        }
+    }
+    Ok(rows)
+}
+
 #[derive(Serialize)]
 pub struct TraceFile {
     id: i64,

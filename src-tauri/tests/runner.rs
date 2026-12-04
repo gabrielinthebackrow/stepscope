@@ -967,6 +967,76 @@ async fn close_waits_for_reads_in_flight_and_reaps_the_process() {
 }
 
 #[tokio::test]
+async fn close_waits_for_a_read_whose_caller_was_cancelled() {
+    let (h, id, mut events) =
+        run_fake("hello()\nc = make_db(3)\nsend(t='progress', steps=3)\ntime.sleep(300)\n").await;
+    events.until(is_progress).await;
+    let run = h.runner.get(id).unwrap();
+    let (held, release) = std::sync::mpsc::channel::<()>();
+    let (started_tx, started) = tokio::sync::oneshot::channel();
+    let mut started_tx = Some(started_tx);
+    let reader = tokio::spawn({
+        let run = run.clone();
+        async move {
+            run.query(move |_, _| {
+                started_tx.take().unwrap().send(()).unwrap();
+                release.recv().unwrap();
+                Ok(())
+            })
+            .await
+        }
+    });
+    started.await.unwrap();
+    // Only the caller goes away: the blocking closure keeps reading.
+    reader.abort();
+    assert!(reader.await.unwrap_err().is_cancelled());
+    let db = run.db.clone();
+    let release = async {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(db.exists(), "the trace was deleted under a running read");
+        held.send(()).unwrap();
+    };
+    let (closed, ()) = tokio::join!(h.runner.close(id), release);
+    closed.unwrap();
+    for suffix in ["", "-wal", "-shm"] {
+        let mut name = db.as_os_str().to_owned();
+        name.push(suffix);
+        assert!(!Path::new(&name).exists(), "{suffix} left behind");
+    }
+}
+
+#[test]
+fn stop_emits_no_done_once_close_retired_the_run() {
+    // One blocking thread: the final step-count read of Stop waits behind a barrier.
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let body = "hello()\nc = make_db(3)\nsend(t='progress', steps=3)\nready()\ntime.sleep(300)\n";
+        let (h, id, mut events) = run_fake(body).await;
+        events.until(is_progress).await;
+        wait_for_file(&h.root().join("ready")).await;
+        let run = h.runner.get(id).unwrap();
+        let (held, release) = std::sync::mpsc::channel::<()>();
+        let barrier = tokio::task::spawn_blocking(move || release.recv());
+        let stop = tokio::spawn({
+            let run = run.clone();
+            async move { run.stop().await }
+        });
+        // Stop has killed the process and queued its count read behind the barrier.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        h.runner.close(id).await.unwrap();
+        held.send(()).unwrap();
+        barrier.await.unwrap().unwrap();
+        stop.await.unwrap();
+        events.settle(300).await;
+        assert_eq!(events.done_count(), 0, "done after close: {:?}", events.seen);
+    });
+}
+
+#[tokio::test]
 async fn shutdown_rejects_starts_in_flight_and_queued() {
     let h = Harness::new();
     let app_python = h.runner.app_python().to_string_lossy().into_owned();
@@ -990,6 +1060,37 @@ async fn shutdown_rejects_starts_in_flight_and_queued() {
         .join("runs")
         .join(std::process::id().to_string());
     assert!(!folder.exists());
+}
+
+#[tokio::test]
+async fn a_start_rejected_by_shutdown_does_not_recreate_the_cache_folder() {
+    let (h, id, mut events) =
+        run_fake("hello()\nc = make_db(3)\nsend(t='progress', steps=3)\ntime.sleep(300)\n").await;
+    events.until(is_progress).await;
+    let run = h.runner.get(id).unwrap();
+    // A read in flight keeps the retirement of the previous run, and so the new start, waiting.
+    let (held, release) = std::sync::mpsc::channel::<()>();
+    let (started_tx, started) = tokio::sync::oneshot::channel();
+    let mut started_tx = Some(started_tx);
+    let reader = tokio::spawn(async move {
+        run.query(move |_, _| {
+            started_tx.take().unwrap().send(()).unwrap();
+            release.recv().unwrap();
+            Ok(())
+        })
+        .await
+    });
+    started.await.unwrap();
+    let steps = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        h.runner.shutdown().await;
+        held.send(()).unwrap();
+    };
+    let (second, ()) = tokio::join!(h.runner.start(h.config("x = 1\n"), |_| {}), steps);
+    assert!(second.is_err(), "{second:?}");
+    reader.await.unwrap().unwrap();
+    let folder = h.dir.path().join("runs").join(std::process::id().to_string());
+    assert!(!folder.exists(), "the rejected start recreated {folder:?}");
 }
 
 /// Starts a sleeping Python that is not in the process group (`start_new_session`), or that

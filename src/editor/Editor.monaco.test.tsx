@@ -52,7 +52,7 @@ describe("reload from disk keeps the breakpoint glyphs and the store in agreemen
 
   test("read-only editor (a trace exists): setValue does not destroy the glyphs", async () => {
     const { glyphs } = await mount();
-    const run = { id: 1, entryTab: "t1", source: TEXT, status: "running", steps: 0, done: null, raw: "", files: [], exceptions: [] } as RunInfo;
+    const run = { id: 1, entryTab: "t1", source: TEXT, status: "running", steps: 0, done: null, raw: "", files: [] } as RunInfo;
     await act(async () => useApp.setState({ run }));
     await reload(NEW);
     await vi.waitFor(() => expect(glyphs()).toEqual([3, 4]));

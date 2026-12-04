@@ -93,18 +93,38 @@ describe("running", () => {
     expect(queries).toEqual(shared("find-queries.json"));
   });
 
-  test("the first progress shows step 0, every progress asks again for files and exceptions", async () => {
+  test("the first progress shows step 0, every progress asks again for the files and never for the exception history", async () => {
     const b = await startFixtureRun("exception", { live: true, readable: 5 });
     const count = (cmd: string): number => b.log.filter((l) => l.cmd === cmd).length;
     const files = count("get_files");
-    const exceptions = count("get_exceptions");
     expect(files).toBeGreaterThan(0);
     b.trace.n = 12;
     b.emit({ t: "progress", steps: 12 });
     await vi.waitFor(() => expect(count("get_files")).toBeGreaterThan(files));
-    expect(count("get_exceptions")).toBeGreaterThan(exceptions);
+    expect(count("get_exceptions")).toBe(0);
     expect(useApp.getState().run?.steps).toBe(12);
     expect(useApp.getState().run?.status).toBe("running");
+  });
+
+  test("live refresh replies stay small however long the exception history is (sol3 point 9)", async () => {
+    const b = await startFixtureRun("exception", { live: true, readable: 5 });
+    const impl = vi.mocked(command).getMockImplementation() as (...a: unknown[]) => Promise<unknown>;
+    // A run that caught thousands of exceptions: the full history is megabytes.
+    const history = Array.from({ length: 3000 }, (_, i) => ({
+      step: i, type: "ValueError", message: "m", traceback: "t".repeat(1000), caught: true, origin: i,
+    }));
+    let bytes = 0;
+    vi.mocked(command).mockImplementation((async (cmd: string, args: unknown) => {
+      const reply = cmd === "get_exceptions" ? history : await impl(cmd, args);
+      bytes += JSON.stringify(reply).length;
+      return reply;
+    }) as never);
+    b.trace.n = 12;
+    b.emit({ t: "progress", steps: 12 });
+    b.emit({ t: "done", status: "exception", steps: 12 });
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(bytes).toBeGreaterThan(0);
+    expect(bytes).toBeLessThan(100_000);
   });
 
   test("events that arrive before start_run resolves are held and applied once the run exists", async () => {
