@@ -1005,6 +1005,37 @@ async fn close_waits_for_a_read_whose_caller_was_cancelled() {
     }
 }
 
+#[test]
+fn stop_emits_no_done_once_close_retired_the_run() {
+    // One blocking thread: the final step-count read of Stop waits behind a barrier.
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let body = "hello()\nc = make_db(3)\nsend(t='progress', steps=3)\nready()\ntime.sleep(300)\n";
+        let (h, id, mut events) = run_fake(body).await;
+        events.until(is_progress).await;
+        wait_for_file(&h.root().join("ready")).await;
+        let run = h.runner.get(id).unwrap();
+        let (held, release) = std::sync::mpsc::channel::<()>();
+        let barrier = tokio::task::spawn_blocking(move || release.recv());
+        let stop = tokio::spawn({
+            let run = run.clone();
+            async move { run.stop().await }
+        });
+        // Stop has killed the process and queued its count read behind the barrier.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        h.runner.close(id).await.unwrap();
+        held.send(()).unwrap();
+        barrier.await.unwrap().unwrap();
+        stop.await.unwrap();
+        events.settle(300).await;
+        assert_eq!(events.done_count(), 0, "done after close: {:?}", events.seen);
+    });
+}
+
 #[tokio::test]
 async fn shutdown_rejects_starts_in_flight_and_queued() {
     let h = Harness::new();

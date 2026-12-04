@@ -233,6 +233,10 @@ impl Run {
             .ok()
             .and_then(Result::ok);
         let mut st = self.state.lock().unwrap();
+        // Retirement is recorded under this lock: a run closed while the count was read ends silently.
+        if self.retired.load(Ordering::SeqCst) {
+            return;
+        }
         if let RunEvent::Done { status, steps, .. } = &mut done {
             *steps = committed.unwrap_or(*steps);
             st.readable = *steps;
@@ -266,8 +270,8 @@ impl Run {
             let mut st = self.state.lock().unwrap();
             st.stopping = true;
             st.done = true;
+            self.retired.store(true, Ordering::SeqCst);
         }
-        self.retired.store(true, Ordering::SeqCst);
         self.kill_tree();
         for reader in self.readers.lock().unwrap().drain(..) {
             reader.abort();
