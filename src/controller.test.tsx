@@ -4,12 +4,13 @@ import { join } from "node:path";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { act, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import * as ctl from "./controller";
 import "./i18n";
 import { TopBar } from "./components/TopBar";
 import { fileIdOf, locksEditor, useApp } from "./store";
 import { command, startRun } from "./trace/client";
+import { fixtures } from "./trace/fixtures";
 import { backendFor, holdReplies, resetApp, startFixtureRun } from "./test-support";
 
 /** Requests shared with src-tauri/tests/ipc.rs, which deserializes the same files. */
@@ -666,6 +667,56 @@ describe("navigation work is bounded (review frontend#8, frontend#9, integration
     await vi.advanceTimersByTimeAsync(2000);
     expect(cur()).toBe(at);
     expect(useApp.getState().playing).toBe(false);
+  });
+});
+
+describe("replaying a finished run from its last step", () => {
+  const STEPS = 3000;
+  const base = fixtures.find((f) => f.name === "recursion");
+  beforeAll(() => {
+    if (!base || !base.steps[0]) throw new Error("missing fixture recursion");
+    const step = base.steps[0];
+    // every step a keyframe, so that any step can be read alone
+    fixtures.push({ ...base, name: "long", steps: Array.from({ length: STEPS }, (_, idx) => ({ ...step, idx, keyframe: 1 })) });
+  });
+  afterAll(() => {
+    fixtures.splice(fixtures.findIndex((f) => f.name === "long"), 1);
+  });
+
+  /** The cursor is at the last step and step 0 has left the cache (it holds 2,000 steps): going back to it needs a read. */
+  async function atLastStepWithoutStepZero(): Promise<ReturnType<typeof holdReplies>> {
+    vi.useFakeTimers();
+    await startFixtureRun("long");
+    for (let at = 150; at < STEPS; at += 150) await ctl.goTo(at);
+    await ctl.goTo(STEPS - 1);
+    await vi.advanceTimersByTimeAsync(0);
+    return holdReplies((c, a) => c === "get_steps" && (a.from as number) === 0);
+  }
+
+  test("pausing before step 0 arrives does not move the cursor (review frontend minor 2)", async () => {
+    const h = await atLastStepWithoutStepZero();
+    ctl.togglePlay(); // Play at the end: the replay begins with a jump to step 0, which has to be read
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.held.length).toBeGreaterThan(0); // the read of step 0 is held: the premise holds
+    ctl.togglePlay(); // Pause
+    h.release();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(cur()).toBe(STEPS - 1);
+    expect(useApp.getState().playing).toBe(false);
+  });
+
+  test("without a pause the replay starts at step 0", async () => {
+    const h = await atLastStepWithoutStepZero();
+    ctl.togglePlay();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.held.length).toBeGreaterThan(0);
+    h.release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cur()).toBeLessThanOrEqual(1); // step 0 is shown and the first tick moves on from it
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(cur()).toBeGreaterThan(1);
+    expect(cur()).toBeLessThan(20);
+    ctl.togglePlay();
   });
 });
 

@@ -694,7 +694,7 @@ export function togglePlay(): void {
     playTimer = window.setTimeout(() => void tick(), 1000 / (BASE_RATE * speed));
   };
   if (cur !== null && cur >= current.steps - 1 && current.status === "done") {
-    void goTo(0).then(() => tick());
+    void goTo(0, "play").then(() => tick());
   } else {
     void tick();
   }
