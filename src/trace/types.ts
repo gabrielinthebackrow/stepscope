@@ -295,6 +295,9 @@ export interface ExceptionRow {
   origin: number;
 }
 
+/** An exception row without its traceback (`get_exceptions_at`). */
+export type ExceptionSummary = Omit<ExceptionRow, "traceback">;
+
 export interface OutputChunk {
   step: number;
   /** 1 stdout, 2 stderr. */
@@ -411,6 +414,8 @@ export interface Commands {
     result: CallsPage;
   };
   get_exceptions: { args: { runId: RunId }; result: ExceptionRow[] };
+  /** The latest row of each of `steps` that has one, without traceback. At most 10000 steps. */
+  get_exceptions_at: { args: { runId: RunId; steps: number[] }; result: ExceptionSummary[] };
   get_files: { args: { runId: RunId }; result: TraceFile[] };
   /** Absolute path of the app environment's Python: the default `RunConfig.interpreter`. */
   get_app_interpreter: { args: Record<never, never>; result: string };

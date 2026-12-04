@@ -457,6 +457,54 @@ wrapper()
     }
 }
 
+#[tokio::test]
+async fn exception_lookup_by_step_is_bounded_whatever_the_history() {
+    let h = Harness::new();
+    // Many caught exceptions with tracebacks, then an uncaught one (review sol3 point 9).
+    let source = "\
+def parse(s):
+    return int(s)
+for i in range(400):
+    try:
+        parse('x' * 50)
+    except ValueError:
+        pass
+raise KeyError('final')
+";
+    let (run, _) = h.finished(source).await;
+    let n = run.readable();
+    let all = serde_json::to_value(trace::get_exceptions(&run.db, n).unwrap()).unwrap();
+    let all = all.as_array().unwrap();
+    let last = all.last().unwrap();
+    let (final_step, origin) = (last["step"].as_u64().unwrap(), last["origin"].as_u64().unwrap());
+    let caught = all.iter().find(|r| r["caught"] == true).unwrap()["step"].as_u64().unwrap();
+
+    let at = |steps: &[u64], n: u64| {
+        serde_json::to_value(trace::get_exceptions_at(&run.db, n, steps).unwrap()).unwrap()
+    };
+    let rows = at(&[final_step, origin, caught, 0], n);
+    let rows = rows.as_array().unwrap();
+    // Steps without an exception row are left out; no traceback is sent.
+    let asked: std::collections::BTreeSet<_> = [final_step, origin, caught].into();
+    assert_eq!(rows.len(), asked.len(), "{rows:?}");
+    let by_step = |s: u64| rows.iter().find(|r| r["step"] == s).unwrap();
+    let end = by_step(final_step);
+    assert_eq!(
+        (end["type"].as_str(), end["caught"].as_bool(), end["origin"].as_u64()),
+        (Some("KeyError"), Some(false), Some(origin))
+    );
+    assert_eq!(by_step(caught)["type"], "ValueError");
+    assert_eq!(by_step(caught)["caught"], true);
+    assert!(rows.iter().all(|r| r.get("traceback").is_none()));
+    // The payload does not grow with the history: the full list is far larger.
+    let small = serde_json::to_string(&rows).unwrap().len();
+    let full = serde_json::to_string(&all).unwrap().len();
+    assert!(small < 1024 && full > 50 * small, "small {small} full {full}");
+    // Rows of steps past the readable count are left out.
+    assert_eq!(at(&[final_step], final_step), json!([]));
+    assert_eq!(at(&[final_step], 0), json!([]));
+}
+
 #[test]
 fn bucket_boundaries_follow_the_floor_formula() {
     // Same arithmetic as docs/ipc.md: bucket i covers [floor(i*n/nb), floor((i+1)*n/nb)).

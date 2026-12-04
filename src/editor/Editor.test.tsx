@@ -46,7 +46,7 @@ describe("read only (F6)", () => {
     await mount();
     expect(fake.options.readOnly).toBe(false);
     expect(screen.queryByRole("status")).toBeNull();
-    await act(async () => useApp.setState({ run: { id: 1, files: [], exceptions: [], steps: 0, raw: "", status: "running", done: null, entryTab: "t1", source: "" } as RunInfo }));
+    await act(async () => useApp.setState({ run: { id: 1, files: [], steps: 0, raw: "", status: "running", done: null, entryTab: "t1", source: "" } as RunInfo }));
     expect(fake.options.readOnly).toBe(true);
     expect(screen.getByRole("status").textContent).toContain("Read-only");
   });
@@ -235,19 +235,6 @@ describe("exceptions (F38)", () => {
     ]);
   });
 
-  test("a caught exception between the rows of the uncaught one does not move its origin to the caller", async () => {
-    await startFixtureRun("exception");
-    // The fixture's uncaught IndexError has rows at steps 15, 17 and 19 (origin 15, line 2). A ValueError caught in a
-    // cleanup block of the frame in between writes its own row, which an origin guessed from adjacent rows would trip on.
-    const rows = useApp.getState().run?.exceptions ?? [];
-    const cleanup = { step: 16, type: "ValueError", message: "cleanup", traceback: "", caught: true, origin: 16 };
-    const at = rows.findIndex((r) => r.step === 17);
-    useApp.setState((s) => ({ run: s.run && { ...s.run, exceptions: [...rows.slice(0, at), cleanup, ...rows.slice(at)] } }));
-    await mount();
-    await vi.waitFor(() => expect(fake.markers.length).toBeGreaterThan(0));
-    expect(fake.markers).toEqual([expect.objectContaining({ startLineNumber: 2, message: "IndexError: list index out of range" })]);
-  });
-
   test("the lookup of the uncaught line that fails after the run was discarded is not reported", async () => {
     await startFixtureRun("exception");
     const origin = 15; // first row of the uncaught IndexError in the fixture
@@ -273,7 +260,7 @@ describe("exceptions (F38)", () => {
 
   test("the fallback texts come from the catalog, in both locales", async () => {
     const run = {
-      id: 1, entryTab: "t1", source: "x = 1\n", status: "done", steps: 0, raw: "", files: [], exceptions: [],
+      id: 1, entryTab: "t1", source: "x = 1\n", status: "done", steps: 0, raw: "", files: [],
       done: { t: "done", status: "syntax_error", steps: 0, line: 1, col: 3 },
     } as RunInfo;
     useApp.setState({ tabs, activeId: "t1", run });
@@ -304,7 +291,6 @@ describe("exceptions (F38)", () => {
         steps: 0,
         raw: "",
         files: [],
-        exceptions: [],
         done: { t: "done", status: "syntax_error", steps: 0, line: 1, col: 3, message: "invalid syntax" },
       } as RunInfo,
     });
@@ -325,7 +311,6 @@ describe("exceptions (F38)", () => {
         steps: 0,
         raw: "",
         files: [],
-        exceptions: [],
         done: { t: "done", status: "syntax_error", steps: 0, line: 1, col: 3, message: "invalid syntax" },
         ...patch,
       }) as RunInfo;

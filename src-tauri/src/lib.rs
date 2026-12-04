@@ -124,6 +124,18 @@ async fn get_exceptions(runner: State<'_, Runner>, run_id: u64) -> Res<Vec<trace
 }
 
 #[tauri::command]
+async fn get_exceptions_at(
+    runner: State<'_, Runner>,
+    run_id: u64,
+    steps: Vec<u64>,
+) -> Res<Vec<trace::ExceptionAt>> {
+    runner
+        .get(run_id)?
+        .query(move |db, n| trace::get_exceptions_at(db, n, &steps))
+        .await
+}
+
+#[tauri::command]
 async fn get_files(runner: State<'_, Runner>, run_id: u64) -> Res<Vec<trace::TraceFile>> {
     runner.get(run_id)?.query(trace::get_files).await
 }
@@ -210,6 +222,7 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
         find_step,
         get_calls,
         get_exceptions,
+        get_exceptions_at,
         get_files
     ]
 }
@@ -476,7 +489,7 @@ mod tests {
             .filter(|l| l.starts_with("  ") && !l.starts_with("   "))
             .filter_map(|l| l.trim().split_once(": {").map(|(name, _)| name))
             .collect();
-        assert_eq!(names.len(), 14, "{names:?}");
+        assert_eq!(names.len(), 15, "{names:?}");
         let (_app, w, _rx) = build_app(None);
         for name in names {
             let err = call(&w, name, json!({})).err().map(|e| e.to_string());
@@ -573,6 +586,7 @@ mod tests {
             ),
             ("get_calls", json!({"parent": 0, "offset": 0, "limit": 10})),
             ("get_exceptions", json!({})),
+            ("get_exceptions_at", json!({"steps": [0]})),
             ("get_files", json!({})),
         ];
         for (cmd, mut args) in cases {
@@ -620,6 +634,10 @@ mod tests {
         assert_eq!(calls["total"], 1);
         assert_eq!(
             call(&w, "get_exceptions", run(json!({}))).unwrap(),
+            json!([])
+        );
+        assert_eq!(
+            call(&w, "get_exceptions_at", run(json!({"steps": [0, 1]}))).unwrap(),
             json!([])
         );
         let files = call(&w, "get_files", run(json!({}))).unwrap();

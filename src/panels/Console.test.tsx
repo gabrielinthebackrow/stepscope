@@ -105,10 +105,12 @@ describe("console (F36)", () => {
 
   test("stderr that is not an exception is not red", async () => {
     await startFixtureRun("exception");
+    // The run has no exception row at the step of that stderr text.
+    const impl = vi.mocked(command).getMockImplementation() as (...a: unknown[]) => Promise<unknown>;
+    vi.mocked(command).mockImplementation(((cmd: string, args: unknown) => (cmd === "get_exceptions_at" ? Promise.resolve([]) : impl(cmd, args))) as never);
     const { container } = render(<Console />);
     await act(() => goTo(19));
     await vi.waitFor(() => expect(container.textContent).toContain("Traceback"));
-    useApp.setState((s) => ({ run: s.run && { ...s.run, exceptions: [] } }));
     const err = (): HTMLElement | undefined => [...container.querySelectorAll<HTMLElement>("[data-step]")].find((x) => x.textContent?.includes("Traceback"));
     await vi.waitFor(() => expect(err()?.className).not.toContain("text-danger"));
     expect(err()?.className).toContain("italic");

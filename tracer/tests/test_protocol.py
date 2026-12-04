@@ -266,7 +266,7 @@ def test_database_schema(trace_run):
     names = db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%'")
     indexes = {name: [c[2] for c in db.execute("PRAGMA index_info(%s)" % name)] for (name,) in names.fetchall()}
     assert indexes == {"steps_line": ["file_id", "line", "idx"], "output_step": ["step"],
-                       "calls_parent": ["parent", "id"]}
+                       "calls_parent": ["parent", "id"], "exceptions_step": ["step"]}
 
 
 SHUTDOWN_WORK = {

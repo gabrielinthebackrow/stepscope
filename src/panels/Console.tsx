@@ -80,7 +80,6 @@ export function Console() {
   const runId = useApp((s) => s.run?.id);
   const raw = useApp((s) => s.run?.raw ?? "");
   const cur = useApp((s) => s.cur);
-  const exceptions = useApp((s) => s.run?.exceptions);
   const finished = useApp((s) => s.run?.status === "done");
   const steps = useApp((s) => s.run?.steps ?? 0);
   const upto = cur === null ? -1 : visibleUpto(cur, steps, finished);
@@ -157,7 +156,23 @@ export function Console() {
     for (let p = first; p < last; p++) pieces.push(...(pages?.has(p) ? written(pages, p, upto) : [{ gap: true } as const]));
     return buildLines(pieces);
   }, [pages, first, last, upto, carry]);
-  const failing = useMemo(() => new Set(exceptions?.map((e) => e.step)), [exceptions]);
+  // Stderr is red where the program raised an exception. Only the steps of the stderr text on screen are asked
+  // (never the whole exception history of the run).
+  const errKey = useMemo(
+    () => [...new Set(lines.flatMap((l) => l.spans.filter((s) => s.stream === 2).map((s) => s.step)))].sort((a, b) => a - b).join(","),
+    [lines],
+  );
+  const [failing, setFailing] = useState<{ runId: number; steps: Set<number> } | null>(null);
+  useEffect(() => {
+    if (runId === undefined || errKey === "") return;
+    let stale = false;
+    command("get_exceptions_at", { runId, steps: errKey.split(",").map(Number) })
+      .then((rows) => !stale && setFailing({ runId, steps: new Set(rows.map((r) => r.step)) }))
+      .catch((e) => reportFor(runId, e));
+    return () => {
+      stale = true;
+    };
+  }, [runId, errKey]);
 
   // Follow the output (F36), or put the line that was at the top back after the window slid.
   useLayoutEffect(() => {
@@ -229,7 +244,7 @@ export function Console() {
               data-step={s.step}
               className={cn(
                 // Red is reserved for exceptions (PRD 8.2): other stderr text is only set apart.
-                s.stream === 2 && (failing.has(s.step) ? "text-danger" : "text-muted italic"),
+                s.stream === 2 && (failing?.runId === runId && failing?.steps.has(s.step) ? "text-danger" : "text-muted italic"),
                 s.step >= (cur ?? 0) - 1 && "rounded-sm bg-accent-soft",
               )}
             >

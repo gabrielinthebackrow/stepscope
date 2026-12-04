@@ -18,6 +18,7 @@ CREATE TABLE calls(
 CREATE INDEX calls_parent ON calls(parent, id);
 CREATE TABLE exceptions(
   step INTEGER, type TEXT, message TEXT, traceback TEXT, caught INTEGER, origin INTEGER);
+CREATE INDEX exceptions_step ON exceptions(step);
 """
 
 # Buffer name -> statement. Order matters: calls are inserted before they are ended.

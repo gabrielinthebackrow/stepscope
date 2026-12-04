@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { discardTrace, editTab, jumpToLine, moveBreakpoints, reportFor, toggleBreakpoint } from "@/controller";
 import { activeTab, fileIdOf, locksEditor, useApp } from "@/store";
 import { command } from "@/trace/client";
-import type { ExceptionRow } from "@/trace/types";
+import type { ExceptionSummary } from "@/trace/types";
 import { cn } from "@/lib/utils";
 import { breakpointDecorations, replacedAll } from "./breakpoints";
 import { applyMonacoTheme } from "./theme";
@@ -17,18 +17,12 @@ interface Mounted {
   monaco: typeof Monaco;
 }
 
-/** Step where the uncaught exception was raised: the origin that its final row carries (docs/ipc.md). Null until that row exists. */
-function originStep(rows: ExceptionRow[], lastStep: number): number | null {
-  const last = rows.at(-1);
-  return last && !last.caught && last.step === lastStep ? last.origin : null;
-}
-
 /** A line to underline: the uncaught exception, or the exception of the current step. */
 interface Problem {
   file_id: number;
   line: number;
-  /** Step of the exception: its message is looked up in the exception rows. */
-  step: number;
+  /** `Type: message` of the exception row at its step, null when there is none. */
+  text: string | null;
 }
 
 function ReadOnlyBanner() {
@@ -66,6 +60,7 @@ export function EditorPane() {
   const breakpoints = useApp((s) => s.breakpoints[tab?.id ?? ""]);
   const [m, setM] = useState<Mounted | null>(null);
   const [found, setFound] = useState<{ key: string; problem: Problem } | null>(null);
+  const [here, setHere] = useState<{ key: string; text: string | null } | null>(null);
   const decorations = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
   const bpDecorations = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
   /** Tab whose breakpoints `bpDecorations` shows: after a tab switch it lags until the effect rebuilds them. */
@@ -131,28 +126,46 @@ export function EditorPane() {
   }, [m, breakpoints, tab?.id]);
 
   // The uncaught exception is marked where it was raised (the traceback's last frame), not on the last step,
-  // which is the caller's line it unwound to. The rows say which step that is.
-  const origin = run?.status === "done" && run.done?.status === "exception" ? originStep(run.exceptions, run.steps - 1) : null;
+  // which is the caller's line it unwound to. The final row of the run says which step that is (docs/ipc.md).
+  const finalStep = run?.status === "done" && run.done?.status === "exception" ? run.steps - 1 : null;
   const runId = run?.id;
-  const uncaughtKey = `${runId}:${origin}`;
-  const uncaught = found?.key === uncaughtKey ? found.problem : null;
+  const uncaughtKey = `${runId}:${finalStep}`;
+  const uncaught = finalStep !== null && found?.key === uncaughtKey ? found.problem : null;
   useEffect(() => {
-    if (runId === undefined || origin === null) return;
+    if (runId === undefined || finalStep === null) return;
     let stale = false;
-    command("get_steps", { runId, from: origin, to: origin + 1 })
-      .then((b) => {
-        const meta = b.steps.at(-1);
-        if (!stale && meta) setFound({ key: uncaughtKey, problem: { file_id: meta.file_id, line: meta.line, step: origin } });
+    const text = (r: ExceptionSummary | undefined): string | null => (r ? `${r.type}: ${r.message}` : null);
+    void (async () => {
+      const [last] = await command("get_exceptions_at", { runId, steps: [finalStep] });
+      if (!last || last.caught) return;
+      const [b, [row]] = await Promise.all([
+        command("get_steps", { runId, from: last.origin, to: last.origin + 1 }),
+        command("get_exceptions_at", { runId, steps: [last.origin] }),
+      ]);
+      const meta = b.steps.at(-1);
+      if (!stale && meta) setFound({ key: uncaughtKey, problem: { file_id: meta.file_id, line: meta.line, text: text(row) } });
+    })().catch((e) => reportFor(runId, e));
+    return () => {
+      stale = true;
+    };
+  }, [runId, finalStep, uncaughtKey]);
+
+  // Exception squiggle and syntax error.
+  const exceptionHere = snap && (snap.meta.event === 3) ? snap.meta : null;
+  const hereStep = exceptionHere?.idx ?? null;
+  const hereKey = `${runId}:${hereStep}`;
+  useEffect(() => {
+    if (runId === undefined || hereStep === null) return;
+    let stale = false;
+    command("get_exceptions_at", { runId, steps: [hereStep] })
+      .then(([row]) => {
+        if (!stale) setHere({ key: hereKey, text: row ? `${row.type}: ${row.message}` : null });
       })
       .catch((e) => reportFor(runId, e));
     return () => {
       stale = true;
     };
-  }, [runId, origin, uncaughtKey]);
-
-  // Exception squiggle and syntax error.
-  const exceptionHere = snap && (snap.meta.event === 3) ? snap.meta : null;
-  const exceptions = run?.exceptions;
+  }, [runId, hereStep, hereKey]);
   const done = run?.done;
   // The syntax error belongs to the text that was run: editing the tab clears it.
   const isEntry = run?.entryTab === tab?.id && run?.source === tab?.text;
@@ -161,16 +174,12 @@ export function EditorPane() {
     if (!m || !model) return;
     const problems: Problem[] = [];
     if (uncaught) problems.push(uncaught);
-    if (exceptionHere) problems.push({ file_id: exceptionHere.file_id, line: exceptionHere.line, step: exceptionHere.idx });
-    const message = (step: number): string => {
-      const row = exceptions?.findLast((e) => e.step === step);
-      return row ? `${row.type}: ${row.message}` : t("editor.exception");
-    };
+    if (exceptionHere && here?.key === hereKey) problems.push({ file_id: exceptionHere.file_id, line: exceptionHere.line, text: here.text });
     const markers: Monaco.editor.IMarkerData[] = problems
       .filter((p, i) => p.file_id === fileId && p.line <= model.getLineCount() && problems.findIndex((q) => q.line === p.line) === i)
       .map((p) => ({
         severity: m.monaco.MarkerSeverity.Error,
-        message: message(p.step),
+        message: p.text ?? t("editor.exception"),
         startLineNumber: p.line,
         startColumn: model.getLineFirstNonWhitespaceColumn(p.line) || 1,
         endLineNumber: p.line,
@@ -187,7 +196,7 @@ export function EditorPane() {
       });
     }
     m.monaco.editor.setModelMarkers(model, "stepscope", markers);
-  }, [m, uncaught, exceptionHere, exceptions, done, isEntry, fileId, tab?.id, t]);
+  }, [m, uncaught, exceptionHere, here, hereKey, done, isEntry, fileId, tab?.id, t]);
 
   if (!tab) return null;
   return (

@@ -123,7 +123,7 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 
 - **Sibling process in the Stop test is not killed on failure.** In `stop_spares_a_process_whose_environment_only_contains_the_marker` the `sleep 300` children are killed only on the success path. A failed assertion leaks them for 5 minutes (std `Child` does not kill on drop). No drop guard yet.
 - **Close has no sibling test.** `close_kills_the_run_and_deletes_its_trace` has no unrelated process with the marker inside another variable, although Close calls the same kill as Stop.
-- **No reads-after-failed-start test.** After a storage error with `readable == 0`, `get_files`, `get_calls`, `get_exceptions`, `get_output`, `find_step`, `get_timeline` and `get_steps` are not asserted against the `docs/ipc.md` rules in a Rust test (checked by hand only).
+- **No reads-after-failed-start test.** After a storage error with `readable == 0`, `get_files`, `get_calls`, `get_exceptions`, `get_exceptions_at`, `get_output`, `find_step`, `get_timeline` and `get_steps` are not asserted against the `docs/ipc.md` rules in a Rust test (checked by hand only).
 - **No Rust test with the bundled tracer for a failed database creation.** A directory at `<runs>/<pid>/1.sqlite` makes the real tracer send `Error` ("the trace could not be written ...") and `done{error, steps:0}`, and `get_steps(0..1)` rejects. Checked by hand only. The tracer side is covered in `tracer/tests/test_protocol.py` with `RLIMIT_FSIZE`.
 
 ## Cancelled launch, Quit routing and exception origin round
