@@ -501,7 +501,7 @@ mod tests {
             .filter(|l| l.starts_with("  ") && !l.starts_with("   "))
             .filter_map(|l| l.trim().split_once(": {").map(|(name, _)| name))
             .collect();
-        assert_eq!(names.len(), 15, "{names:?}");
+        assert_eq!(names.len(), 16, "{names:?}");
         let (_app, w, _rx) = build_app(None);
         for name in names {
             let err = call(&w, name, json!({})).err().map(|e| e.to_string());
