@@ -460,3 +460,97 @@ def test_a_traced_cleanup_that_raises_and_catches_does_not_catch_the_pending_exc
     r = trace_run(files, exclude=("helper.py",))
     assert r.done["status"] == "exception"
     assert outcomes(r.trace()) == {"ValueError": [0, 0, 0, 0], "KeyError": [1, 1]}
+
+
+def origins(trace):
+    """(type, caught, line of the origin step) of every row, in write order."""
+    line_of = {row["idx"]: row["line"] for row in trace.rows()}
+    return [(e["type"], e["caught"], line_of[e["origin"]]) for e in trace.exceptions()]
+
+
+def test_every_row_of_one_propagation_carries_the_step_where_it_was_raised(trace_run):
+    r = trace_run("""
+        def inner():
+            return [][1]
+        def middle():
+            inner()
+        middle()
+    """)
+    assert r.done["status"] == "exception"
+    rows = r.trace().exceptions()
+    assert len(rows) == 4  # inner, middle, module, and the uncaught step
+    assert {e["origin"] for e in rows} == {rows[0]["step"]}
+    assert origins(r.trace()) == [("IndexError", 0, 2)] * 4
+
+
+def test_a_cleanup_exception_between_the_rows_of_one_propagation_does_not_move_its_origin(trace_run):
+    r = trace_run("""
+        def inner():
+            return [][1]
+        def wrapper():
+            try:
+                inner()
+            finally:
+                try:
+                    raise ValueError("cleanup")
+                except ValueError:
+                    pass
+        wrapper()
+    """)
+    assert r.done["status"] == "exception"
+    got = origins(r.trace())
+    # The caught ValueError is between the IndexError rows; every IndexError row still points to line 2.
+    assert ("ValueError", 1, 8) in got
+    assert [line for kind, _, line in got if kind == "IndexError"] == [2] * len([1 for k, _, _ in got if k == "IndexError"])
+    last = r.trace().exceptions()[-1]
+    assert last["type"] == "IndexError" and last["caught"] == 0 and last["step"] == r.done["steps"] - 1
+
+
+def test_an_exception_raised_again_in_another_frame_has_its_own_origin(trace_run):
+    r = trace_run("""
+        def f():
+            try:
+                raise KeyError("a")
+            except KeyError:
+                pass
+            raise ValueError("b")
+        try:
+            f()
+        except ValueError:
+            pass
+    """)
+    assert r.done["status"] == "ok"
+    assert origins(r.trace()) == [("KeyError", 1, 3), ("ValueError", 1, 6), ("ValueError", 1, 6)]
+
+
+def test_a_bare_raise_in_an_except_clause_keeps_the_origin_of_the_original_raise(trace_run):
+    r = trace_run("""
+        try:
+            [][1]
+        except IndexError:
+            print("log")
+            raise
+    """)
+    assert r.done["status"] == "exception"
+    got = origins(r.trace())
+    assert {kind for kind, _, _ in got} == {"IndexError"}
+    assert {line for _, _, line in got} == {2}
+    last = r.trace().exceptions()[-1]
+    assert last["caught"] == 0 and last["step"] == r.done["steps"] - 1
+
+
+def test_a_raise_from_another_exception_has_the_origin_of_its_own_raise(trace_run):
+    r = trace_run("""
+        try:
+            [][1]
+        except IndexError as e:
+            raise RuntimeError("wrapped") from e
+    """)
+    assert r.done["status"] == "exception"
+    got = origins(r.trace())
+    # The IndexError was caught at line 4; the RuntimeError propagates from line 4 too, and its rows all say so.
+    assert ("IndexError", 1, 2) in got
+    runtime = [(caught, line) for kind, caught, line in got if kind == "RuntimeError"]
+    assert runtime and {line for _, line in runtime} == {4}
+    last = r.trace().exceptions()[-1]
+    assert last["type"] == "RuntimeError" and last["caught"] == 0 and last["step"] == r.done["steps"] - 1

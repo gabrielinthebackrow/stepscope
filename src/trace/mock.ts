@@ -171,6 +171,7 @@ export function createMockBackend(): Backend {
       finish("stopped");
       return null;
     },
+    cancel_start: async () => null,
     async close_run({ runId }) {
       current(runId);
       finish("stopped");

@@ -6,7 +6,7 @@ import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "./i18n";
 import App from "./App";
 import { TopBar } from "./components/TopBar";
-import { editTab, stopPlay, toggleBreakpoint } from "./controller";
+import { editTab, run, stopPlay, toggleBreakpoint } from "./controller";
 import { useApp, type Tab } from "./store";
 import { holdReplies, resetApp, startFixtureRun, type Backend } from "./test-support";
 import { startRun } from "./trace/client";
@@ -75,6 +75,22 @@ describe("keyboard shortcuts drive the app (TDD 6.4)", () => {
     await act(async () => key(input, { key: "ArrowRight" }));
     await act(async () => undefined);
     expect(cur()).toBe(0);
+  });
+
+  test("Escape during the file preparation cancels the launch: cancel_start is sent and nothing starts", async () => {
+    const b = await started(true);
+    await act(async () => useApp.setState({ run: null }));
+    let release!: (text: string) => void;
+    vi.mocked(readTextFile).mockImplementation(() => new Promise<string>((r) => (release = r)));
+    vi.mocked(startRun).mockClear();
+    const launch = run();
+    await vi.waitFor(() => expect(useApp.getState().starting).not.toBeNull());
+    await act(async () => key(document.body, { key: "Escape" }));
+    expect(b.log.some((l) => l.cmd === "cancel_start")).toBe(true);
+    expect(useApp.getState().starting).toBeNull();
+    release("x");
+    await launch;
+    expect(startRun).not.toHaveBeenCalled();
   });
 
   test("Escape stops the run with the focus in the editor's EditContext element, arrows still edit", async () => {
@@ -416,6 +432,22 @@ describe("closing the window with unsaved tabs (review integration#2)", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Cancel" })));
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(getCurrentWindow().destroy).not.toHaveBeenCalled();
+  });
+
+  // The Quit menu item and Cmd+Q call Window::close in Rust (src-tauri/src/lib.rs, on_menu_event): the frontend sees
+  // the same close request as for the window's own close button, so this is the whole routing path on this side.
+  test("a close request from the Quit menu or Cmd+Q opens the Quit dialog; a failed save keeps the window and the drafts", async () => {
+    useApp.setState({ tabs: [dirtyTab], activeId: "d" });
+    vi.mocked(readTextFile).mockResolvedValue("");
+    vi.mocked(writeTextFile).mockRejectedValueOnce(new Error("disk full"));
+    render(<App />);
+    expect((await closeRequest()).preventDefault).toHaveBeenCalled();
+    expect(useApp.getState().quitting).toBe(true);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save all" })));
+    await act(async () => undefined);
+    expect(getCurrentWindow().destroy).not.toHaveBeenCalled();
+    expect(useApp.getState().tabs[0]?.dirty).toBe(true);
+    expect(useApp.getState().error).toContain("disk full");
   });
 
   test("Save all meets a file changed on disk: the window stays, nothing is written, the conflict dialog opens", async () => {

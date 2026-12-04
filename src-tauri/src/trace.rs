@@ -535,6 +535,8 @@ pub struct ExceptionRow {
     message: String,
     traceback: String,
     caught: bool,
+    /// Step where the exception of this row was raised: the same for every row of one propagation.
+    origin: u64,
 }
 
 pub fn get_exceptions(db: &Path, n: u64) -> Res<Vec<ExceptionRow>> {
@@ -542,7 +544,10 @@ pub fn get_exceptions(db: &Path, n: u64) -> Res<Vec<ExceptionRow>> {
         return Ok(vec![]);
     };
     let mut stmt = conn
-        .prepare("SELECT step, type, message, traceback, caught FROM exceptions WHERE step < ?1 ORDER BY rowid")
+        .prepare(
+            "SELECT e.step, e.type, e.message, e.traceback, e.caught, o.step FROM exceptions e
+             JOIN exceptions o ON o.rowid = e.origin WHERE e.step < ?1 ORDER BY e.rowid",
+        )
         .map_err(err)?;
     let rows = stmt
         .query_map([n], |r| {
@@ -552,6 +557,7 @@ pub fn get_exceptions(db: &Path, n: u64) -> Res<Vec<ExceptionRow>> {
                 message: r.get(2)?,
                 traceback: r.get(3)?,
                 caught: r.get(4)?,
+                origin: r.get(5)?,
             })
         })
         .map_err(err)?

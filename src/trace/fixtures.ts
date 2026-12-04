@@ -21,7 +21,7 @@ export interface RawFixture {
   }[];
   output: { step: number; stream: number; text: string }[];
   calls: Record<string, unknown>[];
-  exceptions: { step: number; type: string; message: string; traceback: string; caught: number }[];
+  exceptions: { step: number; type: string; message: string; traceback: string; caught: number; origin: number }[];
   expected_states: Record<string, State>;
 }
 

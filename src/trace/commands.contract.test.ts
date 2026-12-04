@@ -13,6 +13,7 @@ import type {
 const ARGS: { [C in keyof Commands]: Record<keyof Commands[C]["args"], true> } = {
   start_run: { cfg: true, onEvent: true },
   stop_run: { runId: true },
+  cancel_start: {},
   close_run: { runId: true },
   send_input: { runId: true, value: true },
   continue_run: { runId: true, limit: true },
@@ -59,6 +60,7 @@ const COMMANDS_TABLE = tableRows(between("## Commands", "### Run lifecycle"));
 const RESULT: { [C in keyof Commands]: string } = {
   start_run: "RunId",
   stop_run: "null",
+  cancel_start: "null",
   close_run: "null",
   send_input: "null",
   continue_run: "null",
@@ -76,6 +78,7 @@ test("type level: the documented result names are the result types", () => {
   expectTypeOf<Commands["start_run"]["result"]>().toEqualTypeOf<RunId>();
   expectTypeOf<Commands["stop_run"]["result"]>().toEqualTypeOf<null>();
   expectTypeOf<Commands["close_run"]["result"]>().toEqualTypeOf<null>();
+  expectTypeOf<Commands["cancel_start"]["result"]>().toEqualTypeOf<null>();
   expectTypeOf<Commands["send_input"]["result"]>().toEqualTypeOf<null>();
   expectTypeOf<Commands["continue_run"]["result"]>().toEqualTypeOf<null>();
   expectTypeOf<Commands["get_steps"]["result"]>().toEqualTypeOf<StepBatch>();

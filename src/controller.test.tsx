@@ -1247,7 +1247,8 @@ describe("minor fixes of the run/save/close code (review fA-4, fA-5)", () => {
         ? gate.promise.then(() => (fail ? Promise.reject(new Error("no interpreter")) : impl(cmd, args)))
         : impl(cmd, args)) as never);
     const second = ctl.run();
-    await vi.waitFor(() => expect(useApp.getState().starting).toBe("t1"));
+    // The UI drops the previous run once the file is prepared and the launch goes on to get_app_interpreter.
+    await vi.waitFor(() => expect(useApp.getState().run).toBeNull());
     return { b, release: () => gate.resolve(), second };
   }
 
@@ -1306,5 +1307,183 @@ describe("minor fixes of the run/save/close code (review fA-4, fA-5)", () => {
     await ctl.run();
     expect(useApp.getState().run?.id).toBe(2);
     expect(closes(b)).toEqual([]);
+  });
+});
+
+describe("a launch is cancellable from its first await (review: cancelled Run can still start)", () => {
+  const main = { id: "t1", path: "/p/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: "x" };
+  const second = { id: "t2", path: "/p/second.py", name: "second.py", text: "y", dirty: false, rev: 0, disk: "y" };
+
+  test("Stop during the file preparation is enabled and keeps the program from starting", async () => {
+    render(<TopBar />);
+    backendFor("recursion");
+    useApp.setState({ tabs: [main], activeId: "t1" });
+    const read = held<string>();
+    vi.mocked(readTextFile).mockImplementation(() => read.promise);
+    const launch = ctl.run();
+    await vi.waitFor(() => expect(useApp.getState().starting).toBe("t1"));
+    expect(screen.getByRole("button", { name: /Stop/ })).toBeEnabled();
+    await ctl.stop();
+    expect(screen.getByRole("button", { name: /Stop/ })).toBeDisabled();
+    read.resolve("x");
+    await launch;
+    expect(startRun).not.toHaveBeenCalled();
+    expect(useApp.getState().starting).toBeNull();
+  });
+
+  test("Stop during the preparation keeps the trace that was already shown", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    const read = held<string>();
+    vi.mocked(readTextFile).mockImplementation(() => read.promise);
+    const launch = ctl.run();
+    await vi.waitFor(() => expect(useApp.getState().starting).toBe("t1"));
+    await ctl.stop();
+    read.resolve("x");
+    await launch;
+    expect(useApp.getState().run?.id).toBe(1);
+    expect(closes(b)).toEqual([]);
+    expect(startRun).toHaveBeenCalledTimes(1);
+    // The run on screen is still live: its later events are applied, not dropped.
+    b.emit({ t: "progress", steps: b.trace.n });
+    b.emit({ t: "done", status: "ok", steps: b.trace.n });
+    expect(useApp.getState().run).toMatchObject({ id: 1, status: "done" });
+  });
+
+  test("a slow older Run does not replace the newer Run of another tab", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [main, second], activeId: "t1" });
+    const read = held<string>();
+    vi.mocked(readTextFile).mockImplementation(async (p) => (p === "/p/main.py" ? read.promise : "y"));
+    const older = ctl.run();
+    await vi.waitFor(() => expect(useApp.getState().starting).toBe("t1"));
+    ctl.activateTab("t2");
+    await ctl.run();
+    expect(useApp.getState().run).toMatchObject({ entryTab: "t2" });
+    read.resolve("x");
+    await older;
+    expect(startRun).toHaveBeenCalledTimes(1);
+    expect(useApp.getState().run).toMatchObject({ entryTab: "t2" });
+    expect(useApp.getState().starting).toBeNull();
+  });
+
+  test("a cancelled launch does not open the conflict dialog when its read comes back", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [main], activeId: "t1" });
+    const read = held<string>();
+    vi.mocked(readTextFile).mockImplementation(() => read.promise);
+    const launch = ctl.run();
+    await vi.waitFor(() => expect(useApp.getState().starting).toBe("t1"));
+    await ctl.stop();
+    read.resolve("changed elsewhere");
+    await launch;
+    expect(useApp.getState().conflict).toBeNull();
+    expect(startRun).not.toHaveBeenCalled();
+  });
+
+  test("Stop while start_run is pending also tells Rust to cancel the start", async () => {
+    const b = backendFor("recursion");
+    vi.mocked(startRun).mockImplementation(() => new Promise<number>(() => undefined));
+    vi.mocked(readTextFile).mockResolvedValue("x");
+    useApp.setState({ tabs: [main], activeId: "t1" });
+    void ctl.run();
+    await vi.waitFor(() => expect(startRun).toHaveBeenCalled());
+    await ctl.stop();
+    expect(b.log.filter((l) => l.cmd === "cancel_start")).toHaveLength(1);
+  });
+
+  const calls = (b: { log: { cmd: string }[] }, cmd: string): number => b.log.filter((l) => l.cmd === cmd).length;
+
+  test.each([
+    ["Discard trace", () => void ctl.discardTrace()],
+    ["closing the entry tab", () => ctl.closeTab("t1")],
+  ])("%s during the file preparation cancels the launch: nothing starts", async (_name, cancel) => {
+    const b = backendFor("recursion");
+    useApp.setState({ tabs: [main, second], activeId: "t1" });
+    const read = held<string>();
+    vi.mocked(readTextFile).mockImplementation(() => read.promise);
+    const launch = ctl.run();
+    await vi.waitFor(() => expect(useApp.getState().starting).toBe("t1"));
+    cancel();
+    read.resolve("x");
+    await launch;
+    expect(startRun).not.toHaveBeenCalled();
+    expect(calls(b, "get_app_interpreter")).toBe(0);
+    expect(calls(b, "cancel_start")).toBe(1);
+    expect(useApp.getState().starting).toBeNull();
+    expect(useApp.getState().run).toBeNull();
+  });
+
+  test.each([
+    ["Discard trace", () => void ctl.discardTrace()],
+    ["closing the entry tab", () => ctl.closeTab("t1")],
+  ])("%s while start_run is pending tells Rust to cancel the start", async (_name, cancel) => {
+    const b = backendFor("recursion");
+    vi.mocked(startRun).mockImplementation(() => new Promise<number>(() => undefined));
+    vi.mocked(readTextFile).mockResolvedValue("x");
+    useApp.setState({ tabs: [main, second], activeId: "t1" });
+    void ctl.run();
+    await vi.waitFor(() => expect(startRun).toHaveBeenCalled());
+    cancel();
+    expect(calls(b, "cancel_start")).toBe(1);
+    expect(useApp.getState().starting).toBeNull();
+  });
+
+  test("closing a tab whose launch is pending leaves the trace of another tab alone", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    useApp.setState((s) => ({ tabs: [...s.tabs, second] }));
+    ctl.activateTab("t2");
+    const read = held<string>();
+    vi.mocked(readTextFile).mockImplementation(() => read.promise);
+    const launch = ctl.run();
+    await vi.waitFor(() => expect(useApp.getState().starting).toBe("t2"));
+    ctl.closeTab("t2");
+    expect(useApp.getState().run).toMatchObject({ id: 1, entryTab: "t1" });
+    expect(closes(b)).toEqual([]);
+    expect(useApp.getState().starting).toBeNull();
+    read.resolve("y");
+    await launch;
+    expect(startRun).toHaveBeenCalledTimes(1);
+  });
+
+  test("an older start_run reply that arrives while a newer launch prepares neither attaches nor takes its place", async () => {
+    const b = backendFor("recursion");
+    const first = held<number>();
+    vi.mocked(startRun).mockImplementationOnce(() => first.promise);
+    vi.mocked(readTextFile).mockImplementation(async (p) => (p === "/p/main.py" ? "x" : "y"));
+    useApp.setState({ tabs: [main, second], activeId: "t1" });
+    const older = ctl.run();
+    await vi.waitFor(() => expect(startRun).toHaveBeenCalledTimes(1));
+    ctl.activateTab("t2");
+    const read = held<string>();
+    vi.mocked(readTextFile).mockImplementation(() => read.promise);
+    const newer = ctl.run();
+    await vi.waitFor(() => expect(useApp.getState().starting).toBe("t2"));
+    expect(calls(b, "cancel_start")).toBe(1); // the older start is told not to spawn
+    first.resolve(7);
+    await older;
+    expect(useApp.getState().run).toBeNull();
+    expect(useApp.getState().starting).toBe("t2");
+    expect(closes(b)).toEqual([7]);
+    // Stop now cancels the newer launch, which therefore never starts.
+    await ctl.stop();
+    read.resolve("y");
+    await newer;
+    expect(startRun).toHaveBeenCalledTimes(1);
+    expect(useApp.getState().run).toBeNull();
+    expect(useApp.getState().starting).toBeNull();
+  });
+
+  test("a read error that comes back after the launch was cancelled is not reported", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [main], activeId: "t1" });
+    let fail!: (e: string) => void;
+    vi.mocked(readTextFile).mockImplementation(() => new Promise<string>((_, reject) => (fail = reject)));
+    const launch = ctl.run();
+    await vi.waitFor(() => expect(useApp.getState().starting).toBe("t1"));
+    await ctl.stop();
+    fail("failed to open file at path: /p/main.py with error: Permission denied (os error 13)");
+    await launch;
+    expect(useApp.getState().error).toBeNull();
+    expect(useApp.getState().conflict).toBeNull();
   });
 });

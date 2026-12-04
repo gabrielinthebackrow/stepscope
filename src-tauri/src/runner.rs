@@ -449,6 +449,26 @@ async fn delete_with_retry(path: &Path, delete: impl Fn(&Path) -> std::io::Resul
 struct Lifecycle {
     shutdown: bool,
     current: Option<(u64, Arc<Run>)>,
+    /// Number of the last `start` that arrived.
+    issued: u64,
+    /// `cancel_start` refuses the starts up to this number.
+    cancelled: u64,
+}
+
+impl Lifecycle {
+    /// Whether the start with this number may still go on: not after shutdown, not after a
+    /// `cancel_start` that came later, not once a newer start has arrived.
+    fn admit(&self, ticket: u64) -> Res<()> {
+        if self.shutdown {
+            Err(Runner::closing_error())
+        } else if ticket <= self.cancelled {
+            Err("the start was cancelled".into())
+        } else if ticket != self.issued {
+            Err("a newer start replaced this one".into())
+        } else {
+            Ok(())
+        }
+    }
 }
 
 pub struct Runner {
@@ -467,6 +487,9 @@ pub struct Runner {
     start_lock: tokio::sync::Mutex<()>,
     /// Test seam: makes the containment of the next processes fail, as a Job Object error would.
     pub fail_containment: AtomicBool,
+    /// Test seam: `start` passes through this lock right before it publishes the run, so a test can
+    /// hold it and cancel or supersede the start in the window that the last check covers.
+    pub launch_gate: tokio::sync::Mutex<()>,
 }
 
 impl Runner {
@@ -487,9 +510,12 @@ impl Runner {
             life: Mutex::new(Lifecycle {
                 shutdown: false,
                 current: None,
+                issued: 0,
+                cancelled: 0,
             }),
             start_lock: tokio::sync::Mutex::new(()),
             fail_containment: AtomicBool::new(false),
+            launch_gate: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -544,6 +570,14 @@ impl Runner {
         delete_with_retry(&folder, |p: &Path| std::fs::remove_dir_all(p)).await;
     }
 
+    /// Stop or discard of a launch whose `start` has not spawned yet: every start that arrived
+    /// before this call is refused, also at the last check before the spawn. A run that already
+    /// started is not touched (`close` takes it by id).
+    pub fn cancel_start(&self) {
+        let mut life = self.life.lock().unwrap();
+        life.cancelled = life.issued;
+    }
+
     fn closing_error() -> String {
         "the app is closing".into()
     }
@@ -553,10 +587,13 @@ impl Runner {
         cfg: RunConfig,
         emit: impl Fn(RunEvent) + Send + Sync + 'static,
     ) -> Res<u64> {
+        let ticket = {
+            let mut life = self.life.lock().unwrap();
+            life.issued += 1;
+            life.issued
+        };
         let _serial = self.start_lock.lock().await;
-        if self.life.lock().unwrap().shutdown {
-            return Err(Self::closing_error());
-        }
+        self.life.lock().unwrap().admit(ticket)?;
         for (name, path) in [("entry", &cfg.entry), ("root", &cfg.root)] {
             if !Path::new(path).is_absolute() {
                 return Err(format!("{name} must be an absolute path"));
@@ -577,12 +614,10 @@ impl Runner {
         } else {
             Ok(())
         };
-        // The environment can take a while: shutdown may have come in the meantime.
+        // The environment can take a while: shutdown, a cancel or a newer start may have come in the meantime.
         let previous = {
             let mut life = self.life.lock().unwrap();
-            if life.shutdown {
-                return Err(Self::closing_error());
-            }
+            life.admit(ticket)?;
             life.current.take()
         };
         if let Some((_, previous)) = previous {
@@ -592,10 +627,9 @@ impl Runner {
         let dir = self.runs_dir.join(std::process::id().to_string());
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let db = dir.join(format!("{id}.sqlite"));
-        // Unique among runs: the trace path holds the app pid, the run id and the cache folder.
-        let tag = db.to_string_lossy().into_owned();
+        drop(self.launch_gate.lock().await);
 
-        if let Some(mut child) = self.launch(id, &cfg, db, &tag, env, emit)? {
+        if let Some(mut child) = self.launch(ticket, id, &cfg, db, env, emit)? {
             let _ = child.wait().await;
         }
         Ok(id)
@@ -606,17 +640,18 @@ impl Runner {
     /// it could not be contained: the caller reaps it.
     fn launch(
         &self,
+        ticket: u64,
         id: u64,
         cfg: &RunConfig,
         db: PathBuf,
-        tag: &str,
         env: Res<()>,
         emit: impl Fn(RunEvent) + Send + Sync + 'static,
     ) -> Res<Option<tokio::process::Child>> {
+        // Unique among runs: the trace path holds the app pid, the run id and the cache folder.
+        let tag = db.to_string_lossy().into_owned();
+        let tag = tag.as_str();
         let mut life = self.life.lock().unwrap();
-        if life.shutdown {
-            return Err(Self::closing_error());
-        }
+        life.admit(ticket)?;
         let mut reap = None;
         let run = match env.and_then(|()| self.spawn(cfg, &db, tag)) {
             Err(message) => failed_run(db, emit, message),

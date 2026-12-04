@@ -72,7 +72,7 @@ export function closeTab(id: string): void {
   if (rest.length === 0) return;
   const index = tabs.findIndex((t) => t.id === id);
   // The trace belongs to the tab that was run: closing the tab kills the run and deletes the trace (TDD 5.3).
-  if (get().run?.entryTab === id || get().starting === id) void discardTrace();
+  dropLaunchOf(id);
   set({
     tabs: rest,
     activeId: activeId === id ? (rest[Math.max(0, index - 1)]?.id ?? "") : activeId,
@@ -169,13 +169,13 @@ const saving = new Map<string, Promise<string | null>>();
  * Saves a tab, asking for a path when it has none. Returns the path, or null if cancelled or failed.
  * A file that changed on disk since the app read it is not overwritten unless `overwrite`: the conflict dialog opens.
  */
-export function saveTab(id: string, forceDialog = false, overwrite = false): Promise<string | null> {
-  const next = (saving.get(id) ?? Promise.resolve(null)).then(() => write(id, forceDialog, overwrite));
+export function saveTab(id: string, forceDialog = false, overwrite = false, live: () => boolean = () => true): Promise<string | null> {
+  const next = (saving.get(id) ?? Promise.resolve(null)).then(() => write(id, forceDialog, overwrite, live));
   saving.set(id, next);
   return next;
 }
 
-async function write(id: string, forceDialog: boolean, overwrite: boolean): Promise<string | null> {
+async function write(id: string, forceDialog: boolean, overwrite: boolean, live: () => boolean): Promise<string | null> {
   try {
     requireTauri();
     const tab = get().tabs.find((t) => t.id === id);
@@ -189,10 +189,11 @@ async function write(id: string, forceDialog: boolean, overwrite: boolean): Prom
       try {
         onDisk = await readDisk(path);
       } catch (e) {
+        if (!live()) return null; // a launch that was cancelled or superseded reports nothing
         report(e);
         return holdForConflict(id);
       }
-      if (onDisk !== null && onDisk !== tab.disk) return holdForConflict(id);
+      if (onDisk !== null && onDisk !== tab.disk) return live() ? holdForConflict(id) : null;
     }
     //NOTE: the file can still change between this check and the write; the window is a few milliseconds.
     await writeTextFile(path, text);
@@ -235,7 +236,7 @@ export async function reloadTab(id: string): Promise<void> {
     // Cancelled, edited or saved elsewhere meanwhile: the text read no longer belongs here.
     if (gen !== reloadGen || !now || now.path !== path || now.rev !== rev) return;
     // The trace, or the launch still starting it, belongs to the text that was run: the new text does not match it (F6).
-    if (get().run?.entryTab === id || get().starting === id) void discardTrace();
+    dropLaunchOf(id);
     set((s) => ({ conflict: null, tabs: s.tabs.map((t) => (t.id === id ? { ...t, text, disk: text, dirty: false, rev: t.rev + 1 } : t)) }));
   } catch (e) {
     if (gen === reloadGen) report(e);
@@ -308,6 +309,8 @@ export function breakpointLines(): SourceLine[] {
 
 let states: StateStore | null = null;
 let epoch = 0;
+/** Names the Run that may still launch: every Run, Stop and discard starts a new one, so an older Run never starts after it. */
+let launching = 0;
 let navToken = 0;
 /** Per run: a refresh in flight, and whether another one was asked meanwhile. */
 const meta = { id: null as RunId | null, busy: false, dirty: false };
@@ -373,26 +376,33 @@ function onEvent(id: RunId, e: RunEvent): void {
 }
 
 /** The file a run needs on disk: saved, and not older or newer than the buffer. Null if the user must decide first. */
-async function prepareEntry(tab: Tab): Promise<string | null> {
-  if (tab.dirty || tab.path === null) return saveTab(tab.id);
+async function prepareEntry(tab: Tab, live: () => boolean): Promise<string | null> {
+  if (tab.dirty || tab.path === null) return saveTab(tab.id, false, false, live);
   // A clean tab is not rewritten: the file may have changed since it was read.
   let onDisk: string | null;
   try {
     onDisk = await readDisk(tab.path);
   } catch (e) {
     // Only a missing file is recreated; a file that cannot be read must not be overwritten without the user's say.
+    if (!live()) return null;
     report(e);
     return holdForConflict(tab.id);
   }
   if (onDisk === tab.disk) return tab.path;
-  if (onDisk === null) return saveTab(tab.id, false, true); // the file is gone: recreate it
-  return holdForConflict(tab.id);
+  if (onDisk === null) return saveTab(tab.id, false, true, live); // the file is gone: recreate it
+  return live() ? holdForConflict(tab.id) : null;
 }
 
 export async function run(): Promise<void> {
   const tab = activeTab(get());
   if (!tab) return;
-  let mine: number | null = null;
+  // The launch owns the tab from here: Stop and Esc work during the file preparation, and a newer Run replaces it.
+  // A launch that is still pending is superseded: Rust must not spawn it either.
+  if (get().starting !== null) void command("cancel_start", {}).catch(() => undefined);
+  const ticket = ++launching;
+  const live = (): boolean => ticket === launching;
+  set({ starting: tab.id });
+  let launched = false;
   let previous: RunId | undefined;
   // Closes the previous run once, whichever way the launch ends.
   const closePrevious = (): void => {
@@ -403,8 +413,8 @@ export async function run(): Promise<void> {
     let entry = tab.path ?? "";
     let source = tab.text;
     if (!isMock) {
-      const saved = await prepareEntry(tab);
-      if (!saved) return;
+      const saved = await prepareEntry(tab, live);
+      if (!saved || !live()) return;
       // NOTE: an edit typed while the save was pending leaves the tab dirty: nothing runs, the user presses Run again.
       const now = get().tabs.find((t) => t.id === tab.id);
       if (!now || now.dirty) return;
@@ -413,7 +423,6 @@ export async function run(): Promise<void> {
     }
     stopPlay();
     const launch = ++epoch;
-    mine = launch;
     states = null;
     navToken++;
     // The UI drops the previous run now, but Rust retires it only when start_run accepts the new one.
@@ -421,7 +430,7 @@ export async function run(): Promise<void> {
     set({ run: null, cur: null, snap: null, prev: null, timeline: null, layout: new Map(), selected: null, editWarning: false, error: null, starting: tab.id });
     // NOTE: interpreter discovery (F14) arrives with TDD step 5: until then the app environment runs everything.
     const interpreter = await command("get_app_interpreter", {});
-    if (launch !== epoch) return closePrevious();
+    if (launch !== epoch || !live()) return closePrevious();
     const cfg: RunConfig = {
       interpreter,
       entry,
@@ -439,13 +448,13 @@ export async function run(): Promise<void> {
     const early: RunEvent[] = [];
     const runId = await startRun(cfg, (e) => {
       if (launch !== epoch) return;
-      if (id === null) early.push(e);
-      else onEvent(id, e);
+      if (id !== null) onEvent(id, e);
+      else if (live()) early.push(e); // a superseded launch is closed when its reply comes
     }).catch((e: unknown) => {
       closePrevious();
       throw e;
     });
-    if (launch !== epoch) {
+    if (launch !== epoch || !live()) {
       // Cancelled while starting (Stop, tab closed, discard, newer Run): close the run it created. A newer run
       // already replaced it in Rust, which then rejects the id: nothing to do.
       void command("close_run", { runId }).catch(() => undefined);
@@ -454,21 +463,37 @@ export async function run(): Promise<void> {
     id = runId;
     const store = new StateStore(async (from, to) => command("get_steps", { runId, from, to }));
     states = store;
+    launched = true;
     set({ starting: null, run: { id, entryTab: tab.id, source, status: "running", steps: 0, done: null, raw: "", files: [], exceptions: [] } });
     for (const e of early) onEvent(id, e);
   } catch (e) {
     closePrevious();
-    if (mine === null || mine === epoch) {
-      if (mine !== null) set({ starting: null });
-      report(e);
-    }
+    if (live()) report(e);
+  } finally {
+    if (!launched && live()) set({ starting: null });
   }
+}
+
+/** Cancels the launch that is pending: its file preparation, or its start_run, whose answer is closed when it comes. */
+async function cancelLaunch(): Promise<void> {
+  launching++;
+  // The trace on screen belongs to an earlier launch whose events must go on: epoch moves only once the launch has cleared it.
+  if (get().run === null) epoch++;
+  set({ starting: null });
+  // Rust refuses a start that is still preparing its environment.
+  await command("cancel_start", {}).catch(() => undefined);
+}
+
+/** The entry tab goes away or changes under the run: its trace is dropped, or the launch that was about to produce one. */
+function dropLaunchOf(id: string): void {
+  if (get().run?.entryTab === id) void discardTrace();
+  else if (get().starting === id) void cancelLaunch();
 }
 
 export async function stop(): Promise<void> {
   const { run: current, starting } = get();
-  // Still starting: there is no run id yet, so cancel the launch itself.
-  if (starting !== null) return discardTrace();
+  // Still starting: there is no run id yet, so cancel the launch itself. A trace that is still shown stays.
+  if (starting !== null) return cancelLaunch();
   if (!current || !isLive(current)) return;
   stopPlay();
   try {
@@ -480,8 +505,9 @@ export async function stop(): Promise<void> {
 
 /** Drops the trace so the editor becomes writable (F6). */
 export async function discardTrace(): Promise<void> {
-  const { run: current } = get();
+  const { run: current, starting } = get();
   stopPlay();
+  if (starting !== null) void cancelLaunch();
   epoch++;
   states = null;
   navToken++;

@@ -42,6 +42,7 @@ export function backendFor(name: string, readable?: number): Backend {
     get_files: () => trace.getFiles(),
     get_app_interpreter: () => "/app/python",
     stop_run: () => null,
+    cancel_start: () => null,
     close_run: () => null,
     send_input: () => null,
     continue_run: () => null,

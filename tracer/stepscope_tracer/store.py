@@ -17,7 +17,7 @@ CREATE TABLE calls(
   line INTEGER, start_step INTEGER, end_step INTEGER, ret TEXT);
 CREATE INDEX calls_parent ON calls(parent, id);
 CREATE TABLE exceptions(
-  step INTEGER, type TEXT, message TEXT, traceback TEXT, caught INTEGER);
+  step INTEGER, type TEXT, message TEXT, traceback TEXT, caught INTEGER, origin INTEGER);
 """
 
 # Buffer name -> statement. Order matters: calls are inserted before they are ended.
@@ -27,7 +27,7 @@ WRITES = (
     ("output", "INSERT INTO output VALUES (?,?,?)"),
     ("calls", "INSERT INTO calls VALUES (?,?,?,?,?,?,NULL,NULL)"),
     ("call_ends", "UPDATE calls SET end_step=?, ret=? WHERE id=?"),
-    ("exceptions", "INSERT INTO exceptions(rowid, step, type, message, traceback, caught) VALUES (?,?,?,?,?,0)"),
+    ("exceptions", "INSERT INTO exceptions(rowid, step, type, message, traceback, caught, origin) VALUES (?,?,?,?,?,0,?)"),
     ("caught_updates", "UPDATE exceptions SET caught=? WHERE rowid=?"),
 )
 
@@ -92,12 +92,17 @@ class Store:
         with self.lock:
             self.call_ends.append((end_step, ret, call_id))
 
-    def add_exception(self, step, type_name, message, traceback):
-        """Insert an uncaught-by-default row. Returns its id for set_caught."""
+    def add_exception(self, step, type_name, message, traceback, origin=None):
+        """Insert an uncaught-by-default row. Returns its id for set_caught.
+
+        origin: id of the first row of the same propagation (the one written where the exception
+        was raised). None for that first row: it is its own origin.
+        """
         with self.lock:
             self.exception_count += 1
-            self.exceptions.append((self.exception_count, step, type_name, clean(message), clean(traceback)))
-            return self.exception_count
+            row = self.exception_count
+            self.exceptions.append((row, step, type_name, clean(message), clean(traceback), origin or row))
+            return row
 
     def set_caught(self, row_ids, value):
         with self.lock:

@@ -1439,3 +1439,119 @@ async fn stop_spares_a_process_whose_environment_only_contains_the_marker() {
     suffixed.kill().unwrap();
     suffixed.wait().unwrap();
 }
+
+/// A config for the app environment, whose first use creates the venv (a few seconds): the program
+/// writes `marker` when it runs.
+fn marker_config(h: &Harness, marker: &Path) -> stepscope_lib::runner::RunConfig {
+    let mut cfg = h.config(&format!("open({:?}, 'w').write('ran')\n", marker));
+    cfg.interpreter = h.runner.app_python().to_string_lossy().into_owned();
+    cfg
+}
+
+/// Returns once `python -m venv` has started creating the app environment (its folder exists), which goes
+/// on for seconds (ensurepip): what follows lands inside the preparation, not after it.
+async fn wait_for_env_creation(h: &Harness) {
+    let env = h.dir.path().join("env");
+    for _ in 0..600 {
+        if env.exists() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("the app environment was never created");
+}
+
+#[tokio::test]
+async fn a_start_cancelled_during_the_environment_preparation_never_spawns() {
+    let h = Harness::new();
+    let marker = h.dir.path().join("ran.txt");
+    let cancel = async {
+        wait_for_env_creation(&h).await;
+        h.runner.cancel_start();
+    };
+    let (started, ()) = tokio::join!(h.runner.start(marker_config(&h, &marker), |_| {}), cancel);
+    assert!(started.unwrap_err().contains("cancelled"));
+    assert!(h.runner.get(1).is_err());
+    // A program that had been spawned would have written by now.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(!marker.exists());
+}
+
+#[tokio::test]
+async fn an_older_start_never_replaces_a_newer_one() {
+    let h = Harness::new();
+    let (old_marker, new_marker) = (h.dir.path().join("old.txt"), h.dir.path().join("new.txt"));
+    let newer = async {
+        wait_for_env_creation(&h).await;
+        h.runner.start(marker_config(&h, &new_marker), |_| {}).await
+    };
+    let (older, newer) = tokio::join!(
+        h.runner.start(marker_config(&h, &old_marker), |_| {}),
+        newer
+    );
+    assert!(older.unwrap_err().contains("newer"));
+    let id = newer.unwrap();
+    wait_for_file(&new_marker).await;
+    assert!(h.runner.get(id).is_ok());
+    assert!(!old_marker.exists());
+}
+
+#[tokio::test]
+async fn a_cancel_with_no_start_pending_does_not_affect_later_starts() {
+    let h = Harness::new();
+    h.runner.cancel_start();
+    let (_, mut events) = h.run_source("x = 1\n").await;
+    assert_eq!(status_of(&events.done().await), "ok");
+}
+
+#[tokio::test]
+async fn cancelling_a_start_leaves_the_run_that_already_started() {
+    let h = Harness::new();
+    let (id, mut events) = h.run_source("x = 1\n").await;
+    h.runner.cancel_start();
+    assert_eq!(status_of(&events.done().await), "ok");
+    assert!(h.runner.get(id).is_ok());
+}
+
+#[tokio::test]
+async fn a_cancel_that_comes_right_before_the_spawn_still_refuses_the_start() {
+    let h = Harness::new();
+    let marker = h.dir.path().join("ran.txt");
+    let cfg = h.config(&format!("open({:?}, 'w').write('ran')\n", marker));
+    // The start waits at the gate, past every earlier check: only the check under the publication lock is left.
+    let gate = h.runner.launch_gate.lock().await;
+    let cancel = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        h.runner.cancel_start();
+        drop(gate);
+    };
+    let (started, ()) = tokio::join!(h.runner.start(cfg, |_| {}), cancel);
+    assert!(started.unwrap_err().contains("cancelled"));
+    assert!(h.runner.get(1).is_err());
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(!marker.exists());
+}
+
+#[tokio::test]
+async fn a_newer_start_that_arrives_right_before_the_spawn_refuses_the_older_one() {
+    let h = Harness::new();
+    let (old_marker, new_marker) = (h.dir.path().join("old.txt"), h.dir.path().join("new.txt"));
+    let marker = |m: &Path| h.config(&format!("open({:?}, 'w').write('ran')\n", m));
+    let (old_cfg, new_cfg) = (marker(&old_marker), marker(&new_marker));
+    let gate = h.runner.launch_gate.lock().await;
+    let newer = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let started = h.runner.start(new_cfg, |_| {});
+        let release = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            drop(gate);
+        };
+        tokio::join!(started, release).0
+    };
+    let (older, newer) = tokio::join!(h.runner.start(old_cfg, |_| {}), newer);
+    assert!(older.unwrap_err().contains("newer"));
+    let id = newer.unwrap();
+    wait_for_file(&new_marker).await;
+    assert!(h.runner.get(id).is_ok());
+    assert!(!old_marker.exists());
+}

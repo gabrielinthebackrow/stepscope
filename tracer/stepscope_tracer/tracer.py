@@ -505,7 +505,9 @@ class Tracer:
             if self._chain_reached():  # what left the callee: this exception propagated, the rest did not
                 absorbed = self._resolve_chain(exc)
             message = self._message(exc)
-            row = self.store.add_exception(self.n, viewers.name_of(t), message, traceback_text(tb, t, message))
+            # absorbed[0] is the row written where this exception was raised, whatever happened in between.
+            row = self.store.add_exception(self.n, viewers.name_of(t), message, traceback_text(tb, t, message),
+                                           absorbed[0] if absorbed else None)
             entry.rows = absorbed + [row]
             entry.exc = exc
             entry.handled = False
@@ -673,10 +675,12 @@ class Tracer:
         except Exception:
             text = traceback_text(tb, type(exc), self._message(exc))
         self.stack = []
-        self._resolve_chain(exc)  # what the frames raised and handled on the way is caught
+        # What the frames raised and handled on the way is caught; the rows kept are this exception's.
+        raised = self._resolve_chain(exc)
         self.stack = [self.main]
         self._record(EV_UNCAUGHT)
-        self.store.add_exception(self.n - 1, viewers.name_of(type(exc)), self._message(exc), text)
+        self.store.add_exception(self.n - 1, viewers.name_of(type(exc)), self._message(exc), text,
+                                 raised[0] if raised else None)
         self.output(2, text)  # not sys.stderr: the program may have replaced it
         self.finish("exception")
 

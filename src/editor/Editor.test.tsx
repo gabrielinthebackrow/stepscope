@@ -235,6 +235,19 @@ describe("exceptions (F38)", () => {
     ]);
   });
 
+  test("a caught exception between the rows of the uncaught one does not move its origin to the caller", async () => {
+    await startFixtureRun("exception");
+    // The fixture's uncaught IndexError has rows at steps 15, 17 and 19 (origin 15, line 2). A ValueError caught in a
+    // cleanup block of the frame in between writes its own row, which an origin guessed from adjacent rows would trip on.
+    const rows = useApp.getState().run?.exceptions ?? [];
+    const cleanup = { step: 16, type: "ValueError", message: "cleanup", traceback: "", caught: true, origin: 16 };
+    const at = rows.findIndex((r) => r.step === 17);
+    useApp.setState((s) => ({ run: s.run && { ...s.run, exceptions: [...rows.slice(0, at), cleanup, ...rows.slice(at)] } }));
+    await mount();
+    await vi.waitFor(() => expect(fake.markers.length).toBeGreaterThan(0));
+    expect(fake.markers).toEqual([expect.objectContaining({ startLineNumber: 2, message: "IndexError: list index out of range" })]);
+  });
+
   test("the lookup of the uncaught line that fails after the run was discarded is not reported", async () => {
     await startFixtureRun("exception");
     const origin = 15; // first row of the uncaught IndexError in the fixture

@@ -128,6 +128,7 @@ export const EXCEPTION_ROW: KeyTable<ExceptionRow> = {
   message: "required",
   traceback: "required",
   caught: "required",
+  origin: "required",
 };
 export const OUTPUT_CHUNK: KeyTable<OutputChunk> = {
   step: "required",

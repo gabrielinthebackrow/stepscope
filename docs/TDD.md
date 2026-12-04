@@ -198,7 +198,7 @@ CREATE TABLE calls(
   line INTEGER, start_step INTEGER, end_step INTEGER, ret TEXT);
 CREATE INDEX calls_parent ON calls(parent, id);
 CREATE TABLE exceptions(
-  step INTEGER, type TEXT, message TEXT, traceback TEXT, caught INTEGER);
+  step INTEGER, type TEXT, message TEXT, traceback TEXT, caught INTEGER, origin INTEGER);
 ```
 
 Formato di `steps.data` (JSON compresso con zlib):
@@ -238,7 +238,8 @@ Con `--limit 0` non c'e' soglia.
 | `get_timeline(id, buckets, breakpoints?)` | Per ogni bucket: profondita' massima, flag di eccezione, output e chiamata, e con `breakpoints` anche se una riga indicata vi e' eseguita. Un riepilogo per passo, tenuto per esecuzione e esteso solo con i passi nuovi |
 | `find_step(id, query)` | Ricerca: prossima o precedente esecuzione di una riga, prossimo breakpoint (insieme di righe), step over (`depth <= d`), step out (`depth < d`) |
 | `get_calls(id, parent, offset, limit)` | Albero delle chiamate caricato a richiesta |
-| `get_exceptions(id)` | Elenco delle eccezioni |
+| `get_exceptions(id)` | Elenco delle eccezioni, ogni riga con il passo `origin` in cui l'eccezione e' stata sollevata |
+| `cancel_start()` | Annulla gli `start_run` non ancora spawnati (Stop durante la preparazione del venv) |
 | `list_interpreters()` | Interprete dell'app, PATH (`python3`, `python`, `py -0p` su Windows), `.venv`/`venv` del progetto, ambienti conda (`conda env list --json`) |
 | `pip_list()` / `pip_install(name)` | Sull'ambiente dell'app, output in streaming sul Channel |
 
@@ -254,6 +255,7 @@ La lettura del database avviene su un pool di connessioni in sola lettura (WAL p
 
 - **Una sola esecuzione attiva per volta.** Una nuova esecuzione o la chiusura della scheda cancellano la traccia precedente.
 - **Pulizia**: all'avvio vengono cancellate le tracce rimaste in `runs/` da sessioni precedenti.
+- **Quit (macOS)**: la voce Quit del menu e Cmd+Q sono sostituite da una voce nostra (`quit`, `CmdOrCtrl+Q`) che chiede `Window::close` invece di `terminate:`: la finestra riceve `CloseRequested` e l'intercettazione delle schede non salvate (Salva tutto, Non salvare, Annulla) vale anche per Quit. Il Quit del Dock e la chiusura della sessione dell'OS restano fuori (known-issues).
 - **Chiusura dell'app**: kill del processo attivo e cancellazione delle tracce. Dopo la chiusura nessun `start_run` riesce, neppure uno gia' in preparazione.
 - **Stato unico**: il flag di chiusura e l'esecuzione corrente stanno sotto lo stesso lock. `close_run` verifica l'id e toglie l'esecuzione in un solo passo; processo e pubblicazione dell'esecuzione avvengono sotto lo stesso lock.
 - **Contenimento**: Linux, `killpg` piu' i processi con il tag `STEPSCOPE_RUN` nell'ambiente e i loro discendenti (anche con `start_new_session`). Windows: Job Object assegnato prima che il processo esegua (creato sospeso e ripreso dopo l'assegnazione); se il contenimento fallisce il processo e' ucciso e l'esecuzione termina con `error`. Altri Unix: solo il gruppo di processi.
@@ -281,11 +283,11 @@ La lettura del database avviene su un pool di connessioni in sola lettura (WAL p
   - I breakpoint seguono il testo: la posizione delle decorazioni di Monaco e' la fonte, e a ogni modifica il negozio le rilegge. Le decorazioni non crescono scrivendo ai loro bordi (`NeverGrowsWhenTypingAtEdges`, Invio a colonna 1 le sposta con il codice), e la sostituzione dell'intero testo (ricarica da disco, anche con l'editor in sola lettura) non e' un movimento: le righe restano com'erano, limitate al nuovo numero di righe, e i glifi sono ridisegnati da esse.
   - Il passo 0 mostrato al primo `progress` o `done` e' solo un ripiego: non sostituisce una navigazione esplicita in attesa o in caricamento (per esempio Ultimo passo).
   - Ricaricare da disco la scheda a cui appartiene una traccia scarta prima la traccia (F6: traccia e testo mostrano lo stesso programma).
-  - L'eccezione non catturata e' sottolineata dove e' stata sollevata (prima riga del gruppo di righe `exceptions` non catturate con lo stesso tipo e messaggio), non nella riga del chiamante dell'ultimo passo.
+  - L'eccezione non catturata e' sottolineata dove e' stata sollevata (il passo `origin` dell'ultima riga `exceptions`, scritto dal tracer: `origin` e' l'id della prima riga della stessa propagazione e Rust lo espone come passo), non nella riga del chiamante dell'ultimo passo, e senza dedurlo da righe vicine, tipo e messaggio.
 - **File e finestra** (`controller.ts`, `components/`):
   - Ogni scheda ricorda il testo letto o scritto per ultimo (`disk`) e un numero di revisione (`rev`). Un salvataggio azzera `dirty` solo se non ci sono state modifiche dopo il testo scritto, e i salvataggi di una scheda sono in serie.
   - Esegui non riscrive una scheda pulita, salvo per ricreare un file che non esiste piu'; se il file non si puo' leggere (per esempio permesso negato) l'errore viene mostrato e non si avvia nulla. Se il file su disco e' diverso da `disk`, o non e' leggibile, ne' Esegui ne' Salva lo sovrascrivono (la bozza resta): la finestra di conflitto offre Ricarica, Sovrascrivi, Salva con nome, Annulla. Una Ricarica ha un id e vale solo se non e' stata annullata e la scheda (id, percorso, revisione) e' ancora quella di quando e' partita la lettura.
-  - Un avvio in corso (`start_run` senza risposta) appartiene alla scheda del programma: Stop, chiusura della scheda o scarto lo annullano, e l'id che torna dopo viene chiuso con `close_run`. Esegui toglie la corsa precedente dall'interfaccia ma ne tiene l'id: se l'avvio viene annullato prima di `start_run`, o `start_run` fallisce, la chiude con `close_run`.
+  - Un avvio appartiene alla scheda del programma dal primo `await` di Esegui (lettura o salvataggio del file inclusi, con un token di annullamento): Stop, Esc, chiusura della scheda o scarto lo annullano, e un Esegui piu' vecchio non parte dopo uno piu' nuovo. Se `start_run` e' gia' partito, `cancel_start` lo fa rifiutare da Rust prima dello spawn (controllo atomico sotto lo stesso lock della pubblicazione, anche per un avvio superato da uno piu' nuovo), e l'id che torna dopo viene comunque chiuso con `close_run`. Esegui toglie la corsa precedente dall'interfaccia ma ne tiene l'id: se l'avvio viene annullato prima di `start_run`, o `start_run` fallisce, la chiude con `close_run`.
   - La chiusura della finestra con schede non salvate e' intercettata (`onCloseRequested`): Salva tutto, Non salvare o Annulla. Se un salvataggio fallisce la finestra resta aperta. Annulla revoca il tentativo di chiusura (anche per la X di una scheda): una scrittura gia' partita puo' finire, ma poi la finestra o la scheda non vengono chiuse. Un errore di `destroy` viene mostrato. Nella finestra di conflitto di una scheda modificata il focus iniziale e' su Annulla (Ricarica scarterebbe le modifiche). Serve il permesso `core:window:allow-destroy`.
   - Un file recente fuori da `$HOME` non e' piu' leggibile dopo il riavvio (il permesso del selettore dura una sessione): il selettore si riapre nella sua cartella.
   - Le finestre di dialogo sono modali (`Modal`): solo la piu' recente gestisce Esc e Tab (pila di modali), Esc annulla, Tab resta dentro, il resto dell'app e' `inert` e senza scorciatoie, il focus torna dov'era.

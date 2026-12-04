@@ -64,6 +64,9 @@ describe("exceptions and output", () => {
       expect([0, 1]).toContain(e.caught);
       expect(typeof e.step).toBe("number");
       for (const k of ["type", "message", "traceback"] as const) expect(typeof e[k]).toBe("string");
+      // The origin is the step of a row of the same exception, written at or before this one.
+      expect(fx.exceptions.some((o) => o.step === e.origin && o.type === e.type)).toBe(true);
+      expect(e.origin).toBeLessThanOrEqual(e.step);
     }
   });
 

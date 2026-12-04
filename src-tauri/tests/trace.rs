@@ -415,6 +415,48 @@ raise ValueError('final')
     assert_eq!(early, json!([]));
 }
 
+#[tokio::test]
+async fn exception_rows_carry_the_step_where_the_exception_was_raised() {
+    let h = Harness::new();
+    // A ValueError caught in the cleanup comes between the rows of the IndexError.
+    let source = "\
+def inner():
+    return [][1]
+def wrapper():
+    try:
+        inner()
+    finally:
+        try:
+            raise ValueError('cleanup')
+        except ValueError:
+            pass
+wrapper()
+";
+    let (run, _) = h.finished(source).await;
+    let n = run.readable();
+    let rows = serde_json::to_value(trace::get_exceptions(&run.db, n).unwrap()).unwrap();
+    let rows = rows.as_array().unwrap();
+    let kinds: Vec<_> = rows.iter().map(|r| r["type"].as_str().unwrap()).collect();
+    assert!(kinds
+        .windows(3)
+        .any(|w| w == ["IndexError", "ValueError", "IndexError"]));
+    let line_of = |step: u64| {
+        let batch = trace::get_steps(&run.db, n, step, step + 1).unwrap();
+        serde_json::to_value(batch).unwrap()["steps"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["line"]
+            .as_u64()
+            .unwrap()
+    };
+    for row in rows {
+        let line = line_of(row["origin"].as_u64().unwrap());
+        let expected = if row["type"] == "ValueError" { 8 } else { 2 };
+        assert_eq!(line, expected, "{row}");
+    }
+}
+
 #[test]
 fn bucket_boundaries_follow_the_floor_formula() {
     // Same arithmetic as docs/ipc.md: bucket i covers [floor(i*n/nb), floor((i+1)*n/nb)).

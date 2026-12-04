@@ -39,7 +39,7 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 
 ## Frontend phase
 
-- **Quit that is not a window close request (macOS).** The unsaved-tabs guard hooks `onCloseRequested`. The default macOS app menu's Quit item and Cmd+Q terminate the app through the platform without a close request (reviewer's reading of tauri 2.13 / muda 0.22 / tao 0.38, not run on a Mac), so dirty buffers would be dropped without the dialog. The fix is in Rust (a custom menu whose Quit closes the window, or `RunEvent::ExitRequested` with `prevent_exit` and a question to the frontend) and was outside the file-I/O round's `src-tauri` allowance. Linux and Windows are not affected.
+- **Quit paths that bypass the close request (macOS).** The Quit menu item and Cmd+Q are routed to the guarded window close (`on_menu_event`, `route_quit` in `src-tauri/src/lib.rs`), covered by unit tests of the routing on both sides. Not covered: Quit from the Dock icon menu and the OS logout or shutdown, which end the app through the platform. The routing was not run on a Mac (the menu is built there only; the Linux tests build the same replacement on a menu with a predefined Quit item).
 - **Window close guard and breakpoints are only unit tested.** The close-request handler and the dialog run against a mocked Tauri window, and the breakpoint tracking against a fake Monaco in the pane tests (the stickiness and change events are also tested against real Monaco in `src/editor/breakpoints.test.ts`). A real installed-app check (close with unsaved tabs, insert a line above a breakpoint) belongs to the E2E suite (TDD 10 step 8).
 - **Test gaps.** Not checked or asserted:
   - i18n template keys;
@@ -125,3 +125,11 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 - **Close has no sibling test.** `close_kills_the_run_and_deletes_its_trace` has no unrelated process with the marker inside another variable, although Close calls the same kill as Stop.
 - **No reads-after-failed-start test.** After a storage error with `readable == 0`, `get_files`, `get_calls`, `get_exceptions`, `get_output`, `find_step`, `get_timeline` and `get_steps` are not asserted against the `docs/ipc.md` rules in a Rust test (checked by hand only).
 - **No Rust test with the bundled tracer for a failed database creation.** A directory at `<runs>/<pid>/1.sqlite` makes the real tracer send `Error` ("the trace could not be written ...") and `done{error, steps:0}`, and `get_steps(0..1)` rejects. Checked by hand only. The tracer side is covered in `tracer/tests/test_protocol.py` with `RLIMIT_FSIZE`.
+
+## Cancelled launch, Quit routing and exception origin round
+
+- **`cancel_start` has no command-level refusal test.** `src-tauri/src/lib.rs` only checks that the command answers null and that a later `start_run` runs. Refusal of a pending start is tested on `Runner` (`tests/runner.rs`), because a command call blocks the test thread and a start cannot be held in flight through it.
+- **Menu event delivery is not tested.** The mock runtime's event proxy drops menu events, so no test shows that the listener registered by `configure` receives the Quit item's event. `on_menu_event`, `route_quit`, the wiring of the menu and the build of `guarded_default_menu` are tested separately. The text match of `route_quit` (`Quit` after trimming `&`) against the real macOS menu is not.
+- **Environment preparation tests wait for the venv folder.** The start and cancel tests in `tests/runner.rs` act once `python -m venv` has created `env/`. It goes on for seconds after that, but there is no hook inside the preparation, so the exact point is not pinned.
+- **Origin of other re-raise forms is not tested.** `except E as e: raise e`, and an exception passing through a generator or a `with` block, have no `origins()` test. The intended origin for them is not specified yet (the line of the first raise, or of the re-raise).
+

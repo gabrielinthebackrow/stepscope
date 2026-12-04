@@ -82,8 +82,10 @@ class Trace:
         return [dict(zip(cols, r)) for r in self.db.execute("SELECT %s FROM calls ORDER BY id" % ",".join(cols))]
 
     def exceptions(self):
-        cols = ("step", "type", "message", "traceback", "caught")
-        q = "SELECT %s FROM exceptions ORDER BY rowid" % ",".join(cols)
+        cols = ("step", "type", "message", "traceback", "caught", "origin")
+        # `origin` is stored as the id of the first row of the propagation; the step is what is exposed.
+        q = ("SELECT e.step, e.type, e.message, e.traceback, e.caught, o.step FROM exceptions e "
+             "JOIN exceptions o ON o.rowid = e.origin ORDER BY e.rowid")
         return [dict(zip(cols, r)) for r in self.db.execute(q)]
 
     def files(self):

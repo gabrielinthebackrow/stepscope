@@ -261,7 +261,7 @@ def test_database_schema(trace_run):
         "steps": ["idx", "event", "file_id", "line", "depth", "call_id", "keyframe", "data"],
         "output": ["step", "stream", "text"],
         "calls": ["id", "parent", "func", "file_id", "line", "start_step", "end_step", "ret"],
-        "exceptions": ["step", "type", "message", "traceback", "caught"],
+        "exceptions": ["step", "type", "message", "traceback", "caught", "origin"],
     }
     names = db.execute("SELECT name FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%'")
     indexes = {name: [c[2] for c in db.execute("PRAGMA index_info(%s)" % name)] for (name,) in names.fetchall()}

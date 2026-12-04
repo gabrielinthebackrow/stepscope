@@ -291,6 +291,8 @@ export interface ExceptionRow {
    * True if caught in or above the frame of this row. Can change until `done`.
    */
   caught: boolean;
+  /** Step where the exception was raised: the same for every row of one propagation, in any order of the rows. */
+  origin: number;
 }
 
 export interface OutputChunk {
@@ -385,6 +387,8 @@ export type RunEvent =
 export interface Commands {
   start_run: { args: { cfg: RunConfig; onEvent: Channel<RunEvent> }; result: RunId };
   stop_run: { args: { runId: RunId }; result: null };
+  /** Refuses every `start_run` that arrived before this call and has not spawned its process yet. */
+  cancel_start: { args: Record<never, never>; result: null };
   /** Kills the run and deletes its trace: the run id is invalid afterwards. */
   close_run: { args: { runId: RunId }; result: null };
   /** `null` means EOF. */

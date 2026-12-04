@@ -17,16 +17,10 @@ interface Mounted {
   monaco: typeof Monaco;
 }
 
-/**
- * Step where the uncaught exception was raised: the first row of the unbroken run of uncaught rows that end the
- * run with the same type and message (one row per frame it passed through, docs/ipc.md). Null until the final row exists.
- */
+/** Step where the uncaught exception was raised: the origin that its final row carries (docs/ipc.md). Null until that row exists. */
 function originStep(rows: ExceptionRow[], lastStep: number): number | null {
   const last = rows.at(-1);
-  if (!last || last.caught || last.step !== lastStep) return null;
-  let i = rows.length - 1;
-  for (let p = rows[i - 1]; p && !p.caught && p.type === last.type && p.message === last.message; p = rows[i - 1]) i--;
-  return rows[i]?.step ?? null;
+  return last && !last.caught && last.step === lastStep ? last.origin : null;
 }
 
 /** A line to underline: the uncaught exception, or the exception of the current step. */

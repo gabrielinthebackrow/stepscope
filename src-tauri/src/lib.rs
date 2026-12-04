@@ -36,6 +36,13 @@ async fn stop_run(runner: State<'_, Runner>, run_id: u64) -> Res<()> {
     Ok(())
 }
 
+/// Stop or discard of a launch that has not spawned yet: the pending `start_run` is refused.
+#[tauri::command]
+async fn cancel_start(runner: State<'_, Runner>) -> Res<()> {
+    runner.cancel_start();
+    Ok(())
+}
+
 /// Closing the tab: kills the run and deletes its trace.
 #[tauri::command]
 async fn close_run(runner: State<'_, Runner>, run_id: u64) -> Res<()> {
@@ -147,12 +154,53 @@ fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: &tauri::RunEvent) {
     }
 }
 
+/// Id of the Quit menu item that replaces the platform's own.
+const QUIT_ID: &str = "quit";
+/// Its accelerator: Cmd+Q on macOS, Ctrl+Q elsewhere. Checking the key itself needs a Mac.
+const QUIT_ACCELERATOR: &str = "CmdOrCtrl+Q";
+
+/// Quit (the menu item and Cmd+Q) asks the window to close, which the frontend guards against
+/// losing unsaved tabs. The platform's own Quit (macOS `terminate:`) ends the app without a
+/// close request.
+fn on_menu_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
+    if id == QUIT_ID {
+        for window in app.webview_windows().values() {
+            if let Err(e) = window.close() {
+                eprintln!("cannot ask the window to close: {e}");
+            }
+        }
+    }
+}
+
+/// Replaces the predefined Quit item of the menu (in whichever submenu it is) with an item of
+/// ours, at the same place and with the same accelerator.
+fn route_quit<R: Runtime>(app: &AppHandle<R>, menu: &tauri::menu::Menu<R>) -> tauri::Result<()> {
+    use tauri::menu::{MenuItem, MenuItemKind};
+    for kind in menu.items()? {
+        let MenuItemKind::Submenu(submenu) = kind else {
+            continue;
+        };
+        for (at, item) in submenu.items()?.into_iter().enumerate() {
+            // The text is "Quit" or, with a mnemonic, "&Quit".
+            if matches!(&item, MenuItemKind::Predefined(p) if p.text()?.trim_start_matches('&').starts_with("Quit"))
+            {
+                let text = format!("Quit {}", app.package_info().name);
+                let ours = MenuItem::with_id(app, QUIT_ID, text, true, Some(QUIT_ACCELERATOR))?;
+                submenu.remove(&item)?;
+                submenu.insert(&ours, at)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The command list, shared by the app and the tests so they cannot drift apart.
 fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         get_app_interpreter,
         start_run,
         stop_run,
+        cancel_start,
         close_run,
         send_input,
         continue_run,
@@ -166,8 +214,30 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
     ]
 }
 
+type MenuFn<R> = fn(&AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>>;
+
+/// The platform's default menu, with its Quit item routed to the guarded close.
+fn guarded_default_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
+    let menu = tauri::menu::Menu::default(app)?;
+    route_quit(app, &menu)?;
+    Ok(menu)
+}
+
+/// The menu wiring of the app, shared by the app and the tests: `menu` replaces the default one and
+/// every menu event goes to `on_menu_event`.
+fn configure<R: Runtime>(builder: tauri::Builder<R>, menu: Option<MenuFn<R>>) -> tauri::Builder<R> {
+    let builder = match menu {
+        Some(menu) => builder.menu(menu),
+        None => builder,
+    };
+    builder.on_menu_event(|app, event| on_menu_event(app, event.id().as_ref()))
+}
+
 pub fn run() {
-    let app = tauri::Builder::default()
+    // The default menu exists on macOS only: its Quit item must not end the app unasked. Other
+    // platforms have no menu, and must not get one.
+    let guarded = cfg!(target_os = "macos").then_some(guarded_default_menu as MenuFn<tauri::Wry>);
+    let app = configure(tauri::Builder::default(), guarded)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_store::Builder::new().build())
@@ -406,7 +476,7 @@ mod tests {
             .filter(|l| l.starts_with("  ") && !l.starts_with("   "))
             .filter_map(|l| l.trim().split_once(": {").map(|(name, _)| name))
             .collect();
-        assert_eq!(names.len(), 13, "{names:?}");
+        assert_eq!(names.len(), 14, "{names:?}");
         let (_app, w, _rx) = build_app(None);
         for name in names {
             let err = call(&w, name, json!({})).err().map(|e| e.to_string());
@@ -415,6 +485,21 @@ mod tests {
                 "{name} is not registered"
             );
         }
+    }
+
+    #[test]
+    fn cancel_start_answers_null_and_does_not_refuse_later_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_app, w, rx) = build_app(Some(new_runner(dir.path())));
+        assert_eq!(call(&w, "cancel_start", json!({})), Ok(Value::Null));
+        let cfg = cfg_json(dir.path(), "x = 1\n");
+        let id = call(
+            &w,
+            "start_run",
+            json!({"cfg": cfg, "onEvent": "__CHANNEL__:7"}),
+        );
+        assert_eq!(id, Ok(json!(1)));
+        assert_eq!(events_until_done(&rx).last().unwrap()["status"], "ok");
     }
 
     #[test]
@@ -703,5 +788,110 @@ mod tests {
         on_run_event(app.handle(), &tauri::RunEvent::Exit);
         wait_until("tracer killed", || !tree::process_alive(pid));
         assert!(!own.exists());
+    }
+
+    #[test]
+    fn the_quit_menu_item_requests_a_window_close_instead_of_exiting() {
+        use std::sync::{Arc, Mutex};
+        use tauri::{RunEvent, WindowEvent};
+
+        let app = mock_builder().build(mock_context(noop_assets())).unwrap();
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        // The mock runtime handles window messages only inside its loop: the menu event comes once
+        // the loop runs. The frontend's guard (App.tsx) answers a close request; here the callback
+        // keeps the window, notes the request and then destroys the window to end the loop.
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let seen = log.clone();
+        app.run(move |app, event| match event {
+            RunEvent::Ready => on_menu_event(app, QUIT_ID),
+            RunEvent::WindowEvent {
+                event: WindowEvent::CloseRequested { api, .. },
+                ..
+            } => {
+                api.prevent_close();
+                seen.lock().unwrap().push("close requested");
+                window.destroy().unwrap();
+            }
+            RunEvent::ExitRequested { code, .. } => {
+                seen.lock().unwrap().push(if code.is_some() {
+                    "exit asked"
+                } else {
+                    "last window gone"
+                });
+            }
+            _ => {}
+        });
+        assert_eq!(
+            *log.lock().unwrap(),
+            ["close requested", "last window gone"]
+        );
+    }
+
+    #[test]
+    fn the_app_configuration_installs_the_menu_with_our_quit_item() {
+        use tauri::menu::{Menu, MenuItemKind, PredefinedMenuItem, Submenu};
+
+        // A menu laid out like the macOS one, whose default cannot be built here.
+        fn mac_like<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+            let quit = PredefinedMenuItem::quit(app, None)?;
+            let menu = Menu::with_items(app, &[&Submenu::with_items(app, "App", true, &[&quit])?])?;
+            route_quit(app, &menu)?;
+            Ok(menu)
+        }
+        let app = configure(mock_builder(), Some(mac_like))
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let menu = app
+            .handle()
+            .menu()
+            .expect("the configuration sets the app menu");
+        let MenuItemKind::Submenu(submenu) = menu.items().unwrap().remove(0) else {
+            panic!("no app submenu");
+        };
+        let items = submenu.items().unwrap();
+        assert!(
+            matches!(&items[..], [MenuItemKind::MenuItem(item)] if item.id().as_ref() == QUIT_ID)
+        );
+        assert_eq!(QUIT_ACCELERATOR, "CmdOrCtrl+Q");
+        // NOTE: the mock runtime drops menu events (its event proxy does nothing), so that the registered
+        // listener receives them is not tested here; `on_menu_event` is tested directly.
+    }
+
+    #[test]
+    fn the_guarded_default_menu_builds() {
+        let app = configure(mock_builder(), Some(guarded_default_menu))
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        assert!(app.handle().menu().is_some());
+    }
+
+    #[test]
+    fn route_quit_replaces_the_predefined_quit_item_with_ours() {
+        use tauri::menu::{Menu, MenuItemKind, PredefinedMenuItem, Submenu};
+
+        let app = mock_builder().build(mock_context(noop_assets())).unwrap();
+        let handle = app.handle();
+        let quit = PredefinedMenuItem::quit(handle, None).unwrap();
+        let app_menu = Submenu::with_items(
+            handle,
+            "App",
+            true,
+            &[&PredefinedMenuItem::hide(handle, None).unwrap(), &quit],
+        )
+        .unwrap();
+        let menu = Menu::with_items(handle, &[&app_menu]).unwrap();
+        route_quit(handle, &menu).unwrap();
+        let items = app_menu.items().unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(matches!(&items[0], MenuItemKind::Predefined(_)));
+        match &items[1] {
+            MenuItemKind::MenuItem(item) => {
+                assert_eq!(item.id().as_ref(), QUIT_ID);
+                assert!(item.text().unwrap().starts_with("Quit"));
+            }
+            other => panic!("the last item is not ours: {:?}", other.id()),
+        }
     }
 }
