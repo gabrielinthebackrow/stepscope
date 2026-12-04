@@ -151,3 +151,23 @@ Minor findings of round 6, open:
 - Tests missing: sequence growth factor 1.5 and no growth room for dicts (`layout.ts` `span`); culling MARGIN (card 200 px outside is in the DOM, 400 px is not); cells between a parent and its arrow line stay reserved (`inColumn`); exact x of the own-column corridor; browser-check section 8 checks only the first cell of each attribute row.
 - `scripts/browser-check.mjs`: the retargeted-arrow N2 check (p95 9-14 ms against 16) is a single 100-step run; repeat and take the median.
 - Layout memory keeps one entry per object ever placed (200,000 objects about 80 MB); decide whether to bound it (see also the step 8 memory item above).
+
+## Phase C Rust and IPC: status and candidates
+
+Closed: C1 live refresh no longer sends the exception history (`get_exceptions_at`), C2 Close waits for a cancelled query, C3 no `done` after Close, C4 raw stderr decoding at chunk boundaries, C5 rejected start leaves no cache folder, C6 macOS detached children (documented, not testable here). All points closed.
+
+Minor findings:
+
+- **TDD schema drift.** The schema block in `docs/TDD.md:187-201` (section 4.7) lacks the `exceptions_step` index that `tracer/stepscope_tracer/store.py` now creates.
+- **Exception marker test coverage.** The Editor test "a caught exception between the rows of the uncaught one does not move its origin" was removed with `run.exceptions`. No frontend test mocks `get_exceptions_at` with an interleaved caught row (final step `{caught: false, origin: 15}` plus a caught row at 16, marker on line 2 with the IndexError message). The Rust origin test has no interleaved cleanup-block exception either, so that scenario is untested at every layer. No frontend test combines a long history with the selected-step and final-error markers.
+- **Marker and colour flicker.** `src/editor/Editor.tsx:154-177`: the current-step underline is drawn only after its `get_exceptions_at` reply, and not at all if the lookup rejects (before: at once, with the `editor.exception` text). `src/panels/Console.tsx:159-175,247`: new stderr spans are muted and italic for one round trip before turning red. Fix: draw with `text: null` while the reply is pending or failed.
+- **`errKey` cost.** `src/panels/Console.tsx:161-164` flatMaps every span of the window on each `lines` change, even with no stderr. The Console test "the page cache has a byte budget" went from about 14 s to about 16 s (timeout 20 s). Collect stderr steps only when some exist, or compute them in `buildLines`.
+- **Dead `get_exceptions` in controller tests.** `src/controller.test.tsx:182-188,215`: the `holdMeta` comment and filter and the test name still mention `get_exceptions`, which the refresh no longer sends.
+- **rustfmt drift.** `src-tauri/src/runner.rs:171-176` (from C2) and `src-tauri/tests/trace.rs` (from C1) fail `cargo fmt --check`. Format is not part of the gate.
+- **Timing-based tests.** `src-tauri/tests/runner.rs:1027-1029` (500 ms sleep before Close), `:1065-1094` (300 ms sleep, and it checks only `is_err()`, not the "app is closing" message) and the 20 ms write gaps in `stderr_text_matches_lossy_decoding_of_the_whole_stream` can pass without exercising the race or boundary on a loaded machine. They cannot fail falsely. Wait on an observable condition instead.
+- **known-issues wording.** `docs/known-issues.md:36` says that on macOS any orphan whose parent exited survives. Today an orphan still in the tracer's group is killed by `killpg`; only orphans outside the group survive, even after the planned fix.
+
+Candidates (outside the list):
+
+- **Final count read ignores the read guard.** `Run::end` (`src-tauri/src/runner.rs:230-234`) runs `trace::committed_steps` in `spawn_blocking` without the `reads` guard, so `retire` can delete the files under it, the C2 pattern. Harmless on Linux; on Windows deletion gives up after `CLEANUP_WAIT` and leaves the files for the next start. Bounded by the 5 s busy timeout; older than this phase.
+- **Stale test gap.** `docs/known-issues.md` "Test gaps" still lists `raw_output` UTF-8 decoding across 8 KB read boundaries as not asserted; C4 added `stderr_text_matches_lossy_decoding_of_the_whole_stream`. Remove or narrow that bullet.
