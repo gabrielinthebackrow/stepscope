@@ -1,5 +1,21 @@
 # Plan inputs for the next implementation steps
 
+## Method
+
+Applies to all Stepscope development from now on.
+
+1. **Closed list before starting.** Every phase starts from a fixed list of points, each with its acceptance test (it fails first, passes after the fix). The developer works one point at a time, in order.
+2. **Review limited to the list.** Reviewer and tests expert check only the points of the list and regressions caused by those changes. New problems outside the list do not block the phase: they are recorded here as candidates for a later phase (unless they are a crash, data loss or wrong state in an ordinary program).
+3. **Small tasks.** A point that does not close in 2 rounds is split into smaller sub-points, each with its own test, instead of more rounds on the same block.
+4. **Conflicting requirements.** If a problem keeps coming back in different forms because two PRD/TDD requirements conflict, stop and ask for a decision instead of chasing edge cases.
+5. **Save at every closed point** (small commits). A phase that does not pass is saved as WIP: on main if the gate passes, otherwise on a `wip/<phase>` branch, with its open findings written here first.
+6. **No PRD or TDD requirement changes without the user's approval.** Implementation details in the TDD may change.
+
+## Decisions
+
+- **Trees (graph view):** back to the original PRD/TDD (F34, TDD 6.2 as in commits 075cc4e and 6d566a8). Stability wins: arrows of a tree may pass over other cards, as in Python Tutor. The rule "chains and trees of instances cross no card" added in the Sol2 graph phase is removed from TDD 6.2 and known-issues. Still guaranteed: no overlapping cards, no arrows over other cards for linked lists and variables where this already works, rewind returns cards to their place, N2.
+- **N7** (AppImage about 160 MB) and **F29** (repr only for verified types): approved by the user as they are.
+
 Findings from the independent review of commit 8b9a8ab (gpt-6.2-sol) that belong to TDD section 10 steps not started yet. Each item: the problem, the evidence, and the proposed fix as reported.
 
 ## Step 4 (console input, step-limit resume, call tree, problems, multi-file)
