@@ -699,6 +699,33 @@ describe("arrows follow their dots (F25, review frontend#13)", () => {
     expect(inner).toMatch(/^M100\.5,50\.5 C/);
   });
 
+  test("D2: a jump between two steps where nothing changes still moves the arrow when the card was drawn with another width before", async () => {
+    // A value before the reference gets wider: the dot moves inside a card whose structure is the same, and the step
+    // before the target step is the same as the target (the jump does not come from a neighbour): nothing in the diff
+    // against the previous step says that the card is not what was drawn.
+    stub.world = { w: 800, h: 400 };
+    stub.rect = (el) => {
+      if (el.hasAttribute("data-to") && el.closest("[data-oid]")) {
+        const cell = el.closest(".viz-cell") as HTMLElement;
+        const before = [...(cell.parentElement as HTMLElement).querySelectorAll(".viz-cell")].slice(0, [...(cell.parentElement as HTMLElement).querySelectorAll(".viz-cell")].indexOf(cell));
+        return { x: 100 + 7 * before.reduce((n, c) => n + (c.textContent?.length ?? 0), 0), y: 50, width: 1, height: 1 };
+      }
+      if (el.hasAttribute("data-oid")) return { x: 400, y: 100, width: 82, height: 30 };
+      return null;
+    };
+    const wide = (text: string): State => at([{ v: text }, { r: 2 }]);
+    const { container } = showState(wide("a"));
+    await act(async () => undefined);
+    const start = (): number => {
+      const xs = [...container.querySelectorAll("path.arrow")].map((p) => Number(/^M([-\d.]+),/.exec(p.getAttribute("d") ?? "")?.[1])).filter((x) => x >= 100);
+      expect(xs).toHaveLength(1);
+      return xs[0] as number;
+    };
+    const narrow = start();
+    await act(async () => useApp.setState((s) => ({ prev: snap(wide("aaaaaaaa"), 19), snap: snap(wide("aaaaaaaa"), 20), cur: 20, seq: s.seq + 1 })));
+    expect(start()).toBeGreaterThan(narrow);
+  });
+
   test("an attribute that changes from a reference to None and back moves its arrow", async () => {
     place();
     const node = (left: Value, right: Value): State => ({
@@ -753,6 +780,98 @@ describe("arrows follow their dots (F25, review frontend#13)", () => {
     } finally {
       vi.stubGlobal("ResizeObserver", class { observe(): void {} disconnect(): void {} });
     }
+  });
+});
+
+describe("arrows of a linked list class with method cards, stepped from step 0 (D2: round-6 corridorOf)", () => {
+  // The browser-check scene 7b in jsdom: class cards with their method cards beside them, and 8 nodes that first appear
+  // through `self` in `__init__`, are stacked in the lane of the variables and are linked afterwards (F34). The geometry
+  // is the grid's: a card is the rectangle of its slot, a dot sits in the top left of its card.
+  const methods = ["__init__", "append", "prepend", "find", "remove", "show"];
+  const states = (): State[] => {
+    const node = (cls: string, attrs: Record<string, Value>): HeapObject => ({ k: "instance", cls, attrs });
+    const fn = (name: string, qualname: string): HeapObject => ({ k: "function", name, qualname, params: ["self"], line: 2 }) as HeapObject;
+    const base: State["heap"] = {
+      "1": { k: "class", name: "Node", bases: [], attrs: { __init__: { r: 100 } } },
+      "2": { k: "class", name: "LinkedList", bases: [], attrs: Object.fromEntries(methods.map((m, i) => [m, { r: 200 + i }])) },
+      "100": fn("__init__", "Node.__init__"),
+    };
+    methods.forEach((m, i) => (base[String(200 + i)] = fn(m, `LinkedList.${m}`)));
+    const heapOf = (n: number, linked: number): State["heap"] => {
+      const heap: State["heap"] = { ...base, "3": node("LinkedList", { head: linked > 0 ? { r: 4 } : { v: null } }) };
+      for (let i = 1; i <= n; i++) heap[String(3 + i)] = node("Node", { val: { v: i }, next: i < linked ? { r: 4 + i } : { v: null } });
+      return heap;
+    };
+    const mod = frame({ Node: { r: 1 }, LinkedList: { r: 2 }, ll: { r: 3 } });
+    const out: State[] = [{ frames: [mod], heap: heapOf(0, 0) }];
+    for (let i = 1; i <= 8; i++) {
+      out.push({ frames: [mod, frame({ self: { r: 3 + i } }, { fid: 2, name: "__init__" })], heap: heapOf(i, i - 1) });
+      out.push({ frames: [mod], heap: heapOf(i, i) });
+    }
+    return out;
+  };
+  type Rect = { x: number; y: number; width: number; height: number };
+  const cardOf = (c: HTMLElement | Element, oid: number): Rect => {
+    const slot = slotOf(oid);
+    const style = (c.querySelector<HTMLElement>(`[data-oid="${oid}"]`)?.parentElement as HTMLElement).style;
+    return { x: px(style.left), y: px(style.top), width: slot.w * UNIT_W - GAP_X, height: slot.h * UNIT_H - 12 };
+  };
+  /** Points of an arrow: the corners of an orthogonal route, or 40 samples of a Bezier. */
+  const points = (d: string): [number, number][] => {
+    const o = /^M(\S+),(\S+) H\S+ Q(\S+),\S+ \S+ V\S+ Q\S+ \S+,(\S+) H(\S+)$/.exec(d);
+    if (o) {
+      const [x1, y1, line, ty, x2] = o.slice(1).map(Number) as [number, number, number, number, number];
+      const out: [number, number][] = [];
+      for (let t = 0; t <= 1; t += 0.025) out.push([x1 + (line - x1) * t, y1], [line, y1 + (ty - y1) * t], [line + (x2 - line) * t, ty]);
+      return out;
+    }
+    const b = /^M(\S+),(\S+) C(\S+),(\S+) (\S+),(\S+) (\S+),(\S+)$/.exec(d);
+    if (!b) throw new Error(`unknown path ${d}`);
+    const [x0, y0, x1, y1, x2, y2, x3, y3] = b.slice(1).map(Number) as number[] as [number, number, number, number, number, number, number, number];
+    const out: [number, number][] = [];
+    for (let t = 0; t <= 1; t += 0.025) {
+      const u = 1 - t;
+      out.push([u ** 3 * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t ** 3 * x3, u ** 3 * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t ** 3 * y3]);
+    }
+    return out;
+  };
+
+  test("no arrow between instances or from a class runs over a card that is not its own, with the nodes stacked in the lane", async () => {
+    const all = states();
+    stub.world = { w: 1600, h: 1600 };
+    let root: HTMLElement | null = null;
+    stub.rect = (el) => {
+      const own = el.closest("[data-oid]");
+      if (el.hasAttribute("data-to") && own && root) {
+        const r = cardOf(root, Number((own as HTMLElement).dataset.oid));
+        return { x: r.x + 10, y: r.y + 10, width: 1, height: 1 };
+      }
+      return el.hasAttribute("data-oid") && root ? cardOf(root, Number((el as HTMLElement).dataset.oid)) : null;
+    };
+    const { container } = showState(all[0] as State);
+    root = container;
+    for (let i = 1; i < all.length; i++) await moveTo(all[i] as State, i + 1);
+    await act(async () => undefined);
+    expect([4, 5, 6, 7].map((o) => slotOf(o).col)).toEqual([0, 0, 0, 0]); // stacked in the lane of the variables (the rest in the next lane)
+    const dots = [...container.querySelectorAll<HTMLElement>("[data-to]")];
+    const arrows = [...container.querySelectorAll("path.arrow")].map((p) => p.getAttribute("d") ?? "");
+    expect(arrows).toHaveLength(dots.length);
+    let checked = 0;
+    dots.forEach((dot, i) => {
+      const from = Number(dot.closest<HTMLElement>("[data-oid]")?.dataset.oid);
+      if (!from) return; // an arrow from a variable
+      const to = Number(dot.dataset.to);
+      const bad = [...container.querySelectorAll<HTMLElement>("[data-oid]")]
+        .map((e) => Number(e.dataset.oid))
+        .filter((o) => {
+          if (o === from || o === to) return false;
+          const c = cardOf(container, o);
+          return points(arrows[i] ?? "").some(([x, y]) => x > c.x + 3 && x < c.x + c.width - 3 && y > c.y + 3 && y < c.y + c.height - 3);
+        });
+      expect(bad, `the arrow ${from} -> ${to} runs over cards ${bad.join(",")}`).toEqual([]);
+      checked++;
+    });
+    expect(checked).toBe(6 + 1 + 7 + 1); // LinkedList methods, Node.__init__, the 7 next arrows, head
   });
 });
 

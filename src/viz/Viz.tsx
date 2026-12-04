@@ -276,16 +276,19 @@ export function Viz() {
       const at = slots?.get(Number(oid));
       return `${oid}@${at?.row},${at?.col}>${where(obj)}`;
     });
-    // An object with references that changed is measured again: a value that gets wider moves the dots after it.
-    const moved = [...changes.objects].some((o) => {
-      const obj = snap.state.heap[String(o)];
-      return obj !== undefined && childRefs(obj).length > 0;
-    });
-    return `${refs.join(";")}|${cards.join(";")}|${moved ? seq : ""}`;
-  }, [snap, slots, changes, seq]);
+    return `${refs.join(";")}|${cards.join(";")}`;
+  }, [snap, slots]);
   useLayoutEffect(() => {
     measure();
   }, [measure, shape, selected, boxKey]);
+  // An object that is not the one drawn last, and has references, is measured again: a value that gets wider moves the dots
+  // after it. (Not "changed at this step": a jump does not come from the step before it in the trace.)
+  const drawn = useRef(heap);
+  useLayoutEffect(() => {
+    const old = drawn.current;
+    drawn.current = heap;
+    if (heap && old !== heap && Object.entries(heap).some(([oid, obj]) => old?.[oid] !== obj && childRefs(obj).length > 0)) measure();
+  }, [heap, measure]);
 
   // A resize observer follows the size of the cards and frames (one that grows moves the dots in it).
   useLayoutEffect(() => {
