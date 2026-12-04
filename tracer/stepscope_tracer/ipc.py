@@ -157,7 +157,12 @@ class Channel:
         # ctl_out is the private channel to Rust; fd 1 now goes to stderr.
         self.out = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
         os.dup2(2, 1)
-        self.inp = sys.stdin
+        # The control input is private too. Until raw stdin is supported (plan step 4) fd 0 is
+        # EOF (/dev/null) for the program, so open(0) and os.read(0, n) end and never read the protocol.
+        self.inp = os.fdopen(os.dup(0), "r", encoding="utf-8")
+        devnull = os.open(os.devnull, os.O_RDONLY)
+        os.dup2(devnull, 0)
+        os.close(devnull)
         self.send_lock = threading.Lock()
         # One thread reads stdin and routes: input replies by request id, continue to the
         # step-limit pause. So several threads in input() and a pause cannot take each other's replies.

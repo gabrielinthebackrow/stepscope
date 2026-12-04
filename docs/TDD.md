@@ -159,11 +159,12 @@ Effetto collaterale documentato: `__del__` e le callback dei weakref scattano co
 - **All'avvio**:
   - `ctl_out = os.fdopen(os.dup(1), "w")` diventa il canale verso Rust.
   - `os.dup2(2, 1)`: l'output scritto a basso livello sul descrittore 1 (estensioni C, `os.write(1, ...)`) finisce su stderr.
+  - `ctl_in = os.fdopen(os.dup(0), "r")` diventa il canale da Rust; `os.dup2(devnull, 0)` da' al programma il descrittore 0 a EOF (`/dev/null`) finche' lo stdin grezzo non e' supportato (passo 4). Il tracer legge solo `ctl_in`.
   - Rust inoltra stderr alla console come output grezzo, non legato a un passo.
 - **Output**: `sys.stdout` e `sys.stderr` sono sostituiti da scrittori che salvano ogni testo nella tabella `output` con il numero di passo corrente.
 - **Input**:
   - `builtins.input` e `sys.stdin` sono sostituiti. Una lettura scrive il prompt nell'output, invia `{"t":"input_request","prompt":...}` su `ctl_out` e resta in attesa di una riga JSON su stdin.
-  - Come l'`input()` nativo, `input()` svuota `sys.stdout` prima del prompt e prima della richiesta (anche uno stdout riassegnato), cosi' il testo va al passo dell'input. Le sostituzioni hanno `reconfigure()` senza effetto; `sys.stdout.fileno()` e `sys.stderr.fileno()` danno 1 e 2, mentre `sys.stdin.fileno()` (come `sys.stdin.buffer.fileno()` e `sys.__stdin__.fileno()`) solleva `io.UnsupportedOperation`: il descrittore 0 e' il canale di controllo da Rust e `sys.stdin` non lo rivela. Questa e' l'unica garanzia: `open(0)` e `os.read(0, n)` leggono direttamente il canale di controllo e non sono protetti (vedi known-issues).
+  - Come l'`input()` nativo, `input()` svuota `sys.stdout` prima del prompt e prima della richiesta (anche uno stdout riassegnato), cosi' il testo va al passo dell'input. Le sostituzioni hanno `reconfigure()` senza effetto; `sys.stdout.fileno()` e `sys.stderr.fileno()` danno 1 e 2, mentre `sys.stdin.fileno()` (come `sys.stdin.buffer.fileno()` e `sys.__stdin__.fileno()`) solleva `io.UnsupportedOperation`: il descrittore 0 e' a EOF (non e' il canale di controllo, che e' privato). `open(0)` e `os.read(0, n)` restituiscono subito vuoto senza bloccarsi e senza leggere il protocollo; i dati non arrivano al programma (vedi known-issues).
   - Prima dell'invio il database viene committato, cosi' la UI vede tutti i passi fino alla richiesta.
 - **Messaggi tracer -> Rust** (JSON lines):
   - `hello` (versione del protocollo, versione di Python)

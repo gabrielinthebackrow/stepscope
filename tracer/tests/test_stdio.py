@@ -291,3 +291,20 @@ def test_eof_leaves_the_buffered_data_readable_by_the_other_view(start):
     assert r.until("done")["status"] == "ok"
     assert len(input_requests(r)) == 2
     assert [o[2] for o in r.trace().output()] == ["one\n", "b''\n", "True\n"]
+
+
+def test_direct_reads_of_fd_zero_end_at_eof_and_leave_the_control_pipe_alone(start):
+    r = start("""
+        import os
+        print(repr(open(0, closefd=False).readline()))
+        print(os.read(0, 10))
+        print(input("name? "))
+    """)
+    first = r.next(timeout=10)
+    while first["t"] != "input_request":  # a blocked read never gets here: the pipe stays open
+        first = r.next(timeout=10)
+    assert first["prompt"] == "name? "
+    r.send({"t": "input", "id": first["id"], "value": "Ada"})
+    assert r.until("done")["status"] == "ok", r.stderr
+    assert [o[2] for o in r.trace().output()] == ["''\n", "b''\n", "name? ", "Ada\n"]
+    assert len(input_requests(r)) == 1
