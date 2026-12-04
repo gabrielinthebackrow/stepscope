@@ -7,7 +7,8 @@
 //      the browser, with a bounded DOM (frontend#12);
 //   4. a heap of 621 objects fits the window with every card inside it (frontend#13);
 //   5-6. an ordinary heap and a few small variables: whole cards, readable zoom, no overlap, no arrow over a card;
-//   7. linked lists and trees of instances: no overlap, no arrow over a card (but `cur` into a chain, deferred);
+//   7. linked lists and trees of instances: no overlap; no arrow over a card for lists (but `cur` into a chain, deferred),
+//      tree arrows may cross cards (D1);
 //   8. an opened attribute list is drawn over its neighbours;
 //   9. a card that moved to grow returns to its place at a step seen before.
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
@@ -539,7 +540,8 @@ try {
     await page.close();
   }
 
-  // 7. Linked lists and trees of instances: nothing overlaps and no arrow runs over a card that is not its own.
+  // 7. Linked lists and trees of instances: nothing overlaps; no arrow of a list runs over a card that is not its own
+  // (tree arrows may cross cards, D1: only their count is checked).
   // (Not covered, see docs/plan-next-steps.md step 8: an arrow from a variable into the middle of a chain still crosses
   // the nodes before it, and Fit shows these structures whole but small.)
   const treeJs = (depth) =>
@@ -567,12 +569,12 @@ try {
     ["a list of 3 instances (its item arrows stay Bezier curves, as before)", studentsJs, 4, 2],
     ["a linked list of 15 nodes", listJs(""), 15, 0],
     ["a linked list of 15 nodes with `cur` into the middle", listJs(", cur: { r: 8 }"), 16, 1],
-    ["a binary tree of depth 3 with a wide node", namedTreeJs(complete(7), wide(7, 3)), 7, 0],
-    ["a binary tree of depth 4 with a wide node", namedTreeJs(complete(15), wide(15, 3)), 15, 0],
-    ["a tree with a wide card under a node that has children", namedTreeJs([[2, 3, 6], [4, 7], [5], [], [], [], []], [1, 1, 1, 40, 1, 40, 40]), 7, 0],
-    ["a binary tree of depth 2", treeJs(2), 3, 0],
-    ["a binary tree of depth 3", treeJs(3), 7, 0],
-    ["a binary tree of depth 4", treeJs(4), 15, 0],
+    ["a binary tree of depth 3 with a wide node", namedTreeJs(complete(7), wide(7, 3)), 7, null],
+    ["a binary tree of depth 4 with a wide node", namedTreeJs(complete(15), wide(15, 3)), 15, null],
+    ["a tree with a wide card under a node that has children", namedTreeJs([[2, 3, 6], [4, 7], [5], [], [], [], []], [1, 1, 1, 40, 1, 40, 40]), 7, null],
+    ["a binary tree of depth 2", treeJs(2), 3, null],
+    ["a binary tree of depth 3", treeJs(3), 7, null],
+    ["a binary tree of depth 4", treeJs(4), 15, null],
   ]) {
     const page = await openState(browser, served.url, js);
     const o = await page.evaluate(overlaps);
@@ -584,7 +586,8 @@ try {
       const d = await page.evaluate(() => [...document.querySelectorAll("path.arrow")].map((p) => p.getAttribute("d")));
       check(d.every((x) => !/ H.* V/.test(x ?? "")), "no arrow of a list of instances is an orthogonal route");
     }
-    check(crossings.arrows === arrows && crossings.n <= allowed, `at most ${allowed} arrow(s) of ${what} run over a card that is not their own`);
+    check(crossings.arrows === arrows, `${what} has ${arrows} arrows`);
+    if (allowed !== null) check(crossings.n <= allowed, `at most ${allowed} arrow(s) of ${what} run over a card that is not their own`);
     await page.close();
   }
 
@@ -637,9 +640,9 @@ try {
          states.push({ frames: [mod], heap: heapOf(i, i) });
        }
        return { states };`;
-    for (const [what, js, cards, arrows] of [
+    for (const [what, js, cards, arrows, noCross = true] of [
       ["a linked list of 15 nodes built with n = Node(i); tail.next = n, stepped from step 0", listStates, 15, 15],
-      ["a binary tree of 7 names built by insert, stepped from step 0", bstStates, 7, 7],
+      ["a binary tree of 7 names built by insert, stepped from step 0", bstStates, 7, 7, false],
       ["a linked list class with method cards and 8 nodes appended through __init__, stepped from step 0", classListStates, 18, 18],
     ]) {
       const page = await openState(browser, served.url, js);
@@ -655,7 +658,8 @@ try {
       console.log(`     ${what}: ${o.cards} cards at ${o.zoom}, ${crossings.arrows} arrows, ${crossings.n} cross a card`);
       for (const d of crossings.bad ?? []) console.log(`       crossing: ${d}`);
       check(o.cards === cards && o.n === 0, `no two cards of ${what} overlap`);
-      check(crossings.arrows === arrows && crossings.n === 0, `no arrow of ${what} runs over a card that is not its own`);
+      check(crossings.arrows === arrows, `${what} has ${arrows} arrows`);
+      if (noCross) check(crossings.n === 0, `no arrow of ${what} runs over a card that is not its own`);
       await page.close();
     }
   }

@@ -11,5 +11,7 @@ export default defineConfig(({ mode }) => ({
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "./src") } },
   clearScreen: false,
   server: { port: 5173, strictPort: true, watch: { ignored: ["**/src-tauri/**"] } },
-  test: { environment: "jsdom", setupFiles: ["./src/test-setup.ts"] },
+  // The jsdom tests of big heaps take 2-4 s idle: under load the 5 s default times out, and the state a timed-out test
+  // leaves fails the tests after it (a cascade of unrelated failures).
+  test: { environment: "jsdom", setupFiles: ["./src/test-setup.ts"], testTimeout: 30_000 },
 }));

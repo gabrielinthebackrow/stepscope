@@ -43,7 +43,6 @@ const where = (obj: HeapObject): string => {
 
 const NO_OBJECTS = new Set<number>();
 
-/** The last layout made: a step that changes only variables (the same heap, the same objects they refer to) has the same one. */
 /** The same objects under the same oids (a keyframe copies the index, not the objects). */
 function sameHeap(a: State["heap"], b: State["heap"]): boolean {
   if (a === b) return true;
@@ -51,6 +50,7 @@ function sameHeap(a: State["heap"], b: State["heap"]): boolean {
   return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
 }
 
+/** The last layout made: a step that changes only variables (the same heap, the same objects they refer to) has the same one. */
 let lastLayout: { memory: Memory; heap: State["heap"]; roots: string; slots: Map<number, Slot> } | null = null;
 function layoutOf(state: State, memory: Memory): Map<number, Slot> {
   const roots = rootRefs(state).join(",");
@@ -198,9 +198,9 @@ export function Viz() {
     w.querySelectorAll("[data-oid]").forEach((b) => boxes.set((b as HTMLElement).dataset.oid ?? "", b));
     const key = useApp.getState().selected;
     const selKey = key ? `${key.fid}:${key.name}` : null;
-    // x of the vertical line of an orthogonal arrow between two cards of the grid: a line between grid columns that no card
-    // runs across between the rows of the two, with no card on the rows where the arrow leaves the source and enters the
-    // target between those cards and the line. The nearest such line to the source. None: the arrow stays a curve.
+    // x of the vertical line of an orthogonal arrow between two cards of the grid: the edge of one of the two cards that no
+    // card runs across between their rows, with no card on the rows where the arrow leaves the source and enters the target
+    // between those cards and the line. The nearest such line to the source. None: the arrow stays a curve (it may cross cards).
     const corridorOf = (a: number, b: number, x0: number): number | undefined => {
       const all = geometry.current.slots;
       const sa = all?.get(a);
@@ -210,21 +210,16 @@ export function Viz() {
       const bottom = Math.max(sa.row + sa.h, sb.row + 1);
       const near = [...all].filter(([o, s]) => o !== a && o !== b && s.row < bottom && s.row + s.h > top).map(([, s]) => s);
       if (near.length > 200) return undefined;
-      // On which side of a card a line is, and what is between them on the rows where the arrow touches that card.
-      const reaches = (card: typeof sa, r0: number, r1: number, line: number): boolean => {
+      // The line is outside the card, and no card is between them on the rows where the arrow touches that card.
+      const reaches = (card: typeof sa, r1: number, line: number): boolean => {
         const [lo, hi] = line >= card.col + card.w ? [card.col + card.w, line] : [line, card.col];
-        return near.every((s) => s.row >= r1 || s.row + s.h <= r0 || s.col >= hi || s.col + s.w <= lo);
+        return (line <= card.col || line >= card.col + card.w) && near.every((s) => s.row >= r1 || s.row + s.h <= card.row || s.col >= hi || s.col + s.w <= lo);
       };
-      const outside = (card: typeof sa, line: number): boolean => line >= card.col + card.w || line <= card.col;
       const clear = (line: number): boolean =>
-        outside(sa, line) &&
-        outside(sb, line) &&
-        near.every((s) => s.col >= line || s.col + s.w <= line) &&
-        reaches(sa, sa.row, sa.row + sa.h, line) &&
-        reaches(sb, sb.row, sb.row + 1, line);
-      const lines = new Set([sa.col, sa.col + sa.w, sb.col, sb.col + sb.w, ...near.flatMap((s) => [s.col, s.col + s.w])]);
+        near.every((s) => s.col >= line || s.col + s.w <= line) && reaches(sa, sa.row + sa.h, line) && reaches(sb, sb.row + 1, line);
+      const lines = [sa.col, sa.col + sa.w, sb.col, sb.col + sb.w];
       const away = (line: number): number => Math.min(Math.abs(line - sa.col), Math.abs(line - sa.col - sa.w));
-      const line = [...lines].sort((p, q) => away(p) - away(q) || q - p).find(clear);
+      const line = lines.sort((p, q) => away(p) - away(q) || q - p).find(clear);
       return line === undefined ? undefined : x0 + line * UNIT_W - GAP_X / 2;
     };
     const out: Arrow[] = [];

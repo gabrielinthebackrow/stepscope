@@ -113,14 +113,8 @@ export function rootRefs(state: State): Oid[] {
 export function layout(state: State, memory: Memory): Map<Oid, Slot> {
   const placed = new Map<Oid, Slot>();
   const used = new Set<number>(); // row * CELL_ROW + col of every cell taken
-  const crossed = new Set<number>(); // row * CELL_ROW + col of every line between col - 1 and col that a card runs across
-  // The lines that cards run across are only needed to route the arrows between instances and classes (`inColumn`).
-  const columns = Object.values(state.heap).some((o) => o.k === "instance" || o.k === "class");
-  const lines = new Map<number, number>(); // row * CELL_ROW + col -> arrows that run down the line between col - 1 and col
   const free = (s: Slot): boolean => {
-    for (let r = s.row; r < s.row + s.h; r++) {
-      for (let c = s.col; c < s.col + s.w; c++) if (used.has(r * CELL_ROW + c) || (c > s.col && lines.has(r * CELL_ROW + c))) return false;
-    }
+    for (let r = s.row; r < s.row + s.h; r++) for (let c = s.col; c < s.col + s.w; c++) if (used.has(r * CELL_ROW + c)) return false;
     return true;
   };
   const take = (s: Slot, on: boolean): void => {
@@ -128,10 +122,6 @@ export function layout(state: State, memory: Memory): Map<Oid, Slot> {
       for (let c = s.col; c < s.col + s.w; c++) {
         if (on) used.add(r * CELL_ROW + c);
         else used.delete(r * CELL_ROW + c);
-        if (columns && c > s.col) {
-          if (on) crossed.add(r * CELL_ROW + c);
-          else crossed.delete(r * CELL_ROW + c);
-        }
       }
     }
   };
@@ -198,59 +188,6 @@ export function layout(state: State, memory: Memory): Map<Oid, Slot> {
     if (at) take(at, true);
   }
 
-  /**
-   * Places what an instance or class `at` reaches in one column right of it, at the first free rows from its row down.
-   * Its arrows leave `at` sideways on the row of the dot, go down along the left edge of the child (TDD 6.2) and enter it.
-   * So no card may run across that line between the rows of `at` and the child, and the cells between `at` and the line
-   * on the rows of `at` must be empty. If a wider card of the parent's column runs across the line, the column moves
-   * right of it, while those cells stay empty. What is kept for the arrows of a child is kept free of other cards for the
-   * rest of the layout. With no such place the child goes next to `at`, below the others, and its arrow may cross a card.
-   */
-  const inColumn = (kids: Oid[], at: Slot): void => {
-    const base = at.col + at.w;
-    const bottom = at.row + at.h - 1;
-    const lineRows = (c: number, to: number, add: number): void => {
-      for (let r = at.row; r <= to; r++) lines.set(r * CELL_ROW + c, (lines.get(r * CELL_ROW + c) ?? 0) + add);
-    };
-    const emptyAt = (c: number): boolean => {
-      for (let r = at.row; r <= bottom; r++) if (used.has(r * CELL_ROW + c)) return false;
-      return true;
-    };
-    for (let c = base; c === base || emptyAt(c - 1); c++) {
-      const between = { row: at.row, col: base, w: c - base, h: bottom - at.row + 1 };
-      if (c > base) take(between, true);
-      const mine: [Oid, number][] = [];
-      for (const kid of kids) {
-        if (placed.has(kid)) continue;
-        const { w, h } = size(kid);
-        let checked = at.row - 1; // rows from at.row down to here do not have a card across the line
-        for (let r = at.row; ; r++) {
-          const to = Math.max(r, bottom);
-          for (; checked < to; checked++) if (crossed.has((checked + 1) * CELL_ROW + c)) break;
-          if (checked < to) break;
-          const slot = { row: r, col: c, w, h };
-          if (!free(slot)) continue;
-          put(kid, slot);
-          lineRows(c, to, 1);
-          mine.push([kid, to]);
-          break;
-        }
-      }
-      if (kids.every((k) => placed.has(k))) return;
-      for (const [kid, to] of mine) {
-        take(placed.get(kid) as Slot, false);
-        placed.delete(kid);
-        lineRows(c, to, -1);
-      }
-      if (c > base) take(between, false);
-    }
-    for (const kid of kids) {
-      if (placed.has(kid)) continue;
-      const { w, h } = size(kid);
-      put(kid, firstFree(w, h, at.row, base, base));
-    }
-  };
-
   const visited = new Set<Oid>();
   const walk = (start: Oid): void => {
     const stack = [start];
@@ -261,20 +198,18 @@ export function layout(state: State, memory: Memory): Map<Oid, Slot> {
       const at = placed.get(o);
       if (!obj || !at) continue;
       const children = childRefs(obj).filter((c) => state.heap[String(c)]);
+      // An instance or a class puts what it reaches in the column right of it (depth is the column, so a chain can pass
+      // COLS); a sequence or a dict, in the first free place after it. Each child looks from the place of the one before
+      // it (not from the parent): the cost is linear in the children.
       const column = obj.k === "instance" || obj.k === "class";
-      if (column) {
-        inColumn(children, at);
-      } else {
-        // Each item looks from the place of the one before it (not from the parent): the cost is linear in the items.
-        let row = at.row;
-        let col = at.col + at.w;
-        for (const c of children) {
-          if (placed.has(c)) continue;
-          const { w, h } = size(c);
-          const slot = put(c, firstFree(w, h, row, col));
-          row = slot.row;
-          col = slot.col;
-        }
+      let row = at.row;
+      let col = at.col + at.w;
+      for (const c of children) {
+        if (placed.has(c)) continue;
+        const { w, h } = size(c);
+        const slot = put(c, firstFree(w, h, row, col, column ? col : undefined));
+        row = slot.row;
+        col = slot.col;
       }
       stack.push(...children.reverse());
     }
