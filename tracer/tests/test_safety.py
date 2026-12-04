@@ -658,3 +658,69 @@ def test_a_syntax_error_in_an_imported_module_is_reported_with_its_message(trace
     assert row["type"] == "SyntaxError" and row["message"].startswith("invalid syntax (helper.py, line 1)")
     assert row["traceback"].endswith('  File "%s", line 1\n    x = = 1\n        ^\nSyntaxError: invalid syntax\n'
                                      % r.entry.replace("main.py", "helper.py"))
+
+
+def test_a_fraction_with_int_subclass_components_is_previewed_without_running_their_hooks(trace_run):
+    r = trace_run("""
+        from fractions import Fraction
+        hooks = []
+        class Loud(int):
+            def __str__(self):
+                hooks.append("str")
+                return "7"
+            def __repr__(self):
+                hooks.append("repr")
+                return "7"
+            def __format__(self, spec):
+                hooks.append("format")
+                return "7"
+        # one line: no step shows the fraction before its components are set (a Fraction is encoded once)
+        f = [setattr(o := Fraction.__new__(Fraction), "_numerator", Loud(3)), setattr(o, "_denominator", Loud(4)), o][2]
+        g = Fraction(1, 3)
+        a = 0
+        b = 0
+        print(hooks)
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert "".join(text for _, stream, text in r.trace().output() if stream == 1) == "[]\n"
+    s = r.state_at_line(17)
+    assert deref(s, var(s, "f")) == {"k": "opaque", "type": "fractions.Fraction", "repr": "<Fraction>", "attrs": {}}
+    assert deref(s, var(s, "g"))["repr"] == "Fraction(1, 3)"
+
+
+OSERROR_FIELDS = {
+    "filenames": ("FileNotFoundError(2, 'missing', Name(), 0, Name())", "[Errno 2] missing: <Name> -> <Name>"),
+    "errno": ("OSError(2, 'x')", "[Errno <Name>] x", "errno"),
+    "strerror": ("OSError(2, 'x')", "[Errno 2] <Name>", "strerror"),
+    "errno and a filename": ("OSError(2, 'x', Name())", "[Errno <Name>] x: <Name>", "errno"),
+}
+
+
+@pytest.mark.parametrize("hook", ["return 'x'", "raise KeyboardInterrupt"], ids=["returns", "interrupts"])
+@pytest.mark.parametrize("case", OSERROR_FIELDS.values(), ids=OSERROR_FIELDS.keys())
+def test_an_oserror_with_objects_in_its_fields_is_formatted_without_running_their_hooks(trace_run, hook, case):
+    make, message = case[:2]
+    assign = "e.%s = Name()" % case[2] if len(case) > 2 else "pass"
+    r = trace_run("""
+        hooks = []
+        class Name:
+            def __repr__(self):
+                hooks.append("repr")
+                %s
+            def __str__(self):
+                hooks.append("str")
+                %s
+            def __bool__(self):
+                hooks.append("bool")
+                %s
+        e = %s
+        %s
+        try:
+            raise e
+        except OSError:
+            handled = 1
+        print(hooks, handled)
+    """ % (hook, hook, hook, make, assign))
+    assert r.done["status"] == "ok", r.stderr
+    assert "".join(text for _, stream, text in r.trace().output() if stream == 1) == "[] 1\n"
+    assert r.trace().exceptions()[0]["message"] == message

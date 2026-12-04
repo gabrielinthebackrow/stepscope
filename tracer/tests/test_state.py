@@ -1396,3 +1396,55 @@ def test_function_qualnames(trace_run):
     last = t.state(t.count() - 1)
     assert deref(last, var(last, "f"))["qualname"] == "outer.<locals>.inner"
     assert deref(last, var(last, "m"))["qualname"] == "K.method"
+
+
+def test_an_ordereddict_shows_its_own_order_after_move_to_end(trace_run):
+    r = trace_run("""
+        from collections import OrderedDict
+        q = OrderedDict([("banana", 1), ("apple", 2), ("pear", 3)])
+        before = 0
+        q.move_to_end("banana")
+        after = 0
+        q.move_to_end("pear", last=False)
+        end = 0
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    order = {}
+    for line in (4, 6, 7):
+        s = r.state_at_line(line)
+        d = deref(s, var(s, "q"))
+        assert d["cls"] == "OrderedDict" and d["len"] == 3
+        order[line] = [[k["v"], v["v"]] for k, v in d["entries"]]
+    assert order[4] == [["banana", 1], ["apple", 2], ["pear", 3]]
+    assert order[6] == [["apple", 2], ["pear", 3], ["banana", 1]]
+    assert order[7] == [["pear", 3], ["apple", 2], ["banana", 1]]
+    assert var(r.state_at_line(4), "q") == var(r.state_at_line(7), "q")  # the same object
+
+
+def test_an_ordereddict_with_keys_that_run_hooks_is_not_iterated_and_claims_no_order(trace_run):
+    r = trace_run("""
+        from collections import OrderedDict
+        calls = []
+        class K:
+            def __init__(self, n):
+                self.n = n
+            def __hash__(self):
+                calls.append("hash")
+                return self.n
+            def __eq__(self, other):
+                calls.append("eq")
+                return self is other
+        a, b = K(1), K(2)
+        q = OrderedDict([(a, 1), (b, 2)])
+        q.move_to_end(a)
+        n0 = len(calls)
+        x = 1
+        y = 2
+        n1 = len(calls)
+        end = 0
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    s = r.state_at_line(19)
+    d = deref(s, var(s, "q"))
+    assert d["len"] == 2 and d["entries"] == []  # no order is claimed
+    assert var(s, "n0") == var(s, "n1") and var(s, "n0")["v"] > 0  # the snapshots called no hook

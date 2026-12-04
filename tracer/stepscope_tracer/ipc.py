@@ -71,31 +71,43 @@ class StdinBuffer(io.BufferedIOBase):
     def readable(self):
         return True
 
+    def _check(self, name):
+        if self.closed:
+            raise ValueError("%s of closed file" % name)
+
     def _take(self, n):
         stdin = self._stdin
         data, stdin._buf = stdin._buf[:n], stdin._buf[n:]
         return data
 
     def read(self, size=-1):
+        self._check("read")
         stdin = self._stdin
         while (size is None or size < 0 or len(stdin._buf) < size) and stdin._fill():
             pass
         return self._take(None if size is None or size < 0 else size)
 
     def read1(self, size=-1):
+        self._check("read")
         stdin = self._stdin
+        if size == 0:
+            return b""
         if not stdin._buf:
             stdin._fill()
         return self._take(None if size is None or size < 0 else size)
 
     def readline(self, size=-1):
+        self._check("readline")
         stdin = self._stdin
+        if size == 0:
+            return b""
         while b"\n" not in stdin._buf and stdin._fill():
             pass
         end = stdin._buf.find(b"\n") + 1 or len(stdin._buf)
         return self._take(end if size is None or size < 0 else min(end, size))
 
     def readinto(self, b):
+        self._check("readinto")
         data = self.read1(len(b))
         b[:len(data)] = data
         return len(data)
@@ -119,6 +131,14 @@ class Stdin(io.TextIOBase):
     def reconfigure(self, **kwargs):
         pass
 
+    def close(self):
+        super().close()
+        self.buffer.close()
+
+    def _check(self):
+        if self.closed or self.buffer.closed:
+            raise ValueError("I/O operation on closed file.")
+
     def _fill(self):
         if self._eof:
             return False
@@ -130,6 +150,9 @@ class Stdin(io.TextIOBase):
         return True
 
     def readline(self, size=-1):
+        self._check()
+        if size == 0:
+            return ""
         while b"\n" not in self._buf and self._fill():
             pass
         end = self._buf.find(b"\n") + 1 or len(self._buf)
@@ -140,6 +163,7 @@ class Stdin(io.TextIOBase):
         return line
 
     def read(self, size=-1):
+        self._check()
         if size is None or size < 0:
             while self._fill():
                 pass
@@ -157,7 +181,12 @@ class Channel:
         # ctl_out is the private channel to Rust; fd 1 now goes to stderr.
         self.out = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
         os.dup2(2, 1)
-        self.inp = sys.stdin
+        # The control input is private too. Until raw stdin is supported (plan step 4) fd 0 is
+        # EOF (/dev/null) for the program, so open(0) and os.read(0, n) end and never read the protocol.
+        self.inp = os.fdopen(os.dup(0), "r", encoding="utf-8")
+        devnull = os.open(os.devnull, os.O_RDONLY)
+        os.dup2(devnull, 0)
+        os.close(devnull)
         self.send_lock = threading.Lock()
         # One thread reads stdin and routes: input replies by request id, continue to the
         # step-limit pause. So several threads in input() and a pause cannot take each other's replies.

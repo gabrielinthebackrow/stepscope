@@ -291,3 +291,58 @@ def test_eof_leaves_the_buffered_data_readable_by_the_other_view(start):
     assert r.until("done")["status"] == "ok"
     assert len(input_requests(r)) == 2
     assert [o[2] for o in r.trace().output()] == ["one\n", "b''\n", "True\n"]
+
+
+def test_direct_reads_of_fd_zero_end_at_eof_and_leave_the_control_pipe_alone(start):
+    r = start("""
+        import os
+        print(repr(open(0, closefd=False).readline()))
+        print(os.read(0, 10))
+        print(input("name? "))
+    """)
+    first = r.next(timeout=10)
+    while first["t"] != "input_request":  # a blocked read never gets here: the pipe stays open
+        first = r.next(timeout=10)
+    assert first["prompt"] == "name? "
+    r.send({"t": "input", "id": first["id"], "value": "Ada"})
+    assert r.until("done")["status"] == "ok", r.stderr
+    assert [o[2] for o in r.trace().output()] == ["''\n", "b''\n", "name? ", "Ada\n"]
+    assert len(input_requests(r)) == 1
+
+
+def test_zero_size_reads_return_empty_without_asking_for_input(start):
+    r = start("""
+        import sys
+        print(repr(sys.stdin.readline(0)), repr(sys.stdin.read(0)))
+        print(sys.stdin.buffer.readline(0), sys.stdin.buffer.read(0), sys.stdin.buffer.read1(0),
+              sys.stdin.buffer.readinto(bytearray()))
+        print(input("name? "))
+        print(repr(sys.stdin.readline(0)), sys.stdin.buffer.read1(0))
+        print(sys.stdin.readline())
+    """)
+    first = r.until("input_request")  # the zero-size reads did not ask: this is the one of input()
+    assert first["prompt"] == "name? "
+    r.send({"t": "input", "id": first["id"], "value": "Ada"})
+    r.send({"t": "input", "id": first["id"] + 1, "value": "never"})
+    assert r.until("done")["status"] == "ok", r.stderr
+    assert len(input_requests(r)) == 2  # the second is for the last readline, once the buffer is empty
+    assert printed(r) == "'' ''\nb'' b'' b'' 0\nname? Ada\n'' b''\nnever\n\n"
+
+
+def test_reads_of_a_closed_stdin_raise_without_asking_for_input(trace_run):
+    r = trace_run("""
+        import sys
+        sys.stdin.close()
+        reads = [input, sys.stdin.readline, sys.stdin.read, sys.stdin.buffer.read,
+                 sys.stdin.buffer.readline, sys.stdin.buffer.read1, sys.stdin.readline]
+        for read in reads:
+            try:
+                read()
+            except ValueError as e:
+                print("ValueError", e)
+        print(sys.stdin.closed, sys.stdin.buffer.closed)
+    """, replies=["Ada"] * 8)
+    assert r.done["status"] == "ok", r.stderr
+    assert not input_requests(r)
+    closed, text = "ValueError I/O operation on closed file.\n", "ValueError %s of closed file\n"
+    assert printed(r) == closed * 3 + text % "read" + text % "readline" + text % "read" + closed + "True True\n"

@@ -107,7 +107,7 @@ Ogni evento registrato e' un passo:
 | `line` | prima dell'esecuzione di una riga | |
 | `return` | uscita dalla funzione | valore di ritorno |
 | `exception` | eccezione sollevata in un frame utente | tipo, messaggio |
-| `uncaught` | passo finale se il programma termina con un'eccezione | traceback completo, senza i frame del tracer, con la catena di cause e contesti e le righe sorgente. Si costruisce dai soli metadati incorporati di eccezioni e traceback (nessuna proprieta', `__str__` o hook del programma) e si scrive sul canale di cattura del tracer, non su `sys.stderr`: la diagnostica non puo' far perdere l'errore, i passi o `done` |
+| `uncaught` | passo finale se il programma termina con un'eccezione | traceback completo, senza i frame del tracer, con la catena di cause e contesti, le righe sorgente e, per un `ExceptionGroup` (3.11+, per esempio un `TaskGroup`), le sotto-eccezioni con il loro traceback (al piu' 10 per gruppo, 5 livelli, 50 in tutto; il resto e' contato). Si costruisce dai soli metadati incorporati di eccezioni e traceback (nessuna proprieta', `__str__` o hook del programma) e si scrive sul canale di cattura del tracer, non su `sys.stderr`: la diagnostica non puo' far perdere l'errore, i passi o `done` |
 
 La profondita' (`depth`) e' il numero di frame utente nello stack, frame globale incluso. Conta le chiamate: il frame di scope di modulo (i globali del modulo di una funzione che non e' quello di ingresso, mostrato sotto la funzione) compare in `frames` ma non in `depth`, e non e' una riga di `calls`.
 
@@ -159,11 +159,12 @@ Effetto collaterale documentato: `__del__` e le callback dei weakref scattano co
 - **All'avvio**:
   - `ctl_out = os.fdopen(os.dup(1), "w")` diventa il canale verso Rust.
   - `os.dup2(2, 1)`: l'output scritto a basso livello sul descrittore 1 (estensioni C, `os.write(1, ...)`) finisce su stderr.
+  - `ctl_in = os.fdopen(os.dup(0), "r")` diventa il canale da Rust; `os.dup2(devnull, 0)` da' al programma il descrittore 0 a EOF (`/dev/null`) finche' lo stdin grezzo non e' supportato (passo 4). Il tracer legge solo `ctl_in`.
   - Rust inoltra stderr alla console come output grezzo, non legato a un passo.
 - **Output**: `sys.stdout` e `sys.stderr` sono sostituiti da scrittori che salvano ogni testo nella tabella `output` con il numero di passo corrente.
 - **Input**:
   - `builtins.input` e `sys.stdin` sono sostituiti. Una lettura scrive il prompt nell'output, invia `{"t":"input_request","prompt":...}` su `ctl_out` e resta in attesa di una riga JSON su stdin.
-  - Come l'`input()` nativo, `input()` svuota `sys.stdout` prima del prompt e prima della richiesta (anche uno stdout riassegnato), cosi' il testo va al passo dell'input. Le sostituzioni hanno `reconfigure()` senza effetto; `sys.stdout.fileno()` e `sys.stderr.fileno()` danno 1 e 2, mentre `sys.stdin.fileno()` (come `sys.stdin.buffer.fileno()` e `sys.__stdin__.fileno()`) solleva `io.UnsupportedOperation`: il descrittore 0 e' il canale di controllo da Rust e `sys.stdin` non lo rivela. Questa e' l'unica garanzia: `open(0)` e `os.read(0, n)` leggono direttamente il canale di controllo e non sono protetti (vedi known-issues).
+  - Come l'`input()` nativo, `input()` svuota `sys.stdout` prima del prompt e prima della richiesta (anche uno stdout riassegnato), cosi' il testo va al passo dell'input. Le sostituzioni hanno `reconfigure()` senza effetto; `sys.stdout.fileno()` e `sys.stderr.fileno()` danno 1 e 2, mentre `sys.stdin.fileno()` (come `sys.stdin.buffer.fileno()` e `sys.__stdin__.fileno()`) solleva `io.UnsupportedOperation`: il descrittore 0 e' a EOF (non e' il canale di controllo, che e' privato). `open(0)` e `os.read(0, n)` restituiscono subito vuoto senza bloccarsi e senza leggere il protocollo; i dati non arrivano al programma (vedi known-issues).
   - Prima dell'invio il database viene committato, cosi' la UI vede tutti i passi fino alla richiesta.
 - **Messaggi tracer -> Rust** (JSON lines):
   - `hello` (versione del protocollo, versione di Python)

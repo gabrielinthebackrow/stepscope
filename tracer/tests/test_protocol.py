@@ -430,3 +430,20 @@ def test_a_failure_creating_the_database_is_a_storage_error_with_no_steps(start)
     assert storage["steps"] == 0 and storage["message"]
     assert done == {"t": "done", "status": "error", "steps": 0}
     assert "Traceback" not in r.stderr
+
+
+@pytest.mark.parametrize("hook", ["hooks.append('code')\n                return 3", "raise KeyboardInterrupt"],
+                         ids=["returns", "interrupts"])
+def test_a_system_exit_subclass_with_a_code_property_is_finished_without_running_it(trace_run, hook):
+    r = trace_run("""
+        hooks = []
+        class Quit(SystemExit):
+            @property
+            def code(self):
+                %s
+        import atexit
+        atexit.register(lambda: print(hooks))  # after the tracer has read the code
+        raise Quit(3)
+    """ % hook)
+    assert r.done == {"t": "done", "status": "ok", "steps": r.trace().count(), "exit_code": 3}, r.stderr
+    assert "".join(text for _, stream, text in r.trace().output() if stream == 1) == "[]\n"

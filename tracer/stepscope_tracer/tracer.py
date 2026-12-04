@@ -1,5 +1,6 @@
 """sys.settrace based tracer: filtering, events, steps, limit (TDD 4.2, 4.3, 4.8)."""
 import atexit
+import builtins
 import dis
 import inspect
 import linecache
@@ -10,6 +11,11 @@ import sys
 import threading
 import traceback
 import zlib
+
+try:
+    import ctypes
+except ImportError:  # no ctypes: every C level is charged, as before
+    ctypes = None
 
 from . import viewers
 from .encoder import NO_RET, Encoder
@@ -22,6 +28,14 @@ EXC_TRACEBACK = BaseException.__dict__["__traceback__"]
 EXC_CONTEXT = BaseException.__dict__["__context__"]
 EXC_CAUSE = BaseException.__dict__["__cause__"]
 EXC_SUPPRESS = BaseException.__dict__["__suppress_context__"]
+EXIT_CODE = SystemExit.__dict__["code"]  # not exc.code: a program property would run
+GROUP = getattr(builtins, "BaseExceptionGroup", None)  # 3.11+
+GROUP_MESSAGE = GROUP.__dict__["message"] if GROUP else None  # built-in descriptors: no program property runs
+GROUP_CHILDREN = GROUP.__dict__["exceptions"] if GROUP else None
+GROUP_SHOWN = 10  # sub-exceptions shown per group
+GROUP_DEPTH = 5  # nested groups shown
+GROUP_BUDGET = 50  # sub-exceptions shown in all
+OSERROR_FIELDS = {name: OSError.__dict__[name] for name in ("errno", "strerror", "filename", "filename2")}
 DIRECT_CAUSE = "\nThe above exception was the direct cause of the following exception:\n\n"
 DURING_HANDLING = "\nDuring handling of the above exception, another exception occurred:\n\n"
 PRIMITIVES = frozenset(id(t) for t in (type(None), bool, int, float, str))
@@ -46,11 +60,17 @@ def _ops(*names):
 # so does throw(), hence a generator frame only suspends if no exception arrived since its
 # last line (Entry.raised).
 RETURN_OPS = _ops("RETURN_VALUE", "RETURN_CONST")
+RAISE_OPS = _ops("RAISE_VARARGS", "RERAISE")
 SUSPEND_OPS = RETURN_OPS | _ops("YIELD_VALUE", "YIELD_FROM", "SEND", "RESUME", "LOAD_CONST")
 GENERATOR_FLAGS = (inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR
                    | inspect.CO_ITERABLE_COROUTINE)
 REARM_DEPTH = 100
+COUNT_C_CALLS = sys.version_info[:2] == (3, 11) and ctypes is not None
+BUILTIN_FUNCTION = type(len)
+METH_FASTCALL = 0x80  # the flags of a builtin function: VARARGS 1, NOARGS 4, O 8, FASTCALL 0x80, METHOD 0x200
+METH_CALLING = 0x1 | 0x4 | 0x8 | METH_FASTCALL | 0x200
 RECURSION_HEADROOM = 100
+PROFILE_ROOM = 10  # 3.11: interpreter levels that the profile hook needs below its limit
 PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__)) + os.sep
 DEFAULT_EXCLUDES = (".venv", "venv", "env", "site-packages", "__pycache__")
 
@@ -84,6 +104,21 @@ def brief(o):
     except ValueError:  # huge int
         s = "<int>"
     return s[:100]
+
+
+def uncounted(f):
+    """3.11: 1 if the interpreter does not count the call of builtin function f once specialized, else 0.
+
+    Only a METH_FASTCALL builtin (with or without keywords: sum, sorted, print) is called directly.
+    METH_O (any, all), METH_VARARGS (max, min, reduce) and the others keep their count.
+    The flags are read from the PyMethodDef of the PyCFunctionObject: the header, then m_ml.
+    """
+    if type(f) is not BUILTIN_FUNCTION:
+        return 0
+    size = ctypes.sizeof(ctypes.c_void_p)
+    ml = ctypes.c_void_p.from_address(id(f) + 2 * size).value
+    flags = ctypes.c_int.from_address(ml + 2 * size).value  # ml_name, ml_meth, ml_flags
+    return int(flags & METH_CALLING == METH_FASTCALL)
 
 
 def traceback_text(tb, t, message, source=False, extra=""):
@@ -247,6 +282,10 @@ class Tracer:
         real_set(self.max_depth + RECURSION_HEADROOM)
         self.call_depth = 0  # of the frame global_trace is looking at
         self.base = None  # before 3.12: the interpreter's depth minus the program's, in global_trace
+        self.rearm = False  # the profile hook turns tracing back on after an overflow
+        self.c_levels = 0  # 3.11: METH_FASTCALL builtin functions running, which the interpreter does not charge once specialized
+        if COUNT_C_CALLS:
+            sys.setprofile(self._profile)
         self.frames_below = None  # Python frames under the program's module frame (run.py)
 
         def setrecursionlimit(n):
@@ -294,8 +333,13 @@ class Tracer:
                 start = text.index("depth ") + 6
                 depth = int(text[start:text.index(":", start)])
             if self.base is None:
-                self.base = depth - 1
-            return depth - self.base
+                self.base = depth - 1 - self.c_levels
+            virtual = depth - self.base - self.c_levels
+            if COUNT_C_CALLS and depth > self.max_depth + RECURSION_HEADROOM - PROFILE_ROOM:
+                # The levels that are not charged took the interpreter to its own limit before the
+                # program's. Stop here: an overflow in the profile hook removes it and loses c_levels.
+                return max(virtual, self.max_depth + 1)
+            return virtual
         stack = self.stack
         top = stack[-1].frame if stack else None
         n = 0
@@ -347,7 +391,7 @@ class Tracer:
         if depth > self.max_depth:
             # The program reached its recursion limit. Raising from a trace function
             # switches tracing off, so the profile hook turns it back on.
-            sys.setprofile(self._rearm)
+            self._arm()
             raise RecursionError("maximum recursion depth exceeded")
         ok = self.user_cache.get(filename)
         if ok is None:
@@ -406,15 +450,26 @@ class Tracer:
         If CPython then switches tracing off, the profile hook re-arms it.
         """
         try:
-            sys.setprofile(self._rearm)
+            self._arm()
         except RecursionError:
             pass
 
-    def _rearm(self, frame, event, arg):
-        if sys.gettrace() is None:
-            sys.settrace(self.global_trace)
-        elif len(self.stack) < REARM_DEPTH:
-            sys.setprofile(None)
+    def _arm(self):
+        self.rearm = True
+        sys.setprofile(self._profile)
+
+    def _profile(self, frame, event, arg):
+        """3.11: count the builtin functions that run (c_levels). While armed: turn tracing back on."""
+        if COUNT_C_CALLS and event == "c_call":
+            self.c_levels += uncounted(arg)
+        elif COUNT_C_CALLS and (event == "c_return" or event == "c_exception"):
+            self.c_levels -= uncounted(arg)
+        elif self.rearm:
+            if sys.gettrace() is None:
+                sys.settrace(self.global_trace)
+            elif len(self.stack) < REARM_DEPTH:
+                self.rearm = False
+                sys.setprofile(self._profile if COUNT_C_CALLS else None)
 
     def _sync(self, frame):
         """Drop entries of frames that exited while tracing was off (overflow recovery)."""
@@ -490,8 +545,8 @@ class Tracer:
         if t is RecursionError:
             scrub_limit_error(tb)
         entry = self.stack[-1]
-        if entry.rows and entry.exc is exc and id(tb) == entry.tb:
-            # Raised again (bare raise, end of a finally): it is not caught after all.
+        if entry.rows and entry.exc is exc and (id(tb) == entry.tb or self._came_back(entry.frame, tb, entry.tb)):
+            # Raised again (bare raise, end of a finally, a helper that re-raises): it is not caught after all.
             if entry.handled:
                 self._mark(entry.rows, 0)
                 entry.handled = False
@@ -505,15 +560,42 @@ class Tracer:
             if self._chain_reached():  # what left the callee: this exception propagated, the rest did not
                 absorbed = self._resolve_chain(exc)
             message = self._message(exc)
-            # absorbed[0] is the row written where this exception was raised, whatever happened in between.
-            row = self.store.add_exception(self.n, viewers.name_of(t), message, traceback_text(tb, t, message),
-                                           absorbed[0] if absorbed else None)
-            entry.rows = absorbed + [row]
+            if not absorbed and self._delegated(exc, tb):
+                entry.rows = []  # the frame that holds it takes it back in its own event
+            else:
+                # absorbed[0] is the row written where this exception was raised, whatever happened in between.
+                row = self.store.add_exception(self.n, viewers.name_of(t), message,
+                                               traceback_text(tb, t, message), absorbed[0] if absorbed else None)
+                entry.rows = absorbed + [row]
             entry.exc = exc
             entry.handled = False
         entry.raised = True
         entry.tb = id(tb)
         self._record(EV_EXCEPTION)
+
+    def _came_back(self, frame, tb, last_tb):
+        """The exception comes back to `frame` from a call that raised it again with a bare `raise`
+        (a helper, an __exit__): no frame of the call had an event, `frame` is not raising, and the
+        traceback still ends with last_tb, the one of the event before. An explicit `raise e` has an
+        event of its own, or is raised in `frame`."""
+        if tb is None or self._chain_reached() or frame.f_lasti < 0:
+            return False
+        op = frame.f_code.co_code[frame.f_lasti]
+        if op in RAISE_OPS or op in SUSPEND_OPS:  # raised here, or thrown into a generator
+            return False
+        tb = tb.tb_next
+        while tb is not None:
+            if id(tb) == last_tb:
+                return True
+            tb = tb.tb_next
+        return False
+
+    def _delegated(self, exc, tb):
+        """The exception that arrives in the running frame is one that a frame below holds, raised
+        again by a bare `raise` further up: no row of its own."""
+        frame = self.stack[-1].frame
+        return tb is not None and tb.tb_next is not None and any(
+            e.rows and e.exc is exc and self._came_back(frame, tb, e.tb) for e in self.stack[:-1])
 
     def _mark(self, row_ids, caught):
         self.store.set_caught(row_ids, caught)
@@ -558,6 +640,10 @@ class Tracer:
     def _message(self, exc):
         """str(exc) without user code: the builtin __str__ only when the arguments are plain values."""
         try:
+            group = self._group(exc)
+            if group is not None:
+                n = len(group[1])
+                return "%s (%d sub-exception%s)" % (group[0], n, "" if n == 1 else "s")
             args = viewers.EXC_ARGS.__get__(exc)
             budget = [100]
             if all(plain(a, budget) for a in args):
@@ -565,11 +651,65 @@ class Tracer:
                     f = viewers.CLASS_DICT.__get__(c).get("__str__")
                     if f is not None and not self.enc.is_user_type(c):
                         if viewers.library_method(f):
+                            if issubclass(type(exc), OSError):  # its __str__ also formats filename and filename2
+                                return self._oserror_text(exc, f)
                             return f(exc)
                         break
             return ", ".join(viewers.arg_repr(a) for a in args)
         except Exception:
             return ""
+
+    def _oserror_text(self, exc, builtin_str):
+        """str(exc) of an OSError: the built-in one when its errno, strerror and filenames are plain
+        values (its str formats all four), else the same text with the type of each other one."""
+        errno, strerror, filename, filename2 = fields = [OSERROR_FIELDS[n].__get__(exc) for n in OSERROR_FIELDS]
+        if all(plain(f, [20]) for f in fields):
+            return builtin_str(exc)
+        name = viewers.name_of
+
+        def show(v, text):
+            return ("%s" if text else "%r") % (v,) if plain(v, [20]) else "<%s>" % name(type(v))
+
+        head = "[Errno %s] %s" % (show(errno, True), show(strerror, True))
+        if filename is None:
+            return head
+        text = head + ": " + show(filename, False)
+        return text + " -> " + show(filename2, False) if filename2 is not None else text
+
+    def _group(self, exc):
+        """(message, sub-exceptions) of an exception group from its built-in fields, or None."""
+        if GROUP is None or not issubclass(type(exc), GROUP):
+            return None
+        message, children = GROUP_MESSAGE.__get__(exc), GROUP_CHILDREN.__get__(exc)
+        if type(message) is str and type(children) is tuple:
+            return message, children
+        return None
+
+    def _children_text(self, exc, depth=0, budget=None):
+        """The sub-exceptions of an exception group, each with its own traceback, as CPython's indented
+        blocks. Bounded in depth, per group and in all; what is left out is counted."""
+        group = self._group(exc)
+        if group is None:
+            return ""
+        budget = [GROUP_BUDGET] if budget is None else budget
+        children = [c for c in group[1] if issubclass(type(c), BaseException)]
+        out, shown = [], 0
+        for child in children[:GROUP_SHOWN]:
+            if depth >= GROUP_DEPTH or budget[0] <= 0:
+                break
+            budget[0] -= 1
+            shown += 1
+            etb = EXC_TRACEBACK.__get__(child)
+            if etb is not None:
+                scrub_own_frames(etb, self.is_user_file)
+            body = traceback_text(etb, type(child), self._message(child), source=True)
+            body += self._children_text(child, depth + 1, budget)
+            out.append("  +---------------- %d ----------------\n" % shown)
+            out.extend("  | %s\n" % line for line in body.splitlines())
+        left = len(children) - shown
+        if left:
+            out.append("  | and %d more sub-exception%s not shown\n" % (left, "" if left == 1 else "s"))
+        return "".join(out)
 
     # ---- steps ----------------------------------------------------------
 
@@ -716,11 +856,12 @@ class Tracer:
             if shown is not None:
                 extra, message = shown
             parts.append(traceback_text(etb, type(e), message, source=True, extra=extra))
+            parts.append(self._children_text(e))
         return "".join(parts)
 
     def finish_exit(self, exc):
         """SystemExit: like CPython, a non-integer code is written to stderr; not an error."""
-        code = exc.code
+        code = EXIT_CODE.__get__(exc)
         if code is None:
             code = 0
         elif issubclass(type(code), int):
