@@ -161,6 +161,24 @@ def arg_repr(a):
     return "<%s>" % name_of(type(a))
 
 
+def fraction_repr(o, t):
+    """repr of an exact Fraction from its slots: its own repr formats the components with str(), and they
+    can be instances of an int subclass. Only exact ints are formatted."""
+    fields = CLASS_DICT.__get__(t)
+    parts = []
+    for name in ("_numerator", "_denominator"):
+        slot = fields.get(name)
+        value = slot.__get__(o) if type(slot) is MemberDescriptorType else None
+        if type(value) is not int:
+            return "<%s>" % name_of(t)
+        parts.append(value)
+    text = "%s(%d, %d)" % (name_of(t), parts[0], parts[1])
+    if len(text) > REPR_LIMIT:  # cut in the middle, as reprlib does
+        head = (REPR_LIMIT - 3) // 2
+        text = text[:head] + "..." + text[len(text) - (REPR_LIMIT - 3 - head):]
+    return text
+
+
 def opaque(o, t, preview, safe_repr):
     """safe_repr: o is an exact library type of which repr() runs no code of the program."""
     d = {"k": "opaque", "type": type_name(t)}
@@ -172,6 +190,8 @@ def opaque(o, t, preview, safe_repr):
         elif issubclass(t, BaseException):
             d["repr"] = "%s(%s)" % (name_of(t), ", ".join(
                 arg_repr(a) for a in EXC_ARGS.__get__(o)))
+        elif safe_repr and module_name(t) == "fractions" and name_of(t) == "Fraction":
+            d["repr"] = fraction_repr(o, t)
         elif safe_repr and tz_safe(o):
             if t is bytearray or module_name(t) == "array":
                 # Encoded at every step: only the start of a buffer is formatted, and a cut text ends in "...".
