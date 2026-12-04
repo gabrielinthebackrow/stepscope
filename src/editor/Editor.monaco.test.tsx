@@ -7,6 +7,7 @@ import "@/i18n";
 import "@/monaco";
 import { resetApp } from "@/test-support";
 import { useApp, type RunInfo } from "@/store";
+import { activateTab, newTab, requestQuit } from "@/controller";
 import { EditorPane } from "./Editor";
 
 beforeAll(() => {
@@ -64,5 +65,58 @@ describe("reload from disk keeps the breakpoint glyphs and the store in agreemen
     await reload("only\n");
     await vi.waitFor(() => expect(useApp.getState().breakpoints.t1).toEqual([2]));
     expect(glyphs()).toEqual([2]);
+  });
+});
+
+describe("a programmatic text update belongs to no tab (review frontend#1, critical)", () => {
+  const A = "print('hello')\n";
+  const B = "b = 2\nc = 3\n";
+  const saved = (id: string, path: string, text: string) => ({ id, path, name: path.split("/").pop() as string, text, dirty: false, rev: 0, disk: text });
+  // Monaco keeps its models across tests: start each one without the models of the others.
+  beforeEach(async () => {
+    for (const model of ((await loader.init()) as typeof Monaco).editor.getModels()) model.dispose();
+  });
+  const running = { id: 1, entryTab: "t1", source: A, status: "running", steps: 0, done: null, raw: "", files: [], exceptions: [] } as RunInfo;
+
+  async function mountSaved(): Promise<typeof Monaco> {
+    useApp.setState({ tabs: [saved("t1", "/p/main.py", A)], activeId: "t1", run: running });
+    render(<EditorPane />);
+    const monaco: typeof Monaco = await loader.init();
+    await vi.waitFor(() => expect(monaco.editor.getModels().length).toBe(1));
+    return monaco;
+  }
+  const textOf = (id: string): string | undefined => useApp.getState().tabs.find((t) => t.id === id)?.text;
+  const dirty = (): string[] => useApp.getState().tabs.filter((t) => t.dirty).map((t) => t.id);
+
+  test("a blank tab opened over a run, then switching between buffers, leaves every tab clean and unchanged", async () => {
+    const monaco = await mountSaved();
+    await act(async () => newTab());
+    const blank = useApp.getState().activeId;
+    await vi.waitFor(() => expect(monaco.editor.getModels().length).toBe(2));
+    await act(async () => useApp.setState({ tabs: [...useApp.getState().tabs, saved("t3", "/p/b.py", B)] }));
+    for (const id of ["t3", "t1", blank, "t3", "t1"]) {
+      await act(async () => activateTab(id));
+      await act(async () => undefined);
+    }
+    expect(dirty()).toEqual([]);
+    expect(textOf("t1")).toBe(A);
+    expect(textOf(blank)).toBe("");
+    expect(textOf("t3")).toBe(B);
+    expect(requestQuit()).toBe(true);
+  });
+
+  test("a real edit dirties only its own tab", async () => {
+    const monaco = await mountSaved();
+    await act(async () => newTab());
+    const blank = useApp.getState().activeId;
+    await act(async () => useApp.setState({ run: null }));
+    await vi.waitFor(() => expect(monaco.editor.getEditors()[0]?.getModel()?.uri.toString()).toBe(monaco.Uri.parse(blank).toString()));
+    const editor = monaco.editor.getEditors()[0] as Monaco.editor.IStandaloneCodeEditor;
+    await act(async () => {
+      editor.executeEdits("test", [{ range: new monaco.Range(1, 1, 1, 1), text: "z = 0" }]);
+    });
+    await vi.waitFor(() => expect(textOf(blank)).toBe("z = 0"));
+    expect(dirty()).toEqual([blank]);
+    expect(textOf("t1")).toBe(A);
   });
 });
