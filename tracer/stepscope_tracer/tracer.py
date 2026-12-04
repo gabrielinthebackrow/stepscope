@@ -1,5 +1,6 @@
 """sys.settrace based tracer: filtering, events, steps, limit (TDD 4.2, 4.3, 4.8)."""
 import atexit
+import builtins
 import dis
 import inspect
 import linecache
@@ -22,6 +23,12 @@ EXC_TRACEBACK = BaseException.__dict__["__traceback__"]
 EXC_CONTEXT = BaseException.__dict__["__context__"]
 EXC_CAUSE = BaseException.__dict__["__cause__"]
 EXC_SUPPRESS = BaseException.__dict__["__suppress_context__"]
+GROUP = getattr(builtins, "BaseExceptionGroup", None)  # 3.11+
+GROUP_MESSAGE = GROUP.__dict__["message"] if GROUP else None  # built-in descriptors: no program property runs
+GROUP_CHILDREN = GROUP.__dict__["exceptions"] if GROUP else None
+GROUP_SHOWN = 10  # sub-exceptions shown per group
+GROUP_DEPTH = 5  # nested groups shown
+GROUP_BUDGET = 50  # sub-exceptions shown in all
 DIRECT_CAUSE = "\nThe above exception was the direct cause of the following exception:\n\n"
 DURING_HANDLING = "\nDuring handling of the above exception, another exception occurred:\n\n"
 PRIMITIVES = frozenset(id(t) for t in (type(None), bool, int, float, str))
@@ -558,6 +565,10 @@ class Tracer:
     def _message(self, exc):
         """str(exc) without user code: the builtin __str__ only when the arguments are plain values."""
         try:
+            group = self._group(exc)
+            if group is not None:
+                n = len(group[1])
+                return "%s (%d sub-exception%s)" % (group[0], n, "" if n == 1 else "s")
             args = viewers.EXC_ARGS.__get__(exc)
             budget = [100]
             if all(plain(a, budget) for a in args):
@@ -570,6 +581,41 @@ class Tracer:
             return ", ".join(viewers.arg_repr(a) for a in args)
         except Exception:
             return ""
+
+    def _group(self, exc):
+        """(message, sub-exceptions) of an exception group from its built-in fields, or None."""
+        if GROUP is None or not issubclass(type(exc), GROUP):
+            return None
+        message, children = GROUP_MESSAGE.__get__(exc), GROUP_CHILDREN.__get__(exc)
+        if type(message) is str and type(children) is tuple:
+            return message, children
+        return None
+
+    def _children_text(self, exc, depth=0, budget=None):
+        """The sub-exceptions of an exception group, each with its own traceback, as CPython's indented
+        blocks. Bounded in depth, per group and in all; what is left out is counted."""
+        group = self._group(exc)
+        if group is None:
+            return ""
+        budget = [GROUP_BUDGET] if budget is None else budget
+        children = [c for c in group[1] if issubclass(type(c), BaseException)]
+        out, shown = [], 0
+        for child in children[:GROUP_SHOWN]:
+            if depth >= GROUP_DEPTH or budget[0] <= 0:
+                break
+            budget[0] -= 1
+            shown += 1
+            etb = EXC_TRACEBACK.__get__(child)
+            if etb is not None:
+                scrub_own_frames(etb, self.is_user_file)
+            body = traceback_text(etb, type(child), self._message(child), source=True)
+            body += self._children_text(child, depth + 1, budget)
+            out.append("  +---------------- %d ----------------\n" % shown)
+            out.extend("  | %s\n" % line for line in body.splitlines())
+        left = len(children) - shown
+        if left:
+            out.append("  | and %d more sub-exception%s not shown\n" % (left, "" if left == 1 else "s"))
+        return "".join(out)
 
     # ---- steps ----------------------------------------------------------
 
@@ -716,6 +762,7 @@ class Tracer:
             if shown is not None:
                 extra, message = shown
             parts.append(traceback_text(etb, type(e), message, source=True, extra=extra))
+            parts.append(self._children_text(e))
         return "".join(parts)
 
     def finish_exit(self, exc):

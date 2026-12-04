@@ -554,3 +554,57 @@ def test_a_raise_from_another_exception_has_the_origin_of_its_own_raise(trace_ru
     assert runtime and {line for _, line in runtime} == {4}
     last = r.trace().exceptions()[-1]
     assert last["type"] == "RuntimeError" and last["caught"] == 0 and last["step"] == r.done["steps"] - 1
+
+
+needs_groups = pytest.mark.skipif(sys.version_info < (3, 11), reason="ExceptionGroup is 3.11+")
+
+
+@needs_groups
+def test_an_uncaught_taskgroup_failure_shows_the_exception_of_the_task(trace_run):
+    r = trace_run("""
+        import asyncio
+        async def boom():
+            raise ValueError("wrong")
+        async def main():
+            async with asyncio.TaskGroup() as tg:
+                tg.create_task(boom())
+        asyncio.run(main())
+    """)
+    assert r.done["status"] == "exception", r.stderr
+    for text in (r.trace().exceptions()[-1]["traceback"], printed_err(r)):
+        assert "ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)" in text
+        assert "ValueError: wrong" in text and "line 3, in boom" in text and "raise ValueError" in text
+        assert "<list>" not in text and "stepscope_tracer" not in text
+
+
+@needs_groups
+def test_group_sub_exceptions_are_read_without_running_program_properties(trace_run):
+    r = trace_run("""
+        class G(ExceptionGroup):
+            @property
+            def exceptions(self):
+                raise RuntimeError("hook")
+            @property
+            def message(self):
+                raise RuntimeError("hook")
+        raise G("grp", [ValueError("a")])
+    """)
+    assert r.done["status"] == "exception", r.stderr
+    text = r.trace().exceptions()[-1]["traceback"]
+    assert "G: grp (1 sub-exception)" in text and "ValueError: a" in text and "hook" not in text
+
+
+@needs_groups
+def test_group_sub_exceptions_are_bounded_and_the_omission_is_shown(trace_run):
+    r = trace_run("""
+        def nest(n):
+            e = ValueError("leaf")
+            for i in range(n):
+                e = ExceptionGroup("level%d" % i, [e])
+            return e
+        raise ExceptionGroup("top", [KeyError(i) for i in range(30)] + [nest(50)])
+    """)
+    assert r.done["status"] == "exception", r.stderr
+    text = r.trace().exceptions()[-1]["traceback"]
+    assert "KeyError: 9" in text and "KeyError: 10" not in text
+    assert "more sub-exception" in text and len(text) < 20000

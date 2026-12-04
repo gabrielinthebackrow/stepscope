@@ -107,7 +107,7 @@ Ogni evento registrato e' un passo:
 | `line` | prima dell'esecuzione di una riga | |
 | `return` | uscita dalla funzione | valore di ritorno |
 | `exception` | eccezione sollevata in un frame utente | tipo, messaggio |
-| `uncaught` | passo finale se il programma termina con un'eccezione | traceback completo, senza i frame del tracer, con la catena di cause e contesti e le righe sorgente. Si costruisce dai soli metadati incorporati di eccezioni e traceback (nessuna proprieta', `__str__` o hook del programma) e si scrive sul canale di cattura del tracer, non su `sys.stderr`: la diagnostica non puo' far perdere l'errore, i passi o `done` |
+| `uncaught` | passo finale se il programma termina con un'eccezione | traceback completo, senza i frame del tracer, con la catena di cause e contesti, le righe sorgente e, per un `ExceptionGroup` (3.11+, per esempio un `TaskGroup`), le sotto-eccezioni con il loro traceback (al piu' 10 per gruppo, 5 livelli, 50 in tutto; il resto e' contato). Si costruisce dai soli metadati incorporati di eccezioni e traceback (nessuna proprieta', `__str__` o hook del programma) e si scrive sul canale di cattura del tracer, non su `sys.stderr`: la diagnostica non puo' far perdere l'errore, i passi o `done` |
 
 La profondita' (`depth`) e' il numero di frame utente nello stack, frame globale incluso. Conta le chiamate: il frame di scope di modulo (i globali del modulo di una funzione che non e' quello di ingresso, mostrato sotto la funzione) compare in `frames` ma non in `depth`, e non e' una riga di `calls`.
 
