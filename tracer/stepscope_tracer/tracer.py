@@ -34,6 +34,7 @@ GROUP_CHILDREN = GROUP.__dict__["exceptions"] if GROUP else None
 GROUP_SHOWN = 10  # sub-exceptions shown per group
 GROUP_DEPTH = 5  # nested groups shown
 GROUP_BUDGET = 50  # sub-exceptions shown in all
+OSERROR_FIELDS = {name: OSError.__dict__[name] for name in ("errno", "strerror", "filename", "filename2")}
 DIRECT_CAUSE = "\nThe above exception was the direct cause of the following exception:\n\n"
 DURING_HANDLING = "\nDuring handling of the above exception, another exception occurred:\n\n"
 PRIMITIVES = frozenset(id(t) for t in (type(None), bool, int, float, str))
@@ -649,11 +650,30 @@ class Tracer:
                     f = viewers.CLASS_DICT.__get__(c).get("__str__")
                     if f is not None and not self.enc.is_user_type(c):
                         if viewers.library_method(f):
+                            if issubclass(type(exc), OSError):  # its __str__ also formats filename and filename2
+                                return self._oserror_text(exc, f)
                             return f(exc)
                         break
             return ", ".join(viewers.arg_repr(a) for a in args)
         except Exception:
             return ""
+
+    def _oserror_text(self, exc, builtin_str):
+        """str(exc) of an OSError: the built-in one when its errno, strerror and filenames are plain
+        values (its str formats all four), else the same text with the type of each other one."""
+        errno, strerror, filename, filename2 = fields = [OSERROR_FIELDS[n].__get__(exc) for n in OSERROR_FIELDS]
+        if all(plain(f, [20]) for f in fields):
+            return builtin_str(exc)
+        name = viewers.name_of
+
+        def show(v, text):
+            return ("%s" if text else "%r") % (v,) if plain(v, [20]) else "<%s>" % name(type(v))
+
+        head = "[Errno %s] %s" % (show(errno, True), show(strerror, True))
+        if filename is None:
+            return head
+        text = head + ": " + show(filename, False)
+        return text + " -> " + show(filename2, False) if filename2 is not None else text
 
     def _group(self, exc):
         """(message, sub-exceptions) of an exception group from its built-in fields, or None."""
