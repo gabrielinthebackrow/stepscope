@@ -28,6 +28,7 @@ EXC_TRACEBACK = BaseException.__dict__["__traceback__"]
 EXC_CONTEXT = BaseException.__dict__["__context__"]
 EXC_CAUSE = BaseException.__dict__["__cause__"]
 EXC_SUPPRESS = BaseException.__dict__["__suppress_context__"]
+EXIT_CODE = SystemExit.__dict__["code"]  # not exc.code: a program property would run
 GROUP = getattr(builtins, "BaseExceptionGroup", None)  # 3.11+
 GROUP_MESSAGE = GROUP.__dict__["message"] if GROUP else None  # built-in descriptors: no program property runs
 GROUP_CHILDREN = GROUP.__dict__["exceptions"] if GROUP else None
@@ -860,7 +861,7 @@ class Tracer:
 
     def finish_exit(self, exc):
         """SystemExit: like CPython, a non-integer code is written to stderr; not an error."""
-        code = exc.code
+        code = EXIT_CODE.__get__(exc)
         if code is None:
             code = 0
         elif issubclass(type(code), int):
