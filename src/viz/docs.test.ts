@@ -31,3 +31,12 @@ test("D3.4: the layout memory is not bounded: it is a known issue with its cost,
   expect(issue).toMatch(/\d+ MB/);
   expect(doc("plan-next-steps.md").filter((l) => l.startsWith("- Layout memory keeps one entry"))).toEqual([]);
 });
+
+test("D3.7: the plan's memory item (frontend#17) does not ask to bound the slot memory, which the TDD requires for the whole trace", () => {
+  const plan = doc("plan-next-steps.md");
+  const at = plan.findIndex((l) => l.includes("**frontend#17**"));
+  expect(at).toBeGreaterThanOrEqual(0);
+  const item = plan.slice(at, at + 5).join("\n");
+  expect(item).toContain("Layout memory is not bounded");
+  expect(item).not.toMatch(/bound or compact historical slot metadata(?! is not)/);
+});
