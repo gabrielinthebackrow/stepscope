@@ -74,6 +74,17 @@ function keyBox(k: Value | string, max: number): Px {
   return { w, h: Math.max(1, Math.ceil((k.length * MONO) / Math.max(w - 4, 1) - 1e-6)) * LINE };
 }
 
+/** The last two axes of an ndarray of 1 or more dimensions: the extent the preview is cut from (a 1-d array is one row). */
+export function gridExtent(shape: number[]): [number, number] {
+  return shape.length === 1 ? [1, shape[0] ?? 0] : [shape.at(-2) ?? 0, shape.at(-1) ?? 0];
+}
+
+/** Whether a rows x cols preview leaves out cells. An array with no cells has nothing to cut. */
+export function ndarrayCut(shape: number[], rows: number, cols: number): boolean {
+  const [fullRows, fullCols] = gridExtent(shape);
+  return !shape.includes(0) && (rows < fullRows || cols < fullCols);
+}
+
 /**
  * Widths of the two columns of a table of name or key and value, cell padding included. The table is drawn with exactly
  * these widths (`PairsTable` in objects.tsx), so that it is as big as `pairs` says: the key column takes the widest key,
@@ -189,8 +200,7 @@ export function estimate(obj: HeapObject): Px {
       const rows = (is2d ? body : [body]) as Cell[][];
       const widths = (rows[0] ?? []).map((_, j) => Math.max(...rows.map((r) => cellText(r[j] ?? null, float).length)));
       if (is2d) widths.unshift(String(rows.length).length);
-      const [fr, fc] = obj.shape.length === 1 ? [1, obj.shape[0] ?? 0] : [obj.shape[0] ?? 0, obj.shape[1] ?? 0];
-      const cut = rows.length < fr || (rows[0]?.length ?? 0) < fc;
+      const cut = ndarrayCut(obj.shape, rows.length, rows[0]?.length ?? 0);
       const head = headWidth("ndarray", [`(${obj.shape.join(", ")})`, obj.dtype]);
       const notes = (cut ? 36 : 0) + (obj.sliceable ? 36 : 0);
       return table(obj.shape.length === 0 ? [8] : widths, obj.shape.length === 0 ? 0 : rows.length, false, head, notes);

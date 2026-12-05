@@ -54,3 +54,17 @@ describe("D4: the columns of a table of pairs (a dict, the attributes of an inst
     expect(estimate(dict(["user name"], "value")).w).toBe(Math.min(BOX_MAX_W, Math.max(key + value, 0) + 14));
   });
 });
+
+describe("W1: the estimate of an array of 3 or more dimensions compares its preview with the last two axes", () => {
+  const nd = (shape: number[], rows: number, cols: number): HeapObject =>
+    ({ k: "ndarray", shape, dtype: "int64", preview: Array.from({ length: rows }, () => Array.from({ length: cols }, () => 1)), sliceable: shape.length > 2 }) as HeapObject;
+  const NOTE = 36;
+
+  test("(100, 60, 30) with a 50x20 preview counts the cut note, and a 50x20 last-two-axes array does not", () => {
+    expect(estimate(nd([100, 60, 30], 50, 20)).h - estimate(nd([3, 50, 20], 50, 20)).h).toBe(NOTE);
+  });
+
+  test("(2, 3, 4) counts the section note and no cut note", () => {
+    expect(estimate(nd([2, 3, 4], 3, 4)).h - estimate(nd([3, 4], 3, 4)).h).toBe(NOTE);
+  });
+});

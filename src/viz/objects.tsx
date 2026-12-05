@@ -17,7 +17,7 @@ import type {
 } from "@/trace/types";
 import { VizContext, type VizCtx } from "./context";
 import { attrChanged, entryChanged, itemChanged, same } from "./diff";
-import { BOX_FRAME, BOX_MAX_W, pairColumns } from "./size";
+import { BOX_FRAME, BOX_MAX_W, gridExtent, ndarrayCut, pairColumns } from "./size";
 import { CellView, ValueView } from "./values";
 
 function Head({ label, chips = [] }: { label: ReactNode; chips?: (string | number)[] }) {
@@ -114,8 +114,8 @@ function Grid({ rows, shape, float }: { rows: NdarrayObject["preview"]; shape: n
   const table = (is2d ? body : [body]) as NdarrayObject["preview"][][];
   const cols = table[0]?.length ?? 0;
   const shownRows = is2d ? table.length : 1;
-  const [fullRows, fullCols] = shape.length === 1 ? [1, shape[0] ?? 0] : [shape[0] ?? 0, shape[1] ?? 0];
-  const cut = shownRows < fullRows || cols < fullCols;
+  const [fullRows, fullCols] = gridExtent(shape);
+  const cut = ndarrayCut(shape, shownRows, cols);
   return (
     <>
       <table className="viz-table">
@@ -150,7 +150,7 @@ function Ndarray({ obj }: { obj: NdarrayObject }) {
         ) : (
           <Grid rows={obj.preview} shape={obj.shape} float={obj.dtype.startsWith("float")} />
         )}
-        {obj.sliceable && <div className="viz-more mt-1">{t("viz.section", { shape: obj.shape.slice(0, 2).join("x") })}</div>}
+        {obj.sliceable && <div className="viz-more mt-1">{t("viz.section", { section: `[${[...obj.shape.slice(2).map(() => "0"), ":", ":"].join(", ")}]` })}</div>}
       </div>
     </>
   );

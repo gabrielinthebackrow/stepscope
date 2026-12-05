@@ -87,7 +87,7 @@
     "truncated": "Showing {{shown}} of {{total}} items",
     "showingGrid": "Showing {{rows}} x {{cols}} of {{fullRows}} x {{fullCols}}",
     "showingTable": "Showing {{rows}} of {{fullRows}} rows, {{cols}} of {{fullCols}} columns",
-    "section": "Leading {{shape}} section only",
+    "section": "Section {{section}} only",
     "attributes": "Attributes ({{count}})",
     "closeAttributes": "Close attributes",
     "zoomIn": "Zoom in",

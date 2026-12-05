@@ -240,6 +240,30 @@ describe("numpy and pandas (F27, F28, F29)", () => {
     expect(box(container, 1).textContent).toContain("Showing 2 x 2 of 100 x 100");
   });
 
+  describe("an array of 3 or more dimensions names its last two axes and its section (W1)", () => {
+    const grid = (rows: number, cols: number): number[][] => Array.from({ length: rows }, () => Array.from({ length: cols }, () => 1));
+    const nd = (shape: number[], preview: unknown): State => ({
+      frames: [frame({})],
+      heap: { "1": { k: "ndarray", shape, dtype: "int64", preview, sliceable: shape.length > 2 } as HeapObject },
+    });
+
+    test("(2, 3, 4) shows its section and no cut note", () => {
+      const text = box(showState(nd([2, 3, 4], grid(3, 4))).container, 1).textContent;
+      expect(text).toContain("[0, :, :]");
+      expect(text).not.toContain("Showing");
+    });
+
+    test("(100, 60, 30) with a 50x20 preview compares the preview with the last two axes", () => {
+      const text = box(showState(nd([100, 60, 30], grid(50, 20))).container, 1).textContent;
+      expect(text).toContain("Showing 50 x 20 of 60 x 30");
+    });
+
+    test("(0, 2, 3) has no cells and no cut note", () => {
+      const text = box(showState(nd([0, 2, 3], [])).container, 1).textContent;
+      expect(text).not.toContain("Showing");
+    });
+  });
+
   test("an opaque object is a card with its type and an attributes button that opens the inspector", () => {
     const { container } = showState(fixtureState("value_kinds", 16));
     const opaque = [...container.querySelectorAll(".viz-box")].find((b) => b.textContent?.includes("ValueError"));
