@@ -1417,6 +1417,20 @@ describe("the traced source of a file that has no tab (F3, M4)", () => {
     expect(traceTabs()).toHaveLength(0);
   });
 
+  test("a BOM in the traced source is not in the trace tab text, and an editor change cannot make the trace tab dirty (M4.1)", async () => {
+    await started();
+    useApp.setState((s) => (s.run ? { run: { ...s.run, files: s.run.files.map((f) => (f.id === 1 ? { ...f, source: "\ufeff" + f.source } : f)) } } : s));
+    await act(() => ctl.goTo(7)); // util.py: no tab has its text, so a trace tab opens
+    const [tab] = traceTabs();
+    expect(tab?.text).toBe(UTIL);
+    // what the editor's onChange does after Monaco drops the BOM and setValue runs on the read-only editor
+    ctl.editTab(tab?.id ?? "", UTIL);
+    ctl.editTab(tab?.id ?? "", UTIL + "# typed\n");
+    expect(traceTabs()[0]).toMatchObject({ text: UTIL, dirty: false, rev: 0 });
+    expect(ctl.requestQuit()).toBe(true);
+    expect(useApp.getState().quitting).toBe(false);
+  });
+
   test("a breakpoint on a trace tab is a breakpoint of its file: F8 finds it, and it is kept for the run", async () => {
     const b = await started();
     await act(() => ctl.goTo(7)); // util.py, line 2

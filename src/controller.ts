@@ -93,8 +93,9 @@ export function requestClose(id: string): void {
   else closeTab(id);
 }
 
+/** A trace tab is read-only: what the editor reports for it (Monaco drops a BOM) is not an edit. */
 export function editTab(id: string, text: string): void {
-  set((s) => ({ tabs: s.tabs.map((t) => (t.id === id && t.text !== text ? { ...t, text, dirty: true, rev: t.rev + 1 } : t)) }));
+  set((s) => ({ tabs: s.tabs.map((t) => (t.id === id && !t.trace && t.text !== text ? { ...t, text, dirty: true, rev: t.rev + 1 } : t)) }));
 }
 
 /** The tabs without the trace tabs, and the active one moved to the entry tab if it was a trace tab: for the moment the trace goes. */
@@ -672,7 +673,7 @@ function tabShowing(fileId: number): string | undefined {
     id: `trace-${fileId}`,
     path: null,
     name: i18n.t("top.traceTab", { name: baseName(file.path) }),
-    text: file.source,
+    text: plain(file.source),
     dirty: false,
     rev: 0,
     disk: null,
