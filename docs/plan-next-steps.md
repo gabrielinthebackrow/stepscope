@@ -655,7 +655,7 @@ Each point has its acceptance test; it must fail before the change. The points c
   - G_ALL_FAST = G_UI_RUST + PY_FAST.
   - G_E2E = G_UI_RUST + `npm run e2e`.
   - Full gate after every merge: FE + `npm run browser-check` + RUST + PY_FULL, plus `npm run e2e` from the lane 8 merge on.
-  - browser-check runs with the default 16 ms budget; gates run under `nice -n 10`.
+  - browser-check runs with `STEPSCOPE_N2_SCALE=2` (32 ms) in this run, approved by the coordinator on 5/12: on OVH the 30 x 40 grid check measured 16.3 ms idle and up to 18.3 ms under load at 16 ms. Env only: 16 ms stays the requirement and the step 8 reference-hardware check; at the end of step 5 browser-check runs once at scale 1 on an idle server. Gates run under `nice -n 10`.
 - Pre-launch checks: on the new server, run `npm run browser-check` and `npm run e2e` on main once before the run (E2E was not yet tried there). If the N2 timing checks fail at the default 16 ms budget, or the E2E harness does not start, report it to the coordinator before launching; it is not a lane fix.
 - Stage 1, five lanes in parallel worktrees from main:
   - Lane 1 Rust env, interpreters, packages and E2E launcher (G_RUST_PY): S24, I1, I2, I3, I4, I5, I6, K1, K2, K3, K4.
