@@ -2,6 +2,7 @@
 import atexit
 import builtins
 import dis
+import importlib.machinery
 import inspect
 import linecache
 import operator
@@ -256,6 +257,33 @@ class Entry:
         self.pending = []
 
 
+class FreshSourceLoader(importlib.machinery.SourceFileLoader):
+    """Loads a project module from the bytes of its file now, never from a .pyc whose recorded size and
+    mtime second happen to match, and keeps those bytes as the source that the tracer stores."""
+
+    sources = None  # path -> decoded source, shared with the tracer
+
+    def get_code(self, fullname):
+        path = self.get_filename(fullname)
+        data = self.get_data(path)
+        self.sources[path] = data.decode("utf-8", "replace")
+        return self.source_to_code(data, path)
+
+
+class ProjectFinder:
+    """Finds modules as usual, but loads the ones that are the project's files with FreshSourceLoader."""
+
+    def __init__(self, tracer):
+        self.tracer = tracer
+
+    def find_spec(self, name, path=None, target=None):
+        spec = importlib.machinery.PathFinder.find_spec(name, path, target)
+        loader = spec.loader if spec is not None else None
+        if type(loader) is importlib.machinery.SourceFileLoader and self.tracer.is_user_file(loader.path):
+            spec.loader = FreshSourceLoader(loader.name, loader.path)
+        return spec
+
+
 class Tracer:
     def __init__(self, store, chan, opts):
         self.store = store
@@ -269,6 +297,7 @@ class Tracer:
         self.excluded_names = set(DEFAULT_EXCLUDES)
         self.excluded_names.update(x for x in opts.exclude if "/" not in x and os.sep not in x)
         self.user_cache = {}
+        self.module_sources = {}  # path -> source of the project modules, as FreshSourceLoader read it
         self.file_ids = {}
         self.enc = Encoder(opts.preview, opts.primitives == "heap", opts.show_stdlib, self.is_user_file)
         self.stack = []
@@ -363,6 +392,12 @@ class Tracer:
             frame = frame.f_back
         return n - self.frames_below if frame is None else stack[-1].depth + n
 
+    def load_project_modules_fresh(self):
+        """Project mode: import the project's modules from their current source."""
+        FreshSourceLoader.sources = self.module_sources
+        at = sys.meta_path.index(importlib.machinery.PathFinder)
+        sys.meta_path.insert(at, ProjectFinder(self))
+
     # ---- filtering ------------------------------------------------------
 
     def is_user_file(self, filename):
@@ -390,6 +425,8 @@ class Tracer:
             file_id = self.file_ids[filename] = len(self.file_ids)
             if self.entry_source is not None and real(filename) == self.entry:
                 source = self.entry_source
+            elif filename in self.module_sources:
+                source = self.module_sources[filename]
             else:
                 try:
                     with open(filename, "rb") as f:

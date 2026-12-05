@@ -33,7 +33,7 @@ class Run:
 
     def __init__(self, tmp_path, files, entry="main.py", limit=0, preview=100,
                  primitives="inline", show_stdlib=False, exclude=(), single_file=False,
-                 user_args=(), file_size_limit=None, entry_sha256=None, root=None):
+                 user_args=(), file_size_limit=None, entry_sha256=None, root=None, prepare=None):
         if isinstance(files, str):
             files = {entry: files}
         self.root = os.path.join(str(tmp_path), "proj")
@@ -42,6 +42,8 @@ class Run:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:
                 f.write(textwrap.dedent(source).lstrip("\n"))
+        if prepare is not None:
+            prepare(self.root)  # after the files are written, before the tracer starts
         self.entry = os.path.join(self.root, entry)
         self.db = os.path.join(str(tmp_path), "trace.sqlite")
         cmd = [sys.executable, "-X", "utf8", "-u", RUN_PY, "--db", self.db, "--root", root or self.root,
@@ -59,6 +61,7 @@ class Run:
         self.proc = subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", cwd=self.root,
+            env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),  # as the app starts it
             preexec_fn=_prepare_child(file_size_limit))
         self.msgs = []
         self.done = None

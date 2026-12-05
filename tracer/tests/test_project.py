@@ -1,5 +1,7 @@
 """Which files are traced: project root, exclusions, single file, library callbacks."""
 
+import os
+
 import pytest
 
 from reconstruct import deref, var
@@ -203,3 +205,27 @@ def test_root_prefix_ends_with_exactly_one_separator():
     assert with_sep(os.sep) == os.sep
     assert with_sep(os.sep + "a") == os.sep + "a" + os.sep
     assert with_sep(os.sep + "a" + os.sep) == os.sep + "a" + os.sep
+
+
+def test_a_module_runs_from_its_current_source_not_from_a_stale_pyc(trace_run):
+    import subprocess
+    import sys
+
+    def stale_pyc(root):
+        util = os.path.join(root, "util.py")
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
+        subprocess.run([sys.executable, "-c", "import util"], cwd=root, env=env, check=True)
+        assert os.listdir(os.path.join(root, "__pycache__"))
+        before = os.stat(util)
+        with open(util, "w", encoding="utf-8") as f:
+            f.write("def f():\n\n    return 20\n")  # the same length, the same mtime
+        os.utime(util, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    r = trace_run({"main.py": "import util\nprint(util.f())\n", "util.py": "def f():\n    return 10\n\n"},
+                  prepare=stale_pyc)
+    t = r.trace()
+    assert r.done["status"] == "ok"
+    assert t.output()[-1][2] == "20\n"
+    util = [f for f in t.files() if f["path"].endswith("util.py")][0]
+    assert util["source"] == "def f():\n\n    return 20\n"
+    assert {x["line"] for x in t.rows() if x["file_id"] == util["id"]} == {1, 3}
