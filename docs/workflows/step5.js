@@ -236,6 +236,18 @@ const lane = (key) => {
   return { key, name: l.name, branch: l.branch, stage: l.stage, points: l.points, gate: GATES_BY_NAME[l.gate], e2e: l.gate === "G_E2E" };
 };
 const closed = new Set();
+// agent.create needs a literal name (workflow preflight).
+const DEVS = {
+  lane1: () => agent.create({ name: "s5-lane1-dev", role: "developer" }),
+  lane2: () => agent.create({ name: "s5-lane2-dev", role: "developer" }),
+  lane3: () => agent.create({ name: "s5-lane3-dev", role: "developer" }),
+  lane4: () => agent.create({ name: "s5-lane4-dev", role: "developer" }),
+  lane5: () => agent.create({ name: "s5-lane5-dev", role: "developer" }),
+  lane6: () => agent.create({ name: "s5-lane6-dev", role: "developer" }),
+  lane7: () => agent.create({ name: "s5-lane7-dev", role: "developer" }),
+  lane8: () => agent.create({ name: "s5-lane8-dev", role: "developer" }),
+  lane9: () => agent.create({ name: "s5-lane9-dev", role: "developer" }),
+};
 async function runLane(l, path, base) {
   const setup = await shell(`${PATHS}; git reset -q --hard ${base} && git branch -f ${l.branch} HEAD && npm ci --silent --no-audit --no-fund >/dev/null && git log --oneline -1`, { timeoutMs: 1800000 });
   if (setup.exitCode !== 0) return { done: [], parked: [{ point: "setup", status: (setup.stdout + setup.stderr).slice(-1500) }], skipped: [], gateOk: false };
@@ -246,7 +258,7 @@ async function runLane(l, path, base) {
     if (missing.length) skipped.push(`${p.id} (needs ${missing.join(", ")})`); else ready.push(p);
   }
   log(`${l.name}: worktree ${path} at ${setup.stdout.trim()}`);
-  const dev = agent.create({ name: `s5-${l.key}-dev`, role: "developer" });
+  const dev = DEVS[l.key]();
   const r = await runPhase({ ...l, dir: path, ctx: contextFor(path), points: ready }, dev);
   return { ...r, skipped: [...skipped, ...r.skipped] };
 }
