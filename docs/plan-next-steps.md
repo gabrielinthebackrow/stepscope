@@ -1861,3 +1861,21 @@ Minor findings:
 - S23: the expand/collapse chevron inside a call row has no title of its own, so hovering it shows "Step N" too.
 - Lint: `src/panels/Problems.tsx:70` has an unused `eslint-disable` directive (`react-hooks/exhaustive-deps`), a warning that does not fail the gate. It was present before S20's edits (at line 63); remove it to keep lint clean.
 - Gate: the two N2 timing checks of `browser-check` (3,000-object list, 30 x 40 grid) fail intermittently when the machine is loaded (load average above about 25); they failed with and without the S11, S22 and S23 changes. See lane 8 above.
+
+## Step 5 lane 8 package UI and E2E: status and candidates
+
+Closed: U4, U5, X2. All points closed.
+
+Minor findings:
+
+- U4: `src/panels/Packages.tsx:18-30,57-73` shows nothing while a `pip_list` request is in flight (on first launch it waits for `ensure_env`), and a Refresh click gives no visible response. When a Refresh fails after a success, the old table stays under the error and looks current. A pending flag (disable Refresh, clear or dim the stale table on error) would fix both.
+- U5: the install log (`Packages.tsx:101-105`, `max-h-40 overflow-auto`) does not follow new lines, so the newest lines (often past 10 for a normal install) stay off-screen until the user scrolls. Set `scrollTop = scrollHeight` when `log` changes while the log is at the bottom, as `Console.tsx:198,208` does.
+- U5: the real `pipInstall` (`src/trace/client.ts:38-43`) is in no unit test: `src/test-setup.ts:10` mocks the whole client, and `Packages.test.tsx:111` only checks that the mocked helper got "numpy". A wrong command name or argument key, or a missing `onmessage`, would pass. Add a client test (`vi.importActual`, stub backend) that checks the command `pip_install`, the args `{spec, onEvent}` and the line forwarding.
+- U5: the Cancel handler (`Packages.tsx:87`) drops a rejection of `pip_cancel` silently (`.catch(() => undefined)`). Send it to `setOutcome({ kind: "error", ... })`.
+- X2: `e2e/packages.spec.mjs:96-101`: the comment says a failed install is reported "at once", but webdriverio 10.2.0 keeps retrying a `waitUntil` condition that throws (`node_modules/webdriverio/build/node.js:7745-7769`), so it fails only after the 100 s timeout (with the right message). Record the alert in the condition and return true, then assert after the wait; or fix the comment.
+- X2: `e2e/packages.spec.mjs:113`: if the import fails, the run ends with an error status, not Finished, and test 2 waits 100 s to fail with only "the run did not finish", hiding the `ModuleNotFoundError`. Wait for any terminal status, then check it is Finished with the console lines in the message.
+- Gate: the N2 timing checks of `browser-check` (3,000-object list, 621 objects, 30 x 40 grid) failed intermittently under load in all three points, with and without the changes. They passed at `STEPSCOPE_N2_SCALE=2` and at lower load. See lane 5 above.
+
+Candidates (outside the list):
+
+(none)
