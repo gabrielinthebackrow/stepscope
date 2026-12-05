@@ -115,7 +115,8 @@
     "raised": "raised",
     "loading": "Loading...",
     "expand": "Expand",
-    "collapse": "Collapse"
+    "collapse": "Collapse",
+    "reveal": "Reveal current call"
   },
   "console": {
     "title": "Console",

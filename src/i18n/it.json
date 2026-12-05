@@ -115,7 +115,8 @@
     "raised": "eccezione",
     "loading": "Caricamento...",
     "expand": "Espandi",
-    "collapse": "Comprimi"
+    "collapse": "Comprimi",
+    "reveal": "Mostra la chiamata corrente"
   },
   "console": {
     "title": "Console",

@@ -1,14 +1,14 @@
 // Call tree panel (PRD F37): the calls of the run as a tree, a level at a time, virtualized. A click, or Enter, moves
 // the timeline to the first step of the call. The data (pages, refresh while the run goes on) is in calls.ts.
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, LocateFixed } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { goTo } from "@/controller";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/store";
 import type { CallRow } from "@/trace/types";
-import { CALLS_PAGE, closeCalls, loadCallsPage, openCalls, useCalls, type ParentCalls } from "./calls";
+import { CALLS_PAGE, closeCalls, loadCallsPage, openCalls, revealCall, useCalls, type ParentCalls } from "./calls";
 
 const ROW = 24;
 const INDENT = 14;
@@ -53,6 +53,8 @@ export function CallTree() {
   const entries = useMemo(() => flatten(parents), [parents]);
   const scroller = useRef<HTMLDivElement>(null);
   const [activeKey, setActiveKey] = useState<string | null>(null);
+  // The key of the row that Reveal has opened the path to: selected and scrolled to once it is in `entries`.
+  const [revealed, setRevealed] = useState<string | null>(null);
   const opened = useRef<number | undefined>(undefined);
   const asked = useRef(new Set<string>());
 
@@ -73,6 +75,16 @@ export function CallTree() {
     opened.current = runId;
     if (root.child_count > 0) void openCalls(root.id);
   }, [root, runId]);
+
+  useEffect(() => {
+    if (revealed === null) return;
+    const i = entries.findIndex((e) => e.key === revealed);
+    if (i >= 0) {
+      setActiveKey(revealed);
+      virtual.scrollToIndex(i, { align: "center" });
+    }
+    setRevealed(null);
+  }, [revealed, entries, virtual]);
 
   // The pages under the visible rows that are not here yet.
   const missing = visible.flatMap((v) => {
@@ -109,6 +121,14 @@ export function CallTree() {
       if (below?.kind === "call" && below.open) closeCalls(below.call.id);
     }
     closeCalls(e.call.id);
+  };
+  const reveal = (): void => {
+    if (owner === undefined) return;
+    void revealCall(owner).then((ok) => {
+      if (!ok) return;
+      setRevealed(`c${owner}`);
+      scroller.current?.focus();
+    });
   };
   const onKeyDown = (ev: KeyboardEvent): void => {
     // Alt+Right is step over: a key with a modifier is not the tree's.
@@ -151,76 +171,84 @@ export function CallTree() {
   };
 
   return (
-    <div
-      ref={scroller}
-      role="tree"
-      tabIndex={0}
-      aria-label={t("callTree.title")}
-      aria-activedescendant={entries[active] ? `calltree-${entries[active].key}` : undefined}
-      className="h-full overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-accent"
-      onKeyDown={onKeyDown}
-    >
-      <div className="relative w-full" style={{ height: virtual.getTotalSize() }}>
-        {visible.map((v) => {
-          const e = entries[v.index];
-          if (!e) return null;
-          const style = { height: ROW, transform: `translateY(${v.start}px)`, paddingLeft: 8 + e.depth * INDENT };
-          const owns = e.kind === "call" && e.call.id === owner;
-          const common = {
-            role: "treeitem",
-            id: `calltree-${e.key}`,
-            "aria-level": e.depth + 1,
-            "aria-selected": v.index === active,
-            className: cn("absolute left-0 top-0 flex w-full items-center gap-1.5 whitespace-nowrap pr-3 text-[12px]", v.index === active && "bg-surface-2", owns && "font-semibold shadow-[inset_2px_0_0_0] shadow-accent"),
-            style,
-          };
-          if (e.kind === "gap") {
+    <div className="flex h-full flex-col">
+      <div className="flex h-7 shrink-0 items-center border-b border-border px-2">
+        <button type="button" className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] hover:bg-surface-2 disabled:opacity-50" disabled={owner === undefined} onClick={reveal}>
+          <LocateFixed size={12} aria-hidden />
+          {t("callTree.reveal")}
+        </button>
+      </div>
+      <div
+        ref={scroller}
+        role="tree"
+        tabIndex={0}
+        aria-label={t("callTree.title")}
+        aria-activedescendant={entries[active] ? `calltree-${entries[active].key}` : undefined}
+        className="min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-accent"
+        onKeyDown={onKeyDown}
+      >
+        <div className="relative w-full" style={{ height: virtual.getTotalSize() }}>
+          {visible.map((v) => {
+            const e = entries[v.index];
+            if (!e) return null;
+            const style = { height: ROW, transform: `translateY(${v.start}px)`, paddingLeft: 8 + e.depth * INDENT };
+            const owns = e.kind === "call" && e.call.id === owner;
+            const common = {
+              role: "treeitem",
+              id: `calltree-${e.key}`,
+              "aria-level": e.depth + 1,
+              "aria-selected": v.index === active,
+              className: cn("absolute left-0 top-0 flex w-full items-center gap-1.5 whitespace-nowrap pr-3 text-[12px]", v.index === active && "bg-surface-2", owns && "font-semibold shadow-[inset_2px_0_0_0] shadow-accent"),
+              style,
+            };
+            if (e.kind === "gap") {
+              return (
+                <div key={e.key} {...common} aria-busy="true">
+                  <span className="text-muted">{t("callTree.loading")}</span>
+                </div>
+              );
+            }
+            const c = e.call;
             return (
-              <div key={e.key} {...common} aria-busy="true">
-                <span className="text-muted">{t("callTree.loading")}</span>
+              <div
+                key={e.key}
+                {...common}
+                aria-expanded={c.child_count > 0 ? e.open : undefined}
+                aria-current={c.id === owner ? "true" : undefined}
+                onClick={() => {
+                  setActiveKey(e.key);
+                  scroller.current?.focus();
+                  void goTo(c.start_step);
+                }}
+              >
+                {c.child_count > 0 ? (
+                  <button
+                    className="btn-icon size-4 shrink-0"
+                    aria-label={t(e.open ? "callTree.collapse" : "callTree.expand")}
+                    tabIndex={-1}
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      toggle(e);
+                    }}
+                  >
+                    {e.open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  </button>
+                ) : (
+                  <span className="size-4 shrink-0" />
+                )}
+                <span className="font-mono font-medium">{c.func}</span>
+                <span className="text-muted">{t("callTree.line", { n: c.line })}</span>
+                {c.end_step === null ? (
+                  <span className="italic text-muted">{t("callTree.running")}</span>
+                ) : c.ret === null ? (
+                  <span className="italic text-muted">{t("callTree.raised")}</span>
+                ) : (
+                  <span className="min-w-0 truncate font-mono text-muted">{`→ ${c.ret}`}</span>
+                )}
               </div>
             );
-          }
-          const c = e.call;
-          return (
-            <div
-              key={e.key}
-              {...common}
-              aria-expanded={c.child_count > 0 ? e.open : undefined}
-              aria-current={c.id === owner ? "true" : undefined}
-              onClick={() => {
-                setActiveKey(e.key);
-                scroller.current?.focus();
-                void goTo(c.start_step);
-              }}
-            >
-              {c.child_count > 0 ? (
-                <button
-                  className="btn-icon size-4 shrink-0"
-                  aria-label={t(e.open ? "callTree.collapse" : "callTree.expand")}
-                  tabIndex={-1}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    toggle(e);
-                  }}
-                >
-                  {e.open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                </button>
-              ) : (
-                <span className="size-4 shrink-0" />
-              )}
-              <span className="font-mono font-medium">{c.func}</span>
-              <span className="text-muted">{t("callTree.line", { n: c.line })}</span>
-              {c.end_step === null ? (
-                <span className="italic text-muted">{t("callTree.running")}</span>
-              ) : c.ret === null ? (
-                <span className="italic text-muted">{t("callTree.raised")}</span>
-              ) : (
-                <span className="min-w-0 truncate font-mono text-muted">{`→ ${c.ret}`}</span>
-              )}
-            </div>
-          );
-        })}
+          })}
+        </div>
       </div>
     </div>
   );
