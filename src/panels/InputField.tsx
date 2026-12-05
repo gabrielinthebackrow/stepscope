@@ -22,11 +22,13 @@ function Field({ prompt }: { prompt: string }) {
     if (!typingElsewhere(document.activeElement)) box.current?.focus();
   }, []);
 
-  // A disabled field cannot take the focus: it comes back once the send is over, if the user had it in the field.
+  // A disabled field cannot take the focus: it comes back once the send is over, if the user had it in the field
+  // and has not put it somewhere else meanwhile (then the body has it).
   useEffect(() => {
     if (!sending && refocus.current) {
       refocus.current = false;
-      box.current?.focus();
+      const at = document.activeElement;
+      if (at === null || at === document.body) box.current?.focus();
     }
   }, [sending]);
 

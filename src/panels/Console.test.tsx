@@ -706,6 +706,26 @@ describe("input field (F9, F36)", () => {
     await vi.waitFor(() => expect(field("b?")).toHaveFocus());
   });
 
+  test("a late reply does not take the focus back from the element that the user moved it to", async () => {
+    const { b } = await waiting("a? ");
+    act(() => b.emit({ t: "input_request", prompt: "b? " }));
+    const reply = holdReplies((cmd) => cmd === "send_input");
+    const user = userEvent.setup();
+    await user.click(field("a?"));
+    await user.keyboard("1{Enter}");
+    expect(field("a?")).toBeDisabled();
+    const other = document.body.appendChild(document.createElement("textarea")); // the editor, say
+    try {
+      other.focus();
+      await act(async () => reply.release());
+      await vi.waitFor(() => expect(field("b?")).toBeEnabled());
+      expect(field("b?")).toHaveValue("");
+      expect(document.activeElement).toBe(other);
+    } finally {
+      other.remove();
+    }
+  });
+
   test("the field goes away when the run ends", async () => {
     const { b } = await waiting();
     act(() => b.emit({ t: "done", status: "ok", steps: b.trace.n }));
