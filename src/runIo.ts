@@ -48,7 +48,7 @@ export async function resumeRun(how: "double" | "unlimited"): Promise<void> {
   try {
     await command("continue_run", { runId: id, limit: how === "double" ? 2 * steps : 0 });
     // The pause stays visible until Rust accepts. An event that came meanwhile (progress, done, a new pause) has the last word.
-    useApp.setState((s) => (s.run?.id === id && s.run.status === "paused" && s.run.steps === steps ? { run: { ...s.run, status: "running" } } : s));
+    useApp.setState((s) => (s.run?.id === id && s.run.status === "paused" && s.run.steps === steps ? { run: { ...s.run, status: s.run.inputs.length > 0 ? "input" : "running" } } : s));
   } catch (e) {
     reportFor(id, e);
   } finally {

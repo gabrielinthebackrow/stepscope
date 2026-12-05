@@ -1463,6 +1463,16 @@ describe("resuming a step-limit pause (F11)", () => {
     expect(status()).toBe("running");
   });
 
+  test("with an input request pending the status after the resume is input, and the prompt stays queued", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    b.emit({ t: "input_request", prompt: "Name? " });
+    b.emit({ t: "limit_reached", steps: 1000 });
+    expect(status()).toBe("paused");
+    await resumeRun("double");
+    expect(status()).toBe("input");
+    expect(useApp.getState().run?.inputs).toEqual(["Name? "]);
+  });
+
   test("unlimited sends 0", async () => {
     const b = await startFixtureRun("recursion", { live: true });
     b.emit({ t: "limit_reached", steps: 1000 });
