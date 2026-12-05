@@ -9,7 +9,9 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const EXE = process.platform === "win32" ? "stepscope.exe" : "stepscope";
-const PORT = 4444;
+// e2e/run.mjs picks free ports for each run so that runs can overlap; the defaults are for `wdio run` by hand.
+const PORT = Number(process.env.STEPSCOPE_E2E_PORT ?? 4444);
+const NATIVE_PORT = Number(process.env.STEPSCOPE_E2E_NATIVE_PORT ?? 4445);
 
 // The launcher and every worker load this file: only the launcher (onPrepare) makes the scratch folder and the driver.
 let scratch;
@@ -35,7 +37,7 @@ export const config = {
   onPrepare: async () => {
     scratch = mkdtempSync(join(tmpdir(), "stepscope-e2e-"));
     process.once("exit", stopDriver);
-    driver = spawn(join(homedir(), ".cargo", "bin", "tauri-driver"), ["--port", String(PORT)], {
+    driver = spawn(join(homedir(), ".cargo", "bin", "tauri-driver"), ["--port", String(PORT), "--native-port", String(NATIVE_PORT)], {
       stdio: ["ignore", process.stdout, process.stderr],
       env: { ...process.env, XDG_DATA_HOME: join(scratch, "data"), XDG_CACHE_HOME: join(scratch, "cache"), XDG_CONFIG_HOME: join(scratch, "config") },
     });
