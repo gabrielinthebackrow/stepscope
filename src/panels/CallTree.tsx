@@ -50,6 +50,8 @@ export function CallTree() {
   const parents = useCalls((s) => s.parents);
   // The call that owns the current step (`StepMeta.call_id` is `CallRow.id`): its row is marked when it is loaded.
   const owner = useApp((s) => s.snap?.meta.call_id);
+  // Once the run is over, a call without an end step was cut off (Stop, step limit, error): it is not running (Q18).
+  const over = useApp((s) => s.run?.status === "done");
   const entries = useMemo(() => flatten(parents), [parents]);
   const scroller = useRef<HTMLDivElement>(null);
   const [activeKey, setActiveKey] = useState<string | null>(null);
@@ -239,7 +241,7 @@ export function CallTree() {
                 <span className="font-mono font-medium">{c.func}</span>
                 <span className="text-muted">{t("callTree.line", { n: c.line })}</span>
                 {c.end_step === null ? (
-                  <span className="italic text-muted">{t("callTree.running")}</span>
+                  <span className="italic text-muted">{t(over ? "callTree.interrupted" : "callTree.running")}</span>
                 ) : c.ret === null ? (
                   <span className="italic text-muted">{t("callTree.raised")}</span>
                 ) : (

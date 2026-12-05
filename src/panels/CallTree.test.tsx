@@ -79,6 +79,30 @@ describe("call tree (N2)", () => {
     expect(rowOf("boom").textContent).not.toContain("→");
   });
 
+  test("after the run is stopped a call without an end step reads interrupted, a finished call keeps its result (S21, Q18)", async () => {
+    const b = await shown({ live: true });
+    const rows: CallRow[] = [
+      { id: 90, parent: 1, func: "slow", file_id: 0, line: 3, start_step: 1, end_step: null, ret: null, child_count: 0 },
+      { id: 91, parent: 1, func: "fine", file_id: 0, line: 4, start_step: 2, end_step: 5, ret: "7", child_count: 0 },
+    ];
+    const real = vi.mocked(command).getMockImplementation() as (cmd: string, args: unknown) => Promise<unknown>;
+    vi.mocked(command).mockImplementation((async (cmd: string, args: { parent: number }) =>
+      cmd === "get_calls" && args.parent === 1 ? { calls: rows, total: 2 } : real(cmd, args)) as never);
+    fireEvent.click(within(rowOf("<module>")).getByRole("button", { name: "Collapse" }));
+    fireEvent.click(within(rowOf("<module>")).getByRole("button", { name: "Expand" }));
+    await waitFor(() => expect(rowOf("slow")).toBeDefined());
+    // live: as before
+    expect(rowOf("slow").textContent).toContain("running");
+    expect(rowOf("fine").textContent).toContain("→ 7");
+
+    await act(async () => b.emit({ t: "done", status: "stopped", steps: b.trace.n }));
+    await waitFor(() => expect(rowOf("slow").textContent).toContain("interrupted"));
+    expect(rowOf("slow").textContent).not.toContain("running");
+    expect(rowOf("slow").textContent).not.toContain("→");
+    expect(rowOf("slow").textContent).not.toContain("raised");
+    expect(rowOf("fine").textContent).toContain("→ 7");
+  });
+
   test("clicking a row moves cur to the first step of that call", async () => {
     await shown();
     expect(cur()).toBe(0);

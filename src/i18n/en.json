@@ -118,6 +118,7 @@
     "placeholder": "The call tree appears here.",
     "line": "line {{n}}",
     "running": "running",
+    "interrupted": "interrupted",
     "raised": "raised",
     "loading": "Loading...",
     "expand": "Expand",

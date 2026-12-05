@@ -118,6 +118,7 @@
     "placeholder": "L'albero delle chiamate appare qui.",
     "line": "riga {{n}}",
     "running": "in esecuzione",
+    "interrupted": "interrotta",
     "raised": "eccezione",
     "loading": "Caricamento...",
     "expand": "Espandi",
