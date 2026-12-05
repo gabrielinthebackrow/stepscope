@@ -43,6 +43,7 @@ const where = (obj: HeapObject): string => {
 };
 
 const NO_OBJECTS = new Set<number>();
+const NO_SECTIONS: Readonly<Record<number, number>> = {};
 
 /** The same objects under the same oids (a keyframe copies the index, not the objects). */
 function sameHeap(a: State["heap"], b: State["heap"]): boolean {
@@ -136,6 +137,18 @@ export function Viz() {
   const [inspected, setInspected] = useState<{ run: number | null; oid: number } | null>(null);
   const inspectedOid = inspected !== null && inspected.run === runId ? inspected.oid : null;
   const inspect = useCallback((oid: number) => setInspected((now) => (now?.run === runId && now.oid === oid ? null : { run: runId, oid })), [runId]);
+  // The section of each ndarray, by oid, in the run it was chosen in. It survives steps and remounts of a card; the card clamps it.
+  const [sectionState, setSectionState] = useState<{ run: number | null; at: Readonly<Record<number, number>> }>({ run: null, at: {} });
+  const sectionAt = sectionState.run === runId ? sectionState.at : NO_SECTIONS;
+  // A card ignores a new `onSection` (memo), so the callback reads the run when it is called.
+  const runNow = useRef(runId);
+  useLayoutEffect(() => {
+    runNow.current = runId;
+  });
+  const chooseSection = useCallback(
+    (oid: number, section: number) => setSectionState((now) => ({ run: runNow.current, at: { ...(now.run === runNow.current ? now.at : NO_SECTIONS), [oid]: section } })),
+    [],
+  );
   const fittedRun = useRef<number | null>(null);
 
   // The layout memory belongs to the run: positions are kept for the whole trace (F34).
@@ -452,11 +465,13 @@ export function Viz() {
               selected={selectedOid === Number(oid)}
               inspected={inspectedOid === Number(oid)}
               onInspect={inspect}
+              section={sectionAt[Number(oid)] ?? 0}
+              onSection={chooseSection}
             />
           </div>
         );
       }),
-    [heap, slots, shown, prevHeap, flashed, flashClass, selectedOid, inspectedOid, inspect],
+    [heap, slots, shown, prevHeap, flashed, flashClass, selectedOid, inspectedOid, inspect, sectionAt, chooseSection],
   );
 
   return (
