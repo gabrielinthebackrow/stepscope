@@ -522,6 +522,18 @@ Common to X1-X4: the real app, driven by WebdriverIO through `tauri-driver` (ins
 - **Area:** e2e.
 - **Files:** `e2e/*`.
 
+### Step 4 recovery run
+
+Run 2716a813 (first VPS run) closed and merged lanes 1 (P2, R1-R6, T1, T2) and 5 (N6) into main (636893f). It also closed lane 2 P1, C1, C3, C5; lane 4 E3, E2, E5, E4, M1, M4, M5, M3; lane 6 E1; lane 7 X1. Those four lanes did not merge: the workflow runtime commits a snapshot after every agent turn, so the merge developer's resolution of the `docs/plan-next-steps.md` conflicts was committed by the snapshot and the script then rolled it back. The same snapshots left every commit named "pi-extensible-workflows runtime snapshot". Lane 2 stopped at C2 (CONFLICT), lane 3 at N0 (gate: a P1 test of lane 2 had landed in lane 3's worktree without its fix and hangs there), lane 7 at X2 (CONFLICT on Ctrl+S).
+
+Decisions for the recovery run:
+- C2: the pending prompt is shown as a visible label in front of the field, and stays its accessible name; `visibleUpto` does not change.
+- X2: the Ctrl/Cmd+S shortcut added in lane 7 is approved by the user as implemented (same `saveTab` path as the Save button, active with the editor focused, off with an in-app dialog open; TDD 6.4 row "Salva | Ctrl/Cmd+S").
+
+New points: C3.1 (status `input`, not `running`, after `resumeRun` with input requests pending; the C3 minor) and X1.1 (two `npm run e2e` at once on one machine: free ports for tauri-driver and WebKitWebDriver). N0 restarts from the saved attempt (`step4r-lane3-base`, without the foreign P1 tests) and addresses its two review findings.
+
+Plan (`docs/workflows/step4r.js`, points in `docs/workflows/step4r-points.json`): stage A runs lanes 2 (C2, C3.1, C4, C6), 3 (N0-N3) and 7 (X1.1, X2, X3) from their branches while lanes 4 and 6 merge into `step4`; then lanes 2, 3 and 7 merge; stage B runs from `step4` lanes 5 (N5, N4, N7), 6 (M2, M6) and 8 (X4); then they merge and main fast-forwards. A point that cannot close is parked on `wip/<lane>-<id>`, the coordinator is told at once, and the lane goes on with the points that do not depend on it. Merge commits list the points they bring.
+
 ### Not in step 4
 
 - T3 raw stdin (`open(0)`, `os.read(0, n)`): stays EOF (Q2); TDD 4.6 updated with the user's approval.

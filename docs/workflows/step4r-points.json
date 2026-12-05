@@ -1,0 +1,232 @@
+{
+ "merged": [
+  "P2",
+  "R1",
+  "R2",
+  "R3",
+  "R4",
+  "R6",
+  "R5",
+  "T1",
+  "T2",
+  "N6"
+ ],
+ "mergeFirst": [
+  "4",
+  "6m"
+ ],
+ "lanes": {
+  "2": {
+   "name": "Step 4 recovery lane 2 console and input",
+   "branch": "step4-lane2",
+   "base": "step4-lane2",
+   "gate": "G_UI_RUST",
+   "has": [
+    "P1",
+    "C1",
+    "C3",
+    "C5"
+   ],
+   "points": [
+    {
+     "id": "C2",
+     "title": "Console input field with Enter and EOF",
+     "body": "- **Source:** PRD F9, F36, criterion 5; TDD 6.1.\n- **Current state:** `Console.tsx` renders output only; there is no textbox or EOF control. `focusContext` treats an `INPUT` as \"input\", so arrows and Space do not drive the timeline while it has focus.\n- **What to do:** add `src/panels/InputField.tsx`, shown below the console output while `run.inputs.length > 0`.\n  - A text input with the pending prompt as its accessible name (the prompt is already printed in the output).\n  - Enter submits, including an empty line. An EOF button and Ctrl+D send `null`. The field is disabled while a send is in flight.\n  - After a send resolves, keep focus in the field if another request is pending.\n  - It never steals focus from the editor on its own (see Q6).\n- **Acceptance test:** `src/panels/Console.test.tsx` and `src/App.test.tsx`, flow through the real store.\n  1. Emit `input_request`; assert a textbox and an EOF button appear.\n  2. Type `Ada` and press Enter; assert `send_input` is called with `Ada` and the field disappears.\n  3. Press the EOF button; assert `null`.\n  4. A rejection keeps the field and shows the error.\n  - Also assert that Space and arrows typed in the field do not reach the timeline.\n  - Fails now because the field does not exist.\n- **Area:** frontend-console-input.\n- **Files:** `src/panels/InputField.tsx` (new), `src/panels/Console.tsx` (mount point), `src/i18n/en.json`, `it.json`, tests.\n\n**Recovery run (decision of the user and the coordinator on the CONFLICT of run 2716a813):** while a request is pending the prompt is not on screen (the Console shows output up to `cur - 1`, and the prompt is written at the last committed step). Show the pending prompt as a visible label in front of the field (`InputField.tsx`); it stays the field's accessible name. Do not change `visibleUpto`. The field built in the first run is in the tree (`src/panels/InputField.tsx`).",
+     "deps": []
+    },
+    {
+     "id": "C3.1",
+     "title": "Status after resumeRun with input requests pending",
+     "deps": [
+      "C3"
+     ],
+     "body": "- **Source:** minor finding of C3 in run 2716a813 (`docs/plan-next-steps.md`, \"Step 4 lane 2 console and input: status and candidates\"); `docs/ipc.md:56` (a pause and input requests can be pending together).\n- **Current state:** `src/runIo.ts`: after `continue_run` resolves the status is always set to `running`, even when `run.inputs` is not empty; elsewhere `inputs.length > 0` means `input` (`controller.ts`). input_request, then limit_reached, then `resumeRun(\"double\")` gives `running` with one input pending, so the top bar reads Running instead of Waiting for input until the next `progress`.\n- **What to do:** after `continue_run` resolves, set `status: run.inputs.length > 0 ? \"input\" : \"running\"`.\n- **Acceptance test:** `src/controller.test.tsx`: emit `input_request`, then `limit_reached`, call `resumeRun(\"double\")` and resolve it: the status is `input` and the queue still holds the prompt. Fails now (`running`).\n- **Area:** frontend-console-input.\n- **Files:** `src/runIo.ts`, `src/controller.test.tsx`."
+    },
+    {
+     "id": "C4",
+     "title": "Pause banner with Double, No limit and Stop",
+     "body": "- **Source:** PRD F11; plan frontend#4.\n- **Current state:** the top bar shows only the \"Paused at step limit\" badge (`TopBar.tsx:118-122`) plus Stop.\n- **What to do:** a banner (recommended: a strip above the timeline, visible whatever the bottom tab) shown while `status === \"paused\"`. It reads \"Stopped at N steps\" with the buttons \"Double the limit\", \"Continue without a limit\" and \"Stop\". It is keyboard reachable.\n- **Acceptance test:** `src/App.test.tsx`.\n  1. Emit `limit_reached`; assert the banner and three buttons.\n  2. Click \"Double the limit\"; assert `continue_run` with the doubled count.\n  3. Click \"Continue without a limit\"; assert 0.\n  4. Click \"Stop\"; assert `stop_run`.\n  5. The banner is gone after `progress`.\n  - Fails now because the banner does not exist.\n- **Area:** frontend-console-input.\n- **Files:** `src/components/LimitBanner.tsx` (new), `src/App.tsx` (one mount line), `src/i18n/*.json`, tests.",
+     "deps": []
+    },
+    {
+     "id": "C6",
+     "title": "Stderr colour flicker and `errKey` cost in the console",
+     "body": "- **Source:** plan Phase C candidates (\"Marker and colour flicker\", \"errKey cost\"); PRD F36, F38.\n- **Current state:** `Console.tsx:159-175` marks new stderr spans muted and italic until `get_exceptions_at` answers, then turns the failing ones red. The `errKey` memo flat-maps every span of the window on every `lines` change, even with no stderr (`:161-164`).\n- **What to do:** draw spans of unknown state in the neutral style, not muted italic, until the reply arrives (or fails). Compute the stderr steps only when `lines` contain a stream-2 span, or compute them in `buildLines`.\n- **Acceptance test:** `src/panels/Console.test.tsx`.\n  - (a) With `get_exceptions_at` held pending, a stderr span has no `text-muted italic` class and no `text-danger`. It currently has `text-muted italic`.\n  - (b) A window with no stderr never calls `get_exceptions_at`.\n- **Area:** frontend-console-input.\n- **Files:** `src/panels/Console.tsx`, `src/panels/lines.ts`, `src/panels/Console.test.tsx`.",
+     "deps": []
+    }
+   ]
+  },
+  "3": {
+   "name": "Step 4 recovery lane 3 panels",
+   "branch": "step4-lane3",
+   "base": "step4r-lane3-base",
+   "gate": "G_UI",
+   "has": [],
+   "points": [
+    {
+     "id": "N0",
+     "title": "Bottom tab strip (Console, Call tree, Problems)",
+     "body": "- **Source:** PRD 8.1 (pannello inferiore a schede); TDD 6.1 `panels/`; N9.\n- **Current state:** `App.tsx:96-103` renders one hard-coded \"Console\" tab, with no switching.\n- **What to do:** a real `role=\"tablist\"` with three tabs (arrow keys move between tabs, `aria-selected`, `aria-controls`). Keep Console mounted and hidden when inactive, so its page cache and scroll position survive. Store the active tab in the store. The Call tree and Problems tabs show placeholders until N1 to N6 land. An input request switches to the Console tab (see Q7).\n- **Acceptance test:** `src/App.test.tsx`.\n  - Three tabs exist.\n  - Clicking \"Call tree\" shows its panel and hides the console, but the console DOM node is still mounted (its scroll position is kept).\n  - ArrowRight on a focused tab moves the selection.\n  - An `input_request` selects Console again.\n  - Fails now because only one tab exists.\n- **Area:** frontend-panels.\n- **Files:** `src/App.tsx`, new `src/components/BottomTabs.tsx`, `src/store.ts` (one field), `src/i18n/*.json`, tests.\n\n**Recovery run:** the N0 attempt of run 2716a813 is in the tree (base `step4r-lane3-base`: `src/components/BottomTabs.tsx`, `App.tsx`, store field, tests). Its gate failed only on a P1 test of lane 2 that had landed in this worktree without the P1 fix (it hangs here alone, deterministic, not load); that test was removed from this base, lane 2 keeps it. Review findings of that attempt to address: the Problems placeholder must be neutral (\"Problems appear here.\" style, like the Call tree one), not \"No problems.\", which is false after a failure; the scroll part of the N0 test cannot fail in jsdom (the node identity check is the real guard), say so in the test or check it in browser-check.",
+     "deps": []
+    },
+    {
+     "id": "N1",
+     "title": "Call tree data layer (lazy, paged, live)",
+     "body": "- **Source:** PRD F37; TDD 5.1 `get_calls`, 6.1 (Albero delle chiamate, virtualizzato, a richiesta); `docs/ipc.md` (re-query calls on every `progress`).\n- **Current state:** nothing in `src/` calls `get_calls`.\n- **What to do:** add a module `src/panels/calls.ts` with a store of loaded pages per parent (page size 200).\n  - Expanded parents are re-queried on `progress`, throttled to 500 ms and done once more at `done`, because `end_step` and `ret` change until then.\n  - A new run or discard clears it.\n  - A reply for an old run is dropped.\n  - A failure goes through `reportFor`.\n  - The root is `parent = 0`.\n- **Acceptance test:** `src/panels/calls.test.ts`.\n  - Opening a parent loads one page.\n  - Page 2 loads on demand.\n  - A `progress` refreshes expanded parents once within the throttle.\n  - A late reply of a replaced run is ignored.\n  - Fails now because the module does not exist.\n- **Area:** frontend-panels.\n- **Files:** `src/panels/calls.ts` (new), `src/panels/calls.test.ts`.",
+     "deps": []
+    },
+    {
+     "id": "N2",
+     "title": "Call tree rendering (virtualized) and jump to a call",
+     "body": "- **Source:** PRD F37 (\"clic su un nodo per saltare a quella chiamata\"), N1, N9; TDD 3 (`@tanstack/react-virtual`, \"to add with the panel\") and 6.1.\n- **Current state:** the package is not in `package.json`.\n- **What to do:** add `@tanstack/react-virtual`. Render the flattened visible rows as `role=\"tree\"` with `treeitem` rows.\n  - A row shows the function name, the line, and `\u2192 ret` (running calls show a marker; `end_step` set with `ret` null shows \"raised\", per `ipc.md`).\n  - Clicking a row calls `goTo(call.start_step)`.\n  - An expander shows for `child_count > 0`.\n  - The keyboard works: Up and Down move, Left and Right collapse and expand, Enter jumps.\n  - Rows are virtualized (a 100k-row tree has a bounded DOM).\n- **Acceptance test:** `src/panels/CallTree.test.tsx` with the recursion fixture.\n  - Rows show `fact` at the right depth with return values.\n  - Clicking a node moves `cur` to its `start_step`.\n  - With 100k mocked children, fewer than 100 rows are in the DOM.\n  - The keyboard path expands and jumps.\n  - Fails now because the component does not exist.\n- **Area:** frontend-panels.\n- **Files:** `package.json`, `src/panels/CallTree.tsx` (new), `src/panels/CallTree.test.tsx`, `src/i18n/*.json`.",
+     "deps": []
+    },
+    {
+     "id": "N3",
+     "title": "Highlight the call that owns the current step",
+     "body": "- **Source:** PRD F37; TDD 4.4 (`call_id` equals the frame `fid` and `CallRow.id`).\n- **What to do:** mark the row whose `id` equals `snap.meta.call_id` (`aria-current`) when that node is loaded. A node that is not loaded shows no highlight (R4/N4 covers reveal).\n- **Acceptance test:** `src/panels/CallTree.test.tsx`. After `goTo` inside the second `fact` call, exactly one row has `aria-current`, and it is that call. Fails now.\n- **Area:** frontend-panels.\n- **Files:** `src/panels/CallTree.tsx`, test.",
+     "deps": []
+    }
+   ]
+  },
+  "7": {
+   "name": "Step 4 recovery lane 7 E2E",
+   "branch": "step4-lane7",
+   "base": "step4-lane7",
+   "gate": "G_E2E",
+   "has": [
+    "X1"
+   ],
+   "points": [
+    {
+     "id": "X1.1",
+     "title": "E2E runs at once on one machine",
+     "deps": [
+      "X1"
+     ],
+     "body": "- **Source:** run 2716a813: `e2e/wdio.conf.mjs` starts `tauri-driver` on the fixed port 4444 (and `WebKitWebDriver` on tauri-driver's default native port). On the VPS several `npm run e2e` run at once (lane gates, reviewers, tests experts and merge gates), so the second one fails or drives the wrong app.\n- **What to do:** pick free ports for each run (tauri-driver `--port` and `--native-port`), and make sure each run stops only the processes it started.\n- **Acceptance test:** two `npm run e2e` started at the same time in the same worktree (or two worktrees) both pass. It fails now (port in use).\n- **Area:** e2e.\n- **Files:** `e2e/wdio.conf.mjs`, `e2e/run.mjs`."
+    },
+    {
+     "id": "X2",
+     "title": "E2E save a file",
+     "body": "Common to X1-X4: the real app, driven by WebdriverIO through `tauri-driver` (installed at `~/.cargo/bin/tauri-driver`) and `WebKitWebDriver` (`/usr/bin/WebKitWebDriver`, package `webkitgtk-webdriver`), on Linux under `xvfb-run` when there is no display. Native file dialogs cannot be driven: a spec opens its test program through an existing path, for example a file written under a scratch folder in `$HOME`, put in the recent list (`localStorage` key `stepscope.recent`) and opened from the Recent menu. No product behavior is added for the tests. If `tauri-driver` or `WebKitWebDriver` cannot drive the app on the VPS, stop with CONFLICT and one proposed option; the other lanes go on.\n\n- **Source:** PRD F2; user decision of 4/12 (\"salva un file\").\n- **What to do:** a spec that opens a file (see the common note), edits it in the editor, presses Ctrl+S, and reads the file on disk.\n- **Acceptance test:** the file on disk has the edited text and the tab is no longer dirty. Fails if the save is not done (show it with the save key removed from the spec).\n- **Area:** e2e.\n- **Files:** `e2e/*`.\n\n**Recovery run (approved by the user):** the Ctrl/Cmd+S shortcut added in run 2716a813 is accepted as implemented: the same `saveTab` path as the Save button, active with the editor focused, off while an in-app dialog is open, and the TDD 6.4 row \"Salva | Ctrl/Cmd+S\". It is in the tree (branch `step4-lane7`). Verify X2 with that shortcut and close it; do not change the shortcut's behavior.",
+     "deps": [
+      "X1"
+     ]
+    },
+    {
+     "id": "X3",
+     "title": "E2E Stop on an infinite loop",
+     "body": "Common to X1-X4: the real app, driven by WebdriverIO through `tauri-driver` (installed at `~/.cargo/bin/tauri-driver`) and `WebKitWebDriver` (`/usr/bin/WebKitWebDriver`, package `webkitgtk-webdriver`), on Linux under `xvfb-run` when there is no display. Native file dialogs cannot be driven: a spec opens its test program through an existing path, for example a file written under a scratch folder in `$HOME`, put in the recent list (`localStorage` key `stepscope.recent`) and opened from the Recent menu. No product behavior is added for the tests. If `tauri-driver` or `WebKitWebDriver` cannot drive the app on the VPS, stop with CONFLICT and one proposed option; the other lanes go on.\n\n- **Source:** PRD criterion 2, F12; TDD 8.\n- **What to do:** a spec that runs `import time` / `while True: time.sleep(0.01)` (about 100 steps per second, so the 10,000-step limit is not reached first), waits until the step count grows while live, presses Stop.\n- **Acceptance test:** the status shows the run stopped, no tracer process of the run is left (find it through the app's process tree or the run's `STEPSCOPE_RUN` tag, not by name alone: other lanes run tracers on the same machine), and stepping back over the committed steps works.\n- **Area:** e2e.\n- **Files:** `e2e/*`.",
+     "deps": [
+      "X1"
+     ]
+    }
+   ]
+  },
+  "4": {
+   "name": "Step 4 lane 4 editor and navigation",
+   "branch": "step4-lane4",
+   "has": [
+    "E3",
+    "E2",
+    "E5",
+    "E4",
+    "M1",
+    "M4",
+    "M5",
+    "M3"
+   ],
+   "points": []
+  },
+  "6": {
+   "name": "Step 4 recovery lane 6 editor",
+   "branch": "step4-lane6b",
+   "base": "step4",
+   "gate": "G_UI_RUST",
+   "has": [],
+   "points": [
+    {
+     "id": "M2",
+     "title": "File tree sidebar (needs R6)",
+     "body": "- **Source:** PRD F3, 8.1 (\"barra laterale dei file solo quando \u00e8 aperto un progetto\"); TDD 6.1.\n- **What to do:** a left panel, shown only when `project` is set. It lists the files from `list_project_files` as a collapsible tree. A click opens (or activates) the file as a tab. \"Set as entry\" (a context action) pins the entry, shown with a marker. A project with a truncated list shows a notice.\n- **Acceptance test:** `src/App.test.tsx`. With a project open, the sidebar lists `main.py` and `pkg/mod.py` (but not `.venv` files). A click opens a tab. \"Set as entry\" makes `run()` use that file. With no project there is no sidebar. Fails now.\n- **Area:** frontend-editor-nav.\n- **Files:** `src/components/FileTree.tsx` (new), `src/App.tsx` (one panel, coordinate with N0), `src/controller.ts`, tests.",
+     "deps": [
+      "R6",
+      "M1"
+     ]
+    },
+    {
+     "id": "M6",
+     "title": "Acceptance criterion 4, end to end",
+     "body": "- **Source:** PRD criterion 4.\n- **What to do:** a test (no new code expected) that runs the real tracer on two modules that import each other, through Rust, and shows both files in the UI.\n- **Acceptance test:** `src-tauri/tests/runner.rs` (project run, `single_file: false`, two files in `get_files`, steps in both) and an `App.test.tsx` case with that trace: stepping from `a.py` into `b.py` switches the editor and the arrow. Fails now at the UI half (M4).\n- **Area:** cross.\n- **Files:** `src-tauri/tests/runner.rs`, `src/App.test.tsx`, `fixtures/`.",
+     "deps": [
+      "M4"
+     ]
+    }
+   ]
+  },
+  "5": {
+   "name": "Step 4 recovery lane 5 panels",
+   "branch": "step4-lane5b",
+   "base": "step4",
+   "gate": "G_UI_RUST",
+   "has": [],
+   "points": [
+    {
+     "id": "N5",
+     "title": "Problems panel, list and jump (needs R2)",
+     "body": "- **Source:** PRD F38, criterion 6; TDD 6.1 (Problemi).\n- **Current state:** no panel.\n- **What to do:** a list of groups from `get_problems`, paged on scroll. Each row shows the type, the message, and a caught or uncaught badge, which is distinguished by shape and text as well as colour (N9).\n  - Uncaught is pinned first.\n  - Clicking a row goes to the group's `first_step` (the origin).\n  - Caught state is final only when `caught` is true or the run is `done`. A live `caught=false` row shows \"propagating\" (`ipc.md`: the flag can change until `done`).\n  - Refresh on `progress` (throttled) and at `done`.\n  - A badge with the uncaught count on the tab.\n- **Acceptance test:** `src/panels/Problems.test.tsx`. With the exception fixture (one caught `IndexError`, one uncaught), assert two rows, the badges, the uncaught row first, and that clicking each moves `cur` to its origin. Live with `caught=false` shows \"propagating\", and after `done` shows uncaught. Fails now.\n- **Area:** frontend-panels.\n- **Files:** `src/panels/Problems.tsx` (new), test, `src/i18n/*.json`, `src/store.ts` (badge only if needed).",
+     "deps": [
+      "R2",
+      "N0"
+     ]
+    },
+    {
+     "id": "N4",
+     "title": "\"Reveal current call\" (needs R4)",
+     "body": "- **Source:** PRD F37 (recursion).\n- **What to do:** a button that calls `locate_call`, expands the path, scrolls the row into view and selects it. No auto-follow (decision Q8).\n- **Acceptance test:** `src/panels/CallTree.test.tsx`. With a collapsed tree and `cur` in a depth-4 call, clicking \"Reveal\" opens the four ancestors (at the offsets that `locate_call` returned, including a page beyond the first) and the row has `aria-current`. Fails now.\n- **Area:** frontend-panels.\n- **Files:** `src/panels/CallTree.tsx`, `src/panels/calls.ts`, tests.",
+     "deps": [
+      "R4",
+      "N2"
+     ]
+    },
+    {
+     "id": "N7",
+     "title": "Dead `get_exceptions` helpers in controller tests",
+     "body": "- **Source:** plan Phase C candidate (\"Dead `get_exceptions` in controller tests\").\n- **Current state:** `src/controller.test.tsx:182-188,215` still mention `get_exceptions`, which the refresh no longer sends.\n- **What to do:** rename the `holdMeta` filter and test names; drop the dead branch.\n- **Acceptance test:** tidy-up. A grep test or review: no `get_exceptions` string is left in `controller.test.tsx` except where used.\n- **Area:** frontend-panels.\n- **Files:** `src/controller.test.tsx`. Do it after C1/C3 to avoid merge conflicts.",
+     "deps": [
+      "C1",
+      "C3"
+     ]
+    }
+   ]
+  },
+  "6m": {
+   "name": "Step 4 lane 6 editor",
+   "branch": "step4-lane6",
+   "has": [
+    "E1"
+   ],
+   "points": []
+  },
+  "8": {
+   "name": "Step 4 recovery lane 8 E2E input",
+   "branch": "step4-lane8",
+   "base": "step4",
+   "gate": "G_E2E",
+   "has": [],
+   "points": [
+    {
+     "id": "X4",
+     "title": "E2E `input()` from the console (needs C1, C2)",
+     "body": "Common to X1-X4: the real app, driven by WebdriverIO through `tauri-driver` (installed at `~/.cargo/bin/tauri-driver`) and `WebKitWebDriver` (`/usr/bin/WebKitWebDriver`, package `webkitgtk-webdriver`), on Linux under `xvfb-run` when there is no display. Native file dialogs cannot be driven: a spec opens its test program through an existing path, for example a file written under a scratch folder in `$HOME`, put in the recent list (`localStorage` key `stepscope.recent`) and opened from the Recent menu. No product behavior is added for the tests. If `tauri-driver` or `WebKitWebDriver` cannot drive the app on the VPS, stop with CONFLICT and one proposed option; the other lanes go on.\n\n- **Source:** PRD F9, F36, criterion 5; TDD 8.\n- **What to do:** a spec that runs `n = input(\"Name? \")` / `print(\"Hi\", n)`, waits for the console input field, types `Ada` and Enter.\n- **Acceptance test:** the run ends with `Hi Ada` in the console; with T1 merged the console also shows `Name? Ada`. Fails without the input field.\n- **Area:** e2e.\n- **Files:** `e2e/*`.",
+     "deps": [
+      "X1",
+      "C1",
+      "C2"
+     ]
+    }
+   ]
+  }
+ }
+}
