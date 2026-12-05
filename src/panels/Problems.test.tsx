@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import "@/i18n";
 import { useApp } from "@/store";
 import { command } from "@/trace/client";
@@ -9,6 +9,15 @@ import type { ProblemGroup } from "@/trace/types";
 import { Problems } from "./Problems";
 
 beforeEach(() => resetApp());
+
+// jsdom has no layout: give every scroll area a 240px viewport (10 rows of 24px).
+const saved = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight");
+beforeAll(() => {
+  Object.defineProperty(Element.prototype, "clientHeight", { configurable: true, get: (): number => 240 });
+});
+afterAll(() => {
+  if (saved) Object.defineProperty(Element.prototype, "clientHeight", saved);
+});
 
 // The exception fixture: a caught IndexError (origin 7) and the uncaught one (origin 15).
 const UNCAUGHT = 15;
@@ -93,7 +102,7 @@ describe("traceback placement (S9)", () => {
       return Promise.resolve({ groups: Array.from({ length: n }, (_, i) => caught(a.offset + i)), total: 1201, uncaught });
     }) as never);
     const { container, getByTestId, getByRole } = render(<Problems />);
-    await vi.waitFor(() => expect(container.querySelectorAll("[data-origin]")).toHaveLength(201));
+    await vi.waitFor(() => expect(row(container, UNCAUGHT)).toBeDefined());
 
     fireEvent.click(row(container, UNCAUGHT));
     await vi.waitFor(() => expect(block(container)).not.toBeNull());
@@ -182,12 +191,11 @@ describe("problem list (F38, N5)", () => {
       return Promise.resolve({ groups: Array.from({ length: n }, (_, i) => group(a.offset + i + 100)), total: 450, uncaught: null });
     }) as never);
     const { getByTestId, container } = render(<Problems />);
-    await vi.waitFor(() => expect(container.querySelectorAll("[data-origin]").length).toBe(asks[0]?.limit));
+    await vi.waitFor(() => expect(container.querySelectorAll("[data-origin]").length).toBeGreaterThan(0));
     expect(asks.map((a) => a.offset)).toEqual([0]);
 
     await act(async () => fireEvent.scroll(getByTestId("problems-list")));
-    await vi.waitFor(() => expect(container.querySelectorAll("[data-origin]")).toHaveLength((asks[0]?.limit ?? 0) * 2));
-    expect(asks.some((a) => a.offset === asks[0]?.limit)).toBe(true);
+    await vi.waitFor(() => expect(asks.some((a) => a.offset === asks[0]?.limit)).toBe(true));
   });
 
   test("the Problems tab shows the count of uncaught problems once the run is done", async () => {
@@ -202,5 +210,97 @@ describe("problem list (F38, N5)", () => {
     const { container } = render(<BottomTabs />);
     await vi.waitFor(() => expect(container.querySelector('[data-badge="propagating"]')).not.toBeNull());
     expect(within(screen.getByRole("tab", { name: "Problems" })).queryByLabelText(/uncaught/)).toBeNull();
+  });
+});
+
+const group = (origin: number, message = `m${origin}`): ProblemGroup => ({ origin, first_step: 1, last_step: 1, type: "ValueError", message, caught: true, frames: 1 });
+
+describe("virtualized list and slow refreshes (S20)", () => {
+  test("5,001 groups: the last one is reached with a bounded number of rows mounted, and the selection is kept", async () => {
+    // jsdom has no layout: the scroll height is the height of the sizer the list renders
+    const height = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight");
+    Object.defineProperty(Element.prototype, "scrollHeight", {
+      configurable: true,
+      get(this: Element): number {
+        return parseFloat((this.firstElementChild as HTMLElement | null)?.style.height ?? "0") || 0;
+      },
+    });
+    onTestFinished(() => {
+      if (height) Object.defineProperty(Element.prototype, "scrollHeight", height);
+    });
+    await startFixtureRun("exception");
+    const uncaught: ProblemGroup = { origin: UNCAUGHT, first_step: UNCAUGHT, last_step: UNCAUGHT, type: "IndexError", message: "list index out of range", caught: false, frames: 1 };
+    const all = [...Array.from({ length: 5000 }, (_, i) => group(1000 + i)), uncaught];
+    const impl = vi.mocked(command).getMockImplementation() as (c: string, a: Record<string, unknown>) => Promise<unknown>;
+    vi.mocked(command).mockImplementation(((cmd: string, a: { offset: number; limit: number }) =>
+      cmd === "get_problems" ? Promise.resolve({ groups: all.slice(a.offset, a.offset + a.limit), total: all.length, uncaught }) : impl(cmd, a)) as never);
+    const { container, getByTestId } = render(<Problems />);
+    const list = getByTestId("problems-list");
+    const mounted = (): number => container.querySelectorAll("[data-origin]").length;
+    const scrollTo = (top: number): void => {
+      Object.defineProperty(list, "scrollTop", { configurable: true, writable: true, value: top });
+      fireEvent.scroll(list);
+    };
+    await vi.waitFor(() => expect(row(container, UNCAUGHT)).toBeDefined());
+    fireEvent.click(row(container, UNCAUGHT));
+    await vi.waitFor(() => expect(block(container)).not.toBeNull());
+
+    for (let i = 0; i < 60 && !container.querySelector('[data-origin="5999"]'); i++) {
+      await act(async () => {
+        scrollTo(list.scrollHeight);
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      expect(mounted()).toBeLessThan(40);
+    }
+    expect(container.querySelector('[data-origin="5999"]')).not.toBeNull();
+    expect(mounted()).toBeGreaterThan(0);
+    expect(block(container)).not.toBeNull();
+
+    await act(async () => scrollTo(0));
+    await vi.waitFor(() => expect(row(container, UNCAUGHT)).toHaveAttribute("aria-pressed", "true"));
+    expect(mounted()).toBeLessThan(40);
+  });
+
+  test("a refresh that takes longer than the throttle still fills the list before done", async () => {
+    const b = await startFixtureRun("exception", { live: true, readable: 8 });
+    const impl = vi.mocked(command).getMockImplementation() as (c: string, a: Record<string, unknown>) => Promise<unknown>;
+    vi.mocked(command).mockImplementation(((cmd: string, a: Record<string, unknown>) =>
+      cmd === "get_problems" ? new Promise((r) => setTimeout(() => r(impl(cmd, a)), 700)) : impl(cmd, a)) as never);
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { container } = render(<Problems />);
+    b.trace.n = 20;
+    for (let i = 0; i < 40; i++) {
+      await act(async () => {
+        b.emit({ t: "progress", steps: 9 + i });
+        await vi.advanceTimersByTimeAsync(100);
+      });
+    }
+    // 4 s of progress, every request answered 700 ms later: rows are shown without waiting for done
+    expect(origins(container)).toEqual([UNCAUGHT, CAUGHT]);
+  });
+
+  test("a reply to an older request that arrives after a newer one is dropped", async () => {
+    const b = await startFixtureRun("exception", { live: true, readable: 8 });
+    const replies = [
+      { delay: 1500, groups: [group(111)] },
+      { delay: 100, groups: [group(222)] },
+    ];
+    let k = 0;
+    vi.mocked(command).mockImplementation(((cmd: string) => {
+      if (cmd !== "get_problems") return Promise.resolve(null);
+      const r = replies[k++] ?? { delay: 0, groups: [] };
+      return new Promise((res) => setTimeout(() => res({ groups: r.groups, total: r.groups.length, uncaught: null }), r.delay));
+    }) as never);
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { container } = render(<Problems />);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(600)));
+    await act(async () => b.emit({ t: "progress", steps: 9 }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
+    expect(origins(container)).toEqual([222]);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1500)));
+    expect(origins(container)).toEqual([222]);
+    expect(k).toBe(2);
   });
 });

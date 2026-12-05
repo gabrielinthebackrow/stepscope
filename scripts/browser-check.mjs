@@ -18,6 +18,7 @@
 //   14. the call tree of 20,000 children keeps a bounded DOM, shows rows inside its panel, and a scroll to the end
 //       loads and shows the last one (N2 of the plan).
 //   15. the traceback of the selected problem and its Copy button are inside the panel, below the list, with no scroll (S9).
+//   16. the Problems list of 5,002 groups mounts only the rows in view, and its last group is reached (S20).
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -670,6 +671,50 @@ try {
     check(m.panelInView && !m.listHasTraceback && m.listTop === 0, "the traceback of the selected problem is outside the list, which is not scrolled");
     check(m.copyInside && m.tracebackStartsInside && m.detailInside, "the traceback and the Copy button lie inside the visible panel without any scroll");
     check(m.detailScrolls && m.detailH < m.panelH, "a long traceback scrolls inside a detail area that is shorter than the panel");
+    await page.close();
+  }
+
+  // 3f. The Problems list mounts only the rows in view (S20): 5,002 groups paged to the end keep a bounded DOM, and the
+  // last group is reached. The fixture module of `exception` is replaced.
+  {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    page.on("pageerror", (e) => console.log("page error:", e.message));
+    await page.route(/\/assets\/exception-[^/]*\.js$/, (route) => {
+      const original = new URL(route.request().url()).pathname;
+      route.fulfill({
+        contentType: "text/javascript",
+        body: `import fx from "${original}?original";
+          const caught = Array.from({ length: 5000 }, (_, i) => ({ step: 7, type: "ValueError", message: "m" + i, traceback: "tb" + i, caught: 1, origin: 1000 + i }));
+          export default { ...fx, exceptions: [...caught, ...fx.exceptions] };`,
+      });
+    });
+    await page.goto(`${served.url}/?fixture=exception`);
+    await page.getByRole("button", { name: /^Run/ }).first().click();
+    await page.waitForFunction(() => document.querySelector('[aria-label="Timeline"]') !== null);
+    await page.getByRole("tab", { name: /^Problems/ }).click();
+    await page.waitForFunction(() => document.querySelector('[data-origin="15"]') !== null, null, { timeout: 15000 });
+    const mounted = () => page.evaluate(() => document.querySelectorAll('[data-testid="problems-list"] [data-origin]').length);
+    const first = await mounted();
+    let most = first;
+    let reached = false;
+    for (let i = 0; i < 200 && !reached; i++) {
+      reached = await page.evaluate(() => {
+        const list = document.querySelector('[data-testid="problems-list"]');
+        list.scrollTop = list.scrollHeight;
+        return document.querySelector('[data-origin="7"]') !== null;
+      });
+      await page.waitForTimeout(50);
+      most = Math.max(most, await mounted());
+    }
+    const m = await page.evaluate(() => {
+      const list = document.querySelector('[data-testid="problems-list"]');
+      const box = list.getBoundingClientRect();
+      const last = document.querySelector('[data-origin="7"]')?.getBoundingClientRect();
+      return { scrollHeight: list.scrollHeight, lastInside: last !== undefined && last.bottom > box.top && last.top < box.bottom };
+    });
+    console.log(`     5,002 problem groups paged to the end: ${first} rows mounted at first, at most ${most} while paging, scrollHeight ${m.scrollHeight} px`);
+    check(reached && m.lastInside, "paging through 5,002 problem groups reaches the last one, inside the list");
+    check(first > 0 && most < 100, "the Problems list mounts only the rows in view while paging through 5,002 groups");
     await page.close();
   }
 

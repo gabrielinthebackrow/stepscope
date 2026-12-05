@@ -1,5 +1,6 @@
 // Problems tab (F38): the exception groups of the run, uncaught first, a click on one goes to its origin step, and the
 // traceback of the selected one. The list is paged on scroll and refreshed while the run goes on.
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { CircleCheck, Hourglass, OctagonX } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type UIEvent } from "react";
 import { useTranslation } from "react-i18next";
@@ -10,6 +11,8 @@ import { command } from "@/trace/client";
 import type { ProblemGroup } from "@/trace/types";
 
 const PAGE = 200;
+/** Height of a row, in px: the list mounts only the rows in view (and a few more), like the call tree. */
+const ROW = 24;
 /** Minimum time between two refreshes of the list during a run, in ms. */
 const THROTTLE = 500;
 /** Distance from the end of the list, in px, at which the next page is asked. */
@@ -32,9 +35,11 @@ export function Problems() {
   const [selected, setSelected] = useState<{ runId: number; origin: number } | null>(null);
   // `text` is null when the run has no traceback for the group.
   const [shown, setShown] = useState<{ runId: number; origin: number; text: string | null } | null>(null);
-  /** Pages wanted, and the newest request: an older reply that arrives later is dropped. */
+  /** Pages wanted, the newest request and the newest one that was answered: an older reply that arrives later is dropped. */
   const pages = useRef({ runId, n: 1 });
   const newest = useRef(0);
+  const applied = useRef(0);
+  const scroller = useRef<HTMLDivElement>(null);
   const lastLoad = useRef(-Infinity);
 
   const load = (id: number): void => {
@@ -43,7 +48,9 @@ export function Problems() {
     const asks = Array.from({ length: pages.current.n }, (_, i) => command("get_problems", { runId: id, offset: i * PAGE, limit: PAGE }));
     Promise.all(asks)
       .then((r) => {
-        if (newest.current !== mine) return;
+        // A reply is applied when no newer one was: a slow `get_problems` must not drop every reply while the run goes on.
+        if (mine < applied.current || pages.current.runId !== id) return;
+        applied.current = mine;
         setList({ runId: id, groups: r.flatMap((p) => p.groups), total: r[0]?.total ?? 0, uncaught: r[0]?.uncaught ?? null });
       })
       .catch((e) => reportFor(id, e));
@@ -89,6 +96,10 @@ export function Problems() {
     return () => useApp.setState({ problemCount: 0 });
   }, [uncaughtCount]);
 
+  // NOTE: the virtualizer is used only here, in this component: its non-memoizable functions are not passed down.
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const virtual = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: () => ROW, overscan: 6, getItemKey: (i) => rows[i]?.origin ?? i });
+
   const onScroll = (e: UIEvent<HTMLElement>): void => {
     const el = e.currentTarget;
     const loaded = mine?.groups.length ?? 0;
@@ -101,33 +112,38 @@ export function Problems() {
   const detail = shown && shown.runId === runId && shown.origin === origin ? shown : null;
   return (
     <div data-testid="problems" className="flex h-full flex-col bg-surface text-[12px]">
-      <div data-testid="problems-list" onScroll={onScroll} className="min-h-0 flex-1 overflow-auto px-3 py-2">
+      <div ref={scroller} data-testid="problems-list" onScroll={onScroll} className="min-h-0 flex-1 overflow-auto px-3 py-2">
         {rows.length === 0 && <span className="text-muted">{t("problems.empty")}</span>}
-        {rows.map((g) => {
-          const kind = badgeOf(g);
-          const { Icon, cls } = BADGES[kind];
-          return (
-            <button
-              key={g.origin}
-              type="button"
-              data-origin={g.origin}
-              aria-pressed={g.origin === origin}
-              onClick={() => {
-                if (runId === undefined) return;
-                setSelected({ runId, origin: g.origin });
-                void goTo(g.first_step);
-              }}
-              className={cn("flex w-full items-center gap-2 py-0.5 text-left", g.origin === origin && "bg-accent-soft")}
-            >
-              <span data-badge={kind} className={cn("inline-flex shrink-0 items-center gap-1", cls)}>
-                <Icon aria-hidden className="size-3.5" />
-                {t(`problems.${kind}`)}
-              </span>
-              <span className="font-mono">{g.type}</span>
-              <span>{g.message}</span>
-            </button>
-          );
-        })}
+        <div className="relative w-full" style={{ height: virtual.getTotalSize() }}>
+          {virtual.getVirtualItems().map((v) => {
+            const g = rows[v.index];
+            if (!g) return null;
+            const kind = badgeOf(g);
+            const { Icon, cls } = BADGES[kind];
+            return (
+              <button
+                key={g.origin}
+                type="button"
+                data-origin={g.origin}
+                aria-pressed={g.origin === origin}
+                onClick={() => {
+                  if (runId === undefined) return;
+                  setSelected({ runId, origin: g.origin });
+                  void goTo(g.first_step);
+                }}
+                style={{ height: ROW, transform: `translateY(${v.start}px)` }}
+                className={cn("absolute left-0 top-0 flex w-full items-center gap-2 text-left", g.origin === origin && "bg-accent-soft")}
+              >
+                <span data-badge={kind} className={cn("inline-flex shrink-0 items-center gap-1", cls)}>
+                  <Icon aria-hidden className="size-3.5" />
+                  {t(`problems.${kind}`)}
+                </span>
+                <span className="shrink-0 font-mono">{g.type}</span>
+                <span className="truncate">{g.message}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
       {detail && (
         <div data-testid="problems-detail" className="max-h-[45%] shrink-0 overflow-auto border-t border-border px-3 py-2">
