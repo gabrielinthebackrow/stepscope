@@ -219,13 +219,13 @@ describe("running", () => {
     expect(useApp.getState().run).toBeNull();
   });
 
-  /** Holds the get_files and get_exceptions replies of run 1 from now on, until released. */
-  function holdMeta(): { release: (fail: boolean) => void } {
+  /** Holds the get_files replies of run 1 from now on, until released. */
+  function holdFiles(): { release: (fail: boolean) => void } {
     const impl = vi.mocked(command).getMockImplementation() as (...a: unknown[]) => Promise<unknown>;
     const held: { fail: (e: string) => void; ok: () => void }[] = [];
     let holding = true;
     vi.mocked(command).mockImplementation(((cmd: string, args: unknown) => {
-      if (holding && (args as { runId?: number }).runId === 1 && (cmd === "get_files" || cmd === "get_exceptions")) {
+      if (holding && (args as { runId?: number }).runId === 1 && cmd === "get_files") {
         return new Promise((resolve, reject) => held.push({ fail: reject, ok: () => resolve(impl(cmd, args)) }));
       }
       return impl(cmd, args);
@@ -243,7 +243,7 @@ describe("running", () => {
 
   test("a query of a discarded run that fails is not reported", async () => {
     const b = await startFixtureRun("recursion", { live: true, readable: 5 });
-    const meta = holdMeta();
+    const meta = holdFiles();
     b.emit({ t: "progress", steps: 8 });
     await ctl.discardTrace();
     meta.release(true);
@@ -252,9 +252,9 @@ describe("running", () => {
     expect(useApp.getState().run).toBeNull();
   });
 
-  test("a get_files or get_exceptions of the current run that fails is reported", async () => {
+  test("a get_files of the current run that fails is reported", async () => {
     const b = await startFixtureRun("recursion", { live: true, readable: 5 });
-    const meta = holdMeta();
+    const meta = holdFiles();
     b.emit({ t: "progress", steps: 8 });
     meta.release(true);
     await vi.waitFor(() => expect(useApp.getState().error).toBe("unknown run"));
@@ -263,8 +263,8 @@ describe("running", () => {
 
   test("a refresh of the previous run does not keep the next run from loading its files", async () => {
     const b = await startFixtureRun("recursion", { live: true, readable: 5 });
-    const meta = holdMeta();
-    b.emit({ t: "progress", steps: 8 }); // run 1: files and exceptions asked, the replies are held
+    const meta = holdFiles();
+    b.emit({ t: "progress", steps: 8 }); // run 1: files asked, the reply is held
     vi.mocked(startRun).mockImplementation(async (_cfg, onEvent) => {
       b.emit = onEvent;
       return 2;
@@ -273,7 +273,7 @@ describe("running", () => {
     expect(useApp.getState().run?.id).toBe(2);
     b.emit({ t: "progress", steps: 8 }); // run 2: its own refresh must run although run 1's is pending
     await vi.waitFor(() => expect(useApp.getState().run?.files.length).toBeGreaterThan(0));
-    meta.release(true); // run 1's replies fail now
+    meta.release(true); // run 1's reply fails now
     await new Promise((r) => setTimeout(r, 20));
     expect(useApp.getState().error).toBeNull();
     expect(useApp.getState().run?.id).toBe(2);

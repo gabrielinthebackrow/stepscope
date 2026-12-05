@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import "@/i18n";
 import { useApp } from "@/store";
 import { command } from "@/trace/client";
@@ -150,6 +150,81 @@ describe("call tree (N2)", () => {
     await act(() => goTo(10));
     await waitFor(() => expect(cur()).toBe(10));
     expect(current()).toHaveLength(0);
+  });
+
+  test("Reveal opens the ancestors of the current call, selects its row and moves nothing else (N4)", async () => {
+    const b = await shown();
+    // Step 13 is the start of call 5, the fifth fact: module, fact, fact, fact, fact above it
+    await act(() => goTo(13));
+    await waitFor(() => expect(useApp.getState().snap?.meta.call_id).toBe(5));
+    fireEvent.click(within(rowOf("<module>")).getByRole("button", { name: "Collapse" }));
+    await waitFor(() => expect(items()).toHaveLength(1));
+    expect(items().some((r) => r.hasAttribute("aria-current"))).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Reveal current call" }));
+    await waitFor(() => expect(items().find((r) => r.hasAttribute("aria-current"))?.getAttribute("aria-selected")).toBe("true"));
+    const here = items().find((r) => r.hasAttribute("aria-current")) as HTMLElement;
+    expect(here.textContent).toContain("→ 2");
+    expect(level(here)).toBe(5);
+    expect(tree().getAttribute("aria-activedescendant")).toBe(here.id);
+    // the four fact calls and the module call above it are open
+    const open = items().filter((r) => r.getAttribute("aria-expanded") === "true");
+    expect(open.map((r) => r.textContent?.match(/→ (\d+)/)?.[1] ?? "module")).toEqual(["module", "120", "24", "6"]);
+    expect(b.log.filter((c) => c.cmd === "locate_call").map((c) => c.args.callId)).toEqual([5]);
+    expect(cur()).toBe(13); // no jump
+  });
+
+  test("Reveal asks the page of the path where the call is, when it is not the first one", async () => {
+    // jsdom has no layout: the content is 503 rows of 24px, and Element.scrollTo, which the virtualizer uses, does not exist
+    const height = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight");
+    Object.defineProperty(Element.prototype, "scrollHeight", { configurable: true, get: (): number => 503 * 24 });
+    onTestFinished(() => {
+      if (height) Object.defineProperty(Element.prototype, "scrollHeight", height);
+    });
+    Object.defineProperty(Element.prototype, "scrollTo", {
+      configurable: true,
+      value(this: Element, o: ScrollToOptions): void {
+        this.scrollTop = o.top ?? 0;
+        this.dispatchEvent(new Event("scroll"));
+      },
+    });
+    onTestFinished(() => void Reflect.deleteProperty(Element.prototype, "scrollTo"));
+    const b = await shown();
+    const real = vi.mocked(command).getMockImplementation() as (cmd: string, args: unknown) => Promise<unknown>;
+    const total = 500;
+    vi.mocked(command).mockImplementation((async (cmd: string, args: { parent: number; offset: number; limit: number }) => {
+      if (cmd === "locate_call") return [{ id: 1, parent: 0, offset: 0 }, { id: 2, parent: 1, offset: 0 }, { id: 1450, parent: 2, offset: 450 }];
+      if (cmd !== "get_calls" || args.parent !== 2) return real(cmd, args);
+      b.log.push({ cmd, args });
+      const n = Math.max(0, Math.min(args.limit, total - args.offset));
+      const calls: CallRow[] = Array.from({ length: n }, (_, i) => ({
+        id: 1000 + args.offset + i, parent: 2, func: `child${args.offset + i}`, file_id: 0, line: 1, start_step: 1, end_step: 2, ret: "None", child_count: 0,
+      }));
+      return { calls, total };
+    }) as never);
+    const snap = useApp.getState().snap;
+    if (!snap) throw new Error("no snapshot");
+    act(() => useApp.setState({ snap: { ...snap, meta: { ...snap.meta, call_id: 1450 } } }));
+    fireEvent.click(within(rowOf("<module>")).getByRole("button", { name: "Collapse" }));
+    await waitFor(() => expect(items()).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "Reveal current call" }));
+    await waitFor(() => expect(b.log.some((l) => l.cmd === "get_calls" && l.args.parent === 2 && l.args.offset === 400)).toBe(true));
+    await waitFor(() => expect(items().find((r) => r.hasAttribute("aria-current"))?.textContent).toContain("child450"));
+    expect(items().length).toBeLessThan(100); // scrolled to the row, not rendering the whole level
+  });
+
+  test("Reveal on a call that locate_call does not place in the tree does nothing", async () => {
+    await shown();
+    const real = vi.mocked(command).getMockImplementation() as (cmd: string, args: unknown) => Promise<unknown>;
+    vi.mocked(command).mockImplementation(((cmd: string, args: unknown) => (cmd === "locate_call" ? Promise.resolve([]) : real(cmd, args))) as never);
+    fireEvent.click(within(rowOf("<module>")).getByRole("button", { name: "Collapse" }));
+    await waitFor(() => expect(items()).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Reveal current call" }));
+    await waitFor(() => expect(vi.mocked(command)).toHaveBeenCalledWith("locate_call", expect.anything()));
+    await act(async () => undefined);
+    expect(items()).toHaveLength(1);
+    expect(useApp.getState().error).toBeNull();
   });
 
   test("without a run it says where the call tree will appear", () => {

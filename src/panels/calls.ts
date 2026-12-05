@@ -94,6 +94,30 @@ export async function loadCallsPage(parent: number, page: number): Promise<void>
   if (useCalls.getState().parents[parent]?.pages[page] === undefined) await fetchPage(parent, page);
 }
 
+/**
+ * Opens the path to a call (`locate_call`): every ancestor, and in each parent the page that holds the next call of the path.
+ * Resolves true when the path is open and its pages are here, false when the call is not in the tree or the run changed.
+ */
+export async function revealCall(callId: number): Promise<boolean> {
+  const { runId } = useCalls.getState();
+  if (runId === null) return false;
+  let path;
+  try {
+    path = await command("locate_call", { runId, callId });
+  } catch (e) {
+    reportFor(runId, e);
+    return false;
+  }
+  if (useCalls.getState().runId !== runId || path.length === 0) return false;
+  await Promise.all(
+    path.flatMap((step) => {
+      const page = Math.floor(step.offset / CALLS_PAGE);
+      return [openCalls(step.parent), ...(page > 0 ? [loadCallsPage(step.parent, page)] : [])];
+    }),
+  );
+  return useCalls.getState().runId === runId;
+}
+
 /** Closes a parent: its pages are dropped (they would go stale) and it is not queried again. */
 export function closeCalls(parent: number): void {
   wanted.delete(parent);

@@ -115,7 +115,8 @@
     "raised": "eccezione",
     "loading": "Caricamento...",
     "expand": "Espandi",
-    "collapse": "Comprimi"
+    "collapse": "Comprimi",
+    "reveal": "Mostra la chiamata corrente"
   },
   "console": {
     "title": "Console",
@@ -138,6 +139,8 @@
     "empty": "Nessuna eccezione in questa esecuzione.",
     "caught": "catturata",
     "uncaught": "non catturata",
+    "propagating": "in propagazione",
+    "badge": "{{count}} non catturate",
     "copy": "Copia il traceback",
     "noTraceback": "Nessun traceback per questa eccezione."
   },

@@ -948,3 +948,18 @@ Minor findings:
 - Two simultaneous runs interfere. `e2e/wdio.conf.mjs` uses the fixed port 4444 (tauri-driver uses 4445 for WebKitWebDriver), and its startup check passes as soon as anything answers `/status` on 4444. It rejects only on the driver's `error` event, not when tauri-driver exits early because the port is taken. A second run then uses the first run's driver, runs the app without its own XDG scratch folder, and its session dies when the first run's `onComplete` kills that driver. Fix: also reject on the driver's `exit` event before it is listening, or pick a free port and pass a matching `--native-port`.
 
 Candidates (outside the list): none.
+
+## Step 4 recovery lane 5 panels: status and candidates
+
+Closed: N5 (Problems list, pinned uncaught, jump to origin, propagating, throttled refresh, paging, tab badge), N4 (Reveal current call), N7 (dead `get_exceptions` helpers in `controller.test.tsx`). All points closed.
+
+Minor findings:
+
+- `Problems.tsx:40-49,52-63`: live refresh can starve. `load()` drops every reply whose sequence is not `newest`, and the throttled effect starts a new load every 500 ms while `progress` arrives. If `get_problems` takes longer than THROTTLE, no reply is applied before `done` (reproduced: 700 ms delay, progress every 100 ms for 4 s, 0 rows). Apply a reply when it is newer than the last one applied (drop only older replies or other runs).
+- `Problems.tsx:43`: each refresh sends one `get_problems` per loaded page, and each call runs the `SELECT COUNT(*) ... WHERE rowid = origin AND step < ?1` scan (`src-tauri/src/trace.rs:743`): n scans every 500 ms after scrolling n pages, also while the tab is hidden. One request with `limit = n*PAGE` (capped at 10000) gives the same rows with one scan.
+- `src/i18n/it.json` `problems.badge`: "{{count}} non catturate" reads "1 non catturate", also as the screen-reader label. Use plural keys (`badge_one`, `badge_other`), in `en.json` too.
+- `Problems.tsx:62-63`: the `eslint-disable-next-line react-hooks/exhaustive-deps` is reported as an unused directive. Remove it.
+- `Problems.tsx:79-83`: `rows` pins every `caught=false` group, so a live "propagating" row jumps to the top and drops back once caught, under the pointer. Q9 pins only uncaught rows. Keep propagating rows in raised order, or note the choice in a test.
+- `calls.ts:107-119`, `CallTree.tsx:79-87`: during a live run Reveal can do nothing silently. A cached page is not refetched, so a call newer than the last refresh (CALLS_THROTTLE 500 ms) is not in `entries`, and the effect clears `revealed` with no row selected and no message. `fetchPage` also drops a reply superseded by a newer request for the same page (`refresh()`, the gap loader), so `revealCall` can resolve `true` early with the same result. A second click works; finished runs are not affected.
+
+Candidates (outside the list): none.
