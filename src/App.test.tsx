@@ -44,6 +44,7 @@ describe("the console input field (F9, F36)", () => {
     render(<App />);
     act(() => b.emit({ t: "input_request", prompt: "Name? " }));
     const box = screen.getByRole("textbox", { name: "Name?" });
+    expect(screen.getByText("Name?")).toBeVisible();
     const before = useApp.getState().cur;
     box.focus();
     await act(async () => {

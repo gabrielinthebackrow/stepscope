@@ -543,6 +543,16 @@ describe("input field (F9, F36)", () => {
     expect(document.activeElement).not.toBe(field());
   });
 
+  test("the pending prompt is a visible label in front of the field and is its accessible name", async () => {
+    await waiting("Name? ");
+    const label = screen.getByText("Name?");
+    expect(label).toBeVisible();
+    expect(label.tagName).toBe("LABEL");
+    expect(screen.getByLabelText("Name?")).toBe(field());
+    expect(field()).toHaveAccessibleName("Name?");
+    expect(label.compareDocumentPosition(field()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   test("a request without a prompt still has an accessible name", async () => {
     await waiting("");
     expect(field(/input/i)).toBeInTheDocument();

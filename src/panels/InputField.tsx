@@ -1,5 +1,5 @@
 // The answer to the program's input() calls (F9, F36): one line per request, or EOF.
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { sendEof, submitInput } from "@/runIo";
 import { useApp } from "@/store";
@@ -9,6 +9,7 @@ function Field({ prompt }: { prompt: string }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const box = useRef<HTMLInputElement>(null);
+  const id = useId();
   const refocus = useRef(false);
 
   // A disabled field cannot take the focus: it comes back once the send is over, if the user had it in the field.
@@ -40,11 +41,15 @@ function Field({ prompt }: { prompt: string }) {
 
   return (
     <div className="flex shrink-0 items-center gap-2 border-t border-border bg-surface px-3 py-1.5">
+      {/* The console shows output up to the step before the current one: the pending prompt is not in it yet. */}
+      <label htmlFor={id} className="max-w-[40%] shrink-0 truncate font-mono text-[12px]">
+        {prompt === "" ? t("console.input") : prompt}
+      </label>
       <input
+        id={id}
         ref={box}
         value={text}
         disabled={sending}
-        aria-label={prompt === "" ? t("console.input") : prompt}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
         className="min-w-0 flex-1 rounded-md border border-border bg-surface-2 px-2 py-0.5 font-mono text-[12px]"
