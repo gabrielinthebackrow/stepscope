@@ -66,7 +66,7 @@ def test_the_stored_source_is_the_bytes_that_were_compiled(tmp_path, monkeypatch
 
     run_py = load_run_module()  # its imports compile modules: patch compile only after them
     monkeypatch.setattr(builtins, "compile", compile_then_replace)
-    opts = types.SimpleNamespace(entry=str(entry), entry_sha256=VERIFIED_SHA)
+    opts = types.SimpleNamespace(entry=str(entry), entry_sha256=VERIFIED_SHA, single_file=True)
     stub = Stub()
     import sys
     saved = sys.modules["__main__"], sys.gettrace()

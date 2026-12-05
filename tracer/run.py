@@ -98,6 +98,8 @@ def run(tracer, opts):
     module = types.ModuleType("__main__")
     module.__file__ = opts.entry
     sys.modules["__main__"] = module
+    if not opts.single_file:
+        tracer.load_project_modules_fresh()
     sys.settrace(tracer.global_trace)
     try:
         exec(code, module.__dict__)

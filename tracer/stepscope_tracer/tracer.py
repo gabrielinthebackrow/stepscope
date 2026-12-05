@@ -2,12 +2,14 @@
 import atexit
 import builtins
 import dis
+import importlib.machinery
 import inspect
 import linecache
 import operator
 import os
 import sqlite3
 import sys
+import sysconfig
 import threading
 import traceback
 import zlib
@@ -61,6 +63,9 @@ def _ops(*names):
 # last line (Entry.raised).
 RETURN_OPS = _ops("RETURN_VALUE", "RETURN_CONST")
 RAISE_OPS = _ops("RAISE_VARARGS", "RERAISE")
+# The instruction of a frame that finishes a yield from or an await: YIELD_FROM on 3.9 and 3.10, SEND
+# on 3.11, END_SEND on 3.12 and later. The StopIteration of the delegate's return is an event there.
+DELEGATION_OPS = _ops("YIELD_FROM", "SEND", "END_SEND")
 SUSPEND_OPS = RETURN_OPS | _ops("YIELD_VALUE", "YIELD_FROM", "SEND", "RESUME", "LOAD_CONST")
 GENERATOR_FLAGS = (inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR
                    | inspect.CO_ITERABLE_COROUTINE)
@@ -77,6 +82,16 @@ DEFAULT_EXCLUDES = (".venv", "venv", "env", "site-packages", "__pycache__")
 
 def real(path):
     return os.path.normcase(os.path.realpath(path))
+
+
+def with_sep(path):
+    """path ending with exactly one separator: '/' and 'E:\\' already do, '/a' does not."""
+    return path if path.endswith(os.sep) else path + os.sep
+
+
+# The running interpreter's library folders are never the user's files, whatever the project root.
+# path in _check_user_file is already a real path, so the real path of each folder is what matches.
+LIBRARY_PREFIXES = tuple({with_sep(real(sysconfig.get_path(n))) for n in ("stdlib", "platstdlib", "purelib", "platlib")})
 
 
 def plain(a, budget):
@@ -242,19 +257,47 @@ class Entry:
         self.pending = []
 
 
+class FreshSourceLoader(importlib.machinery.SourceFileLoader):
+    """Loads a project module from the bytes of its file now, never from a .pyc whose recorded size and
+    mtime second happen to match, and keeps those bytes as the source that the tracer stores."""
+
+    sources = None  # path -> decoded source, shared with the tracer
+
+    def get_code(self, fullname):
+        path = self.get_filename(fullname)
+        data = self.get_data(path)
+        self.sources[path] = data.decode("utf-8", "replace")
+        return self.source_to_code(data, path)
+
+
+class ProjectFinder:
+    """Finds modules as usual, but loads the ones that are the project's files with FreshSourceLoader."""
+
+    def __init__(self, tracer):
+        self.tracer = tracer
+
+    def find_spec(self, name, path=None, target=None):
+        spec = importlib.machinery.PathFinder.find_spec(name, path, target)
+        loader = spec.loader if spec is not None else None
+        if type(loader) is importlib.machinery.SourceFileLoader and self.tracer.is_user_file(loader.path):
+            spec.loader = FreshSourceLoader(loader.name, loader.path)
+        return spec
+
+
 class Tracer:
     def __init__(self, store, chan, opts):
         self.store = store
         self.chan = chan
         self.limit = opts.limit
         self.single = opts.single_file
-        self.root = real(opts.root)
+        self.root_prefix = with_sep(real(opts.root))
         self.entry = real(opts.entry)
         self.entry_source = None  # the bytes that run.py compiled, decoded: the stored source of the entry
         self.excluded_paths = [real(os.path.join(opts.root, x)) for x in opts.exclude]
         self.excluded_names = set(DEFAULT_EXCLUDES)
         self.excluded_names.update(x for x in opts.exclude if "/" not in x and os.sep not in x)
         self.user_cache = {}
+        self.module_sources = {}  # path -> source of the project modules, as FreshSourceLoader read it
         self.file_ids = {}
         self.enc = Encoder(opts.preview, opts.primitives == "heap", opts.show_stdlib, self.is_user_file)
         self.stack = []
@@ -349,6 +392,12 @@ class Tracer:
             frame = frame.f_back
         return n - self.frames_below if frame is None else stack[-1].depth + n
 
+    def load_project_modules_fresh(self):
+        """Project mode: import the project's modules from their current source."""
+        FreshSourceLoader.sources = self.module_sources
+        at = sys.meta_path.index(importlib.machinery.PathFinder)
+        sys.meta_path.insert(at, ProjectFinder(self))
+
     # ---- filtering ------------------------------------------------------
 
     def is_user_file(self, filename):
@@ -363,11 +412,11 @@ class Tracer:
         path = real(filename)
         if self.single:
             return path == self.entry
-        if not path.startswith(self.root + os.sep):
+        if not path.startswith(self.root_prefix) or path.startswith(LIBRARY_PREFIXES):
             return False
         if any(path == x or path.startswith(x + os.sep) for x in self.excluded_paths):
             return False
-        directories = path[len(self.root) + 1:].split(os.sep)[:-1]
+        directories = path[len(self.root_prefix):].split(os.sep)[:-1]
         return not any(d in self.excluded_names for d in directories)
 
     def _file_id(self, filename):
@@ -376,6 +425,8 @@ class Tracer:
             file_id = self.file_ids[filename] = len(self.file_ids)
             if self.entry_source is not None and real(filename) == self.entry:
                 source = self.entry_source
+            elif filename in self.module_sources:
+                source = self.module_sources[filename]
             else:
                 try:
                     with open(filename, "rb") as f:
@@ -546,9 +597,12 @@ class Tracer:
 
     def _on_exception(self, arg):
         t, exc, tb = arg
+        entry = self.stack[-1]
+        if t is StopIteration and tb is None and entry.frame.f_lasti >= 0 \
+                and entry.frame.f_code.co_code[entry.frame.f_lasti] in DELEGATION_OPS:
+            return  # the end of a yield from or an await, not a problem
         if t is RecursionError:
             scrub_limit_error(tb)
-        entry = self.stack[-1]
         if entry.rows and entry.exc is exc and (id(tb) == entry.tb or self._came_back(entry.frame, tb, entry.tb)):
             # Raised again (bare raise, end of a finally, a helper that re-raises): it is not caught after all.
             if entry.handled:
@@ -633,13 +687,28 @@ class Tracer:
             rows, exc, depth = item
             if depth < len(self.stack):
                 remaining.append(item)
-            elif exc is not None and exc is propagating and not kept:
+            elif exc is not None and not kept and (exc is propagating or self._leftover_of(exc, propagating)):
                 kept = rows
             else:
                 self._mark(rows, 1)
         self.chain = remaining
         self.chain_top = max((item[2] for item in remaining), default=0)
         return kept
+
+    def _leftover_of(self, pending, exc):
+        """Whether exc is what `except*` left of the group pending: a new group of the same child objects
+        (only the unhandled ones), whose traceback continues the one of pending."""
+        a, b = self._group(pending), self._group(exc) if exc is not None else None
+        if a is None or b is None or not b[1]:
+            return False
+        tb = EXC_TRACEBACK.__get__(pending)
+        ids = {id(c) for c in a[1]}
+        if tb is None or not all(id(c) in ids for c in b[1]):
+            return False
+        t = EXC_TRACEBACK.__get__(exc)
+        while t is not None and t is not tb:
+            t = t.tb_next
+        return t is tb
 
     def _message(self, exc):
         """str(exc) without user code: the builtin __str__ only when the arguments are plain values."""

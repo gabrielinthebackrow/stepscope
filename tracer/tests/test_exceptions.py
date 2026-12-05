@@ -686,3 +686,82 @@ def test_exceptions_are_indexed_by_step_and_by_origin(trace_run):
     names = db.execute("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='exceptions'")
     indexes = {name: [c[2] for c in db.execute("PRAGMA index_info(%s)" % name)] for (name,) in names.fetchall()}
     assert indexes == {"exceptions_step": ["step"], "exceptions_origin": ["origin"]}
+
+
+def test_a_finished_yield_from_and_await_are_not_exceptions(trace_run):
+    r = trace_run("""
+        import asyncio
+        def inner():
+            yield 1
+            return 2
+        def outer():
+            return (yield from inner())
+        async def leaf():
+            await asyncio.sleep(0)
+            return 1
+        async def main():
+            return await leaf() + await leaf()
+        assert list(outer()) == [1]
+        assert asyncio.run(main()) == 2
+    """)
+    t = r.trace()
+    assert r.done["status"] == "ok"
+    assert t.exceptions() == []
+    assert [row["idx"] for row in t.rows() if row["event"] == 3] == []
+
+
+def test_a_stop_iteration_raised_by_the_program_is_still_recorded(trace_run):
+    r = trace_run("""
+        def inner():
+            yield 1
+            return 2
+        def outer():
+            return (yield from inner())
+        list(outer())
+        g = inner()
+        list(g)
+        try:
+            next(g)
+        except StopIteration:
+            pass
+    """)
+    assert outcomes(r.trace()) == {"StopIteration": [1]}
+
+
+# except* is a syntax error before 3.11: the program stays in a string, which is not parsed there.
+LEFTOVER = """
+    try:
+        raise ExceptionGroup("two", [ValueError("a"), TypeError("b")])
+    except* ValueError:
+        pass
+"""
+RERAISED_ANEW = """
+    try:
+        raise ExceptionGroup("two", [ValueError("a"), TypeError("b")])
+    except* ValueError:
+        raise ExceptionGroup("fresh", [KeyError("k")])
+"""
+
+
+@needs_groups
+def test_what_is_left_of_a_group_after_except_star_keeps_the_origin_of_the_raise(trace_run):
+    r = trace_run(LEFTOVER)
+    t = r.trace()
+    assert r.done["status"] == "exception", r.stderr
+    rows = t.exceptions()
+    first, last = rows[0], rows[-1]
+    assert first["step"] == t.steps_at(2, "exception")[0]
+    assert last["origin"] == first["step"] and last["caught"] == 0
+    assert "TypeError: b" in last["traceback"] and "ValueError: a" not in last["traceback"]
+
+
+@needs_groups
+def test_a_group_raised_anew_in_an_except_star_handler_has_its_own_origin(trace_run):
+    r = trace_run(RERAISED_ANEW)
+    t = r.trace()
+    assert r.done["status"] == "exception", r.stderr
+    rows = t.exceptions()
+    fresh = [e for e in rows if "fresh" in e["message"]]
+    assert fresh and all(e["origin"] == fresh[0]["step"] for e in fresh)
+    assert fresh[0]["origin"] != rows[0]["step"]
+    assert rows[-1]["caught"] == 0 and rows[-1]["origin"] != rows[0]["step"]
