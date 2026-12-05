@@ -13,6 +13,7 @@ const LABEL: Record<BottomTab, string> = { console: "console.title", callTree: "
 export function BottomTabs() {
   const { t } = useTranslation();
   const active = useApp((s) => s.bottomTab);
+  const problemCount = useApp((s) => s.problemCount);
   const buttons = useRef<Record<BottomTab, HTMLButtonElement | null>>({ console: null, callTree: null, problems: null });
 
   const onKeyDown = (e: KeyboardEvent): void => {
@@ -50,6 +51,11 @@ export function BottomTabs() {
             onClick={() => useApp.setState({ bottomTab: id })}
           >
             {t(LABEL[id])}
+            {id === "problems" && problemCount > 0 && (
+              <span aria-label={t("problems.badge", { count: problemCount })} className="ml-1.5 rounded-full bg-danger px-1.5 text-[11px] font-semibold text-accent-fg">
+                {problemCount}
+              </span>
+            )}
           </button>
         ))}
       </div>

@@ -138,6 +138,8 @@
     "empty": "No exceptions in this run.",
     "caught": "caught",
     "uncaught": "uncaught",
+    "propagating": "propagating",
+    "badge": "{{count}} uncaught",
     "copy": "Copy traceback",
     "noTraceback": "No traceback for this exception."
   },

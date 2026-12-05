@@ -1,9 +1,11 @@
-import { act, fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import "@/i18n";
 import { useApp } from "@/store";
 import { command } from "@/trace/client";
 import { resetApp, startFixtureRun } from "@/test-support";
+import { BottomTabs } from "@/components/BottomTabs";
+import type { ProblemGroup } from "@/trace/types";
 import { Problems } from "./Problems";
 
 beforeEach(() => resetApp());
@@ -74,5 +76,104 @@ describe("traceback detail (F38, N6)", () => {
     fireEvent.click(row(container, UNCAUGHT));
     await vi.waitFor(() => expect(useApp.getState().error).toBe("unknown run"));
     expect(block(container)).toBeNull();
+  });
+});
+
+const origins = (c: HTMLElement): number[] => [...c.querySelectorAll<HTMLElement>("[data-origin]")].map((r) => Number(r.dataset.origin));
+const badge = (c: HTMLElement, origin: number): HTMLElement => {
+  const el = row(c, origin).querySelector<HTMLElement>("[data-badge]");
+  if (!el) throw new Error(`no badge on origin ${origin}`);
+  return el;
+};
+
+describe("problem list (F38, N5)", () => {
+  test("two rows with type, message and a badge each, the uncaught one first", async () => {
+    const { container } = await open();
+    expect(origins(container)).toEqual([UNCAUGHT, CAUGHT]);
+    for (const o of [UNCAUGHT, CAUGHT]) {
+      expect(row(container, o).textContent).toContain("IndexError");
+      expect(row(container, o).textContent).toContain("list index out of range");
+    }
+    // text and a shape, not only a colour
+    expect(badge(container, UNCAUGHT)).toHaveAttribute("data-badge", "uncaught");
+    expect(badge(container, UNCAUGHT).textContent).toBe("uncaught");
+    expect(badge(container, CAUGHT)).toHaveAttribute("data-badge", "caught");
+    expect(badge(container, CAUGHT).textContent).toBe("caught");
+    expect(badge(container, UNCAUGHT).querySelector("svg")).not.toBeNull();
+    expect(badge(container, CAUGHT).querySelector("svg")).not.toBeNull();
+    expect(badge(container, UNCAUGHT).querySelector("svg")?.innerHTML).not.toBe(badge(container, CAUGHT).querySelector("svg")?.innerHTML);
+  });
+
+  test("clicking a row moves the timeline to the origin of the group", async () => {
+    const { container } = await open();
+    fireEvent.click(row(container, CAUGHT));
+    await vi.waitFor(() => expect(useApp.getState().cur).toBe(CAUGHT));
+    fireEvent.click(row(container, UNCAUGHT));
+    await vi.waitFor(() => expect(useApp.getState().cur).toBe(UNCAUGHT));
+  });
+
+  test("while the run is live a caught=false row reads propagating, after done it reads uncaught", async () => {
+    const b = await startFixtureRun("exception", { live: true });
+    const { container } = render(<Problems />);
+    await vi.waitFor(() => expect(container.querySelectorAll("[data-origin]")).toHaveLength(2));
+    expect(badge(container, UNCAUGHT)).toHaveAttribute("data-badge", "propagating");
+    expect(badge(container, UNCAUGHT).textContent).toBe("propagating");
+    expect(badge(container, CAUGHT).textContent).toBe("caught");
+
+    await act(async () => b.emit({ t: "done", status: "exception", steps: b.trace.n }));
+    await vi.waitFor(() => expect(badge(container, UNCAUGHT).textContent).toBe("uncaught"));
+  });
+
+  test("progress refreshes the list, at most once in a throttle window, and done refreshes it again", async () => {
+    const b = await startFixtureRun("exception", { live: true, readable: 8 });
+    const { container } = render(<Problems />);
+    await vi.waitFor(() => expect(origins(container)).toEqual([CAUGHT]));
+    const asked = (): number => b.log.filter((c) => c.cmd === "get_problems").length;
+    const before = asked();
+
+    b.trace.n = 20;
+    await act(async () => {
+      for (let steps = 10; steps <= 20; steps += 2) b.emit({ t: "progress", steps });
+    });
+    await vi.waitFor(() => expect(origins(container)).toEqual([UNCAUGHT, CAUGHT]), { timeout: 3000 });
+    expect(asked() - before).toBeLessThanOrEqual(2);
+
+    const mid = asked();
+    await act(async () => b.emit({ t: "done", status: "exception", steps: 20 }));
+    await vi.waitFor(() => expect(asked()).toBeGreaterThan(mid));
+  });
+
+  test("further pages load when the list is scrolled to the end", async () => {
+    await startFixtureRun("exception");
+    const group = (i: number): ProblemGroup => ({ origin: i, first_step: i, last_step: i, type: "ValueError", message: `m${i}`, caught: true, frames: 1 });
+    const impl = vi.mocked(command).getMockImplementation() as (c: string, a: Record<string, unknown>) => Promise<unknown>;
+    const asks: { offset: number; limit: number }[] = [];
+    vi.mocked(command).mockImplementation(((cmd: string, a: { offset: number; limit: number }) => {
+      if (cmd !== "get_problems") return impl(cmd, a);
+      asks.push({ offset: a.offset, limit: a.limit });
+      const n = Math.max(0, Math.min(a.limit, 450 - a.offset));
+      return Promise.resolve({ groups: Array.from({ length: n }, (_, i) => group(a.offset + i + 100)), total: 450, uncaught: null });
+    }) as never);
+    const { getByTestId, container } = render(<Problems />);
+    await vi.waitFor(() => expect(container.querySelectorAll("[data-origin]").length).toBe(asks[0]?.limit));
+    expect(asks.map((a) => a.offset)).toEqual([0]);
+
+    await act(async () => fireEvent.scroll(getByTestId("problems")));
+    await vi.waitFor(() => expect(container.querySelectorAll("[data-origin]")).toHaveLength((asks[0]?.limit ?? 0) * 2));
+    expect(asks.some((a) => a.offset === asks[0]?.limit)).toBe(true);
+  });
+
+  test("the Problems tab shows the count of uncaught problems once the run is done", async () => {
+    await startFixtureRun("exception");
+    render(<BottomTabs />);
+    const tab = screen.getByRole("tab", { name: /Problems/ });
+    await vi.waitFor(() => expect(within(tab).getByLabelText("1 uncaught")).toHaveTextContent("1"));
+  });
+
+  test("a live propagating row is not counted on the tab", async () => {
+    await startFixtureRun("exception", { live: true });
+    const { container } = render(<BottomTabs />);
+    await vi.waitFor(() => expect(container.querySelector('[data-badge="propagating"]')).not.toBeNull());
+    expect(within(screen.getByRole("tab", { name: "Problems" })).queryByLabelText(/uncaught/)).toBeNull();
   });
 });

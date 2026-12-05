@@ -1,34 +1,67 @@
-// Problems tab: the exception groups of the run, and the traceback of the selected one (F38).
-import { useEffect, useState } from "react";
+// Problems tab (F38): the exception groups of the run, uncaught first, a click on one goes to its origin step, and the
+// traceback of the selected one. The list is paged on scroll and refreshed while the run goes on.
+import { CircleCheck, Hourglass, OctagonX } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type UIEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { report, reportFor } from "@/controller";
+import { goTo, report, reportFor } from "@/controller";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/store";
 import { command } from "@/trace/client";
 import type { ProblemGroup } from "@/trace/types";
 
-// NOTE: paging on scroll, the pinned uncaught row, the jump to the origin and the live refresh are N5.
-const LIMIT = 200;
+const PAGE = 200;
+/** Minimum time between two refreshes of the list during a run, in ms. */
+const THROTTLE = 500;
+/** Distance from the end of the list, in px, at which the next page is asked. */
+const NEAR_END = 80;
+
+// Caught is final when the group says so; a `caught=false` group can still be caught until `done` (docs/ipc.md).
+type Badge = "caught" | "propagating" | "uncaught";
+const BADGES = {
+  caught: { Icon: CircleCheck, cls: "text-muted" },
+  propagating: { Icon: Hourglass, cls: "text-danger" },
+  uncaught: { Icon: OctagonX, cls: "text-danger font-semibold" },
+} as const;
 
 export function Problems() {
   const { t } = useTranslation();
   const runId = useApp((s) => s.run?.id);
   const status = useApp((s) => s.run?.status);
-  const [list, setList] = useState<{ runId: number; groups: ProblemGroup[] } | null>(null);
+  const steps = useApp((s) => s.run?.steps);
+  const [list, setList] = useState<{ runId: number; groups: ProblemGroup[]; total: number; uncaught: ProblemGroup | null } | null>(null);
   const [selected, setSelected] = useState<{ runId: number; origin: number } | null>(null);
   // `text` is null when the run has no traceback for the group.
   const [shown, setShown] = useState<{ runId: number; origin: number; text: string | null } | null>(null);
+  /** Pages wanted, and the newest request: an older reply that arrives later is dropped. */
+  const pages = useRef({ runId, n: 1 });
+  const newest = useRef(0);
+  const lastLoad = useRef(-Infinity);
 
+  const load = (id: number): void => {
+    const mine = ++newest.current;
+    lastLoad.current = Date.now();
+    const asks = Array.from({ length: pages.current.n }, (_, i) => command("get_problems", { runId: id, offset: i * PAGE, limit: PAGE }));
+    Promise.all(asks)
+      .then((r) => {
+        if (newest.current !== mine) return;
+        setList({ runId: id, groups: r.flatMap((p) => p.groups), total: r[0]?.total ?? 0, uncaught: r[0]?.uncaught ?? null });
+      })
+      .catch((e) => reportFor(id, e));
+  };
+
+  // A new run starts at the first page. Then: at once at `done` and when the first rows are asked, otherwise at most every THROTTLE ms.
   useEffect(() => {
     if (runId === undefined) return;
-    let stale = false;
-    command("get_problems", { runId, offset: 0, limit: LIMIT })
-      .then((p) => !stale && setList({ runId, groups: p.groups }))
-      .catch((e) => reportFor(runId, e));
-    return () => {
-      stale = true;
-    };
-  }, [runId, status]);
+    if (pages.current.runId !== runId) {
+      pages.current = { runId, n: 1 };
+      lastLoad.current = -Infinity;
+    }
+    const wait = status === "done" ? 0 : lastLoad.current + THROTTLE - Date.now();
+    if (wait <= 0) return load(runId);
+    const timer = setTimeout(() => load(runId), wait);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `load` only reads refs
+  }, [runId, status, steps]);
 
   const origin = selected && selected.runId === runId ? selected.origin : null;
   useEffect(() => {
@@ -42,25 +75,58 @@ export function Problems() {
     };
   }, [runId, origin]);
 
-  const groups = list && list.runId === runId ? list.groups : [];
+  const mine = list && list.runId === runId ? list : null;
+  // Not caught first (the final uncaught group can be on a page that is not loaded yet), the others in the order they were raised.
+  const rows = useMemo(() => {
+    const groups = mine?.groups ?? [];
+    const extra = mine?.uncaught && !groups.some((g) => g.origin === mine.uncaught?.origin) ? [mine.uncaught] : [];
+    return [...extra, ...groups.filter((g) => !g.caught), ...groups.filter((g) => g.caught)];
+  }, [mine]);
+  const badgeOf = (g: ProblemGroup): Badge => (g.caught ? "caught" : status === "done" ? "uncaught" : "propagating");
+  const uncaughtCount = rows.filter((g) => badgeOf(g) === "uncaught").length;
+  useEffect(() => {
+    useApp.setState({ problemCount: uncaughtCount });
+    return () => useApp.setState({ problemCount: 0 });
+  }, [uncaughtCount]);
+
+  const onScroll = (e: UIEvent<HTMLElement>): void => {
+    const el = e.currentTarget;
+    const loaded = mine?.groups.length ?? 0;
+    if (runId === undefined || loaded >= (mine?.total ?? 0) || loaded < pages.current.n * PAGE) return;
+    if (el.scrollTop + el.clientHeight < el.scrollHeight - NEAR_END) return;
+    pages.current.n += 1;
+    load(runId);
+  };
+
   const detail = shown && shown.runId === runId && shown.origin === origin ? shown : null;
   return (
-    <div data-testid="problems" className="h-full overflow-auto bg-surface px-3 py-2 text-[12px]">
-      {groups.length === 0 && <span className="text-muted">{t("problems.empty")}</span>}
-      {groups.map((g) => (
-        <button
-          key={g.origin}
-          type="button"
-          data-origin={g.origin}
-          aria-pressed={g.origin === origin}
-          onClick={() => runId !== undefined && setSelected({ runId, origin: g.origin })}
-          className={cn("flex w-full gap-2 py-0.5 text-left", !g.caught && "text-danger", g.origin === origin && "bg-accent-soft")}
-        >
-          <span className="font-medium">{g.caught ? t("problems.caught") : t("problems.uncaught")}</span>
-          <span className="font-mono">{g.type}</span>
-          <span>{g.message}</span>
-        </button>
-      ))}
+    <div data-testid="problems" onScroll={onScroll} className="h-full overflow-auto bg-surface px-3 py-2 text-[12px]">
+      {rows.length === 0 && <span className="text-muted">{t("problems.empty")}</span>}
+      {rows.map((g) => {
+        const kind = badgeOf(g);
+        const { Icon, cls } = BADGES[kind];
+        return (
+          <button
+            key={g.origin}
+            type="button"
+            data-origin={g.origin}
+            aria-pressed={g.origin === origin}
+            onClick={() => {
+              if (runId === undefined) return;
+              setSelected({ runId, origin: g.origin });
+              void goTo(g.first_step);
+            }}
+            className={cn("flex w-full items-center gap-2 py-0.5 text-left", g.origin === origin && "bg-accent-soft")}
+          >
+            <span data-badge={kind} className={cn("inline-flex shrink-0 items-center gap-1", cls)}>
+              <Icon aria-hidden className="size-3.5" />
+              {t(`problems.${kind}`)}
+            </span>
+            <span className="font-mono">{g.type}</span>
+            <span>{g.message}</span>
+          </button>
+        );
+      })}
       {detail && (
         <div className="mt-2 border-t border-border pt-2">
           {detail.text === null ? (

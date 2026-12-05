@@ -77,6 +77,8 @@ export interface AppState {
   goToOpen: boolean;
   /** Selected tab of the bottom panel. */
   bottomTab: BottomTab;
+  /** Uncaught exceptions of a finished run, for the badge of the Problems tab (set by the panel). */
+  problemCount: number;
   /** Id of a tab with unsaved edits that the user is closing. */
   closing: string | null;
   /** Id of a tab whose file changed on disk since the app read it: reload, overwrite or save as. */
@@ -113,6 +115,7 @@ export const useApp = create<AppState>(() => ({
   selected: null,
   goToOpen: false,
   bottomTab: "console",
+  problemCount: 0,
   closing: null,
   conflict: null,
   quitting: false,

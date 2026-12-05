@@ -138,6 +138,8 @@
     "empty": "Nessuna eccezione in questa esecuzione.",
     "caught": "catturata",
     "uncaught": "non catturata",
+    "propagating": "in propagazione",
+    "badge": "{{count}} non catturate",
     "copy": "Copia il traceback",
     "noTraceback": "Nessun traceback per questa eccezione."
   },
