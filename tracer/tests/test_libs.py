@@ -248,6 +248,45 @@ def test_pandas_dataframe_and_series(trace_run):
     assert ts["columns"] == ["when"] and ts["index"] == ["2020-01-01 00:00:00", "2020-01-02 00:00:00"]
 
 
+def test_numpy_ints_beyond_2_pow_53_arrive_as_exact_text(trace_run):
+    pytest.importorskip("numpy")
+    r = trace_run("""
+        import numpy as np
+        big = np.array([9007199254740993, 1])
+        top = np.array([2**64 - 1], dtype=np.uint64)
+        edge = np.array([2**53, -2**53, -2**53 - 1])
+        cube = np.array([[[2**60]], [[2**61]]])
+        end = 0
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    s = t.state(t.count() - 1)
+    assert deref(s, var(s, "big"))["preview"] == ["9007199254740993", 1]
+    assert deref(s, var(s, "top"))["preview"] == ["18446744073709551615"]
+    assert deref(s, var(s, "edge"))["preview"] == [2 ** 53, -2 ** 53, str(-2 ** 53 - 1)]
+    cube = deref(s, var(s, "cube"))
+    assert cube["preview"] == [[str(2 ** 60)]] and cube["sections"] == [[[str(2 ** 61)]]]
+
+
+def test_pandas_ints_beyond_2_pow_53_arrive_as_exact_text(trace_run):
+    pytest.importorskip("pandas")
+    r = trace_run("""
+        import pandas as pd
+        sr = pd.Series([2**53 + 1])
+        ix = pd.Series([1, 2], index=[2**53 + 1, 2**53])
+        df = pd.DataFrame({"x": [2**53 + 1, 5]})
+        end = 0
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    s = t.state(t.count() - 1)
+    assert deref(s, var(s, "sr"))["rows"] == [["9007199254740993"]]
+    ix = deref(s, var(s, "ix"))
+    assert ix["index"] == ["9007199254740993", 2 ** 53] and ix["rows"] == [[1], [2]]
+    df = deref(s, var(s, "df"))
+    assert df["rows"] == [["9007199254740993"], [5]]
+
+
 HOSTILE = """
     calls = []
     class Hostile:

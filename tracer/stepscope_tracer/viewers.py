@@ -145,7 +145,9 @@ def _library_type(t):
 def scalar(x):
     """JSON-safe cell of a numpy or pandas preview. Never calls str on unknown objects."""
     t = type(x)
-    if x is None or t is bool or t is int or t is str:
+    if t is int:  # beyond 2^53 the JSON number is rounded by the webview's JSON.parse
+        return x if -MAX_SAFE_INT <= x <= MAX_SAFE_INT else str(x)
+    if x is None or t is bool or t is str:
         return x
     if t is float:
         return x if math.isfinite(x) else repr(x)

@@ -115,7 +115,10 @@ export interface BytesObject {
  * `t` and `len` extras), or `f` for a non-finite float (`{k: "float", f: "nan"}` has no `v`).
  */
 export type PrimitiveObject = { k: "int" | "float" | "str" } & (InlineValue | FloatValue);
-/** Cell of an ndarray, dataframe or series preview. Non-finite floats arrive as strings. */
+/**
+ * Cell of an ndarray, dataframe or series preview. Non-finite floats arrive as strings, and so do ints
+ * beyond 2^53 (their decimal digits): `JSON.parse` would round them as numbers.
+ */
 export type Cell = null | boolean | number | string | Cell[];
 export interface NdarrayObject {
   k: "ndarray";

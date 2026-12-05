@@ -119,7 +119,7 @@ These types come straight from the tracer. Their field names and meaning are in 
 - A `ret` on a frame appears only on a return step that is not an exception unwind.
 - Containers show at most `preview` items and report the real `len`.
 - `opaque.attrs` values are never references and are cut down compared with frame values: a string is cut to 100 chars without `len`, and anything that is not a bool, `None`, a finite float (tagged `t: "float"` when integral, as above), an int within 2^53 or a string is `{v: "<Type>", t: "obj"}`. That includes an int beyond 2^53 (`{v: "<int>", t: "obj"}`, no digits) and a non-finite float (`{v: "<float>", t: "obj"}`, no `f`).
-- Previews of `ndarray`, `dataframe` and `series` hold plain JSON cells. Non-finite floats arrive as strings.
+- Previews of `ndarray`, `dataframe` and `series` hold plain JSON cells. Non-finite floats arrive as strings. So do ints whose absolute value is above 2^53 (their exact decimal digits, in previews, sections, rows and the index): `JSON.parse` would round them as numbers.
 - An `ndarray` of 3 or more dimensions has `sliceable: true`: `preview` is its first 2-D section (index 0 of every leading axis) and the optional `sections` holds the following ones (index 1 on, C order over the leading axes), each up to 50x20. The cells stored for the array, preview included, stay within 2048: a larger array has `sections` cut short (`shape` tells how many exist). No `sections` for 2 dimensions or fewer.
 
 ## Differences from the TDD
