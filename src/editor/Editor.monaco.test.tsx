@@ -5,9 +5,10 @@ import type * as Monaco from "monaco-editor";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "@/i18n";
 import "@/monaco";
-import { resetApp } from "@/test-support";
+import { readSourceFile, writeTextFileAtomic } from "@/fs";
+import { resetApp, startFixtureRun } from "@/test-support";
 import { useApp, type RunInfo } from "@/store";
-import { activateTab, newTab, requestQuit } from "@/controller";
+import { activateTab, discardTrace, newTab, requestQuit, run } from "@/controller";
 import { EditorPane } from "./Editor";
 
 beforeAll(() => {
@@ -134,5 +135,60 @@ describe("a programmatic text update belongs to no tab (review frontend#1, criti
     await vi.waitFor(() => expect(textOf(blank)).toBe("z = 0"));
     expect(dirty()).toEqual([blank]);
     expect(textOf("t1")).toBe(A);
+  });
+});
+
+describe("a read-only tab switch keeps the model, its Undo and its text (review sol4 major 2)", () => {
+  const A = "a = 1\nb = 2\n";
+  const B = "x = 1\n";
+  const saved = (id: string, path: string, text: string) => ({ id, path, name: path.split("/").pop() as string, text, dirty: false, rev: 0, disk: text });
+  const textOf = (id: string): string | undefined => useApp.getState().tabs.find((t) => t.id === id)?.text;
+  // Monaco keeps its models across tests: start each one without the models of the others.
+  beforeEach(async () => {
+    for (const model of ((await loader.init()) as typeof Monaco).editor.getModels()) model.dispose();
+  });
+  const shown = async (monaco: typeof Monaco, id: string): Promise<void> =>
+    vi.waitFor(() => expect(monaco.editor.getEditors()[0]?.getModel()?.uri.toString()).toBe(monaco.Uri.parse(id).toString()));
+
+  test("Undo still works after Run, a read-only switch to another tab and back, and a discard of the trace", async () => {
+    useApp.setState({ tabs: [saved("t1", "/p/a.py", A), saved("t2", "/p/b.py", B)], activeId: "t1" });
+    render(<EditorPane />);
+    const monaco: typeof Monaco = await loader.init();
+    await shown(monaco, "t1");
+    await act(async () => undefined); // the wrapper registers its change listener after onMount
+    const editor = monaco.editor.getEditors()[0] as Monaco.editor.IStandaloneCodeEditor;
+    await act(async () => {
+      editor.executeEdits("test", [{ range: new monaco.Range(1, 5, 1, 6), text: "9" }]);
+    });
+    await vi.waitFor(() => expect(textOf("t1")).toBe("a = 9\nb = 2\n"));
+    const run = { id: 1, entryTab: "t1", source: "a = 9\nb = 2\n", status: "running", steps: 0, done: null, raw: "", files: [], inputs: [], exceptions: [] } as RunInfo;
+    await act(async () => useApp.setState({ run }));
+    for (const id of ["t2", "t1"]) {
+      await act(async () => activateTab(id));
+      await shown(monaco, id);
+    }
+    await act(async () => discardTrace());
+    await act(async () => editor.trigger("test", "undo", null));
+    await vi.waitFor(() => expect(textOf("t1")).toBe(A));
+  });
+
+  test("a CRLF/LF-mixed project tab opened during a trace stays clean, and the next Run does not write it", async () => {
+    const MIXED = "a = 1\r\nb = 2\nc = 3\r\n";
+    await startFixtureRun("recursion");
+    const main = useApp.getState().tabs[0] as ReturnType<typeof saved>;
+    useApp.setState({ tabs: [...useApp.getState().tabs, saved("t9", "/p/util.py", MIXED)], project: { root: "/p", entry: main.path } });
+    render(<EditorPane />);
+    const monaco: typeof Monaco = await loader.init();
+    await shown(monaco, "t1");
+    await act(async () => undefined); // the wrapper registers its change listener after onMount
+    await act(async () => activateTab("t9"));
+    await shown(monaco, "t9");
+    await act(async () => undefined);
+    const util = (): { text: string; dirty: boolean } | undefined => useApp.getState().tabs.find((t) => t.id === "t9");
+    expect(util()).toMatchObject({ text: MIXED, dirty: false });
+    vi.mocked(readSourceFile).mockImplementation(async (p) => (p === "/p/util.py" ? MIXED : main.text));
+    await act(async () => run());
+    expect(util()).toMatchObject({ text: MIXED, dirty: false });
+    expect(vi.mocked(writeTextFileAtomic)).not.toHaveBeenCalled();
   });
 });
