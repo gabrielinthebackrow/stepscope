@@ -6,6 +6,8 @@ export const BAND_H = 30;
 export const HEIGHT = STRIP_H + BAND_H + 4;
 /** Narrowest uncaught bar that keeps a red core inside a 1 px outline on each side. */
 const MIN_OUTLINED_W = 4;
+/** Width of the uncaught bar that stays visible beside the cursor (the handle has a radius of 4.5). */
+const CURSOR_CLEAR = 4;
 
 export interface Colors {
   accent: string;
@@ -73,11 +75,22 @@ export function draw({ ctx, width, colors, timeline, steps: readable, cur }: Dra
   ctx.lineWidth = 1;
   buckets.forEach((b, i) => {
     if (!b.uncaught) return;
-    const w = Math.max(2, bw);
+    let w = Math.max(2, bw);
+    // The last bucket stays inside the canvas.
+    let x = Math.min(i * bw, width - w);
+    // The cursor covers the 2 px of its step (and the handle): a bar under it keeps CURSOR_CLEAR px visible, widened to the side with more room.
+    if (curX + 1 > x && curX - 1 < x + w && Math.max(curX - 1 - x, x + w - curX - 1) < CURSOR_CLEAR) {
+      if (curX > width / 2) {
+        w += x - (curX - 1 - CURSOR_CLEAR);
+        x = curX - 1 - CURSOR_CLEAR;
+      } else {
+        w = curX + 1 + CURSOR_CLEAR - x;
+      }
+    }
     ctx.fillStyle = colors.danger;
-    ctx.fillRect(i * bw, 0, w, STRIP_H - 1);
+    ctx.fillRect(x, 0, w, STRIP_H - 1);
     // NOTE: the outline takes 1 px on each side; a narrower bar would be all outline, so it stays solid red (still taller than the tick).
-    if (w >= MIN_OUTLINED_W) ctx.strokeRect(i * bw + 0.5, 0.5, w - 1, STRIP_H - 2);
+    if (w >= MIN_OUTLINED_W) ctx.strokeRect(x + 0.5, 0.5, w - 1, STRIP_H - 2);
   });
 
   ctx.fillStyle = colors.accent;

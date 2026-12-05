@@ -147,3 +147,28 @@ describe("draw", () => {
     expect(ops.find((o) => o.fill === "DANGER")?.args[2]).toBe(100);
   });
 });
+
+describe("the uncaught bar of the last bucket (review sol4 major 13)", () => {
+  test("it stays inside the canvas and part of it stays visible beside the cursor on the last step", () => {
+    const buckets = Array.from({ length: 100 }, (_, i) => bucket(i === 99 ? { exception: true, uncaught: true } : {}));
+    const ops = render(buckets, 100, 99); // the cursor is on the last step, at x = 99.5
+    const red = rects(ops).filter((o) => o.fill === "DANGER");
+    expect(red.length).toBeGreaterThan(0);
+    for (const o of red) {
+      const [x = NaN, , w = NaN] = o.args;
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x + w).toBeLessThanOrEqual(100);
+    }
+    const cursor = rects(ops).find((o) => o.args[3] === HEIGHT)?.args as number[];
+    const handleBottom = STRIP_H / 2 + 4.5;
+    const visible = red.filter((o) => (o.args[0] ?? NaN) < (cursor[0] as number) && (o.args[1] ?? NaN) + (o.args[3] ?? NaN) > handleBottom);
+    expect(visible.length).toBeGreaterThan(0);
+  });
+
+  test("the other buckets keep their pixels, and a bar clear of the cursor is not widened", () => {
+    const buckets = Array.from({ length: 100 }, (_, i) => bucket(i === 40 || i === 99 ? { exception: true, uncaught: true } : {}));
+    const red = rects(render(buckets, 100, 99)).filter((o) => o.fill === "DANGER");
+    expect(red.find((o) => o.args[0] === 40)?.args).toEqual([40, 0, 2, STRIP_H - 1]);
+  });
+});
+
