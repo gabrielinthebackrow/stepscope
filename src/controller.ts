@@ -2,7 +2,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import i18n from "@/i18n";
-import { activeTab, isLive, tabFileId, useApp, type AppState, type RunInfo, type Tab } from "@/store";
+import { activeTab, isLive, plain, sameText, tabFileId, useApp, type AppState, type RunInfo, type Tab } from "@/store";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { sha256Hex } from "@/lib/sha256";
 import { withInputRequest, withProgress } from "@/runIo";
@@ -652,10 +652,6 @@ function show(target: number, snap: Snapshot, prev: Snapshot | null): void {
   const id = tabShowing(snap.meta.file_id);
   if (id && id !== get().activeId) set({ activeId: id });
 }
-
-/** The same program text: the line ending style and a leading BOM (which the tab text drops, the traced source keeps) do not count. */
-const plain = (text: string): string => text.replace(/^\ufeff/, "").replace(/\r\n?/g, "\n");
-const sameText = (a: string, b: string): boolean => plain(a) === plain(b);
 
 /**
  * The tab that shows the source of a trace file: the tab of its path if it holds the text that was traced, else a trace tab

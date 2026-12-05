@@ -2297,3 +2297,46 @@ describe("Save As leaves no trace of the old path (review frontend#7)", () => {
     expect(useApp.getState().run).not.toBeNull();
   });
 });
+
+describe("trace markers and jumps only on the revision that ran (S4)", () => {
+  const UTIL = "def double(x):\n    return x * 2\n";
+  const NEWER = "# new 1\n# new 2\n" + UTIL;
+  const sent = (b: Backend): unknown[] => b.log.filter((l) => l.cmd === "find_step").map((l) => l.args.query);
+  /** The project run, stopped on the old step 7 (util.py line 2), with a newer util.py as t2 and the cursor still on step 7. */
+  async function withNewer(text = NEWER): Promise<Backend> {
+    const b = await startFixtureRun("project");
+    useApp.setState((s) => ({ tabs: s.tabs.map((t) => (t.id === "t2" ? { ...t, text, disk: UTIL } : t)) }));
+    await act(() => ctl.goTo(7)); // no tab has the traced text of util.py: its trace tab opens
+    useApp.setState({ activeId: "t2" });
+    return b;
+  }
+
+  test("a breakpoint on the newer tab is not a search target, and a line jump on it sends no find", async () => {
+    const b = await withNewer();
+    ctl.toggleBreakpoint("t2", 4);
+    expect(ctl.breakpointLines()).toEqual([]);
+    await act(() => ctl.jumpToLine(4, "next"));
+    expect(sent(b)).toEqual([]);
+    expect(cur()).toBe(7);
+  });
+
+  test("the trace tab that the problem origin opens has its breakpoints and a working jump", async () => {
+    const b = await withNewer();
+    await act(() => ctl.goTo(9));
+    await act(() => ctl.goTo(7)); // selecting the origin step in util.py
+    const trace = useApp.getState().tabs.find((t) => t.trace);
+    expect(useApp.getState().activeId).toBe(trace?.id);
+    ctl.toggleBreakpoint(trace?.id ?? "", 2);
+    expect(ctl.breakpointLines()).toEqual([{ file_id: 1, line: 2 }]);
+    await act(() => ctl.jumpToLine(1, "prev"));
+    expect(sent(b).at(-1)).toEqual({ kind: "line", direction: "prev", file_id: 1, line: 1, from: 7 });
+  });
+
+  test("the same text with CRLF or a BOM in the traced source still matches", async () => {
+    await withNewer(UTIL.replaceAll("\n", "\r\n"));
+    ctl.toggleBreakpoint("t2", 2);
+    expect(ctl.breakpointLines()).toEqual([{ file_id: 1, line: 2 }]);
+    useApp.setState((s) => (s.run ? { run: { ...s.run, files: s.run.files.map((f) => (f.id === 1 ? { ...f, source: "\ufeff" + f.source } : f)) } } : s));
+    expect(ctl.breakpointLines()).toEqual([{ file_id: 1, line: 2 }]);
+  });
+});
