@@ -87,7 +87,7 @@ Tagged by `t`, like the tracer messages. Rust does not wait for the process to e
 |---|---|---|
 | `progress` | `steps` | Steps `idx < steps` are readable. Sent after each tracer commit, the last one included. |
 | `input_request` | `prompt` | The program waits for a line. Answer with `send_input`. |
-| `limit_reached` | `steps` | The tracer is paused at the step threshold. Answer with `continue_run` or `stop_run`. |
+| `limit_reached` | `steps` | The tracer is paused at the step threshold. Answer with `continue_run` or `stop_run`. No `progress` carries the paused count between `limit_reached` and the continue message (the timed commit checks and commits under one lock). The UI keeps the pause until its own `continue_run` is accepted: a `progress` not above the paused count and an `input_request` leave it, a larger count means the program went on. |
 | `done` | `status`, `steps`, optional `line`, `col`, `message`, `exit_code` | Sent exactly once. After it no more steps arrive, but the process can still be alive and `raw_output` can still follow. |
 | `raw_output` | `text` | Text from the tracer's stderr: raw fd writes, internal tracebacks. Not tied to a step. Arrives in chunks of whole reads, not lines. |
 | `error` | `message` | Rust-side failure, or the tracer's `storage_error` (`the trace could not be written: ...`). Always followed by `done{status:"error"}`, whose `steps` is the number of steps that are really in the database. |

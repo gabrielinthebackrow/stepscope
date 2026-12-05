@@ -2,9 +2,10 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import i18n from "@/i18n";
-import { activeTab, isLive, tabFileId, useApp, type AppState, type RunInfo, type Tab } from "@/store";
+import { activeTab, isLive, plain, sameText, tabFileId, useApp, type AppState, type RunInfo, type Tab } from "@/store";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { sha256Hex } from "@/lib/sha256";
+import { withInputRequest, withProgress } from "@/runIo";
 import { command, inTauri, isMock, startRun } from "@/trace/client";
 import type { Snapshot } from "@/trace/reconstruct";
 import { StateStore } from "@/trace/states";
@@ -118,10 +119,14 @@ function remember(path: string): void {
   set({ recent });
 }
 
-async function load(path: string): Promise<void> {
+async function load(path: string, live: () => boolean = () => true): Promise<void> {
   const known = get().tabs.find((t) => t.path === path);
   if (known) return activateTab(known.id);
   const text = await readSourceFile(path);
+  if (!live()) return; // a cancelled launch opens no tab
+  // Another open of the same path may have finished while the read was pending: one tab per file, the text read is dropped.
+  const raced = get().tabs.find((t) => t.path === path);
+  if (raced) return activateTab(raced.id);
   const tab: Tab = { id: newId(), path, name: baseName(path), text, dirty: false, rev: 0, disk: text };
   set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
   remember(path);
@@ -154,7 +159,11 @@ export async function openFolder(): Promise<void> {
     requireTauri();
     // recursive: the dialog also grants read access to the whole tree, outside $HOME too.
     const dir = await open({ directory: true, multiple: false, recursive: true });
-    if (typeof dir === "string") set({ project: { root: dir, entry: null } });
+    if (typeof dir !== "string") return;
+    // The sidebar loads the list when the root changes: the same folder again is listed here, as files may have appeared outside the app.
+    const same = get().project?.root === dir;
+    set({ project: { root: dir, entry: null }, projectFiles: null });
+    if (same) await loadProjectFiles(dir);
   } catch (e) {
     report(e);
   }
@@ -202,12 +211,15 @@ export async function openRecent(path: string): Promise<void> {
   }
 }
 
-/** The text of the file on disk, or null if it is missing (ENOENT, or ERROR_PATH_NOT_FOUND on Windows). Any other failure throws. */
+/** The read failed because the file is missing (ENOENT, or ERROR_PATH_NOT_FOUND on Windows). */
+const isMissing = (e: unknown): boolean => /\(os error [23]\)/.test(String(e));
+
+/** The text of the file on disk, or null if it is missing. Any other failure throws. */
 async function readDisk(path: string): Promise<string | null> {
   try {
     return await readSourceFile(path);
   } catch (e) {
-    if (/\(os error [23]\)/.test(String(e))) return null;
+    if (isMissing(e)) return null;
     throw e;
   }
 }
@@ -413,13 +425,13 @@ function onEvent(id: RunId, e: RunEvent): void {
   switch (e.t) {
     case "progress":
       if (states) states.steps = e.steps;
-      // A request that is still unanswered keeps the status at "input".
-      set((s) => (s.run?.id === id ? { run: { ...s.run, steps: e.steps, status: s.run.inputs.length > 0 ? "input" : "running" } } : s));
+      // A request that is still unanswered keeps the status at "input"; a pause stays (runIo).
+      set((s) => (s.run?.id === id ? { run: withProgress(s.run, e.steps) } : s));
       if (get().cur === null && e.steps > 0) showFirst();
       void refreshMeta(id);
       break;
     case "input_request":
-      set((s) => (s.run?.id === id ? { run: { ...s.run, status: "input", inputs: [...s.run.inputs, e.prompt] } } : s));
+      set((s) => (s.run?.id === id ? { run: withInputRequest(s.run, e.prompt) } : s));
       set({ bottomTab: "console" });
       break;
     case "limit_reached":
@@ -484,25 +496,40 @@ async function prepareProject(entryId: string, entry: string, live: () => boolea
 export async function run(): Promise<void> {
   // The entry is the file pinned in the project, else the active tab (Q12). A pinned file whose tab was closed is opened again;
   // if it cannot be read the run stops with the error, it does not run another file.
-  const entry = get().project?.entry;
-  if (entry && !get().tabs.some((t) => t.path === entry)) {
-    try {
-      await load(entry);
-    } catch (e) {
-      return report(e);
-    }
-  }
-  const { tabs, project: pinned } = get();
-  let tab = (pinned?.entry ? tabs.find((t) => t.path === pinned.entry) : undefined) ?? activeTab(get());
-  // A trace tab is a view of the trace, not a file: Run on it runs the tab that the trace came from.
-  if (tab?.trace) tab = tabs.find((t) => t.id === get().run?.entryTab);
-  if (!tab) return;
+  const pin = get().project?.entry;
+  const reopen = pin && !get().tabs.some((t) => t.path === pin) ? pin : null;
+  const entryTab = (): Tab | undefined => {
+    const { tabs, project: pinned } = get();
+    const tab = (pinned?.entry ? tabs.find((t) => t.path === pinned.entry) : undefined) ?? activeTab(get());
+    // A trace tab is a view of the trace, not a file: Run on it runs the tab that the trace came from.
+    return tab?.trace ? tabs.find((t) => t.id === get().run?.entryTab) : tab;
+  };
+  let found = reopen ? undefined : entryTab();
+  if (!reopen && !found) return;
   // The launch owns the tab from here: Stop and Esc work during the file preparation, and a newer Run replaces it.
   // A launch that is still pending is superseded: Rust must not spawn it either.
   if (get().starting !== null) void command("cancel_start", {}).catch(() => undefined);
   const ticket = ++launching;
   const live = (): boolean => ticket === launching;
-  set({ starting: tab.id });
+  set({ starting: found?.id ?? reopen }); // until the pinned file has its tab, its path stands for the entry tab
+  if (reopen) {
+    try {
+      await load(reopen, live);
+    } catch (e) {
+      if (live()) {
+        set({ starting: null });
+        // A pinned file that is gone would fail every Run: it is unpinned, and the next Run takes the active tab (Q12).
+        if (isMissing(e)) set((st) => (st.project?.entry === reopen ? { project: { ...st.project, entry: null } } : st));
+        report(isMissing(e) ? i18n.t("errors.entryGone", { path: reopen }) : e);
+      }
+      return;
+    }
+    if (!live()) return;
+    found = entryTab();
+    if (found) set({ starting: found.id });
+  }
+  if (!found) return void set({ starting: null });
+  const tab = found;
   let launched = false;
   let previous: RunId | undefined;
   // Closes the previous run once, whichever way the launch ends.
@@ -534,8 +561,8 @@ export async function run(): Promise<void> {
     // The UI drops the previous run now, but Rust retires it only when start_run accepts the new one.
     previous = get().run?.id;
     set({ ...withoutTraceTabs(get()), run: null, cur: null, snap: null, prev: null, timeline: null, layout: new Map(), selected: null, editWarning: false, notice: null, error: null, starting: tab.id });
-    // NOTE: interpreter discovery (F14) arrives with TDD step 5: until then the app environment runs everything.
-    const interpreter = await command("get_app_interpreter", {});
+    // NOTE: interpreter discovery (F14) arrives with TDD step 5: until then only the app environment, or the one the store holds.
+    const interpreter = get().interpreter ?? (await command("get_app_interpreter", {}));
     if (launch !== epoch || !live()) return closePrevious();
     // A file inside the open project runs in project mode, rooted at the project; any other file runs alone.
     const project = get().project;
@@ -651,10 +678,6 @@ function show(target: number, snap: Snapshot, prev: Snapshot | null): void {
   const id = tabShowing(snap.meta.file_id);
   if (id && id !== get().activeId) set({ activeId: id });
 }
-
-/** The same program text: the line ending style and a leading BOM (which the tab text drops, the traced source keeps) do not count. */
-const plain = (text: string): string => text.replace(/^\ufeff/, "").replace(/\r\n?/g, "\n");
-const sameText = (a: string, b: string): boolean => plain(a) === plain(b);
 
 /**
  * The tab that shows the source of a trace file: the tab of its path if it holds the text that was traced, else a trace tab

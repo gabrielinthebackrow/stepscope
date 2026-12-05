@@ -7,6 +7,7 @@ import { act, render, screen } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import * as ctl from "./controller";
 import "./i18n";
+import { LimitBanner } from "./components/LimitBanner";
 import { TopBar } from "./components/TopBar";
 import { fileIdOf, locksEditor, useApp } from "./store";
 import { command, startRun } from "./trace/client";
@@ -43,6 +44,20 @@ describe("running", () => {
     expect(vi.mocked(writeTextFileAtomic).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(startRun).mock.invocationCallOrder[0] ?? 0);
     expect(b.log.map((l) => l.cmd)).toContain("get_app_interpreter");
     expect(useApp.getState().tabs[0]?.dirty).toBe(false);
+  });
+
+  test("Run uses the chosen interpreter when there is one, else the app environment (U1)", async () => {
+    const b = backendFor("recursion");
+    useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x = 1", dirty: false, rev: 0, disk: "x = 1" }], activeId: "t1" });
+    vi.mocked(readSourceFile).mockResolvedValue("x = 1");
+    const asked = (): number => b.log.filter((l) => l.cmd === "get_app_interpreter").length;
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ interpreter: "/app/python" });
+    expect(asked()).toBe(1);
+    useApp.setState({ interpreter: "/home/u/venv/bin/python" });
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[1]?.[0]).toMatchObject({ interpreter: "/home/u/venv/bin/python" });
+    expect(asked()).toBe(1);
   });
 
   test("Run on an untitled tab asks for a path, writes the buffer there and runs that file", async () => {
@@ -965,6 +980,19 @@ describe("files and tabs", () => {
     expect(useApp.getState().tabs).toHaveLength(0);
   });
 
+  test("opening a file twice while its read is pending gives one tab, and it is active", async () => {
+    const read = held<string>();
+    vi.mocked(readSourceFile).mockReturnValue(read.promise);
+    const first = ctl.openPath("/p/a.py");
+    const second = ctl.openPath("/p/a.py");
+    read.resolve("a = 1");
+    await Promise.all([first, second]);
+    const { tabs, activeId } = useApp.getState();
+    expect(tabs.filter((t) => t.path === "/p/a.py")).toHaveLength(1);
+    expect(tabs).toHaveLength(1);
+    expect(activeId).toBe(tabs[0]?.id);
+  });
+
   test("saving writes the text and clears the dirty flag", async () => {
     useApp.setState({ tabs: [{ id: "x", path: "/p/a.py", name: "a.py", text: "a = 2", dirty: true, rev: 0, disk: null }], activeId: "x" });
     expect(await ctl.saveTab("x")).toBe("/p/a.py");
@@ -1840,6 +1868,54 @@ describe("resuming a step-limit pause (F11)", () => {
     await resuming;
     expect(status()).toBe("done");
   });
+
+  describe("the pause stays until its own Continue is accepted (S1)", () => {
+    test("a progress with the paused count keeps the pause and its banner, and Double asks for 2 * steps", async () => {
+      const b = await startFixtureRun("recursion", { live: true });
+      render(<LimitBanner />);
+      await act(async () => b.emit({ t: "limit_reached", steps: 10000 }));
+      await act(async () => b.emit({ t: "progress", steps: 10000 }));
+      expect(status()).toBe("paused");
+      await act(async () => screen.getByRole("button", { name: "Double the limit" }).click());
+      expect(continues(b)).toEqual([{ runId: 1, limit: 20000 }]);
+    });
+
+    test("an input request while paused queues the prompt, and its answer leaves the pause", async () => {
+      const b = await startFixtureRun("recursion", { live: true });
+      b.emit({ t: "limit_reached", steps: 10000 });
+      b.emit({ t: "input_request", prompt: "Name? " });
+      expect(status()).toBe("paused");
+      expect(useApp.getState().run?.inputs).toEqual(["Name? "]);
+      expect(await submitInput("Ada")).toBe(true);
+      expect(status()).toBe("paused");
+      expect(useApp.getState().run?.inputs).toEqual([]);
+    });
+
+    test("a progress above the paused count means the program went on, and the late reply then changes nothing", async () => {
+      const b = await startFixtureRun("recursion", { live: true });
+      b.emit({ t: "limit_reached", steps: 10000 });
+      const reply = holdReplies((cmd) => cmd === "continue_run");
+      const resuming = resumeRun("double");
+      b.emit({ t: "progress", steps: 10100 });
+      expect(status()).toBe("running");
+      reply.release();
+      await resuming;
+      expect(status()).toBe("running");
+      expect(useApp.getState().run?.steps).toBe(10100);
+    });
+
+    test("a reply for the pause at 10000 that arrives after limit_reached(20000) leaves that pause", async () => {
+      const b = await startFixtureRun("recursion", { live: true });
+      b.emit({ t: "limit_reached", steps: 10000 });
+      const reply = holdReplies((cmd) => cmd === "continue_run");
+      const resuming = resumeRun("double");
+      b.emit({ t: "limit_reached", steps: 20000 });
+      reply.release();
+      await resuming;
+      expect(status()).toBe("paused");
+      expect(useApp.getState().run?.steps).toBe(20000);
+    });
+  });
 });
 
 describe("recent files whose picker grant expired (review frontend#18, integration#14)", () => {
@@ -2246,5 +2322,129 @@ describe("Save As leaves no trace of the old path (review frontend#7)", () => {
     await ctl.saveTab("other", true);
     expect(useApp.getState().tabs.find((t) => t.id === "other")?.path).toBe("/p/o2.py");
     expect(useApp.getState().run).not.toBeNull();
+  });
+});
+
+describe("trace markers and jumps only on the revision that ran (S4)", () => {
+  const UTIL = "def double(x):\n    return x * 2\n";
+  const NEWER = "# new 1\n# new 2\n" + UTIL;
+  const sent = (b: Backend): unknown[] => b.log.filter((l) => l.cmd === "find_step").map((l) => l.args.query);
+  /** The project run, stopped on the old step 7 (util.py line 2), with a newer util.py as t2 and the cursor still on step 7. */
+  async function withNewer(text = NEWER): Promise<Backend> {
+    const b = await startFixtureRun("project");
+    useApp.setState((s) => ({ tabs: s.tabs.map((t) => (t.id === "t2" ? { ...t, text, disk: UTIL } : t)) }));
+    await act(() => ctl.goTo(7)); // no tab has the traced text of util.py: its trace tab opens
+    useApp.setState({ activeId: "t2" });
+    return b;
+  }
+
+  test("a breakpoint on the newer tab is not a search target, and a line jump on it sends no find", async () => {
+    const b = await withNewer();
+    ctl.toggleBreakpoint("t2", 4);
+    expect(ctl.breakpointLines()).toEqual([]);
+    await act(() => ctl.jumpToLine(4, "next"));
+    expect(sent(b)).toEqual([]);
+    expect(cur()).toBe(7);
+  });
+
+  test("the trace tab that the problem origin opens has its breakpoints and a working jump", async () => {
+    const b = await withNewer();
+    await act(() => ctl.goTo(9));
+    await act(() => ctl.goTo(7)); // selecting the origin step in util.py
+    const trace = useApp.getState().tabs.find((t) => t.trace);
+    expect(useApp.getState().activeId).toBe(trace?.id);
+    ctl.toggleBreakpoint(trace?.id ?? "", 2);
+    expect(ctl.breakpointLines()).toEqual([{ file_id: 1, line: 2 }]);
+    await act(() => ctl.jumpToLine(1, "prev"));
+    expect(sent(b).at(-1)).toEqual({ kind: "line", direction: "prev", file_id: 1, line: 1, from: 7 });
+  });
+
+  test("the same text with CRLF or a BOM in the traced source still matches", async () => {
+    await withNewer(UTIL.replaceAll("\n", "\r\n"));
+    ctl.toggleBreakpoint("t2", 2);
+    expect(ctl.breakpointLines()).toEqual([{ file_id: 1, line: 2 }]);
+    useApp.setState((s) => (s.run ? { run: { ...s.run, files: s.run.files.map((f) => (f.id === 1 ? { ...f, source: "\ufeff" + f.source } : f)) } } : s));
+    expect(ctl.breakpointLines()).toEqual([{ file_id: 1, line: 2 }]);
+  });
+});
+
+describe("Run while it reopens the pinned file (S15)", () => {
+  const util = { id: "t1", path: "/proj/util.py", name: "util.py", text: "u = 1\n", dirty: false, rev: 0, disk: "u = 1\n" };
+  const pinned = (): object[] => useApp.getState().tabs.filter((t) => t.path === "/proj/main.py");
+
+  /** The pinned entry has no tab, and the first read of it waits for the test. */
+  function reopening(): { read: ReturnType<typeof held<string>>; launch: Promise<void> } {
+    backendFor("recursion");
+    useApp.setState({ tabs: [util], activeId: "t1", project: { root: "/proj", entry: "/proj/main.py" } });
+    const read = held<string>();
+    vi.mocked(readSourceFile).mockReset().mockReturnValueOnce(read.promise).mockImplementation(async (p) => (p === util.path ? util.text : "x = 1\n"));
+    vi.mocked(startRun).mockClear();
+    return { read, launch: ctl.run() };
+  }
+
+  test("Stop (Esc) during the read opens no tab and starts nothing", async () => {
+    const { read, launch } = reopening();
+    await vi.waitFor(() => expect(readSourceFile).toHaveBeenCalledTimes(1));
+    expect(useApp.getState().starting).not.toBeNull(); // Stop is enabled
+    await ctl.stop();
+    read.resolve("x = 1\n");
+    await launch;
+    expect(pinned()).toEqual([]);
+    expect(startRun).not.toHaveBeenCalled();
+    expect(useApp.getState().starting).toBeNull();
+    expect(useApp.getState().activeId).toBe("t1");
+  });
+
+  test("a newer Run during the read supersedes it: one tab, one start", async () => {
+    const { read, launch } = reopening();
+    await vi.waitFor(() => expect(readSourceFile).toHaveBeenCalledTimes(1));
+    await ctl.run(); // reads the file again, opens its tab and starts
+    expect(pinned()).toHaveLength(1);
+    expect(startRun).toHaveBeenCalledTimes(1);
+    read.resolve("x = 1\n");
+    await launch;
+    expect(pinned()).toHaveLength(1);
+    expect(startRun).toHaveBeenCalledTimes(1);
+    expect(useApp.getState().run).not.toBeNull();
+  });
+
+  test("a pinned file that is gone is unpinned with an error that says so, and the next Run takes the active tab (F2)", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [util], activeId: "t1", project: { root: "/proj", entry: "/proj/main.py" } });
+    vi.mocked(readSourceFile)
+      .mockReset()
+      .mockImplementation(async (p) => (p === util.path ? util.text : Promise.reject(`failed to open file at path: ${p} with error: No such file or directory (os error 2)`)));
+    vi.mocked(startRun).mockClear();
+    await ctl.run();
+    expect(useApp.getState().error).toContain("/proj/main.py");
+    expect(useApp.getState().error).toContain("unpinned");
+    expect(useApp.getState().project).toEqual({ root: "/proj", entry: null });
+    expect(startRun).not.toHaveBeenCalled();
+    expect(useApp.getState().starting).toBeNull();
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/proj/util.py" });
+  });
+
+  test("Windows ERROR_PATH_NOT_FOUND (os error 3) unpins too, a permission error keeps the pin (F2)", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [util], activeId: "t1", project: { root: "/proj", entry: "/proj/main.py" } });
+    vi.mocked(readSourceFile).mockReset().mockRejectedValue("failed to open file at path: /proj/main.py with error: Permission denied (os error 13)");
+    await ctl.run();
+    expect(useApp.getState().error).toContain("Permission denied");
+    expect(useApp.getState().project?.entry).toBe("/proj/main.py");
+    vi.mocked(readSourceFile).mockReset().mockRejectedValue("failed to open file at path: /proj/main.py with error: The system cannot find the path specified. (os error 3)");
+    await ctl.run();
+    expect(useApp.getState().project?.entry).toBeNull();
+  });
+
+  test("a pinned file that cannot be read reports the error and starts nothing", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [util], activeId: "t1", project: { root: "/proj", entry: "/proj/main.py" } });
+    vi.mocked(readSourceFile).mockReset().mockRejectedValue("forbidden path");
+    vi.mocked(startRun).mockClear();
+    await ctl.run();
+    expect(useApp.getState().error).toBe("forbidden path");
+    expect(startRun).not.toHaveBeenCalled();
+    expect(useApp.getState().starting).toBeNull();
   });
 });

@@ -1756,3 +1756,22 @@ Candidates (outside the list):
 - P2: the fallback runs only when creating the temp file fails (`atomic_write.rs:78-82`). A writable file of another user in a sticky folder (e.g. 0666 in /tmp) fails at `fs::rename` with EPERM, though an in-place write would work. Fall back to `write_in_place` on that error.
 - E5: `onMouseDown`/`onMouseUp` (`Editor.tsx:286-308`) ignore the mouse button, so a right or middle click on code with no selection jumps. Check `e.event.leftButton`.
 - E1: the uncaught bar is hidden when the cursor is on the last step: the last bucket shows 1 px (`draw.ts:76-78`) and the cursor line and knob (`draw.ts:95-100`) cover it. Clamp the bar inside the canvas and draw the cursor so it does not cover a strip mark.
+
+## Step 5 lane 3 run state, project and interpreter choice: status and candidates
+
+Closed: S1 (a pause stays until its own Continue is accepted), S4 (trace markers and jumps only on the revision that ran), S15 (Esc cancels Run while it reopens the pinned file), F1 (one tab when a file is opened twice), F2 (a pinned entry that is gone is unpinned), F3 (opening the same folder reloads the list), U1 (Run uses the chosen interpreter), U2 (interpreter selector with a custom path). All points closed. The gate was run with `STEPSCOPE_N2_SCALE=3`: the N2 timing checks of `browser-check` fail on a loaded host with or without these changes.
+
+Minor findings:
+
+- S1: the `limit_reached` sentence in `docs/ipc.md` says no `progress` carries the paused count until the continue message. That holds only for the timed commit. A worker thread (not traced, so it keeps running during the pause) can still cause `progress(N)` after `limit_reached(N)`: its `print` makes the timed commit find rows, and its `input()` calls `Tracer.commit` (`tracer.py:267`), which always sends `progress` (`:760-765`). The UI ignores it (`withProgress`), and the progress after output is useful (it triggers `refreshMeta`). Narrow the doc: the timed commit sends nothing when there is nothing new, and `progress` with the paused count can still come from output or input.
+- S1: two of the four controller tests (`progress(10100)` before the held reply; a reply for 10,000 after `limit_reached(20000)`) also pass without the fix, because `resumeRun` already had the `steps` guard. They are regression guards. The first cannot show that the late reply changed nothing (the status is running either way).
+- S4: the exception-marker test uses the entry `main.py`, since no fixture raises in a non-entry file, and it calls `goTo(origin)` instead of clicking a Problems row. In the first controller test the `breakpointLines()` assertion fails before `jumpToLine` is reached, so "`jumpToLine` sends no find" is not shown to fail before the fix. Split it into its own test.
+- S15, `src/controller.ts:504`, `src/store.ts:98`: `starting` is a tab id, or a file path during the reopen of a pinned entry. Safe today (callers compare with tab ids or test `!== null`), but the type does not say so. Add a comment on the field or a separate flag.
+- F2, `src/i18n/en.json:5`, `it.json:5`: `errors.entryGone` ends with "Run again to run the active file". With no tab open, or a trace tab with no source run, the next Run returns silently (`entryTab()` is undefined, `controller.ts:503`).
+- F3, `src/controller.ts:162-166`, `:179-182`: opening the same folder again while its first `list_project_files` is pending runs two loads; `loadProjectFiles` only checks the root, so a late older reply can overwrite the newer list. The next open fixes it.
+- U1, `src/controller.ts:565`: the NOTE above `get_app_interpreter` still says discovery arrives with step 5.
+- U2: the Run part of the acceptance tests calls `run()` instead of clicking the button (`InterpreterSelect.test.tsx:47`, `App.test.tsx:65`), and the inert check only asserts that some `[inert]` element exists, not that it is the workspace wrapper.
+
+Candidates (outside the list):
+
+- U2, `src/components/InterpreterSelect.tsx:13`: in Chromium/WebView2, ArrowDown on a closed `<select>` fires `change` for each option it passes, so arrowing down from "Stepscope" with no custom path set goes to "Custom path..." and opens the dialog. Esc closes it with no change. A consequence of using a native select with an action option; a menu button would avoid it.

@@ -506,3 +506,36 @@ describe("exceptions (F38)", () => {
     });
   });
 });
+
+describe("a newer revision of a traced file gets no trace decorations (S4)", () => {
+  const above = "# new 1\n# new 2\n";
+
+  test("the arrow is on the trace tab, not on a tab of the same path with other text", async () => {
+    await startFixtureRun("project");
+    const [main, util] = useApp.getState().tabs;
+    useApp.setState({ tabs: [main, { ...util, text: above + util?.text, disk: util?.text }] as never, activeId: "t1" });
+    await mount();
+    await act(() => goTo(7)); // util.py, line 2: the newer tab is not its source, a trace tab opens
+    const trace = useApp.getState().tabs.find((t) => t.trace);
+    expect(trace).toBeDefined();
+    await act(async () => useApp.setState({ activeId: "t2" })); // the cursor stays on the old step
+    await vi.waitFor(() => expect(fake.path).toBe("t2"));
+    expect(lines("line-current")).toEqual([]);
+    expect(lines("line-prev")).toEqual([]);
+    await act(async () => useApp.setState({ activeId: trace?.id }));
+    await vi.waitFor(() => expect(lines("line-current")).toEqual([2]));
+  });
+
+  test("the exception marker is on the trace tab that the problem origin opens, not on the newer tab", async () => {
+    await startFixtureRun("exception");
+    const [main] = useApp.getState().tabs;
+    useApp.setState({ tabs: [{ ...main, text: above + main?.text, disk: main?.text }] as never, activeId: "t1" });
+    await mount();
+    await act(async () => undefined);
+    expect(fake.markers).toEqual([]);
+    await act(() => goTo(15)); // what a click on the problem does: go to its origin step
+    const trace = useApp.getState().tabs.find((t) => t.trace);
+    await vi.waitFor(() => expect(fake.path).toBe(trace?.id));
+    await vi.waitFor(() => expect(markerLines()).toEqual([2]));
+  });
+});

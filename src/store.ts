@@ -103,6 +103,10 @@ export interface AppState {
   error: string | null;
   /** Step count at which a run pauses (F11): an integer >= 0, 0 for none. The settings dialog (F42) writes it. */
   limit: number;
+  /** Path of the Python that runs the program (F14); null is the app environment. Session only: the settings dialog (F42) writes it. */
+  interpreter: string | null;
+  /** The dialog of the custom interpreter path is open (F14). */
+  interpreterOpen: boolean;
 }
 
 export const useApp = create<AppState>(() => ({
@@ -134,6 +138,8 @@ export const useApp = create<AppState>(() => ({
   notice: null,
   error: null,
   limit: 10_000,
+  interpreter: null,
+  interpreterOpen: false,
 }));
 
 export const activeTab = (s: AppState): Tab | undefined => s.tabs.find((t) => t.id === s.activeId);
@@ -143,9 +149,19 @@ export function fileIdOf(run: RunInfo | null, path: string | null): number | und
   return path === null ? undefined : run?.files.find((f) => f.path === path)?.id;
 }
 
-/** `file_id` of the trace file that a tab shows: the one it was opened for (a trace tab), or the one at its path. */
-export const tabFileId = (run: RunInfo | null, tab: Tab | undefined): number | undefined =>
-  tab?.trace?.file_id ?? fileIdOf(run, tab?.path ?? null);
+/** The same program text: the line ending style and a leading BOM (which the tab text drops, the traced source keeps) do not count. */
+export const plain = (text: string): string => text.replace(/^\ufeff/, "").replace(/\r\n?/g, "\n");
+export const sameText = (a: string, b: string): boolean => plain(a) === plain(b);
+
+/**
+ * `file_id` of the trace file that a tab shows: the one it was opened for (a trace tab), or the one at its path when the tab
+ * holds the text that ran. A newer revision of that file has no trace file: no markers, no jumps, no search targets.
+ */
+export function tabFileId(run: RunInfo | null, tab: Tab | undefined): number | undefined {
+  if (tab?.trace) return tab.trace.file_id;
+  const file = tab?.path == null ? undefined : run?.files.find((f) => f.path === tab.path);
+  return file && sameText(tab?.text ?? "", file.source) ? file.id : undefined;
+}
 
 /** The process may still run or wait (not `done`): the only state in which Stop does something. */
 export const isLive = (run: RunInfo | null): boolean => run !== null && run.status !== "done";

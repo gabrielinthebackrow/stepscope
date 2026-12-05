@@ -2,6 +2,7 @@
   "appName": "Stepscope",
   "errors": {
     "needsTauri": "File dialogs and saving are only available in the desktop app.",
+    "entryGone": "The entry file {{path}} no longer exists, so it is unpinned. Run again to run the active file.",
     "sourceEncoding": "{{path}} is not UTF-8 Python source (its bytes are not valid UTF-8, or it declares another encoding). Stepscope would change its bytes when saving, so it does not open it."
   },
   "top": {
@@ -25,6 +26,16 @@
     "message": "{{name}} has unsaved changes. Save them before closing?",
     "save": "Save",
     "discard": "Don't save",
+    "cancel": "Cancel"
+  },
+  "interp": {
+    "label": "Python interpreter",
+    "app": "Stepscope (Python 3.13)",
+    "custom": "Custom path...",
+    "title": "Custom Python interpreter",
+    "path": "Absolute path of the python executable",
+    "browse": "Browse...",
+    "ok": "OK",
     "cancel": "Cancel"
   },
   "limit": {
