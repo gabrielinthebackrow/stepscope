@@ -1079,6 +1079,82 @@ try {
     );
     await page.close();
   }
+  // 13. The input field and EOF stay reachable at 1000x640 with the divider dragged to its minimum (review sol4 major 6).
+  // The dev mock sends no input request and rejects send_input: the page takes the handler that the app gave to the run
+  // (the channel is a plain object with an `onmessage`) and calls it, and answers are counted by the mock's `__calls`.
+  {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 640 } });
+    page.on("pageerror", (e) => console.log("page error:", e.message));
+    await page.addInitScript(() => {
+      Object.defineProperty(Object.prototype, "onmessage", {
+        configurable: true,
+        set(v) {
+          window.__onEvent = v;
+          Object.defineProperty(this, "onmessage", { value: v, writable: true, configurable: true, enumerable: true });
+        },
+      });
+    });
+    await page.goto(`${served.url}/?fixture=recursion`);
+    await page.getByRole("button", { name: /^Run/ }).first().click();
+    await page.waitForFunction(() => document.querySelector('[aria-label="Timeline"]') !== null);
+    await page.waitForTimeout(1500);
+    const request = (prompt) => page.evaluate((p) => window.__onEvent({ t: "input_request", prompt: p }), prompt);
+    const sends = () => page.evaluate(() => window.__calls?.send_input ?? 0);
+    await request("Name? ");
+    const field = page.getByRole("textbox", { name: /Name/ });
+    await field.waitFor();
+    // the divider between the editor and the bottom panel is the only horizontal separator; drag it to the bottom of the window
+    const divider = await page.locator('[role="separator"][aria-orientation="horizontal"]').boundingBox();
+    await page.mouse.move(divider.x + divider.width / 2, divider.y + divider.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(divider.x + divider.width / 2, 639, { steps: 20 });
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    /** The element at the center of `locator`, and whether it is that element. */
+    const reach = async (locator) => {
+      const box = await locator.boundingBox();
+      if (!box) return { box: null, hit: false, at: "no box" };
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      const at = await locator.evaluate((el, [px, py]) => {
+        const top = document.elementFromPoint(px, py);
+        return { hit: top === el || el.contains(top), name: top ? `${top.tagName.toLowerCase()}${top.getAttribute("aria-label") ? "[" + top.getAttribute("aria-label") + "]" : ""}` : "nothing" };
+      }, [x, y]);
+      return { box, x, y, hit: at.hit, at: at.name };
+    };
+    const eof = page.getByRole("button", { name: /EOF/ });
+    // what the bottom panel has to hold at least: the tab strip and the input row
+    const need = await page.evaluate(() => {
+      const strip = document.querySelector('[role="tablist"][aria-label]')?.getBoundingClientRect().height ?? NaN;
+      const input = document.querySelector('[role="tabpanel"]:not([hidden]) input');
+      const row = input?.parentElement?.getBoundingClientRect().height ?? NaN;
+      const panel = input?.closest("section")?.getBoundingClientRect().height ?? NaN;
+      return { strip, row, panel };
+    });
+    console.log(`     bottom panel ${need.panel} px, tab strip ${need.strip} px, input row ${need.row} px`);
+    const f1 = await reach(field);
+    const e1 = await reach(eof);
+    console.log(`     divider at its minimum, 1000x640: field ${f1.box ? Math.round(f1.box.height) : "-"} px high at y ${f1.box ? Math.round(f1.box.y) : "-"}, hit ${f1.at}; EOF hit ${e1.at}`);
+    check(f1.hit, "the center of the input field is the field itself at the smallest bottom panel (not the timeline)");
+    check(e1.hit, "the center of EOF is the button itself at the smallest bottom panel (not the step counter)");
+    if (f1.hit) {
+      await page.mouse.click(f1.x, f1.y);
+      await page.keyboard.type("Ada");
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(300);
+    }
+    check((await sends()) === 1, "a click in the field, typing and Enter answer the request (send_input called once)");
+    await request("Again? ");
+    await page.waitForTimeout(100);
+    const e2 = await reach(page.getByRole("button", { name: /EOF/ }));
+    check(e2.hit, "EOF is still reachable at the next prompt");
+    if (e2.hit) {
+      await page.mouse.click(e2.x, e2.y);
+      await page.waitForTimeout(300);
+    }
+    check((await sends()) === 2, "a click on EOF sends the end of input (send_input called twice)");
+    await page.close();
+  }
 } finally {
   await browser?.close();
   server?.close();
