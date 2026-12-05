@@ -287,6 +287,29 @@ def test_pandas_ints_beyond_2_pow_53_arrive_as_exact_text(trace_run):
     assert df["rows"] == [["9007199254740993"], [5]]
 
 
+def test_dataframe_cells_keep_the_type_of_their_column(trace_run):
+    pytest.importorskip("pandas")
+    r = trace_run("""
+        import pandas as pd
+        mixed = pd.DataFrame({"a": [2**53 + 1, 2], "b": [0.5, 1.5]})
+        na = pd.DataFrame({"n": pd.array([1, None], dtype="Int64")})
+        sr = pd.Series(pd.array([1, None], dtype="Int64"))
+        dup = pd.DataFrame([[1, 0.5]], columns=["x", "x"])
+        empty = pd.DataFrame(index=[0, 1])
+        end = 0
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    s = t.state(t.count() - 1)
+    mixed = deref(s, var(s, "mixed"))
+    assert mixed["rows"] == [["9007199254740993", 0.5], [2, 1.5]]
+    assert mixed["dtypes"] == ["int64", "float64"] and mixed["columns"] == ["a", "b"] and mixed["index"] == [0, 1]
+    assert deref(s, var(s, "na"))["rows"] == [[1], ["<NA>"]]
+    assert deref(s, var(s, "sr"))["rows"] == [[1], ["<NA>"]]
+    assert deref(s, var(s, "dup"))["rows"] == [[1, 0.5]]
+    assert deref(s, var(s, "empty"))["rows"] == [[], []]
+
+
 HOSTILE = """
     calls = []
     class Hostile:

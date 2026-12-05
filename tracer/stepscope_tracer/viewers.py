@@ -155,6 +155,8 @@ def scalar(x):
         return [scalar(i) for i in x]
     if issubclass(t, _REPR_TYPES) and _library_type(t) and tz_safe(x):
         return str(x)
+    if name_of(t) == "NAType" and _library_type(t):  # pd.NA
+        return "<NA>"
     return "<%s>" % name_of(t)
 
 
@@ -248,13 +250,15 @@ def ndarray(o):
 
 def dataframe(o):
     rows = o.iloc[:PREVIEW_ROWS, :PREVIEW_COLS]
+    # Column by column: values.tolist() would cast a mixed frame to one common dtype.
+    columns = [rows.iloc[:, i].tolist() for i in range(len(rows.columns))]
     return {
         "k": "dataframe",
         "shape": [int(n) for n in o.shape],
         "columns": [str(scalar(c)) for c in rows.columns],
         "dtypes": [str(d) for d in rows.dtypes],
         "index": scalar(rows.index.tolist()),
-        "rows": scalar(rows.values.tolist()),
+        "rows": scalar([[c[i] for c in columns] for i in range(len(rows))]),
     }
 
 
