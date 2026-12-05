@@ -134,6 +134,54 @@ describe("call tree (N2)", () => {
     expect(items().find((r) => r.textContent?.includes("child0"))).toBeUndefined();
   });
 
+  test("the keyboard focus on a row that is still loading stays on it when its page arrives (S10)", async () => {
+    // jsdom has no layout: the content is 651 rows of 24px, and Element.scrollTo, which the virtualizer uses, does not exist
+    const height = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight");
+    Object.defineProperty(Element.prototype, "scrollHeight", { configurable: true, get: (): number => 651 * 24 });
+    onTestFinished(() => {
+      if (height) Object.defineProperty(Element.prototype, "scrollHeight", height);
+    });
+    Object.defineProperty(Element.prototype, "scrollTo", {
+      configurable: true,
+      value(this: Element, o: ScrollToOptions): void {
+        this.scrollTop = o.top ?? 0;
+        this.dispatchEvent(new Event("scroll"));
+      },
+    });
+    onTestFinished(() => void Reflect.deleteProperty(Element.prototype, "scrollTo"));
+    const b = await startFixtureRun("recursion");
+    const real = vi.mocked(command).getMockImplementation() as (cmd: string, args: unknown) => Promise<unknown>;
+    const total = 650;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    vi.mocked(command).mockImplementation((async (cmd: string, args: { parent: number; offset: number; limit: number }) => {
+      if (cmd !== "get_calls" || args.parent !== 1) return real(cmd, args);
+      b.log.push({ cmd, args });
+      if (args.offset === 600) await held;
+      const n = Math.max(0, Math.min(args.limit, total - args.offset));
+      const calls: CallRow[] = Array.from({ length: n }, (_, i) => ({
+        id: 1000 + args.offset + i, parent: 1, func: `child${args.offset + i}`, file_id: 0, line: 1, start_step: args.offset + i === 649 ? 9 : 1, end_step: 10, ret: "None", child_count: 0,
+      }));
+      return { calls, total };
+    }) as never);
+    useApp.setState({ bottomTab: "callTree" });
+    render(<CallTree />);
+    await waitFor(() => expect(tree().textContent).toContain("child0"));
+    act(() => tree().focus());
+
+    fireEvent.keyDown(tree(), { key: "End" });
+    await waitFor(() => expect(b.log.some((l) => l.cmd === "get_calls" && l.args.parent === 1 && l.args.offset === 600)).toBe(true));
+    const activeRow = (): HTMLElement | null => document.getElementById(tree().getAttribute("aria-activedescendant") ?? "");
+    expect(activeRow()).toHaveAttribute("aria-busy", "true");
+
+    await act(async () => release());
+    await waitFor(() => expect(tree().textContent).toContain("child649"));
+    expect(tree().getAttribute("aria-activedescendant")).toBe(rowOf("child649").id);
+    expect(activeRow()).not.toHaveAttribute("aria-busy");
+    fireEvent.keyDown(tree(), { key: "Enter" });
+    await waitFor(() => expect(cur()).toBe(9));
+  });
+
   test("the row of the call that owns the current step is marked, and only when it is loaded", async () => {
     await shown();
     const current = (): HTMLElement[] => items().filter((r) => r.hasAttribute("aria-current"));

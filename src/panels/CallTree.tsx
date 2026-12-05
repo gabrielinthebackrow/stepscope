@@ -13,7 +13,7 @@ import { CALLS_PAGE, closeCalls, loadCallsPage, openCalls, revealCall, useCalls,
 const ROW = 24;
 const INDENT = 14;
 
-/** A visible row: a call, or the place of a child whose page is not here yet. */
+/** A visible row: a call, or the place of a child whose page is not here yet. The key is `<parent>:<position among the siblings>` for both, so it does not change when the page arrives. */
 type Entry =
   | { kind: "call"; key: string; depth: number; call: CallRow; open: boolean }
   | { kind: "gap"; key: string; depth: number; parent: number; page: number };
@@ -32,11 +32,11 @@ function flatten(parents: Record<number, ParentCalls>): Entry[] {
     const page = Math.floor(i / CALLS_PAGE);
     const call = node.pages[page]?.[i % CALLS_PAGE];
     if (!call) {
-      out.push({ kind: "gap", key: `g${top.parent}:${i}`, depth: top.depth, parent: top.parent, page });
+      out.push({ kind: "gap", key: `${top.parent}:${i}`, depth: top.depth, parent: top.parent, page });
       continue;
     }
     const open = parents[call.id] !== undefined;
-    out.push({ kind: "call", key: `c${call.id}`, depth: top.depth, call, open });
+    out.push({ kind: "call", key: `${top.parent}:${i}`, depth: top.depth, call, open });
     if (open) stack.push({ parent: call.id, next: 0, depth: top.depth + 1 });
   }
   return out;
@@ -53,8 +53,8 @@ export function CallTree() {
   const entries = useMemo(() => flatten(parents), [parents]);
   const scroller = useRef<HTMLDivElement>(null);
   const [activeKey, setActiveKey] = useState<string | null>(null);
-  // The key of the row that Reveal has opened the path to: selected and scrolled to once it is in `entries`.
-  const [revealed, setRevealed] = useState<string | null>(null);
+  // The id of the call that Reveal has opened the path to: selected and scrolled to once its row is in `entries`.
+  const [revealed, setRevealed] = useState<number | null>(null);
   const opened = useRef<number | undefined>(undefined);
   const asked = useRef(new Set<string>());
 
@@ -78,9 +78,9 @@ export function CallTree() {
 
   useEffect(() => {
     if (revealed === null) return;
-    const i = entries.findIndex((e) => e.key === revealed);
+    const i = entries.findIndex((e) => e.kind === "call" && e.call.id === revealed);
     if (i >= 0) {
-      setActiveKey(revealed);
+      setActiveKey(entries[i]?.key ?? null);
       virtual.scrollToIndex(i, { align: "center" });
     }
     setRevealed(null);
@@ -126,7 +126,7 @@ export function CallTree() {
     if (owner === undefined) return;
     void revealCall(owner).then((ok) => {
       if (!ok) return;
-      setRevealed(`c${owner}`);
+      setRevealed(owner);
       scroller.current?.focus();
     });
   };
