@@ -119,10 +119,11 @@ function remember(path: string): void {
   set({ recent });
 }
 
-async function load(path: string): Promise<void> {
+async function load(path: string, live: () => boolean = () => true): Promise<void> {
   const known = get().tabs.find((t) => t.path === path);
   if (known) return activateTab(known.id);
   const text = await readSourceFile(path);
+  if (!live()) return; // a cancelled launch opens no tab
   const tab: Tab = { id: newId(), path, name: baseName(path), text, dirty: false, rev: 0, disk: text };
   set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
   remember(path);
@@ -485,25 +486,38 @@ async function prepareProject(entryId: string, entry: string, live: () => boolea
 export async function run(): Promise<void> {
   // The entry is the file pinned in the project, else the active tab (Q12). A pinned file whose tab was closed is opened again;
   // if it cannot be read the run stops with the error, it does not run another file.
-  const entry = get().project?.entry;
-  if (entry && !get().tabs.some((t) => t.path === entry)) {
-    try {
-      await load(entry);
-    } catch (e) {
-      return report(e);
-    }
-  }
-  const { tabs, project: pinned } = get();
-  let tab = (pinned?.entry ? tabs.find((t) => t.path === pinned.entry) : undefined) ?? activeTab(get());
-  // A trace tab is a view of the trace, not a file: Run on it runs the tab that the trace came from.
-  if (tab?.trace) tab = tabs.find((t) => t.id === get().run?.entryTab);
-  if (!tab) return;
+  const pin = get().project?.entry;
+  const reopen = pin && !get().tabs.some((t) => t.path === pin) ? pin : null;
+  const entryTab = (): Tab | undefined => {
+    const { tabs, project: pinned } = get();
+    const tab = (pinned?.entry ? tabs.find((t) => t.path === pinned.entry) : undefined) ?? activeTab(get());
+    // A trace tab is a view of the trace, not a file: Run on it runs the tab that the trace came from.
+    return tab?.trace ? tabs.find((t) => t.id === get().run?.entryTab) : tab;
+  };
+  let found = reopen ? undefined : entryTab();
+  if (!reopen && !found) return;
   // The launch owns the tab from here: Stop and Esc work during the file preparation, and a newer Run replaces it.
   // A launch that is still pending is superseded: Rust must not spawn it either.
   if (get().starting !== null) void command("cancel_start", {}).catch(() => undefined);
   const ticket = ++launching;
   const live = (): boolean => ticket === launching;
-  set({ starting: tab.id });
+  set({ starting: found?.id ?? reopen }); // until the pinned file has its tab, its path stands for the entry tab
+  if (reopen) {
+    try {
+      await load(reopen, live);
+    } catch (e) {
+      if (live()) {
+        set({ starting: null });
+        report(e);
+      }
+      return;
+    }
+    if (!live()) return;
+    found = entryTab();
+    if (found) set({ starting: found.id });
+  }
+  if (!found) return void set({ starting: null });
+  const tab = found;
   let launched = false;
   let previous: RunId | undefined;
   // Closes the previous run once, whichever way the launch ends.

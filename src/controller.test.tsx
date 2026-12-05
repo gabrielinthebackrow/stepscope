@@ -2340,3 +2340,55 @@ describe("trace markers and jumps only on the revision that ran (S4)", () => {
     expect(ctl.breakpointLines()).toEqual([{ file_id: 1, line: 2 }]);
   });
 });
+
+describe("Run while it reopens the pinned file (S15)", () => {
+  const util = { id: "t1", path: "/proj/util.py", name: "util.py", text: "u = 1\n", dirty: false, rev: 0, disk: "u = 1\n" };
+  const pinned = (): object[] => useApp.getState().tabs.filter((t) => t.path === "/proj/main.py");
+
+  /** The pinned entry has no tab, and the first read of it waits for the test. */
+  function reopening(): { read: ReturnType<typeof held<string>>; launch: Promise<void> } {
+    backendFor("recursion");
+    useApp.setState({ tabs: [util], activeId: "t1", project: { root: "/proj", entry: "/proj/main.py" } });
+    const read = held<string>();
+    vi.mocked(readSourceFile).mockReset().mockReturnValueOnce(read.promise).mockImplementation(async (p) => (p === util.path ? util.text : "x = 1\n"));
+    vi.mocked(startRun).mockClear();
+    return { read, launch: ctl.run() };
+  }
+
+  test("Stop (Esc) during the read opens no tab and starts nothing", async () => {
+    const { read, launch } = reopening();
+    await vi.waitFor(() => expect(readSourceFile).toHaveBeenCalledTimes(1));
+    expect(useApp.getState().starting).not.toBeNull(); // Stop is enabled
+    await ctl.stop();
+    read.resolve("x = 1\n");
+    await launch;
+    expect(pinned()).toEqual([]);
+    expect(startRun).not.toHaveBeenCalled();
+    expect(useApp.getState().starting).toBeNull();
+    expect(useApp.getState().activeId).toBe("t1");
+  });
+
+  test("a newer Run during the read supersedes it: one tab, one start", async () => {
+    const { read, launch } = reopening();
+    await vi.waitFor(() => expect(readSourceFile).toHaveBeenCalledTimes(1));
+    await ctl.run(); // reads the file again, opens its tab and starts
+    expect(pinned()).toHaveLength(1);
+    expect(startRun).toHaveBeenCalledTimes(1);
+    read.resolve("x = 1\n");
+    await launch;
+    expect(pinned()).toHaveLength(1);
+    expect(startRun).toHaveBeenCalledTimes(1);
+    expect(useApp.getState().run).not.toBeNull();
+  });
+
+  test("a pinned file that cannot be read reports the error and starts nothing", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [util], activeId: "t1", project: { root: "/proj", entry: "/proj/main.py" } });
+    vi.mocked(readSourceFile).mockReset().mockRejectedValue("forbidden path");
+    vi.mocked(startRun).mockClear();
+    await ctl.run();
+    expect(useApp.getState().error).toBe("forbidden path");
+    expect(startRun).not.toHaveBeenCalled();
+    expect(useApp.getState().starting).toBeNull();
+  });
+});
