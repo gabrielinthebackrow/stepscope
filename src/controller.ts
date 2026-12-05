@@ -124,6 +124,9 @@ async function load(path: string, live: () => boolean = () => true): Promise<voi
   if (known) return activateTab(known.id);
   const text = await readSourceFile(path);
   if (!live()) return; // a cancelled launch opens no tab
+  // Another open of the same path may have finished while the read was pending: one tab per file, the text read is dropped.
+  const raced = get().tabs.find((t) => t.path === path);
+  if (raced) return activateTab(raced.id);
   const tab: Tab = { id: newId(), path, name: baseName(path), text, dirty: false, rev: 0, disk: text };
   set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
   remember(path);

@@ -966,6 +966,19 @@ describe("files and tabs", () => {
     expect(useApp.getState().tabs).toHaveLength(0);
   });
 
+  test("opening a file twice while its read is pending gives one tab, and it is active", async () => {
+    const read = held<string>();
+    vi.mocked(readSourceFile).mockReturnValue(read.promise);
+    const first = ctl.openPath("/p/a.py");
+    const second = ctl.openPath("/p/a.py");
+    read.resolve("a = 1");
+    await Promise.all([first, second]);
+    const { tabs, activeId } = useApp.getState();
+    expect(tabs.filter((t) => t.path === "/p/a.py")).toHaveLength(1);
+    expect(tabs).toHaveLength(1);
+    expect(activeId).toBe(tabs[0]?.id);
+  });
+
   test("saving writes the text and clears the dirty flag", async () => {
     useApp.setState({ tabs: [{ id: "x", path: "/p/a.py", name: "a.py", text: "a = 2", dirty: true, rev: 0, disk: null }], activeId: "x" });
     expect(await ctl.saveTab("x")).toBe("/p/a.py");
