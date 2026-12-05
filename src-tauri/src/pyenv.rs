@@ -136,25 +136,44 @@ fn copy_bundle(src: &Path, dst: &Path) -> std::io::Result<()> {
     renamed
 }
 
-/// Python of the stable copy of the bundle for `<data>/runtime/<version>/python`, made on first
-/// use. The version comes from the bundled Python itself. Older runtime folders stay.
-async fn stable_python(bundled: &Path, data: &Path) -> Res<PathBuf> {
+/// The folder `<data>/runtime/<version>` that holds the stable copy of the bundled Python. The
+/// version comes from the bundled Python itself.
+async fn runtime_dir(bundled: &Path, data: &Path) -> Res<PathBuf> {
     let version = ["-c", "import sys; print('%d.%d.%d' % sys.version_info[:3])"];
     let out = run_checked(python_command(bundled, &version), "probe the bundled Python").await?;
     let version = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     if version.is_empty() {
         return Err("the bundled Python printed no version".into());
     }
-    let runtime = data.join("runtime").join(version);
-    let stable = bundled_python(&runtime);
-    if !stable.exists() {
-        let (src, dst) = (python_root(bundled), runtime.join("python"));
-        tokio::task::spawn_blocking(move || copy_bundle(&src, &dst))
-            .await
-            .map_err(|e| format!("cannot copy the bundled Python: {e}"))?
-            .map_err(|e| format!("cannot copy the bundled Python: {e}"))?;
+    Ok(data.join("runtime").join(version))
+}
+
+/// Copies the bundled Python to `<runtime>/python` unless it is there. Older runtime folders stay.
+async fn copy_runtime(bundled: &Path, runtime: &Path) -> Res<()> {
+    if bundled_python(runtime).exists() {
+        return Ok(());
     }
-    Ok(stable)
+    let (src, dst) = (python_root(bundled), runtime.join("python"));
+    tokio::task::spawn_blocking(move || copy_bundle(&src, &dst))
+        .await
+        .map_err(|e| format!("cannot copy the bundled Python: {e}"))?
+        .map_err(|e| format!("cannot copy the bundled Python: {e}"))
+}
+
+/// Takes the exclusive lock `<data>/env.lock`, which other app instances on the same data folder
+/// also take, and waits for it. Released when the returned file is dropped.
+async fn lock_env(data: &Path) -> Res<std::fs::File> {
+    let (dir, path) = (data.to_path_buf(), data.join("env.lock"));
+    let locked = move || -> std::io::Result<std::fs::File> {
+        std::fs::create_dir_all(dir)?;
+        let file = std::fs::File::create(path)?;
+        file.lock()?;
+        Ok(file)
+    };
+    tokio::task::spawn_blocking(locked)
+        .await
+        .map_err(|e| format!("cannot lock the app environment: {e}"))?
+        .map_err(|e| format!("cannot lock the app environment: {e}"))
 }
 
 /// Python of the app environment `<data>/env`. A missing venv is created from the stable copy
@@ -162,16 +181,27 @@ async fn stable_python(bundled: &Path, data: &Path) -> Res<PathBuf> {
 /// on the bundle itself, which an AppImage mounts at a new path on every launch) is re-pointed
 /// to the copy in place: the installed packages are kept (TDD 5.2, F15). The env is ready only
 /// with pip: a venv with a `pyvenv.cfg` is never cleared, it is repaired in place.
+///
+/// Copying the runtime and making or repairing the env happen under `<data>/env.lock`, so two
+/// app instances that start cold do not race; readiness is checked again once the lock is taken.
+/// The lock is not held after `ensure` returns, so runs and installs do not hold it.
 pub async fn ensure(bundled: &Path, data: &Path) -> Res<PathBuf> {
-    let stable = stable_python(bundled, data).await?;
+    let runtime = runtime_dir(bundled, data).await?;
+    let stable = bundled_python(&runtime);
     let env = env_dir(data);
     let env = env.as_path();
     let python = venv_python(env);
     let marker = env.join(READY);
-    let made = python.exists() && made_from(env, &stable);
-    if made && marker.exists() {
+    let ready = || python.exists() && made_from(env, &stable) && marker.exists();
+    if ready() {
         return Ok(python);
     }
+    let _lock = lock_env(data).await?;
+    if ready() {
+        return Ok(python);
+    }
+    copy_runtime(bundled, &runtime).await?;
+    let made = python.exists() && made_from(env, &stable);
     if !made {
         let mut args = vec!["-m", "venv"];
         if env.join("pyvenv.cfg").exists() {

@@ -227,3 +227,78 @@ async fn environment_made_from_a_mount_moves_to_the_stable_copy() {
         "home = {home}"
     );
 }
+
+/// Not a test of its own: the child process of the lock tests. Calls `ensure` with the folders
+/// that the parent passes in the environment.
+#[ignore]
+#[tokio::test]
+async fn helper_ensure() {
+    let bundled = std::env::var("STEPSCOPE_TEST_BUNDLED").unwrap();
+    let data = std::env::var("STEPSCOPE_TEST_DATA").unwrap();
+    pyenv::ensure(Path::new(&bundled), Path::new(&data))
+        .await
+        .unwrap();
+}
+
+fn spawn_helper(bundled: &Path, data: &Path) -> std::process::Child {
+    Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "helper_ensure", "--ignored"])
+        .env("STEPSCOPE_TEST_BUNDLED", bundled)
+        .env("STEPSCOPE_TEST_DATA", data)
+        .spawn()
+        .unwrap()
+}
+
+/// Waits for the child to exit, at most 120 s.
+fn wait_success(mut child: std::process::Child) -> bool {
+    for _ in 0..1200 {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status.success();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    child.kill().unwrap();
+    panic!("helper did not finish");
+}
+
+#[tokio::test]
+async fn ensure_waits_for_the_lock_of_another_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    let a = mount(dir.path(), "a");
+
+    let lock = std::fs::File::create(data.join("env.lock")).unwrap();
+    lock.lock().unwrap();
+    let mut helper = spawn_helper(&a, &data);
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert!(helper.try_wait().unwrap().is_none(), "helper finished");
+    assert!(!data.join("env").exists(), "env made while the lock is held");
+
+    drop(lock);
+    assert!(wait_success(helper));
+    assert!(pyenv::venv_python(&data.join("env")).exists());
+}
+
+#[tokio::test]
+async fn cold_starts_from_two_mounts_in_two_processes_agree() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (mount(dir.path(), "a"), mount(dir.path(), "b"));
+    for round in 0..8 {
+        let data = dir.path().join(format!("data{round}"));
+        let helpers = [spawn_helper(&a, &data), spawn_helper(&b, &data)];
+        for helper in helpers {
+            assert!(wait_success(helper), "round {round}");
+        }
+        let env = data.join("env");
+        let out = run(&pyenv::venv_python(&env), "import sys");
+        assert!(out.status.success(), "round {round}");
+        let cfg = std::fs::read_to_string(env.join("pyvenv.cfg")).unwrap();
+        let home = cfg.lines().find_map(|l| l.strip_prefix("home = ")).unwrap();
+        let runtime = data.join("runtime").canonicalize().unwrap();
+        assert!(
+            Path::new(home).canonicalize().unwrap().starts_with(runtime),
+            "round {round}: home = {home}"
+        );
+    }
+}
