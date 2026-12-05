@@ -79,6 +79,24 @@ export function gridExtent(shape: number[]): [number, number] {
   return shape.length === 1 ? [1, shape[0] ?? 0] : [shape.at(-2) ?? 0, shape.at(-1) ?? 0];
 }
 
+/** How many 2-d sections an array of 3 or more dimensions has: the product of its leading axes. */
+export function sectionTotal(shape: number[]): number {
+  return shape.slice(0, -2).reduce((n, d) => n * d, 1);
+}
+
+/** The index of section `k` over the leading axes, in C order: `[1, 0, :, :]`. */
+export function sectionLabel(shape: number[], k: number): string {
+  const lead = shape.slice(0, -2);
+  const index: number[] = [];
+  let rest = k;
+  for (let i = lead.length - 1; i >= 0; i--) {
+    const d = lead[i] ?? 1;
+    index.unshift(rest % d);
+    rest = Math.floor(rest / d);
+  }
+  return `[${[...index, ":", ":"].join(", ")}]`;
+}
+
 /** Whether a rows x cols preview leaves out cells. An array with no cells has nothing to cut. */
 export function ndarrayCut(shape: number[], rows: number, cols: number): boolean {
   const [fullRows, fullCols] = gridExtent(shape);
@@ -195,15 +213,27 @@ export function estimate(obj: HeapObject): Px {
     }
     case "ndarray": {
       const float = obj.dtype.startsWith("float");
-      const body = Array.isArray(obj.preview) ? obj.preview : [obj.preview];
-      const is2d = Array.isArray(body[0]);
-      const rows = (is2d ? body : [body]) as Cell[][];
-      const widths = (rows[0] ?? []).map((_, j) => Math.max(...rows.map((r) => cellText(r[j] ?? null, float).length)));
-      if (is2d) widths.unshift(String(rows.length).length);
+      // Every stored section counts, so that changing the section never changes the slot (F34): the widest column of each.
+      const grids = [obj.preview, ...(obj.sections ?? [])].map((c) => {
+        const body = Array.isArray(c) ? c : [c];
+        return (Array.isArray(body[0]) ? body : [body]) as Cell[][];
+      });
+      const rows = grids[0] ?? [];
+      const is2d = Array.isArray(obj.preview) && Array.isArray(obj.preview[0]);
+      const widths: number[] = [];
+      for (const g of grids) {
+        (g[0] ?? []).forEach((_, j) => {
+          widths[j] = Math.max(widths[j] ?? 0, ...g.map((r) => cellText(r[j] ?? null, float).length));
+        });
+      }
+      const tall = Math.max(...grids.map((g) => g.length));
+      if (is2d) widths.unshift(String(tall).length);
       const cut = ndarrayCut(obj.shape, rows.length, rows[0]?.length ?? 0);
       const head = headWidth("ndarray", [`(${obj.shape.join(", ")})`, obj.dtype]);
-      const notes = (cut ? 36 : 0) + (obj.sliceable ? 36 : 0);
-      return table(obj.shape.length === 0 ? [8] : widths, obj.shape.length === 0 ? 0 : rows.length, false, head, notes);
+      const total = sectionTotal(obj.shape);
+      const nav = obj.shape.length > 2 && total > 0;
+      const notes = (cut ? 36 : 0) + (nav ? 36 : 0) + (nav && grids.length < total ? 36 : 0);
+      return table(obj.shape.length === 0 ? [8] : widths, obj.shape.length === 0 ? 0 : tall, false, head, notes);
     }
     case "dataframe":
     case "series": {

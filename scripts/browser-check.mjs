@@ -20,6 +20,8 @@
 //   15. the traceback of the selected problem and its Copy button are inside the panel, below the list, with no scroll (S9).
 //   15c. Reveal of a call 402 levels deep shows its name inside the tree, with its depth as a number (S11).
 //   16. the Problems list of 5,002 groups mounts only the rows in view, and its last group is reached (S20).
+//   17. Next in the section control of a 3-d array moves no card, and four 50 x 20 arrays, one changing per step, keep a cached
+//       step within the N2 budget (W2).
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -1355,6 +1357,65 @@ try {
     await page.waitForTimeout(300);
     // the dev mock rejects send_input and keeps the typed text: the call count and the text show what was sent
     check((await page.evaluate(() => window.__calls?.send_input ?? 0)) === 1 && (await field.inputValue()) === "3", "typing 3 and Enter after the menu sends the answer 3");
+    await page.close();
+  }
+  // 17. The section control of an ndarray of 3 dimensions (W2): four arrays of 50 x 20 cells, each with 3 sections, one of them
+  // changing per step. Next on one of them moves no card and changes no card size, and a cached step stays within N2.
+  {
+    const page = await openState(
+      browser,
+      served.url,
+      `const grid = (v) => Array.from({ length: 50 }, (_, i) => Array.from({ length: 20 }, (_, j) => 100 + ((v + i + j) % 900)));
+       const cube = (oid, n) => ({ k: "ndarray", shape: [3, 50, 20], dtype: "int64", preview: grid(oid * 7 + n), sections: [grid(oid * 7 + n + 1), grid(oid * 7 + n + 2)], sliceable: true });
+       const states = Array.from({ length: 120 }, (_, n) => {
+         const heap = {};
+         for (let oid = 1; oid <= 4; oid++) heap[String(oid)] = cube(oid, oid === (n % 4) + 1 ? n : 0);
+         return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { a: { r: 1 }, b: { r: 2 }, c: { r: 3 }, d: { r: 4 }, n: { v: n } } }], heap };
+       });
+       return { states };`,
+    );
+    const rects = () => page.evaluate(() => [...document.querySelectorAll("[data-oid]")].map((c) => { const r = c.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map((x) => Math.round(x * 10) / 10).join(","); }));
+    const before = await rects();
+    const label = () => page.evaluate(() => document.querySelector('[data-oid="1"]').textContent.match(/\[[^\]]*\]/)?.[0]);
+    const first = await label();
+    await page.locator('[data-oid="1"]').getByRole("button", { name: "Next section" }).click();
+    await page.waitForTimeout(200);
+    const after = await rects();
+    const second = await label();
+    console.log(`     4 arrays of 3 x 50 x 20: section ${first} then ${second}; ${before.length} cards`);
+    check(before.length === 4 && first === "[0, :, :]" && second === "[1, :, :]", "Next shows the second section of the first array and no other");
+    check(JSON.stringify(before) === JSON.stringify(after), "clicking Next moves no card and changes no card size");
+    const result = await page.evaluate(async () => {
+      const key = (k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+      const settle = () =>
+        new Promise((r) => {
+          const c = new MessageChannel();
+          c.port1.onmessage = r;
+          c.port2.postMessage(0);
+        });
+      key("Home");
+      await new Promise((r) => setTimeout(r, 200));
+      for (let i = 0; i < 100; i++) { // a first pass fills the cache
+        key("ArrowRight");
+        await settle();
+      }
+      key("Home");
+      await new Promise((r) => setTimeout(r, 300));
+      const out = [];
+      for (let i = 0; i < 100; i++) {
+        const t0 = performance.now();
+        key("ArrowRight");
+        await settle();
+        void document.body.offsetHeight;
+        out.push(performance.now() - t0);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      return { out, step: document.body.textContent.includes("101 / 120"), section: document.querySelector('[data-oid="1"]').textContent.includes("[1, :, :]") };
+    });
+    const p95 = percentile(result.out, 0.95);
+    console.log(`     4 arrays of 50 x 20, one changing per step: p50 ${percentile(result.out, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms (step shown: ${result.step})`);
+    check(result.step && result.section, "the steps advanced and the chosen section stayed");
+    check(p95 < N2_MS, `N2: a cached step updates in under ${N2_MS} ms (p95) with four 50 x 20 arrays in view`);
     await page.close();
   }
 } finally {

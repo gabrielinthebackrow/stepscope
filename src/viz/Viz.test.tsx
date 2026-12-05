@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "@/i18n";
 import { resetApp } from "@/test-support";
@@ -261,6 +261,77 @@ describe("numpy and pandas (F27, F28, F29)", () => {
     test("(0, 2, 3) has no cells and no cut note", () => {
       const text = box(showState(nd([0, 2, 3], [])).container, 1).textContent;
       expect(text).not.toContain("Showing");
+    });
+  });
+
+  describe("section navigation of an array of 3 or more dimensions (W2)", () => {
+    const libs = () => snapshots("libs");
+    const cells = (c: HTMLElement) => [...box(c, 1).querySelectorAll("td.num")].map((td) => td.textContent);
+    const range = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => String(from + i));
+    const next = (c: HTMLElement) => fireEvent.click(within(box(c, 1)).getByRole("button", { name: "Next section" }));
+    const where = (c: HTMLElement) => {
+      const slot = box(c, 1).parentElement as HTMLElement;
+      return [slot.style.left, slot.style.top];
+    };
+    const at = (i: number): Snapshot => libs()[i] as Snapshot;
+
+    test("the cube shows its first section, Next shows the second, and the card does not move", () => {
+      const { container } = show(at(9), at(8));
+      expect(box(container, 1).textContent).toContain("[0, :, :]");
+      expect(box(container, 1).textContent).toContain("1 of 2");
+      expect(cells(container)).toEqual(range(0, 12));
+      const before = where(container);
+      next(container);
+      expect(cells(container)).toEqual(range(12, 24));
+      expect(box(container, 1).textContent).toContain("[1, :, :]");
+      expect(box(container, 1).textContent).toContain("2 of 2");
+      expect(where(container)).toEqual(before);
+      expect(within(box(container, 1)).getByRole("button", { name: "Next section" })).toBeDisabled();
+      fireEvent.click(within(box(container, 1)).getByRole("button", { name: "Previous section" }));
+      expect(cells(container)).toEqual(range(0, 12));
+    });
+
+    test("the section survives a step forward and back, and a new run starts at the first one", () => {
+      const { container } = show(at(8), at(7));
+      next(container);
+      act(() => useApp.setState({ snap: at(9), prev: at(8), cur: 9 }));
+      expect(box(container, 1).textContent).toContain("[1, :, :]");
+      act(() => useApp.setState({ snap: at(8), prev: at(7), cur: 8 }));
+      expect(box(container, 1).textContent).toContain("[1, :, :]");
+      expect(cells(container)).toEqual(range(12, 24));
+      act(() => useApp.setState({ run: { id: 2, files: [] } as never, snap: at(8), prev: at(7), cur: 8 }));
+      expect(box(container, 1).textContent).toContain("[0, :, :]");
+      expect(cells(container)).toEqual(range(0, 12));
+    });
+
+    const cube = (shape: number[], stored: number): State => {
+      const sec = (n: number) => [[n, n]];
+      return {
+        frames: [frame({})],
+        heap: { "1": { k: "ndarray", shape, dtype: "int64", preview: sec(0), sections: Array.from({ length: stored - 1 }, (_, i) => sec(i + 1)), sliceable: true } as HeapObject },
+      };
+    };
+
+    test("it is clamped when a later step stores fewer sections, and a note says how many are recorded", () => {
+      const { container } = show(snap(cube([4, 1, 2], 3), 1));
+      expect(box(container, 1).textContent).toContain("3 of 4 sections recorded");
+      next(container);
+      next(container);
+      expect(box(container, 1).textContent).toContain("[2, :, :]");
+      act(() => useApp.setState({ snap: snap(cube([4, 1, 2], 2), 2), prev: snap(cube([4, 1, 2], 3), 1), cur: 2 }));
+      expect(box(container, 1).textContent).toContain("[1, :, :]");
+      expect(box(container, 1).textContent).toContain("2 of 2");
+      expect(box(container, 1).textContent).toContain("2 of 4 sections recorded");
+    });
+
+    test("the label names an index for every leading axis", () => {
+      const { container } = show(snap(cube([2, 2, 1, 2], 4), 1));
+      next(container);
+      next(container);
+      next(container);
+      expect(box(container, 1).textContent).toContain("[1, 1, :, :]");
+      expect(box(container, 1).textContent).toContain("4 of 4");
+      expect(box(container, 1).textContent).not.toContain("recorded");
     });
   });
 

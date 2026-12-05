@@ -1,6 +1,6 @@
 // One renderer per HeapObject kind (F26-F30).
 import { memo, useMemo, type ReactNode } from "react";
-import { X } from "lucide-react";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import type {
@@ -17,7 +17,7 @@ import type {
 } from "@/trace/types";
 import { VizContext, type VizCtx } from "./context";
 import { attrChanged, entryChanged, itemChanged, same } from "./diff";
-import { BOX_FRAME, BOX_MAX_W, gridExtent, ndarrayCut, pairColumns } from "./size";
+import { BOX_FRAME, BOX_MAX_W, gridExtent, ndarrayCut, pairColumns, sectionLabel, sectionTotal } from "./size";
 import { CellView, ValueView } from "./values";
 
 function Head({ label, chips = [] }: { label: ReactNode; chips?: (string | number)[] }) {
@@ -139,8 +139,15 @@ function Grid({ rows, shape, float }: { rows: NdarrayObject["preview"]; shape: n
   );
 }
 
-function Ndarray({ obj }: { obj: NdarrayObject }) {
+const SECTION_BUTTON = "inline-flex cursor-pointer items-center text-muted hover:text-foreground disabled:cursor-default disabled:opacity-40 disabled:hover:text-muted";
+
+/** A 3-d or larger array shows one 2-d section at a time: the preview, then `sections` (as many as were recorded). */
+function Ndarray({ obj, section, onSection }: { obj: NdarrayObject; section: number; onSection: (i: number) => void }) {
   const { t } = useTranslation();
+  const stored = [obj.preview, ...(obj.sections ?? [])];
+  const total = sectionTotal(obj.shape);
+  const nav = obj.shape.length > 2 && total > 0;
+  const at = Math.min(section, stored.length - 1);
   return (
     <>
       <Head label="ndarray" chips={[`(${obj.shape.join(", ")})`, obj.dtype]} />
@@ -148,9 +155,21 @@ function Ndarray({ obj }: { obj: NdarrayObject }) {
         {obj.shape.length === 0 ? (
           <span className="viz-cell"><CellView cell={obj.preview} float={obj.dtype.startsWith("float")} /></span>
         ) : (
-          <Grid rows={obj.preview} shape={obj.shape} float={obj.dtype.startsWith("float")} />
+          <Grid rows={stored[at] ?? obj.preview} shape={obj.shape} float={obj.dtype.startsWith("float")} />
         )}
-        {obj.sliceable && <div className="viz-more mt-1">{t("viz.section", { section: `[${[...obj.shape.slice(2).map(() => "0"), ":", ":"].join(", ")}]` })}</div>}
+        {nav && (
+          <div className="viz-more mt-1 flex items-center gap-2">
+            <button type="button" className={SECTION_BUTTON} aria-label={t("viz.prevSection")} disabled={at === 0} onClick={() => onSection(at - 1)}>
+              <ChevronLeft className="size-3.5" />
+            </button>
+            <span className="font-mono">{sectionLabel(obj.shape, at)}</span>
+            <span>{t("viz.sectionOf", { k: at + 1, count: stored.length })}</span>
+            <button type="button" className={SECTION_BUTTON} aria-label={t("viz.nextSection")} disabled={at === stored.length - 1} onClick={() => onSection(at + 1)}>
+              <ChevronRight className="size-3.5" />
+            </button>
+          </div>
+        )}
+        {nav && stored.length < total && <div className="viz-more mt-1">{t("viz.sectionsRecorded", { count: stored.length, total })}</div>}
       </div>
     </>
   );
@@ -245,7 +264,7 @@ export function Inspector({ obj, onClose }: { obj: OpaqueObject; onClose: () => 
   );
 }
 
-function Body({ obj, prev, inspected, onInspect }: { obj: HeapObject; prev?: HeapObject; inspected: boolean; onInspect: () => void }) {
+function Body({ obj, prev, inspected, onInspect, section, onSection }: { obj: HeapObject; prev?: HeapObject; inspected: boolean; onInspect: () => void; section: number; onSection: (i: number) => void }) {
   const { t } = useTranslation();
   const same = prev?.k === obj.k ? prev : undefined;
   switch (obj.k) {
@@ -318,7 +337,7 @@ function Body({ obj, prev, inspected, onInspect }: { obj: HeapObject; prev?: Hea
       );
     }
     case "ndarray":
-      return <Ndarray obj={obj} />;
+      return <Ndarray obj={obj} section={section} onSection={onSection} />;
     case "dataframe":
     case "series":
       return <Table obj={obj} />;
@@ -339,6 +358,10 @@ interface BoxProps {
   inspected: boolean;
   /** Opens or closes the inspector on an object (stable). */
   onInspect: (oid: Oid) => void;
+  /** The section of an ndarray the card shows (clamped by the card), kept by `Viz`. */
+  section: number;
+  /** Chooses the section of an ndarray (stable). */
+  onSection: (oid: Oid, section: number) => void;
 }
 
 /**
@@ -346,7 +369,7 @@ interface BoxProps {
  * selection change, so a step that changes one variable does not rebuild the other 600 cards (N2).
  */
 export const ObjectBox = memo(
-  function ObjectBox({ oid, obj, prev, flash, selected, inspected, onInspect }: BoxProps) {
+  function ObjectBox({ oid, obj, prev, flash, selected, inspected, onInspect, section, onSection }: BoxProps) {
     // The items read the flash class from the context: the card gives them its own, which only changes with `flash`.
     const ctx = useMemo<VizCtx>(
       () => ({ prev: null, changes: { vars: new Set(), objects: new Set() }, flash, selected: null, selectedOid: null, select: () => undefined }),
@@ -360,10 +383,10 @@ export const ObjectBox = memo(
           data-selected={selected}
           style={obj.k === "ndarray" || obj.k === "dataframe" || obj.k === "series" ? undefined : { maxWidth: BOX_MAX_W }}
         >
-          <Body obj={obj} prev={prev} inspected={inspected} onInspect={() => onInspect(oid)} />
+          <Body obj={obj} prev={prev} inspected={inspected} onInspect={() => onInspect(oid)} section={section} onSection={(i) => onSection(oid, i)} />
         </div>
       </VizContext.Provider>
     );
   },
-  (a, b) => a.oid === b.oid && a.flash === b.flash && a.selected === b.selected && a.inspected === b.inspected && (a.obj === b.obj || same(a.obj, b.obj)) && (b.flash === "" || a.prev === b.prev || same(a.prev, b.prev)),
+  (a, b) => a.oid === b.oid && a.flash === b.flash && a.selected === b.selected && a.inspected === b.inspected && a.section === b.section && (a.obj === b.obj || same(a.obj, b.obj)) && (b.flash === "" || a.prev === b.prev || same(a.prev, b.prev)),
 );

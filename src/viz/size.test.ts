@@ -56,15 +56,35 @@ describe("D4: the columns of a table of pairs (a dict, the attributes of an inst
 });
 
 describe("W1: the estimate of an array of 3 or more dimensions compares its preview with the last two axes", () => {
-  const nd = (shape: number[], rows: number, cols: number): HeapObject =>
-    ({ k: "ndarray", shape, dtype: "int64", preview: Array.from({ length: rows }, () => Array.from({ length: cols }, () => 1)), sliceable: shape.length > 2 }) as HeapObject;
+  const grid = (rows: number, cols: number, v: unknown = 1) => Array.from({ length: rows }, () => Array.from({ length: cols }, () => v));
+  const nd = (shape: number[], rows: number, cols: number, sections: unknown[] = []): HeapObject =>
+    ({ k: "ndarray", shape, dtype: "int64", preview: grid(rows, cols), sections: sections.length > 0 ? sections : undefined, sliceable: shape.length > 2 }) as HeapObject;
   const NOTE = 36;
 
   test("(100, 60, 30) with a 50x20 preview counts the cut note, and a 50x20 last-two-axes array does not", () => {
     expect(estimate(nd([100, 60, 30], 50, 20)).h - estimate(nd([3, 50, 20], 50, 20)).h).toBe(NOTE);
   });
 
-  test("(2, 3, 4) counts the section note and no cut note", () => {
-    expect(estimate(nd([2, 3, 4], 3, 4)).h - estimate(nd([3, 4], 3, 4)).h).toBe(NOTE);
+  test("(2, 3, 4) with both sections counts the control row and no cut note", () => {
+    expect(estimate(nd([2, 3, 4], 3, 4, [grid(3, 4)])).h - estimate(nd([3, 4], 3, 4)).h).toBe(NOTE);
+  });
+
+  describe("W2: the room of the control row and of every stored section", () => {
+    test("fewer sections stored than the array has adds the note of how many are recorded", () => {
+      expect(estimate(nd([4, 3, 4], 3, 4, [grid(3, 4)])).h - estimate(nd([2, 3, 4], 3, 4, [grid(3, 4)])).h).toBe(NOTE);
+    });
+
+    test("an array with no cells has no control row", () => {
+      expect(estimate(nd([0, 2, 3], 0, 0)).h).toBe(estimate(nd([0, 3], 0, 0)).h);
+    });
+
+    test("the card is as wide as its widest stored section, so no section changes the slot", () => {
+      const wide = estimate(nd([2, 3, 4], 3, 4, [grid(3, 4, 123456789)]));
+      const first = estimate(nd([2, 3, 4], 3, 4, [grid(3, 4)]));
+      const only = estimate({ ...nd([2, 3, 4], 3, 4), preview: grid(3, 4, 123456789), sections: [grid(3, 4)] } as HeapObject);
+      expect(wide.w).toBeGreaterThan(first.w);
+      expect(wide.w).toBe(only.w);
+      expect(wide.h).toBe(only.h);
+    });
   });
 });
