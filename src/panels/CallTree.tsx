@@ -48,6 +48,8 @@ export function CallTree() {
   // The calls are asked when the tab is looked at, not while it is hidden.
   const shown = useApp((s) => s.bottomTab === "callTree");
   const parents = useCalls((s) => s.parents);
+  // The call that owns the current step (`StepMeta.call_id` is `CallRow.id`): its row is marked when it is loaded.
+  const owner = useApp((s) => s.snap?.meta.call_id);
   const entries = useMemo(() => flatten(parents), [parents]);
   const scroller = useRef<HTMLDivElement>(null);
   const [activeKey, setActiveKey] = useState<string | null>(null);
@@ -163,12 +165,13 @@ export function CallTree() {
           const e = entries[v.index];
           if (!e) return null;
           const style = { height: ROW, transform: `translateY(${v.start}px)`, paddingLeft: 8 + e.depth * INDENT };
+          const owns = e.kind === "call" && e.call.id === owner;
           const common = {
             role: "treeitem",
             id: `calltree-${e.key}`,
             "aria-level": e.depth + 1,
             "aria-selected": v.index === active,
-            className: cn("absolute left-0 top-0 flex w-full items-center gap-1.5 whitespace-nowrap pr-3 text-[12px]", v.index === active && "bg-surface-2"),
+            className: cn("absolute left-0 top-0 flex w-full items-center gap-1.5 whitespace-nowrap pr-3 text-[12px]", v.index === active && "bg-surface-2", owns && "font-semibold shadow-[inset_2px_0_0_0] shadow-accent"),
             style,
           };
           if (e.kind === "gap") {
@@ -184,6 +187,7 @@ export function CallTree() {
               key={e.key}
               {...common}
               aria-expanded={c.child_count > 0 ? e.open : undefined}
+              aria-current={c.id === owner ? "true" : undefined}
               onClick={() => {
                 setActiveKey(e.key);
                 scroller.current?.focus();

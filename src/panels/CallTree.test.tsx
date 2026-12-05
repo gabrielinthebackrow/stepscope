@@ -4,6 +4,7 @@ import "@/i18n";
 import { useApp } from "@/store";
 import { command } from "@/trace/client";
 import type { CallRow } from "@/trace/types";
+import { goTo } from "@/controller";
 import { resetApp, startFixtureRun, type Backend } from "@/test-support";
 import { CallTree } from "./CallTree";
 
@@ -131,6 +132,24 @@ describe("call tree (N2)", () => {
     await waitFor(() => expect(tree().textContent).toContain("child49999"));
     expect(items().length).toBeLessThan(100);
     expect(items().find((r) => r.textContent?.includes("child0"))).toBeUndefined();
+  });
+
+  test("the row of the call that owns the current step is marked, and only when it is loaded", async () => {
+    await shown();
+    const current = (): HTMLElement[] => items().filter((r) => r.hasAttribute("aria-current"));
+    // Step 0 belongs to the module call
+    expect(current().map((r) => r.textContent)).toEqual([rowOf("<module>").textContent]);
+    fireEvent.click(within(rowOf("→ 120")).getByRole("button", { name: "Expand" }));
+    await waitFor(() => expect(items().find((r) => r.textContent?.includes("→ 24"))).toBeDefined());
+    // Step 7 is inside the second fact call (call 3, returns 24)
+    await act(() => goTo(7));
+    await waitFor(() => expect(current()).toHaveLength(1));
+    expect(current()[0]).toBe(rowOf("→ 24"));
+    expect(current()[0]).toHaveAttribute("aria-current", "true");
+    // Step 10 is inside call 4, whose parent is not open: no row is marked
+    await act(() => goTo(10));
+    await waitFor(() => expect(cur()).toBe(10));
+    expect(current()).toHaveLength(0);
   });
 
   test("without a run it says where the call tree will appear", () => {
