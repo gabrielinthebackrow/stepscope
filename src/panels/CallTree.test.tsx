@@ -182,6 +182,41 @@ describe("call tree (N2)", () => {
     await waitFor(() => expect(cur()).toBe(9));
   });
 
+  test("the module call opens when its first child arrives, and a collapse by the user is kept (S22)", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    const real = vi.mocked(command).getMockImplementation() as (cmd: string, args: { parent: number }) => Promise<{ calls: CallRow[]; total: number }>;
+    let children = 0;
+    let roots = 0;
+    vi.mocked(command).mockImplementation((async (cmd: string, args: { parent: number }) => {
+      const reply = await real(cmd, args);
+      if (cmd !== "get_calls" || args.parent !== 0) return reply;
+      roots++;
+      return { ...reply, calls: reply.calls.map((c) => ({ ...c, child_count: children })) };
+    }) as never);
+    useApp.setState({ bottomTab: "callTree" });
+    render(<CallTree />);
+    await waitFor(() => expect(items()).toHaveLength(1));
+    expect(rowOf("<module>")).not.toHaveAttribute("aria-expanded");
+
+    // The first refresh that brings a child opens the module and shows it
+    children = 1;
+    const refreshed = roots;
+    act(() => b.emit({ t: "progress", steps: b.trace.n + 1 }));
+    await waitFor(() => expect(roots).toBeGreaterThan(refreshed));
+    await waitFor(() => expect(rowOf("fact")).toBeDefined());
+    expect(rowOf("<module>")).toHaveAttribute("aria-expanded", "true");
+
+    // The user collapses it: a later refresh leaves it collapsed
+    fireEvent.click(within(rowOf("<module>")).getByRole("button", { name: "Collapse" }));
+    await waitFor(() => expect(items()).toHaveLength(1));
+    const collapsed = roots;
+    act(() => b.emit({ t: "progress", steps: b.trace.n + 2 }));
+    await waitFor(() => expect(roots).toBeGreaterThan(collapsed));
+    await act(async () => undefined);
+    expect(items()).toHaveLength(1);
+    expect(rowOf("<module>")).toHaveAttribute("aria-expanded", "false");
+  });
+
   test("the row of the call that owns the current step is marked, and only when it is loaded", async () => {
     await shown();
     const current = (): HTMLElement[] => items().filter((r) => r.hasAttribute("aria-current"));

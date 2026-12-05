@@ -68,12 +68,12 @@ export function CallTree() {
     if (shown && runId !== undefined) void openCalls(0);
   }, [shown, runId]);
 
-  // The module call is the only root: it starts open, once for each run (the user can close it).
+  // The module call is the only root: it opens once for each run, when it has a child (the user can close it).
   const root = parents[0]?.pages[0]?.[0];
   useEffect(() => {
-    if (!root || opened.current === runId) return;
+    if (!root || root.child_count === 0 || opened.current === runId) return;
     opened.current = runId;
-    if (root.child_count > 0) void openCalls(root.id);
+    void openCalls(root.id);
   }, [root, runId]);
 
   useEffect(() => {
