@@ -6,7 +6,7 @@ reconstructed state of a few steps. The frontend reconstruction must reproduce
 expected_states from steps. Some states depend on the interpreter (generator state, exception
 details), so the reference is the bundled CPython 3.13. Run from the repository root:
 uv run --no-project --python 3.13 --with numpy --with pandas python scripts/gen_fixtures.py [name ...]
-Without names every fixture is regenerated. A "source" that is a dict maps file names to sources (main.py is the entry).
+Without names every fixture is regenerated. A "source" that is a dict maps file names to sources (main.py is the entry, or the "entry" of the spec).
 The "libs" program needs numpy and pandas in the interpreter that generates it.
 """
 import importlib.util
@@ -138,6 +138,26 @@ PROGRAMS = {
         """,
         "util.py": "def double(x):\n    return x * 2\n",
     }),
+    "mutual_imports": dict(entry="a.py", source={
+        "a.py": """
+            import b
+
+
+            def ping(n):
+                return n if n == 0 else b.pong(n - 1)
+
+
+            if __name__ == "__main__":
+                print(b.pong(3))
+        """,
+        "b.py": """
+            import a
+
+
+            def pong(n):
+                return n if n == 0 else a.ping(n - 1)
+        """,
+    }),
     "libs": dict(source="""
         import numpy as np
         import pandas as pd
@@ -167,7 +187,7 @@ def build(name, spec, workdir):
     source = spec["source"]
     if isinstance(source, str):
         source = textwrap.dedent(source)
-    run = Run(workdir, source, primitives=spec.get("primitives", "inline"),
+    run = Run(workdir, source, entry=spec.get("entry", "main.py"), primitives=spec.get("primitives", "inline"),
               limit=spec.get("limit", 0))
     try:
         run.drive(replies=spec.get("replies", ()))

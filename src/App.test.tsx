@@ -6,8 +6,9 @@ import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "./i18n";
 import App from "./App";
 import { TopBar } from "./components/TopBar";
-import { closeTab, editTab, run, stopPlay, toggleBreakpoint } from "./controller";
+import { closeTab, editTab, goTo, run, stopPlay, toggleBreakpoint } from "./controller";
 import { useApp, type Tab } from "./store";
+import { fake } from "./test-monaco";
 import { backendFor, holdReplies, resetApp, startFixtureRun, type Backend } from "./test-support";
 import { command, startRun } from "./trace/client";
 
@@ -1131,5 +1132,52 @@ describe("file tree sidebar (M2)", () => {
     open();
     render(<App />);
     expect(await screen.findByRole("alert")).toHaveTextContent("not a folder");
+  });
+});
+
+describe("two modules that import each other (PRD criterion 4, M6)", () => {
+  // The trace is the real tracer's run of a.py and b.py (fixtures/traces/mutual_imports.json, scripts/gen_fixtures.py); the Rust
+  // side of the same program is `two_modules_that_import_each_other_run_as_a_project` in src-tauri/tests/runner.rs.
+  // Steps: 1 is a.py line 1, 2 is b.py line 1 (a.py's `import b` runs b.py), 11 is back in a.py line 4.
+  const current = (): number[] => fake.decorations.filter((d) => d.options.className === "line-current").map((d) => d.range.startLineNumber);
+  const activeTabInfo = () => useApp.getState().tabs.find((t) => t.id === useApp.getState().activeId);
+
+  beforeEach(() => fake.reset());
+
+  test("stepping from a.py into b.py shows b.py read-only with the arrow on its line, and back", async () => {
+    const b = await startFixtureRun("mutual_imports");
+    const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+    vi.mocked(command).mockImplementation(((cmd: string, args: Record<string, unknown>) =>
+      cmd === "list_project_files" ? Promise.resolve({ files: ["a.py", "b.py"], truncated: false }) : impl(cmd, args)) as never);
+    // Only a.py is open, in a project: b.py has no tab of its own.
+    const [a] = useApp.getState().tabs;
+    useApp.setState({ tabs: a ? [a] : [], activeId: "t1", project: { root: "/project", entry: null } });
+    render(<App />);
+    await vi.waitFor(() => expect(fake.mounts).toBeGreaterThan(0));
+    await act(() => goTo(1));
+    await vi.waitFor(() => expect(current()).toEqual([1]));
+    expect(fake.path).toBe("t1");
+    expect(b.trace.fx.files.map((f) => f.path)).toEqual(["/project/a.py", "/project/b.py"]);
+
+    // One step forward goes into b.py.
+    await act(async () => fireEvent.keyDown(document.body, { key: "ArrowRight" }));
+    await vi.waitFor(() => expect(useApp.getState().cur).toBe(2));
+    const view = activeTabInfo();
+    expect(view?.trace).toEqual({ file_id: 1 });
+    expect(view?.text).toBe(b.trace.fx.files[1]?.source);
+    await vi.waitFor(() => expect(fake.path).toBe(view?.id));
+    expect(fake.options.readOnly).toBe(true);
+    await vi.waitFor(() => expect(current()).toEqual([1]));
+    expect(screen.getByRole("tab", { name: /b\.py \(trace\)/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^a\.py/ })).toHaveAttribute("aria-selected", "false");
+
+    // Inside b.py's pong, then the call returns into a.py: the editor goes back to a.py's tab, with the arrow on its line.
+    await act(() => goTo(14));
+    await vi.waitFor(() => expect(current()).toEqual([4]));
+    expect(fake.path).toBe(view?.id);
+    await act(() => goTo(11));
+    await vi.waitFor(() => expect(fake.path).toBe("t1"));
+    await vi.waitFor(() => expect(current()).toEqual([4]));
+    expect(fake.options.readOnly).toBe(true); // the run still locks the editor
   });
 });
