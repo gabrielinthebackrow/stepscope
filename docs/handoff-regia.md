@@ -1,14 +1,19 @@
 # Handoff: Stepscope development direction (regia)
 
-Development moves from the owner's PC to the CloudBlast VPS. This file has what the new direction needs to continue from commit `fa001b3` plus this handoff commit.
+Development moves from the CloudBlast VPS to the OVH server, starting with step 5. This file has what the new direction needs to continue from the commit that adds it.
 
 ## Current state
 
 - Repository: `https://github.com/gabrielinthebackrow/stepscope` (public). `main` = `origin/main`.
 - Spec: `docs/PRD.md` and `docs/TDD.md` (Italian; F*/N* are PRD requirement IDs). TDD section 10 orders the implementation into eight steps, all for a single 1.0.0 release.
-- Done: steps 1-3 (tracer, Tauri skeleton and runner, editor, visualization, timeline, state rebuild), plus the fix phases A-D from the independent review of `c470e6c`, all merged into `main` with the full gate green.
-- Step 4 (console and input, call tree, problems, breakpoints, advanced navigation, multi-file projects) was launched and then stopped a few minutes in, for this move. Nothing from that run was merged. Its closed list is committed (see below).
-- The demo build in `~/Downloads/stepscope-demo/` on the PC is stale (pre phase A-D). Rebuild it before showing the app.
+- Done: steps 1-4, merged into `main` with the full gate green (including `npm run e2e`), and the fix phases A-D.
+  - Step 4: 44 points closed (the list, C3.1 and X1.1 of the recovery run, M4.1 of the re-review). History in `docs/plan-next-steps.md`, "Step 4 recovery run" and "Step 4 re-review of the points of run 2716a813".
+  - The coordinator ran the independent verification of step 4 (gpt-6.2-sol, snapshot 6a50e2f): 13 major and 11 minor findings. Evidence: `/root/.cache/stepscope-work/sol4/sol4-summary.md` and `sol4-reports.json`, on both servers.
+- Step 5 is prepared, not launched:
+  - the list is in `docs/plan-next-steps.md`, "## Step 5": decisions Q1-Q19, the closed list, the execution plan, "Not in step 5" and the source items;
+  - it has 51 points in 9 lanes, in two stages. It covers F13-F15, F27-F29, criterion 3, the seven review findings, and the 24 Sol findings (S1-S24; S17 was merged into F4);
+  - the points are in `docs/workflows/step5-points.json` and the script is `docs/workflows/step5.js`.
+- **Decisions Q1-Q19 of step 5 are proposed and wait for the user's approval** (through the coordinator). Launch only after approval. A changed decision changes its points first, in the plan and in the JSON.
 
 ## Development method
 
@@ -25,37 +30,42 @@ Full text: `docs/plan-next-steps.md`, sections "Method" and "Decisions". In shor
    - Findings outside the point are candidates and do not block, unless they are a crash, data loss or wrong state in an ordinary program.
 3. **Splitting and conflicts.**
    - A point still open after 2 rounds is split into sub-points, each with its own test.
-   - A requirement conflict, or a product choice not decided by the PRD/TDD, stops the lane. Ask the coordinator, with one proposed option.
+   - A requirement conflict, or a product choice not decided by the PRD/TDD, parks the point. Ask the coordinator, with one proposed option.
 4. **Commits and merges.**
    - One commit per closed point.
-   - A lane that does not pass is saved as WIP. It goes on its branch if the gate passes, otherwise on `wip/<branch>`, with its open findings written in `docs/plan-next-steps.md`.
-   - Merge into main with the full gate after every merge.
+   - Lanes merge into an integration branch (`stepN`) with the full gate after every merge. Then `main` fast-forwards.
 5. **No changes to PRD or TDD requirements** without the user's approval. Implementation details in the TDD may change.
 6. **End of each step.**
-   - Send the coordinator a summary: closed points, merges, gate result and cost.
+   - Send the coordinator a summary: closed points, merges, gate result and cost (`usage` in the run's `state.json`).
    - The coordinator then runs an independent verification with GPT 6.2 Sol (high). Its findings enter the next step's list.
-7. **Order of the remaining steps.** Run steps 4, 5, 6, 7 and 8 one after another, without waiting for confirmation between steps.
+7. **Order of the remaining steps.** Run steps 5, 6, 7 and 8 one after another, without waiting for confirmation between steps.
+
+### What step 4 taught (built into `step5.js`)
+
+- **Runtime snapshots.** The workflow runtime commits a snapshot of the worktree after every agent turn. So:
+  - each lane keeps a local branch at its last closed point;
+  - a point's diff is `git diff <lane branch>`;
+  - `commitPoint` squashes the snapshots into one commit named after the point.
+- **Reviews use the lane branch diff.** In the first step 4 run, reviewers looked at the uncommitted diff, which was usually empty. Their blocking=0 results could not be trusted, so a re-review pass was needed. Reviewer prompts now name `git diff <lane branch>`.
+- **CONFLICT and BLOCKED go to the coordinator at once.** The script sends them with `orca orchestration send`. The point is parked on `wip/<lane branch>-<id>` and the worktree returns to the last closed point. The lane goes on with the points that do not depend on it.
+- **Gate-fix prompts never ask for a product change.** If the only fix is a product or requirement change, the developer answers CONFLICT.
+- **Merges committed by a snapshot.** When the snapshot after the merge agent's turn already committed a resolved merge, the script recognizes it and only fixes the message.
+- **Shell text goes through `env`.** Commit messages and gate commands are passed as environment variables, never interpolated: backticks in point titles were run by the shell and dropped from the step 4 commit messages.
+- **Agent cwd.** Each lane runs in a workflow `withWorktree` scope, which sets the cwd of its agents and shell calls. `gate()` also fails while the main clone has uncommitted changes, and tells the agent why.
 
 ## Rules
 
-- **Worktrees.**
-  - Every lane works in its own git worktree under the work directory: `WORK/wt-*`, on its own branch.
-  - Merges go into an integration branch in `WORK/wt-s4m` (branch `step4`), and `main` is then fast-forwarded.
-  - The main clone stays clean on `main`. Agents never edit it.
-- **Isolation problem seen in the first step 4 run.** Two developer agents edited the main clone instead of their worktree, although the prompt forbade it.
-  - Cause: the agents' cwd was the pi launch directory, not the worktree.
-  - `docs/workflows/step4.js` now fails the gate while the main clone has uncommitted changes, and tells the agent why.
-  - Better fix on the VPS: launch pi with cwd = the repository and use the workflow `withWorktree(name, ...)` scopes, which set the agents' cwd. Otherwise, give each agent a clone it cannot escape.
-- **Large files.** Builds, cargo targets, repository copies and large data go on disk under `WORK/<agent>/`, never in `/tmp` (a small RAM disk on the PC).
-- **Each worktree needs `npm ci`.** A cargo target per worktree is several GB.
-- **Workflow launch.** Use the workflow tool directly, not from codemode. Launch in foreground, with no budget. Concurrency was 12.
+- **Worktrees.** Lanes and the merge worktree are workflow `withWorktree` scopes (under `~/.pi/workflows/.../runs/<id>/worktrees`), each on its own branch. The main clone stays clean on `main`, and agents never edit it.
+- **Large files.** Builds, cargo targets, repository copies and large data go under `WORK/<agent>/`. They never go in `/tmp`.
+- **Disk.** Every worktree needs `npm ci`, and each cargo target takes several GB. After a run, delete `src-tauri/target` and `node_modules` in its worktrees.
+- **Workflow launch.** Use the workflow tool directly, not from codemode. Launch in the foreground, with no budget.
 - **Do not touch:**
-  - PRD and TDD requirements, in particular TDD section 4.6 (pending Q2, below);
+  - PRD and TDD requirements (TDD 4.6 on raw stdin is the approved Step 4 decision Q2);
   - third-party or generated files: `node_modules`, `src-tauri/resources/python` (fetched), `src-tauri/target`.
 
 ### Gate commands (run from the worktree root)
 
-Prefix: `export PATH=$HOME/.cargo/bin:$HOME/.local/bin:$PATH`
+Prefix: `export PATH=$HOME/.cargo/bin:$HOME/.local/bin:$PATH`. On OVH every gate runs under `nice -n 10`, because contai and CLIProxyAPI run in production there (`step5.js` does this in `gate()`). browser-check uses the default 16 ms N2 budget. `STEPSCOPE_N2_SCALE` is not set on OVH (it was 3 on the VPS).
 
 | Name | Commands |
 |---|---|
@@ -63,15 +73,15 @@ Prefix: `export PATH=$HOME/.cargo/bin:$HOME/.local/bin:$PATH`
 | RUST | `node scripts/fetch-python.mjs && node scripts/prepare-resources.mjs && (cd src-tauri && cargo test && cargo clippy --all-targets -- -D warnings)` |
 | PY_FAST | `for v in 3.9 3.13; do uv run --no-project --python $v --with pytest python -m pytest -q tracer/tests \|\| exit 1; done` |
 | PY_FULL | `for v in 3.9 3.10 3.11 3.12 3.13 3.14; do uv run --no-project --python $v --with pytest python -m pytest -q tracer/tests \|\| exit 1; done && uv run --no-project --python 3.13 --with pytest --with numpy --with pandas python -m pytest -q tracer/tests` |
-| Full gate (after every merge) | `FE && npm run browser-check && RUST && PY_FULL` |
+| Full gate (after every merge) | `FE && npm run browser-check && RUST && PY_FULL`, plus `npm run e2e` once a lane with an E2E gate has merged |
 
-Lane gates:
-- Rust and tracer lanes: `FE && RUST && PY_FAST`.
-- UI lanes: `FE && npm run browser-check`, plus `RUST` when a lane touches `src-tauri`.
+Lane gates of step 5: G_UI, G_UI_RUST, G_RUST_PY, G_PY, G_UI_PY, G_ALL_FAST, G_E2E. Their definitions are in the "Execution plan" of "## Step 5" and in `GATES_BY_NAME` in `step5.js`.
+
+On OVH (coordinator, 4/12, on 8bd2594 in `/root/git/personale/stepscope`), the full gate took about 13 min: FE 41 s, browser-check 110 s at 16 ms, RUST 35 s, PY_FULL 604 s. `CARGO_TARGET_DIR` is not set, so the target is `src-tauri/target`.
 
 ### Models per role (pi-ext-roles)
 
-Project-level aliases in `<pi cwd>/.pi/pi-ext-roles/settings.json` (on the VPS: copied into the main clone, excluded via `.git/info/exclude`). They override the user-level file.
+Project-level aliases: copy `docs/workflows/pi-ext-roles-settings.json` to `<main clone>/.pi/pi-ext-roles/settings.json`, and add `.pi/` to `.git/info/exclude`. They override the user-level file.
 
 | Role | Model |
 |---|---|
@@ -79,54 +89,37 @@ Project-level aliases in `<pi cwd>/.pi/pi-ext-roles/settings.json` (on the VPS: 
 | reviewer | `cliproxyapi/claude-opus-5-5:high` |
 | tests-expert | `cliproxyapi/claude-sonnet-5-5:medium` |
 | scout, summarizer | `cliproxyapi/claude-sonnet-5-5:medium` |
-| oracle | `cliproxyapi/claude-opus-5-5:high` |
+| oracle | `cliproxyapi/claude-opus-5-5:high` (read-only role: it cannot edit files) |
 | researcher | `cliproxyapi/claude-haiku-5-5:high` (web: `cliproxyapi/gpt-6-luna:xhigh`) |
 
 Workflow agents use Anthropic models only. The independent verification after each step is run by the coordinator with `gpt-6.2-sol:high`.
 
-## Step 4: closed list and how to relaunch
+## Step 5: how to launch on OVH
 
-- **The list.** It is in `docs/plan-next-steps.md`, section "Step 4", subsections "Step 4 decisions" (Q1-Q18), "Step 4 closed list" (35 points) and "Execution plan".
-  - The decisions were approved by the coordinator. The user may still change some, and a change then becomes an extra point.
-- **The script.** `docs/workflows/step4.js` is the script of the stopped run, with these changes:
-  - the paths come from `args`;
-  - the main-clone guard in `gate()`;
-  - the points are read from `docs/workflows/step4-points.json` (the same 35 points, lane assignment and dependencies).
-- **Relaunch.**
-  1. Make sure the main clone is clean on `main`.
-  2. Launch the workflow tool from pi with cwd = the main clone, `scriptPath: <repo>/docs/workflows/step4.js`, `args: {"repo": "<main clone>", "work": "<work dir>"}`, `foreground: true`, `concurrency: 8` (VPS, 10 cores), and no budget.
-  3. Each lane runs in a `withWorktree` scope (agents and shell calls have the worktree as cwd; the worktrees live in the workflow run directory under `~/.pi/workflows`). Lane commits go to local branches `step4-laneN` (also pushed). Stage 1 has four lanes in parallel; they merge into `step4` with the full gate, then stage 2 (three lanes, reset to `step4`) runs and merges. Finally `main` fast-forwards to `step4`.
-  - If the list changes, regenerate the JSON from the plan section.
-- **Abandoned partial work.** It is in `docs/workflows/step4-aborted/`, unreviewed and not gated. Use it only as a reference or a starting point for the same points:
-  - `P1-cancel-gap-unreviewed.patch` and `P2-readonly-folder-save-unreviewed.patch` (written into the main clone by mistake);
-  - `N0-bottom-tabs-partial.patch` (lane 3, in progress).
+1. **Approval.** The user approves decisions Q1-Q19 (through the coordinator). Apply any change to the plan and to `step5-points.json`, and commit.
+2. **Paths.** Main clone `/root/git/personale/stepscope`, clean on `main` and up to date with `origin/main`. Work dir `/root/.cache/stepscope-work`.
+3. **Pre-launch checks**, on `main`, in a scratch worktree under the work dir, under `nice -n 10`:
+   - `npm run browser-check` at the default budget;
+   - `npm run e2e`. It has not been tried on OVH yet; webkitgtk-webdriver, xvfb and tauri-driver 2.2.0 are installed.
+
+   If either fails, report it to the coordinator before launching. It is not a lane fix.
+4. **Launch.** Launch from pi with cwd = the main clone:
+   - `scriptPath: docs/workflows/step5.js`;
+   - `args: {"repo": "/root/git/personale/stepscope", "work": "/root/.cache/stepscope-work", "coordinator": "<coordinator terminal id>", "gates": 3}`;
+   - `foreground: true`, `concurrency: 12`, no budget.
+
+   The server has 16 threads and 62 GB. Stage 1 runs 5 lanes and stage 2 runs 4. `gates` caps the orchestrator gates running at once, and the agents also run tests inside their turns. Lower `gates` to 2 if the production services suffer.
+5. **What the script does.**
+   - Stage 1 lanes start from `main`, and stage 2 lanes start from `step5`. Each lane closes its points in order (test first, then fix, gate, review), with one commit per point on `step5-laneN` (pushed).
+   - Each lane ends by appending its "status and candidates" section to `docs/plan-next-steps.md`.
+   - The lanes of each stage merge into `step5` in `mergeOrder`, with the full gate after each merge. A merge that fails is rolled back and reported to the coordinator.
+   - At the end, `main` fast-forwards to `step5` and is pushed.
+   - The return value lists each lane's done, parked and skipped points, and each merge.
+6. **After the run.** Clean the worktrees' targets, then send the summary. If points were parked or merges rolled back, write a small follow-up script for them, as `step4r.js` and `step4f.js` did for step 4.
 
 ## Open items
 
-- **Q2 (approved by the user).** Raw stdin (`open(0)`, `os.read(0, n)`) stays at EOF, a documented limit; TDD 4.6 no longer promises it.
-- **User may revise decisions.** The user may still change any of Q1 and Q3-Q18. Each change becomes a point, or a change to a point.
-- **Platform tests.** Windows and macOS testing will be done by people the user knows (no CI runners yet; CI is step 7).
-
-## Local paths to adapt on the VPS
-
-- **Paths.**
-
-  | PC path | Use |
-  |---|---|
-  | `/home/gabriele/Downloads/stepscope` | main clone (`REPO` in `step4.js`) |
-  | `/home/gabriele/.cache/stepscope-work` | work dir (`WORK`): worktrees, scratch, large files |
-  | `~/Downloads/stepscope-demo/` | demo build and `COSA-PROVARE.md` (PC only) |
-  | `~/.cache/ms-playwright` | Chromium for `npm run browser-check` (or set `PLAYWRIGHT_BROWSERS_PATH`) |
-  | `~/.pi/agent/pi-ext-roles/` | roles and model aliases |
-  | `$HOME/.cargo/bin`, `$HOME/.local/bin` | cargo and uv, the PATH prefix of every gate |
-
-  `docs/plan-next-steps.md` mentions the old PC path once, in a historical "Repo hygiene" note. No code depends on these paths.
-- **Toolchain needed on the VPS.**
-  - node 22 and npm;
-  - Rust stable with clippy;
-  - uv, with CPython 3.9 to 3.14 installed;
-  - Tauri 2 Linux dependencies (webkit2gtk-4.1 and the related packages);
-  - Playwright Chromium;
-  - git push access to the GitHub repository.
-  - `node scripts/fetch-python.mjs` downloads the bundled CPython 3.13.
-- **Orca coordination.** On the PC, coordination ran through Orca terminals (`orca orchestration send/check`). The terminal IDs are PC-specific.
+- **Decisions Q1-Q19 of step 5:** awaiting the user. Q10 (N10 read as "no automatic connection" so that F15 installs are allowed) and Q11 (array sections stored in the trace, at most 2,048 cells per array) matter most.
+- **User may revise step 4 decisions.** Each change becomes a point.
+- **Platform tests.** Windows and macOS testing will be done by people the user knows. There are no CI runners yet; CI is step 7.
+- **Orca coordination.** The coordinator is an Orca terminal. Send to it with `orca orchestration send --to <id> --type status --subject ... --body ...`, and read its messages with `orca orchestration check --terminal <own id>`. Terminal IDs are specific to each machine.

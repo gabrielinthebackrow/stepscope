@@ -1,0 +1,15 @@
+{
+  "modelAliases": {
+    "reviewer-model": "cliproxyapi/claude-opus-5-5:high",
+    "cheap-model-ant": "cliproxyapi/claude-sonnet-5-5:medium",
+    "haiku-model": "cliproxyapi/claude-haiku-5-5:high",
+    "cheap-model-oai": "cliproxyapi/gpt-5.6-luna:high",
+    "cheap-model": "cheap-model-ant",
+    "scout-model": "cheap-model-ant",
+    "developer-model": "cliproxyapi/claude-sonnet-5-5:high",
+    "tests-expert": "cheap-model-ant",
+    "researcher-model": "haiku-model",
+    "researcher-web-model": "cliproxyapi/gpt-6-luna:xhigh",
+    "oracle-model": "cliproxyapi/claude-opus-5-5:high"
+  }
+}

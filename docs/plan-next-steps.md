@@ -609,6 +609,703 @@ In run 2716a813 the reviewers saw only the uncommitted diff, often empty because
 
 ## Step 5 (interpreters, packages, numpy/pandas views)
 
+### Step 5 decisions (proposed, awaiting the user's approval)
+
+- Q1 Stable runtime for the app venv: on first use Rust copies the bundled Python to `<app_data>/runtime/<version>/` on every platform (about 110 MB on disk; N7 counts only the installer) and builds `<app_data>/env` from that copy. An existing env is re-pointed once and keeps its packages. Older runtime folders are left in place. TDD 5.2 changes only as an implementation detail.
+- Q2 The chosen interpreter is a store field `interpreter` (null = the Stepscope environment), global, session only until the settings of F42 (step 6) persist it. A project `.venv` is listed, never selected by itself.
+- Q3 Selector: a native `<select>` in the top bar left of Run (PRD 8.1): "Stepscope (Python 3.13)" first, then the detected interpreters, the custom path if any, "Custom path..." (a dialog with a text input and Browse) and "Refresh". Detection runs on the first focus and on Refresh, is kept for the session, and never runs at startup.
+- Q4 Detection follows TDD 5.1 exactly: `python3` and `python` on PATH, `py -0p` on Windows, `.venv`/`venv` in the root, `conda env list --json`. The root is the project root, else the folder of the active file. Probes run in parallel with a 5 s timeout each; versions below 3.9 and Pythons without `sqlite3` are dropped; paths are never canonicalized; duplicates are found by `(sys.prefix, version)`.
+- Q5 A user interpreter that is missing, unusable or older than 3.9 makes `start_run` reject with a clear message in the error banner. The choice is kept; there is no silent fallback to the Stepscope environment.
+- Q6 Environment of a run: the Stepscope interpreter as today; a user interpreter keeps the user's `PYTHONPATH` minus `$APPDIR` entries; `PYTHONHOME` is always removed (closes known-issues "`clean_python_env` on user interpreters").
+- Q7 Packages UI: a fourth bottom tab "Packages" (installed list, install field, streamed output, Cancel). It always targets the Stepscope environment (F15), with a note when another interpreter is chosen. No uninstall, upgrade or environment reset.
+- Q8 Accepted package specs: one or more PEP 508 names separated by spaces, with optional extras and version specifiers; no options, URLs, paths, `@` or `;`; at most 200 characters; always passed to pip after `--`.
+- Q9 One install at a time. `pip_install` is refused while a run is live or starting, and `start_run` with the Stepscope interpreter is refused while an install runs. A new command `pip_cancel` (beyond the TDD 5.1 list) and closing the app kill pip's process tree. pip runs with `--retries 1 --timeout 15` and a 10 minute limit.
+- Q10 N10 ("no network connection except the update check") is read as "no automatic connection": an install is a connection the user starts, which F15 requires. No PRD change. If the user reads N10 strictly, F15 and N10 conflict and need a PRD decision.
+- Q11 F27 route A: the sections of an array of 3 or more dimensions are stored in its ndarray record, in C order, up to 2,048 cells per array (a constant, no setting). Beyond that the card says how many sections were recorded. A separate table read on demand (route B) only if step 8 measurements need it. Route C (first section only) would change F27 and is not proposed.
+- Q12 Section control: Previous and Next buttons with the label `[i, j, :, :]` and `k of M`. The chosen section is kept per object for the run and reset by a new run. Changing it never moves a card.
+- Q13 An integer above 2^53 in an ndarray, DataFrame or Series preview (cells and index) is sent as its decimal string and shown as written.
+- Q14 `datetime64` and `timedelta64` cells show numpy's text for the element; DataFrame cells keep their column's type; `pd.NA` shows `<NA>`; NaN stays `nan` and NaT `NaT`.
+- Q15 Accepted limits, written in known-issues, no work: index and column names are not shown; MultiIndex labels show as list text; a `Period` shows `<Period>`; ndarray subclasses, `pd.Index` and `pd.Timestamp` stay opaque cards with their type; each numpy scalar is its own card (the approved F29 rule); the string `"nan"` and a NaN look alike; a DataFrame shows its first 50 rows and 20 columns only.
+- Q16 A pinned entry whose file is gone is unpinned when Run cannot find it, with an error that says so; the next Run takes the active tab (Q12 of step 4).
+- Q17 In project mode the working directory stays the project root, as `docs/ipc.md` documents for `start_run` ("like `python file.py` run from the project"). No change in step 5.
+- Q18 A call with no end step in a finished run (Stop, step limit, error) shows "interrupted" (it: "interrotta") instead of "running" in the call tree. No result or exception is shown for it (S21).
+- Q19 The call tree indentation stops growing at about 40% of the width of the tree. A row deeper than that shows its real depth as a small number before the function name (S11).
+- A product choice not covered here or by PRD/TDD: stop and ask (CONFLICT), proposing one option.
+
+### Step 5 closed list
+
+Each point has its acceptance test; it must fail before the change. The points cover PRD F13-F15, F27-F29 and criterion 3, TDD 4.4, 5.1, 5.2 and 8, the seven review findings below, the step 5 candidates of the status sections, the ordinary-program wrong-state items still open from step 4 (F1-F4), and the 24 findings of the independent verification of step 4 (gpt-6.2-sol, snapshot 6a50e2f: S1-S24; S17 merged into F4). There are 51 points.
+
+**Already done, so not points:**
+- F13: the bundled CPython 3.13 is the default interpreter (`get_app_interpreter`, `src-tauri/src/lib.rs:29-34`; `src/controller.ts:538`; the app venv, `src-tauri/src/pyenv.rs:67-105`; `src-tauri/tests/pyenv.rs`).
+- F27 for 0-d, 1-d and 2-d arrays: a grid with shape and dtype chips, capped at 50x20 (`tracer/stepscope_tracer/viewers.py:220-232`, `src/viz/objects.tsx:110-157`, `src/viz/Viz.test.tsx:196-251`).
+- F28 apart from the cell values fixed by V3-V4: DataFrame and Series tables with headers, index and one dtype per column (`viewers.py:235-256`, `objects.tsx:159-196`).
+- F29: an opaque card with the type, a `repr` for verified types only and the public attributes in the inspector (`viewers.py:182-217`, `objects.tsx:201-216`, D6), approved by the user as it is (see Decisions; known-issues "Opaque objects show only their type").
+- numpy and pandas are recognized without importing them, and a failing builder gives a type-only card (`tracer/stepscope_tracer/encoder.py:245-257`, `:306-308`; `tracer/tests/test_libs.py`).
+- A user venv inside the project is not traced: its `site-packages` folder is excluded by name (`tracer/stepscope_tracer/tracer.py:75`, `:360-371`; verified by run in the candidates scout).
+- `start_run` accepts any absolute interpreter path and prepares the app venv only for the app interpreter (`src-tauri/src/runner.rs:644-652`); `cancel_start` covers that preparation.
+
+**Execution plan.** Two stages; inside a lane the points go one after another, one commit per point.
+- Gates. FE, RUST, PY_FAST and PY_FULL are the commands of `docs/handoff-regia.md` "Gate commands". The gate names used below:
+  - G_UI = FE + `npm run browser-check`.
+  - G_UI_RUST = G_UI + RUST.
+  - G_RUST_PY = FE + RUST + PY_FAST.
+  - G_PY = FE + PY_FULL (includes the numpy/pandas job).
+  - G_UI_PY = G_UI + PY_FAST.
+  - G_ALL_FAST = G_UI_RUST + PY_FAST.
+  - G_E2E = G_UI_RUST + `npm run e2e`.
+  - Full gate after every merge: FE + `npm run browser-check` + RUST + PY_FULL, plus `npm run e2e` from the lane 8 merge on.
+  - browser-check runs with the default 16 ms budget; gates run under `nice -n 10`.
+- Pre-launch checks: on the new server, run `npm run browser-check` and `npm run e2e` on main once before the run (E2E was not yet tried there). If the N2 timing checks fail at the default 16 ms budget, or the E2E harness does not start, report it to the coordinator before launching; it is not a lane fix.
+- Stage 1, five lanes in parallel worktrees from main:
+  - Lane 1 Rust env, interpreters, packages and E2E launcher (G_RUST_PY): S24, I1, I2, I3, I4, I5, I6, K1, K2, K3, K4.
+  - Lane 2 tracer viewers (G_PY, it needs the numpy/pandas job of PY_FULL): V1, V2, V3, V4, V5.
+  - Lane 3 run state, project and interpreter choice (G_UI_PY, because S1 changes `tracer.py`): S1, S4, S15, F1, F2, F3, U1, U2.
+  - Lane 4 editor, timeline and console input (G_UI): S2, S12, S19, S13, S5, S16, S6, S7.
+  - Lane 5 call tree and Problems (G_UI): S9, S20, S10, S22, S21, S23, S11.
+- The lanes merge into the integration branch `step5` in the order 3, 4, 5, 2, 1 (the step 4 fixes land first, the longest lane last), with the full gate after each merge.
+- Stage 2, four lanes from `step5`:
+  - Lane 6 tracer and run-end fixes (G_ALL_FAST, because S14 changes Rust and the timeline frontend): F4, S8, S18, S3, S14.
+  - Lane 7 interpreter detection and E2E (G_E2E): U3, X1.
+  - Lane 8 package UI and E2E (G_E2E): U4, U5, X2.
+  - Lane 9 frontend viz cards (G_UI): W1, W2.
+- They merge into `step5` in the order 6, 9, 8, 7 (full gate after each; from the lane 8 merge on, the full gate also runs `npm run e2e`), then `step5` fast-forwards main. A point whose dependency did not close is skipped and reported.
+- Every Rust IPC point (I6, K2, K3, K4) also updates `src/trace/types.ts`, `docs/ipc.md`, `src/trace/mock.ts`, `src/test-support.ts`, `src/trace/commands.contract.test.ts` and the command count of `every_frontend_command_is_registered` (20 today, `src-tauri/src/lib.rs:554`). K3 removes `ReservedCommand` and the reserved-names test (`src/trace/types.ts:479`, `commands.contract.test.ts:36-40`, `:133-139`, `docs/ipc.md:51`). S14 changes no IPC type.
+- Package tests need no network: `PIP_NO_INDEX=1` and `PIP_FIND_LINKS=<folder with a hand-built wheel>` in the environment of the Rust test binary or of `tauri-driver` (pip reads both; `clean_python_env` keeps them; verified by the UI scout).
+- After I2 the app copies about 110 MB on its first start. Each `npm run e2e` run starts with an empty data folder under `/tmp` and pays it once.
+- S24 lets the E2E gates work with a shared or non-standard `CARGO_TARGET_DIR`; it is in stage 1, so it is merged before any E2E gate runs. It copies the binary and the resources into the run's scratch folder under a lock next to the effective target folder, because concurrent E2E lanes may share that folder.
+
+**Hot files (one lane per stage).**
+
+| File | Stage 1 | Stage 2 |
+|---|---|---|
+| `src/controller.ts`, `src/runIo.ts` | lane 3 | none |
+| `src/store.ts` | lane 3 | lane 8 |
+| `tracer/stepscope_tracer/tracer.py` | lane 3 (S1 commit only) | lane 6 |
+| `src/editor/Editor.tsx`, `src/panels/InputField.tsx` | lane 4 | none |
+| `src/panels/CallTree.tsx`, `src/panels/Problems.tsx` | lane 5 | none |
+| `src-tauri/src/lib.rs`, `e2e/run.mjs` | lane 1 | none |
+
+Shared files that are not on the hot list are edited in separate places:
+- `src-tauri/src/runner.rs`: lane 1 in stage 1, S14 in stage 2.
+- `src/timeline/draw.ts`: S13 in stage 1, S14 in stage 2.
+- `e2e/wdio.conf.mjs`: S24 in stage 1, X2 in stage 2.
+- `src/App.tsx`: F3 and U2 (lane 3) edit the file tree mount, the dialog flag and the dialog mount; S6 and S7 (lane 4) the bottom panel.
+- `scripts/browser-check.mjs`: lanes 4 and 5 each add their own sections in stage 1, lane 9 in stage 2.
+- `src/trace/types.ts` (lane 1 `Commands`, lane 2 `NdarrayObject` and `Cell`), `docs/ipc.md`, `docs/TDD.md` and `docs/known-issues.md` (different sections).
+- `src/i18n/*.json`: each lane adds keys in its own group (`interp.*` lane 3, `console.*` lane 4, `callTree.*` and `problems.*` lane 5, `packages.*` lane 8, `viz.*` lane 9).
+- Lane 7 keeps the detected list in `src/interpreters.ts`.
+
+**Dependencies:** I1 before I2, I2 before I3; I5 before I6; I1 before K2; K1 and K2 before K3; K3 before K4; V1 before V2; V3 before V4, V4 before V5; U1 before U2; S15 before F2; S5 before S16; S6 before S7; S9 before S20; S12 before S19; S13 before S14 (met by stage order); I6 and U2 before U3; U1 and U2 before X1; K2 before U4; K3, K4 and U4 before U5; U5 before X2; V2 and W1 before W2.
+
+Common to X1 and X2: the step 4 harness (`npm run e2e`, `e2e/run.mjs`, `e2e/wdio.conf.mjs`; TDD 8). Native dialogs cannot be driven: a spec opens its program from a file written under a scratch folder in `$HOME`, put in `localStorage` (`stepscope.recent`) and opened from the Recent menu, and types paths into text inputs. No product behavior is added for the tests. If a spec cannot run on the server, stop with CONFLICT and one proposed option; the other lanes go on.
+
+---
+
+**Lane 1 Rust env, interpreters, packages and E2E launcher (stage 1; sequential: every point edits `pyenv.rs`, `runner.rs`, `lib.rs` or `e2e/*`, and the IPC points also `types.ts` and `ipc.md`; S24 first)**
+
+#### S24: E2E runs with any Cargo target folder
+- **Source:** Sol verification of step 4, minor 11 (launcher, X1; evidence: `sol4-summary.md` section 4 item 11).
+- **Current state:** `e2e/run.mjs:71` builds into Cargo's effective target folder (`CARGO_TARGET_DIR` when set), but `e2e/wdio.conf.mjs:31` hard-codes `src-tauri/target/debug/stepscope`. Pointing WebDriver at the built binary is not enough: Tauri finds the bundled resources (`src-tauri/src/lib.rs:325`, `resource_dir()?.join("resources")`) only when the binary sits under `target/<profile>` with `resources/` beside it, so the app then looks for Python under `/usr/lib/Stepscope`. Sol: with `CARGO_TARGET_DIR=<other>`, all four specs failed to open a session; with binary and resources staged in a scratch `target/debug` all 14 tests and the concurrent check passed. The build lock (`node_modules/.e2e-build.lock`, `run.mjs:13`) is per worktree, so two worktrees that share one `CARGO_TARGET_DIR` can build over the binary that the other is about to launch.
+- **What to do:**
+  - After the build, `run.mjs` reads the effective target folder from `cargo metadata --format-version 1 --no-deps` (`target_directory`; it honors `CARGO_TARGET_DIR`).
+  - It copies `<target>/debug/stepscope` (`stepscope.exe` on Windows) and `<target>/debug/resources` into `<scratch>/target/debug/`, where `<scratch>` is the run's scratch folder (`stepscope-e2e-*` in the temp folder; `run.mjs` makes it and passes it in `STEPSCOPE_E2E_SCRATCH`, which `wdio.conf.mjs` then uses instead of making its own and still removes at the end).
+  - The build and the copy happen under a second lock, `<target>/.stepscope-e2e.lock` (same create-exclusive file and stale-pid test as the build lock), so concurrent E2E lanes that share one target folder neither overwrite a binary during the copy nor copy a half-built one. The per-worktree lock stays (vite).
+  - `run.mjs` hands the staged path to `wdio.conf.mjs` (`STEPSCOPE_E2E_APP`; the default stays `src-tauri/target/debug/<exe>` for `wdio run` by hand).
+- **Acceptance test:** `CARGO_TARGET_DIR=<fresh folder> npm run e2e`, with no `src-tauri/target` and no installed Stepscope resources: the specs pass. Run it also as two overlapping runs that share that folder (the pattern of `e2e/concurrent-check.mjs`): both pass. The gate of lane 1 (G_RUST_PY) does not run E2E, so the developer runs these commands by hand and records the result in the commit. Fails now: no WebDriver session starts.
+- **Area:** e2e.
+- **Files:** `e2e/run.mjs`, `e2e/wdio.conf.mjs`, `docs/TDD.md` section 8 (implementation detail: where the app under test is staged).
+
+#### I1: The app venv is ready only with pip, and is repaired in place
+- **Source:** rust#9, integration#13; `docs/known-issues.md:29` ("Interrupted app venv creation"); PRD F15; TDD 5.2.
+- **Current state:** `src-tauri/src/pyenv.rs:68-71` returns the env as ready when `bin/python` exists and `made_from` is true. There is no pip check and no marker. A venv left by an interrupted `python -m venv` (no pip) is accepted forever, so every later `pip_install` would fail with `No module named pip` (reproduced on main, scout-env section 2). When `pyvenv.cfg` is missing, `pyenv.rs:87-89` runs `venv --clear`, which deletes a `site-packages` that is still there.
+- **What to do:**
+  - Write a marker `<env>/.stepscope-ready` only after the venv exists and `<env python> -m pip --version` succeeds. Ready means: the python exists, `made_from` is true, and the marker exists.
+  - Without the marker, when `pyvenv.cfg` and the python exist, run `<env python> -m ensurepip --upgrade --default-pip` (the bundled distribution ships `ensurepip/_bundled/pip-*.whl`), then the pip check, then write the marker. Never `--clear` a folder that has a `pyvenv.cfg`.
+  - Remove the known-issues entry; say in TDD 5.2 that the env is ready only with pip (implementation detail).
+- **Acceptance test:** `src-tauri/tests/pyenv.rs`.
+  1. Build the partial state: `<bundled> -m venv --without-pip <env>`, and put `fakepkg.py` in its purelib (as `moved_bundle_repairs_the_environment_and_keeps_packages` does).
+  2. Call `pyenv::ensure`.
+  - Assert that `<env python> -m pip --version` exits 0, `import fakepkg` still works, and the marker exists.
+  - A second `ensure` on the ready env leaves `pyvenv.cfg` unchanged (same modification time).
+  - Fails now: `ensure` returns Ok and pip is missing.
+- **Area:** rust.
+- **Files:** `src-tauri/src/pyenv.rs`, `src-tauri/tests/pyenv.rs`, `docs/known-issues.md`, `docs/TDD.md` 5.2.
+
+#### I2: The app venv is built from a stable copy of the bundled Python
+- **Source:** integration#8, rust#4 (stable location part); TDD 5.2, 9.3; decision Q1.
+- **Current state:** the env base is the bundled Python at its current path. `made_from` (`pyenv.rs:52-62`) compares `pyvenv.cfg` `home` with that path, and an AppImage mounts at a new path on every launch, so each launch from another mount re-points the interpreter links (`pyenv.rs:74-86`). Reproduced on main with two copies of `resources/python` as two mounts: after `ensure(B)` and deleting B, the venv python of instance A dangles (scout-env section 2). The env folder is `app_data_dir()/env` (`src-tauri/src/lib.rs:326`).
+- **What to do:**
+  - Copy `resources/python` once to `<app_data>/runtime/<bundled version>/python` (copy into a temporary sibling folder, then rename, so a half copy is never used), and build or re-point `<app_data>/env` from that copy. The version key comes from probing the bundled Python (`sys.version_info`).
+  - An env made by the current code from a mount is re-pointed once to the copy with `venv --upgrade`, keeping `site-packages`.
+  - Older runtime folders are left in place; one line in `docs/known-issues.md` says so.
+  - `Runner::new` and `setup` take the app data folder instead of the env folder (`lib.rs:204-219`, `:322-327`; `runner.rs:534-556`); update the Rust tests that build env paths (`lib.rs:363`, `:730`, `:897`, `tests/common/mod.rs`).
+  - Record in the commit the RUST gate time before and after: every test that creates an env now also copies about 110 MB.
+- **Acceptance test:** `src-tauri/tests/pyenv.rs`, with two copies A and B of `resources/python` as two mounts.
+  - (a) `ensure(A)`, then `ensure(B)`, then delete B: the env python runs `import sys` and the `fakepkg.py` put in its purelib after the first `ensure` still imports. Delete A too: it still runs. Fails now: the env python dangles after B is deleted.
+  - (b) Migration: an env made directly from A with `<A python> -m venv` plus `fakepkg.py`, then `ensure(B)`: `fakepkg` imports and `pyvenv.cfg` `home` is under `<app_data>/runtime/`.
+- **Area:** rust.
+- **Files:** `src-tauri/src/pyenv.rs`, `src-tauri/src/runner.rs`, `src-tauri/src/lib.rs`, `src-tauri/tests/pyenv.rs`, `src-tauri/tests/common/mod.rs`, `docs/TDD.md` 5.2, `docs/known-issues.md`.
+
+#### I3: A cross-process lock around the runtime copy and the venv
+- **Source:** rust#4, integration#8 (lock part); TDD 5.2.
+- **Current state:** the only lock is `Runner.env_lock`, a per-process tokio mutex (`src-tauri/src/runner.rs:519`, `:571-575`). Two app instances that start cold race: on main, `tokio::join!` of two `ensure` calls on one empty env failed once in 6 rounds with `[Errno 17] File exists`, and other rounds left `pyvenv.cfg` naming one mount while the python resolved to the other (scout-env section 2).
+- **What to do:** take an exclusive lock on `<app_data>/env.lock` with `std::fs::File::lock` (stable since Rust 1.89, the toolchain is 1.100; no new crate) while copying the runtime and creating or repairing the env. Check readiness again after taking the lock. Do not hold it while a run or an install is going on. Keep `env_lock` for the threads of one process.
+- **Acceptance test:** `src-tauri/tests/pyenv.rs`. Helper processes re-run the test binary (`std::env::current_exe()` with `--exact <helper> --ignored`, the folders passed by environment variables).
+  - (a) The test holds `env.lock`; a helper process calls `ensure` on an empty app data folder. After 2 s the helper has not finished and `env/` does not exist. After the release the helper succeeds. Fails now: the helper creates the env at once.
+  - (b) 8 rounds of two helper processes starting cold from two mounts: every `ensure` succeeds, the env python runs, and `pyvenv.cfg` `home` is under `<app_data>/runtime/`.
+- **Area:** rust.
+- **Files:** `src-tauri/src/pyenv.rs`, `src-tauri/tests/pyenv.rs`.
+
+#### I4: A user interpreter keeps the user's PYTHONPATH
+- **Source:** `docs/known-issues.md:30` ("`clean_python_env` on user interpreters", intended behavior not decided); decision Q6.
+- **Current state:** `spawn` (`src-tauri/src/runner.rs:740-743`) calls `pyenv::clean_python_env` for every interpreter. It removes `PYTHONHOME` and `PYTHONPATH` (`pyenv.rs:33`) and drops `$APPDIR` entries from `PATH` and `LD_LIBRARY_PATH` (`pyenv.rs:34-48`). A user venv whose imports rely on the user's `PYTHONPATH` loses them.
+- **What to do:** for an interpreter other than the app one, keep `PYTHONPATH` minus its entries under `$APPDIR` (removed when nothing is left), and still remove `PYTHONHOME`. The app interpreter, `ensure` and pip keep today's cleaning. Replace the known-issues entry with the rule, and say it in `docs/ipc.md` (`start_run`).
+- **Acceptance test:** `src-tauri/tests/pyenv_env.rs` (its own test binary, it sets process variables). With `PYTHONHOME=/nonexistent/home`, `APPDIR=/tmp/appdir-test` and `PYTHONPATH=/user/lib:/tmp/appdir-test/usr/lib`:
+  - a run with a user interpreter (a second venv made from the bundled Python in a temp folder, so not the app python) prints `PYTHONPATH` `/user/lib` and `PYTHONHOME` `None`;
+  - a run with the app interpreter prints `None None`, as today.
+  - Fails now: the user run prints `None` for `PYTHONPATH`.
+- **Area:** rust.
+- **Files:** `src-tauri/src/pyenv.rs`, `src-tauri/src/runner.rs`, `src-tauri/tests/pyenv_env.rs`, `docs/known-issues.md`, `docs/ipc.md`.
+
+#### I5: `start_run` refuses a missing, unusable or too old interpreter
+- **Source:** PRD F14 ("Versione minima supportata: 3.9"); TDD 5.2; decision Q5.
+- **Current state:** `start` (`src-tauri/src/runner.rs:644-652`) only checks that `cfg.interpreter` is absolute; a non-app interpreter is not checked. A missing path resolves and gives `error` + `done{error}` events (`runner.rs:785`, `docs/ipc.md` start_run). The candidates scout ran `run.py` on CPython 3.8 to `done ok`, so 3.9 is enforced nowhere, and a Python without `sqlite3` fails with a raw traceback (`tracer/run.py:11` imports it).
+- **What to do:**
+  - Add `src-tauri/src/interpreters.rs` with `probe(path) -> Res<Probe>`: runs `<path> -c "import sys, sqlite3; print(sys.version_info[:3], sys.prefix)"` (or an equivalent one-line form) with the same environment cleaning as a run, a 5 s timeout, the child killed on timeout.
+  - In `start`, for an interpreter that is not the app python and before the venv wait: a path that does not exist rejects `interpreter not found: <path>`; a failed probe rejects `<path> is not a usable Python: <reason>`; a version below 3.9 rejects `<path> is Python 3.8.20; Stepscope needs Python 3.9 or newer`.
+  - Add these rejections to the `start_run` paragraph of `docs/ipc.md`. The frontend already reports a rejected `start_run`.
+- **Acceptance test:** `src-tauri/tests/runner.rs` (`#[cfg(unix)]` for the scripts).
+  - (a) A nonexistent absolute path: `start` rejects with `interpreter not found`. Fails now: it resolves and sends `error`.
+  - (b) A shell script that prints the probe output of 3.8.20: `start` rejects with a message naming 3.9. Fails now: the script is spawned.
+  - (c) A venv made from the bundled Python in a temp folder (not the app env) runs a program to `done ok`.
+- **Area:** rust.
+- **Files:** `src-tauri/src/interpreters.rs` (new), `src-tauri/src/runner.rs`, `src-tauri/src/lib.rs` (`pub mod` only), `src-tauri/tests/runner.rs`, `docs/ipc.md`.
+
+#### I6: `list_interpreters`: the app env, PATH, project venv and conda
+- **Source:** PRD F14; TDD 5.1 (`list_interpreters()`), 5.2 (probe and 3.9 cut); integration#5; decision Q4.
+- **Current state:** no command. The name is reserved only: `src/trace/types.ts:479`, `docs/ipc.md:51`, `src/trace/commands.contract.test.ts:36-40` and `:133-139`. The registration test counts 20 commands (`src-tauri/src/lib.rs:554`).
+- **What to do:**
+  - Add `list_interpreters({root: string | null}) -> Interpreter[]`, with `Interpreter = {path: string, version: [number, number, number], source: "app" | "path" | "project" | "conda" | "py"}`.
+  - Order: the app env first (path `Runner::app_python`, version from probing the bundled Python, listed even while the env is being prepared); then `python3` and `python` in each `PATH` folder; on Windows the paths of `py -0p`; then `<root>/.venv` and `<root>/venv`; then the prefixes of `conda env list --json` (each command with a timeout).
+  - Probe every candidate in parallel with I5's `probe`; drop failures and versions below 3.9; drop a Windows `...\WindowsApps\python.exe` alias without probing it.
+  - Paths stay as found (absolute, never canonicalized: a venv `bin/python` resolves to its base). Deduplicate by the probed `(sys.prefix, version)` pair, keeping the first.
+  - Keep the discovery testable: a function that takes the `PATH` value, `root` and the conda command.
+  - Update `types.ts` (also shrink `ReservedCommand`), `docs/ipc.md`, `src/trace/mock.ts`, `src/test-support.ts`, `commands.contract.test.ts`, the count in `lib.rs`, and TDD 5.1 (the `root` argument, an implementation detail).
+- **Acceptance test:** `src-tauri/tests/interpreters.rs` (its own test binary). A temp `PATH` with: a folder holding a symlink `python3` to the bundled Python; a second folder that is a symlink to the first; a `python3` script printing 3.8.20; a `python` script that sleeps 60 s. A temp `root` with a `.venv` made from the bundled Python. A fake `conda` printing JSON with the prefix of another venv.
+  - The app entry is first; the `.venv` entry has the `.venv` path, not its base; the conda env is listed; the two `PATH` folders give one entry; no 3.8 entry; the call returns within 8 s despite the sleeping script.
+  - Unit tests: parsing of a captured `py -0p` output, and the WindowsApps filter.
+  - The contract tests fail until the command is documented. Fails now: the command does not exist.
+- **Area:** rust.
+- **Files:** `src-tauri/src/interpreters.rs`, `src-tauri/src/lib.rs`, `src-tauri/tests/interpreters.rs` (new), `src/trace/types.ts`, `docs/ipc.md`, `src/trace/mock.ts`, `src/test-support.ts`, `src/trace/commands.contract.test.ts`, `docs/TDD.md` 5.1.
+
+#### K1: Package specs are checked before pip sees them
+- **Source:** TDD 5.1 (`pip_install(name)`); scout-env section 5: with the bundled pip 26.3, `pip install -r /etc/hostname` read the file, and `--` blocks options but still accepts URLs, paths and `name @ url`; decision Q8.
+- **Current state:** no package code exists.
+- **What to do:** add `src-tauri/src/packages.rs` with `parse_spec(&str) -> Res<Vec<String>>`. Split on whitespace. Each item is a PEP 508 name (`[A-Za-z0-9]` at both ends, `._-` inside), optional extras in `[...]`, and optional version specifiers (`==`, `!=`, `>=`, `<=`, `~=`, `<`, `>` with version characters, comma-separated). Refuse an empty spec, more than 200 characters, a leading `-`, and any `@`, `/`, `\`, `:` or `;`. The caller passes the items after `--`.
+- **Acceptance test:** unit tests in `src-tauri/src/packages.rs`.
+  - Accepted: `numpy`, `numpy pandas`, `numpy==2.1`, `pandas[performance]>=2,<3`.
+  - Refused: an empty string, `-r /etc/hostname`, `--index-url=http://x`, `foo @ http://h/f.whl`, `./pkg`, `C:\pkg`, `https://h/p.whl`, 201 characters.
+  - Fails now: the module does not exist.
+- **Area:** rust.
+- **Files:** `src-tauri/src/packages.rs` (new), `src-tauri/src/lib.rs` (`pub mod` only).
+
+#### K2: `pip_list`: the packages of the app env
+- **Source:** PRD F15 ("lista dei pacchetti installati"); TDD 5.1 (`pip_list()`).
+- **Current state:** no command; reserved only (`types.ts:479`, `docs/ipc.md:51`).
+- **What to do:** add `pip_list() -> PipPackage[]` with `PipPackage = {name: string, version: string}`. It waits for `ensure_env` (the same locks), runs `<app python> -m pip list --format=json --disable-pip-version-check` with the app environment cleaning and a 30 s timeout (child killed on timeout), and parses the JSON. A failure rejects with pip's last error line. Update `types.ts` (shrink `ReservedCommand`), `docs/ipc.md`, `mock.ts`, `test-support.ts`, the contract tests and the count in `lib.rs`.
+- **Acceptance test:** `src-tauri/tests/packages.rs` (new): on a `Harness` with a real env, the result contains `pip` with a version. A `lib.rs` mock-app case `call(&w, "pip_list", json!({}))` returns an array. The contract tests fail until the command is documented. Fails now: the command does not exist.
+- **Area:** rust.
+- **Files:** `src-tauri/src/packages.rs`, `src-tauri/src/runner.rs`, `src-tauri/src/lib.rs`, `src-tauri/tests/packages.rs`, `src/trace/types.ts`, `docs/ipc.md`, `src/trace/mock.ts`, `src/test-support.ts`, `src/trace/commands.contract.test.ts`.
+
+#### K3: `pip_install` with streamed output, one at a time, never during a run
+- **Source:** PRD F15 ("campo installa pacchetto"); TDD 5.1 ("output in streaming sul Channel"); decision Q9; scout-env section 5 (a run started during an install can import a half-written package; a dead index took 8.6 s with pip's default retries).
+- **Current state:** no command; reserved only.
+- **What to do:**
+  - Add `pip_install({spec, onEvent: Channel<PipEvent>}) -> PipResult`, with `PipEvent = {t: "line", text: string}` and `PipResult = {status: "ok" | "failed" | "cancelled", code: number | null, message: string | null}`.
+  - It rejects an invalid spec (K1), a second install while one runs, and an install while a run is live or a `start_run` is pending. It waits for `ensure_env`.
+  - It runs `<app python> -m pip install --disable-pip-version-check --no-input --progress-bar off --retries 1 --timeout 15 -- <items>` inside the process tree of `tree.rs` (as runs are), with a 10 minute limit, and streams stdout and stderr lines. On failure `message` is pip's last `ERROR:` line.
+  - `start_run` with the app interpreter rejects while an install runs: `a package installation is running`.
+  - A test seam on the `Runner` (like `fail_containment`) may set extra environment for pip.
+  - Update `types.ts` (remove `ReservedCommand` and the reserved-names test, the three names are now commands), `docs/ipc.md`, `mock.ts`, `test-support.ts`, the contract tests, the count in `lib.rs`, and TDD 5.1 (`spec`, the result, an implementation detail).
+- **Acceptance test:** `src-tauri/tests/packages.rs`, offline: `PIP_NO_INDEX=1` and `PIP_FIND_LINKS=<temp folder>` holding a hand-built `stepscope_probe-1.0-py3-none-any.whl` (zip with `METADATA`, `WHEEL`, `RECORD` and one module; pip reads both variables itself).
+  - Installing `stepscope-probe` returns `ok`, sends lines, `pip_list` then contains it, and a run with the app interpreter that imports it prints its value.
+  - `not-there` returns `failed` with a message containing `No matching distribution`.
+  - `-r x` rejects; a second install during the first rejects; `start_run` with the app interpreter during an install rejects; an install while a run is live rejects.
+  - Fails now: the command does not exist.
+- **Area:** rust.
+- **Files:** `src-tauri/src/packages.rs`, `src-tauri/src/runner.rs`, `src-tauri/src/lib.rs`, `src-tauri/tests/packages.rs`, `src/trace/types.ts`, `docs/ipc.md`, `src/trace/mock.ts`, `src/test-support.ts`, `src/trace/commands.contract.test.ts`, `docs/TDD.md` 5.1.
+
+#### K4: `pip_cancel`, and closing the app kills an install
+- **Source:** PRD F15; TDD 5.3 (closing the app kills what it started); decision Q9; scout-env section 5 (quitting during an install leaves pip and a half-installed env).
+- **Current state:** after K3 an install can only end by itself. `Runner::shutdown` (`src-tauri/src/runner.rs:596-609`) retires runs only.
+- **What to do:** add `pip_cancel() -> null`: it kills the process tree of the running install, whose `pip_install` then resolves `cancelled`; with no install it does nothing. `shutdown` also kills a running install. Update `types.ts`, `docs/ipc.md`, `mock.ts`, `test-support.ts`, the contract tests and the count in `lib.rs`.
+- **Acceptance test:** `src-tauri/tests/packages.rs`. A local TCP listener that accepts and never answers, used as the index through the K3 seam (`PIP_INDEX_URL`, no `PIP_NO_INDEX`), keeps pip waiting.
+  - `pip_cancel` after 1 s: the install resolves `cancelled` within 2 s and no process of its tree is left (checked by pid).
+  - `shutdown` during an install: the same.
+  - Fails now: the command does not exist and shutdown leaves pip running.
+- **Area:** rust.
+- **Files:** `src-tauri/src/packages.rs`, `src-tauri/src/runner.rs`, `src-tauri/src/lib.rs`, `src-tauri/tests/packages.rs`, `src/trace/types.ts`, `docs/ipc.md`, `src/trace/mock.ts`, `src/test-support.ts`, `src/trace/commands.contract.test.ts`.
+
+---
+
+**Lane 2 tracer viewers (stage 1; edits `viewers.py`, not `tracer.py`)**
+
+#### V1: An array with an empty leading axis keeps its view
+- **Source:** tracer#7 (second half); PRD F27.
+- **Current state:** `tracer/stepscope_tracer/viewers.py:227-230` indexes `(0,) * (ndim - 2)`. For `np.empty((0, 2, 3))` that raises `IndexError`, and `encoder.py:306-308` turns the array into `{"k": "opaque", "type": "numpy.ndarray"}`: shape and dtype are lost (reproduced on 3.9 and 3.13). `(3, 0, 2)` and `(0, 5)` work.
+- **What to do:** when any leading axis has size 0, the preview is `[]` without indexing. `shape`, `dtype` and `sliceable` stay as for any array.
+- **Acceptance test:** `tracer/tests/test_libs.py`: `np.empty((0, 2, 3))` gives `{"k": "ndarray", "shape": [0, 2, 3], "dtype": "float64", "preview": [], "sliceable": true}`; `(3, 0, 2)` and `(0, 5)` keep their records. Fails now: the record is opaque.
+- **Area:** tracer.
+- **Files:** `tracer/stepscope_tracer/viewers.py`, `tracer/tests/test_libs.py`.
+
+#### V2: The trace stores the sections of an array of 3 or more dimensions
+- **Source:** tracer#7, integration#5 (slices); PRD F27; TDD 4.4; decision Q11.
+- **Current state:** `viewers.py:227-230` stores only the section at index 0 of every leading axis, cropped to 50x20. `sliceable` is a flag only (`src/trace/types.ts:125-127`: "other sections are not included in the payload"). `np.arange(24).reshape(2, 3, 4)` records the values 0-11 and nothing else, so no viewer can show the rest after the run.
+- **What to do:**
+  - For ndim > 2 add `sections`: the following sections (index 1 on, C order over the leading axes), each cropped to 50x20 like the preview, while the cells stored for the array (preview included) stay within `SECTION_CELLS = 2048`. Section 0 stays in `preview`. No `sections` key for ndim <= 2.
+  - Update TDD 4.4 (ndarray row, an implementation detail), `src/trace/types.ts` (`NdarrayObject`, the `sliceable` doc), `src/trace/key-tables.ts` (`sections` optional), `docs/ipc.md`, `tracer/README.md:65-66`, and regenerate `fixtures/traces/libs.json` (`uv run --no-project --python 3.13 --with numpy --with pandas python scripts/gen_fixtures.py libs`).
+- **Acceptance test:** `tracer/tests/test_libs.py`.
+  - `np.arange(24).reshape(2, 3, 4)`: `preview` is the 3x4 grid of 0-11 and `sections` is `[[[12, 13, 14, 15], [16, 17, 18, 19], [20, 21, 22, 23]]]`.
+  - `(2, 2, 3, 4)` gives 3 sections; `np.zeros((10, 50, 20))` stores 2 sections in all (preview plus 1); a 2-D array has no `sections`.
+  - Changing a value in section 1 only changes the record in the delta.
+  - `src/trace/types.contract.test.ts`: the 3-D cube of the `libs` fixture has `sections`, and every ndarray stays within the cell budget.
+  - Fails now: there is no `sections` key.
+- **Area:** tracer.
+- **Files:** `tracer/stepscope_tracer/viewers.py`, `tracer/tests/test_libs.py`, `src/trace/types.ts`, `src/trace/key-tables.ts`, `src/trace/types.contract.test.ts`, `fixtures/traces/libs.json`, `docs/TDD.md` 4.4, `docs/ipc.md`, `tracer/README.md`.
+
+#### V3: Integers beyond 2^53 in previews arrive as exact text
+- **Source:** tracer#8; TDD 4.4 (inline ints beyond 2^53 are already marked); decision Q13.
+- **Current state:** `scalar` (`viewers.py:143-148`) passes any `int` through; `MAX_SAFE_INT` (`viewers.py:16`) is only used by `summary`. The JSON text is exact, but the webview parses it: `JSON.parse("[9007199254740993]")` gives 9007199254740992. So an all-int `int64` array, a `uint64` max, a Series and an index value above 2^53 show rounded (scout-viewers section 2).
+- **What to do:** in `scalar`, an `int` whose absolute value is above `MAX_SAFE_INT` becomes its decimal string. It covers previews, sections, rows and the index. Say it in the `Cell` doc of `types.ts`, `docs/ipc.md` and TDD 4.4. `CellView` (`src/viz/values.tsx:44-50`) already shows a string as it is, so the frontend needs no change.
+- **Acceptance test:** `tracer/tests/test_libs.py`: `np.array([9007199254740993, 1])` gives the preview `["9007199254740993", 1]`; `np.array([2**64 - 1], dtype=np.uint64)` gives a string; `pd.Series([2**53 + 1])` gives the row `["9007199254740993"]` and an index value `2**53 + 1` gives a string; `2**53` stays a number. Fails now: the values are JSON numbers.
+- **Area:** tracer.
+- **Files:** `tracer/stepscope_tracer/viewers.py`, `tracer/tests/test_libs.py`, `src/trace/types.ts` (doc only), `docs/ipc.md`, `docs/TDD.md` 4.4.
+
+#### V4: DataFrame cells keep the dtype of their column
+- **Source:** tracer#8 (mixed columns); PRD F28; decisions Q14, Q15.
+- **Current state:** `viewers.py:243` takes `rows.values.tolist()`, which converts mixed columns to one common dtype. An `int64` column beside a `float64` one records `9007199254740992.0` under the `int64` header; a nullable `Int64` column with a missing value gives `1.0` and `"nan"`; `pd.NA` shows `<NAType>` (scout-viewers sections 2 and 4).
+- **What to do:** build the rows column by column (each previewed column's own `tolist()`, then transposed), so every cell keeps its column's type. `pd.NA` (`NAType` of pandas) becomes `"<NA>"`, in DataFrames and Series. `columns`, `dtypes` and `index` stay. Add to `docs/known-issues.md` the accepted limits of Q15.
+- **Acceptance test:** `tracer/tests/test_libs.py`:
+  - `pd.DataFrame({"a": [2**53 + 1, 2], "b": [0.5, 1.5]})` gives rows `[["9007199254740993", 0.5], [2, 1.5]]` with dtypes `["int64", "float64"]`;
+  - `pd.DataFrame({"n": pd.array([1, None], dtype="Int64")})` gives `[[1], ["<NA>"]]`, and the same values as a Series give `[[1], ["<NA>"]]`.
+  - The hostile-object tests of `test_libs.py` stay green.
+  - Fails now: the first gives `9007199254740992.0` and the second `1.0` and `"nan"`.
+- **Area:** tracer.
+- **Files:** `tracer/stepscope_tracer/viewers.py`, `tracer/tests/test_libs.py`, `docs/known-issues.md`.
+
+#### V5: datetime64 and timedelta64 arrays show dates and durations, not integers
+- **Source:** scout-viewers section 2 ("Related defects", same cause as tracer#8); PRD F27; decision Q14.
+- **Current state:** `ndarray` (`viewers.py:220-232`) uses `tolist()`, which turns `datetime64[ns]` and `timedelta64[ns]` values into raw integers (`1577836800000000001`, above 2^53 too) on 3.9 and 3.13. `datetime64[D]` already gives `"2020-01-01"`.
+- **What to do:** for an array whose `dtype.kind` is `M` or `m`, store each previewed cell (preview and sections) as the text numpy prints for that element (`str` of the element), never the integer. `NaT` stays `"NaT"`.
+- **Acceptance test:** `tracer/tests/test_libs.py`: `np.array(["2020-01-01T00:00:00.000000001"], dtype="datetime64[ns]")` gives `["2020-01-01T00:00:00.000000001"]`; a one-second `timedelta64[ns]` gives a string, not `1000000000`; `datetime64[D]` still gives `"2020-01-01"`. Fails now on 3.13 (the numpy job of PY_FULL): the cells are integers.
+- **Area:** tracer.
+- **Files:** `tracer/stepscope_tracer/viewers.py`, `tracer/tests/test_libs.py`.
+
+---
+
+**Lane 3 run state, project and interpreter choice (stage 1; the only stage-1 lane that edits `src/controller.ts`, `src/runIo.ts` and `src/store.ts`; its S1 commit also edits `tracer.py`)**
+
+#### S1: A step-limit pause stays until its own Continue is accepted
+- **Source:** Sol verification of step 4, major 1 (Console/run, C3/C4; `sol4-summary.md` section 3 item 1).
+- **Current state:**
+  - Tracer: `_commit_every` (`tracer/stepscope_tracer/tracer.py:767-774`) tests `self.store.dirty()` outside `store.lock`, and `commit` (`:760-765`) always sends `progress`. So `progress(N)` can follow `limit_reached(N)` (`_pause`, `:776-779`) while Python still waits for Continue. Sol reproduced the order with a real single-threaded loop and a barrier in the committer, on 3.13 and 3.14; Rust forwards both events.
+  - Controller: `onEvent` (`src/controller.ts:414-418`) sets the status to running (or input) on every `progress`, and `input_request` (`:421-423`) sets it to input. The paused status goes away with the Double and No limit buttons, and only Stop is left. `resumeRun` (`src/runIo.ts:43-51`) and `answer` (`:17-22`) change the status after a reply without asking which pause the reply answered.
+  - In native WebKit a worker thread asking for input during a pause left the badge on Running and the counter at 1 / 10,000 after the answer.
+- **What to do:**
+  - Tracer: in `_commit_every`, take `self.store.lock` (an `RLock`), test `dirty()` inside it and commit there, so a pass with nothing new to write sends no `progress`. No `progress` carries the paused count between `limit_reached` and the continue message. State it in `docs/ipc.md` (`limit_reached`).
+  - Controller: a `progress` whose steps are not above the paused count keeps `paused`; a larger count means the program resumed, so the status follows it. `input_request` while paused only appends the prompt and keeps `paused`. A `continue_run` reply clears only the pause it answered (same step count), and a late reply after a newer pause (20,000) changes nothing. `done` clears everything, as today. Put the logic in `src/runIo.ts` with one-line calls from `controller.ts`.
+- **Acceptance test:**
+  - `src/controller.test.tsx`, through the real store and controller:
+    - `limit_reached(10000)` then `progress(10000)`: status stays paused, the banner shows, Double sends `continue_run` with `limit: 20000`.
+    - `limit_reached(10000)`, `input_request`, answer "Ada": still paused.
+    - `progress(10100)` before the held reply: status running; the late reply then changes nothing.
+    - A reply for the pause at 10,000 that arrives after `limit_reached(20000)`: the pause at 20,000 stays.
+  - `tracer/tests/test_protocol.py`: a barrier in place of `Store.dirty` holds the committer between its check and the lock while the tracer reaches the limit; between `limit_reached` and the continue message the harness sees no `progress` with the paused count.
+  - Fails now: the status becomes running and the banner goes away; the tracer sends `progress(N)` after `limit_reached(N)`.
+- **Area:** cross.
+- **Files:** `tracer/stepscope_tracer/tracer.py`, `tracer/tests/test_protocol.py`, `src/controller.ts`, `src/runIo.ts`, `src/controller.test.tsx`, `docs/ipc.md`.
+
+#### S4: Trace markers and jumps only on the revision that ran
+- **Source:** Sol verification of step 4, major 4 (editor/project, M4/Q13; `sol4-summary.md` section 3 item 4); the integration report of the same review found it in the real app.
+- **Current state:** `tabFileId` (`src/store.ts:147-148`) finds the trace file by path only (`fileIdOf`, `:142-144`). Its users take any saved tab with that path: the arrow and the markers (`src/editor/Editor.tsx:83`, `:97-98`, `:185-208`), the breakpoints sent to the search (`breakpointLines`, `src/controller.ts:365-370`) and the line jump (`jumpToLine`, `:784`). Only `tabShowing` (`:663-670`) compares the text, with `plain` and `sameText` (`:655-657`: BOM and line endings do not count). Sol: after ten lines were added to `partner.py` on disk, the newer tab opened from the sidebar got the arrow and the underline on a comment.
+- **What to do:** in `src/store.ts` only (no edit to `Editor.tsx`, which lane 4 owns): move `plain` and `sameText` from `controller.ts` to `store.ts` (export them; `controller.ts` imports them) and make `tabFileId` return, for a tab that is not a trace tab, the file at its path only when `sameText(tab.text, file.source)`. A trace tab keeps `trace.file_id`. A newer revision stays open for browsing and gets no trace decorations, and none of its breakpoints is a search target.
+- **Acceptance test:** `src/controller.test.tsx` and `src/editor/Editor.test.tsx` (new tests are appended; no existing test is rewritten). Run a two-file project to a step in `util.py`, then open a newer `util.py` tab (extra comment lines on top) while the cursor is still on the old step:
+  - the newer tab has no current-line arrow and no exception marker;
+  - a breakpoint set on it is not in `breakpointLines()`;
+  - `jumpToLine` on it sends no `find` command;
+  - selecting the problem origin opens the trace tab, which has the markers and a working jump;
+  - the same text with a BOM or CRLF still matches.
+  - Fails now: the newer tab gets the old trace's arrow and markers, and its breakpoints are search targets.
+- **Area:** frontend-editor-nav.
+- **Files:** `src/store.ts`, `src/controller.ts`, `src/controller.test.tsx`, `src/editor/Editor.test.tsx`.
+
+#### S15: Esc cancels Run while it reopens the pinned file
+- **Source:** Sol verification of step 4, minor 2 (controller, regression; `sol4-summary.md` section 4 item 2).
+- **Current state:** `run()` (`src/controller.ts:484-494`) reads a pinned entry whose tab was closed (`await load(entry)`) before the launch ticket is taken (`:503-505`, `++launching`) and before `starting` is set. Stop stays disabled and Esc does nothing during that read. Sol held the read, pressed Esc, released it: the tab reopened and `start_run` was sent.
+- **What to do:** take the ticket and set the cancellable pending state first, then read the pinned file, and check `live()` again after the read before publishing the tab or going on. A cancelled launch opens no tab and prepares nothing. A newer Run supersedes it as for any launch.
+- **Acceptance test:** `src/controller.test.tsx`. A project with a pinned entry whose tab is closed; hold `readSourceFile` on a deferred promise; call `run()`; call `stop()` (the Esc path); release the read. No tab is opened for the entry and `start_run` is not called. A second case replaces the first Run by a newer one during the read. Fails now: the tab reopens and `start_run` is sent.
+- **Area:** frontend-editor-nav.
+- **Files:** `src/controller.ts`, `src/controller.test.tsx`.
+
+#### F1: Opening a file twice quickly gives one tab
+- **Source:** plan "Step 4 recovery lane 6 editor" minor (double click opens two tabs) and "Step 4 fix lane" M4 note; ordinary-program wrong state: two tabs of one file can each be saved over the other.
+- **Current state:** `load` (`src/controller.ts:121-128`) looks for a tab with the path before `await readSourceFile(path)` (`:124`). Two calls while the read is pending both add a tab (confirmed by the lane in a scratch test). `run()` reopens a pinned entry through the same `load` (`:487-495`).
+- **What to do:** after the read, look for the tab again; if one exists now, activate it and drop the read text.
+- **Acceptance test:** `src/controller.test.tsx`: `readSourceFile` held on a deferred promise; `openPath(p)` twice; resolve. Exactly one tab has path `p`, and it is active. Fails now: two tabs.
+- **Area:** frontend-interpreter.
+- **Files:** `src/controller.ts`, `src/controller.test.tsx`.
+
+#### F2: A pinned entry that is gone is unpinned instead of blocking every Run
+- **Source:** plan "Step 4 recovery lane 6 editor" candidate (pinned file deleted or renamed outside the app); scout-candidates section 2 item 2; decision Q16. Comes after S15, which moves that read under the launch ticket.
+- **Current state:** `run()` (`src/controller.ts:484-495`) loads a pinned entry that has no tab; a failed read reports and returns. Only `openFolder` clears `project.entry` (`:157`) and the sidebar has no "clear entry" action, so after the file is renamed every Run fails.
+- **What to do:** when that read fails because the file is missing (the `(os error 2)` / `(os error 3)` test of `readDisk`, `controller.ts:206-213`), clear `project.entry` and report an error that says the entry was unpinned. Other read errors keep the pin. The next Run takes the active tab (Q12).
+- **Acceptance test:** `src/controller.test.tsx`. A project with a pinned entry and no tab for it; the read rejects with `... (os error 2)`. `run()` shows the error, `project.entry` is null and `start_run` is not called; a second `run()` starts the active tab. A permission error keeps the pin. Fails now: the pin stays and the second Run fails again.
+- **Area:** frontend-interpreter.
+- **Files:** `src/controller.ts`, `src/controller.test.tsx`, `src/i18n/en.json`, `src/i18n/it.json`.
+
+#### F3: Opening the same folder again reloads the file list
+- **Source:** plan "Step 4 recovery lane 6 editor" minor and candidate (stale file list); scout-candidates section 2 item 5.
+- **Current state:** `FileTree` (`src/components/FileTree.tsx:38-40`) loads the list only when the `root` string changes. `openFolder` (`src/controller.ts:151-158`) sets a new project with the same root, so a file created outside the app or by Save As never shows, and `collapsed` (`FileTree.tsx:36`) survives a change of project.
+- **What to do:** `openFolder` clears `projectFiles` and loads the list again even for the same root; mount `FileTree` with `key={root}` so its folder state resets with the project.
+- **Acceptance test:** `src/App.test.tsx`. Open folder `/p` (dialog mocked): `list_project_files` is called once. The mock then lists one more file; open `/p` again: a second call is made and the new file is in the sidebar. A folder collapsed before is expanded after opening another project. Fails now: no second call.
+- **Area:** frontend-interpreter.
+- **Files:** `src/controller.ts`, `src/components/FileTree.tsx`, `src/App.tsx`, `src/App.test.tsx`.
+
+#### U1: Run uses the chosen interpreter
+- **Source:** PRD F14 (choose an interpreter); F42 (step 6 persists it); integration#5; decision Q2.
+- **Current state:** `src/controller.ts:537-538` always sends `get_app_interpreter`, with the NOTE "interpreter discovery (F14) arrives with TDD step 5". The store has no interpreter field (`src/store.ts:63-110`).
+- **What to do:** add `interpreter: string | null` to the store (null means the app environment; session only, with the same "the settings dialog (F42) writes it" note as `limit`). In `run()`, use `get().interpreter ?? await command("get_app_interpreter", {})`, keeping the `launch !== epoch || !live()` check right after it. Reset the field in `src/test-support.ts`.
+- **Acceptance test:** `src/controller.test.tsx`. By default `get_app_interpreter` is called and `startRun` gets `interpreter: "/app/python"`. After `useApp.setState({interpreter: "/home/u/venv/bin/python"})`, `startRun` gets that path and `get_app_interpreter` is not called. The existing cancellation tests around `get_app_interpreter` (`controller.test.tsx:1896-1960`) stay green. Fails now: the store value is ignored.
+- **Area:** frontend-interpreter.
+- **Files:** `src/store.ts`, `src/controller.ts`, `src/controller.test.tsx`, `src/test-support.ts`.
+
+#### U2: Interpreter selector in the top bar, with a custom path
+- **Source:** PRD 8.1 (`[Python 3.13 v]` between the tabs and Run), F14 (custom path); decision Q3.
+- **Current state:** the top bar has no selector (`src/components/TopBar.tsx:121-145`). `Modal`'s Tab trap only collects buttons and inputs (`src/components/Modal.tsx:35`), and `App.tsx:61` makes the workspace inert from an explicit list of dialog flags.
+- **What to do:**
+  - `src/components/InterpreterSelect.tsx`: a native `<select>` with an accessible name, left of Run. Options: "Stepscope (Python 3.13)" (sets `interpreter` to null), the custom path when one is set, and "Custom path...".
+  - "Custom path..." opens `src/components/InterpreterDialog.tsx`, a `Modal` with a text input for an absolute path, a Browse button (`open` of `@tauri-apps/plugin-dialog`), OK and Cancel. OK is disabled for an empty or relative path. OK sets `interpreter`; Cancel and Esc change nothing.
+  - Add the dialog flag to the store and to `App.tsx:61`; mount the dialog next to `GoToDialog`. i18n keys under `interp.*` in `en.json` and `it.json`.
+- **Acceptance test:** `src/components/InterpreterSelect.test.tsx` and `src/App.test.tsx`, through the real store and controller (`backendFor`).
+  - The select shows the Stepscope entry selected.
+  - Choosing "Custom path..." opens the dialog; typing `/home/u/venv/bin/python` and OK sets `interpreter`, the select shows the path, and Run sends it in `RunConfig.interpreter`.
+  - Esc keeps the old choice; a relative path keeps OK disabled; the workspace is inert while the dialog is open.
+  - Fails now: there is no selector.
+- **Area:** frontend-interpreter.
+- **Files:** `src/components/InterpreterSelect.tsx` (new), `src/components/InterpreterDialog.tsx` (new), `src/components/TopBar.tsx`, `src/App.tsx`, `src/store.ts`, `src/i18n/en.json`, `src/i18n/it.json`, tests.
+
+---
+
+**Lane 4 editor, timeline and console input (stage 1; the only stage-1 lane that edits `Editor.tsx` and `InputField.tsx`)**
+
+#### S2: Read-only tab switches keep Undo and never mark an untouched file as edited
+- **Source:** Sol verification of step 4, major 2 (editor, regression; `sol4-summary.md` section 3 item 2).
+- **Current state:** `Editor.tsx:232-235` gives the wrapper `path={tab.id}` and `value={tab.text}`. In `@monaco-editor/react` 4.7.0 (`dist/index.mjs`) the value effect calls `setValue(value)` whenever the editor is read-only (and `executeEdits` plus `pushUndoStop` otherwise). So a read-only tab switch during a trace clears the Undo stack, and the model emits a change with the line endings normalized, which `onChange` (`Editor.tsx:255-262`) turns into `editTab`. The tab is then dirty, and the next Run saves it (`prepareProject`, `src/controller.ts:471-479`). Sol: Ctrl+Z did nothing after Run, switch back and discard; merely viewing a CRLF/LF-mixed `util.py` during a trace made the next Run send `write_text_file_atomic` for it.
+- **What to do:** one Monaco model per tab (the `path` is the tab id), kept across tab switches. The model text is replaced only when the tab text really differs from the model text (an external change, a discard of the trace, a reload from disk), with the change callback suppressed for that replacement. A read-only switch never calls `setValue`. The fix stays inside `Editor.tsx` (`controller.ts` is not edited).
+- **Acceptance test:** `src/editor/Editor.monaco.test.tsx` (real Monaco).
+  - Edit one character in tab A, Run (the tab becomes read-only), switch to tab B and back, discard the trace: the undo command restores the text before the character.
+  - A project tab with mixed CRLF and LF text, opened during a trace, stays clean (`dirty` false), and the next `run()` sends no `write_text_file_atomic` for it.
+  - Fails now: Undo does nothing, and the file is marked edited and written.
+- **Area:** frontend-editor-nav.
+- **Files:** `src/editor/Editor.tsx`, `src/editor/Editor.monaco.test.tsx`.
+
+#### S12: A caught and an uncaught exception on one line look different
+- **Source:** Sol verification of step 4, major 12 (editor, E2/Q10; `sol4-summary.md` section 3 item 12; the editor and panels reports found it twice, a major and a minor, as one problem).
+- **Current state:** `Editor.tsx:186` always adds the permanent marker of the uncaught origin, so on a line shared by a caught and a later uncaught exception the solid error marker is painted over the dashed caught underline (`:211-225`). In the `exception` fixture the steps with index 7 (caught) and 15 (uncaught) both show the solid underline on line 2.
+- **What to do:** when the current step has a caught exception (`hereCaught`) at the file and line of the uncaught origin, leave out the origin marker (Q10: the dashed underline alone); restore it when the step changes. Other lines and files are unchanged.
+- **Acceptance test:** `src/editor/Editor.monaco.test.tsx` with the `exception` fixture, real Monaco: at index 7 the dashed decoration is there and the error marker is not; at index 9 (different lines) both appear, each on its own line; at index 15 the solid marker is there and no dashed decoration. Fails now: index 7 shows both.
+- **Area:** frontend-editor-nav.
+- **Files:** `src/editor/Editor.tsx`, `src/editor/Editor.monaco.test.tsx`.
+
+#### S19: The same line number in two files keeps both markers
+- **Source:** Sol verification of step 4, minor 6 (editor; `sol4-summary.md` section 4 item 6).
+- **Current state:** `Editor.tsx:188-189` removes duplicates with `problems.findIndex((q) => q.line === p.line) === i` before the file test is applied to the surviving entries, so two markers with the same line in different files count as one. Sol: origin at `util.py:2` and propagation at `main.py:2`; in `main.py` only the arrow showed.
+- **What to do:** keep the problems of this file first (`p.file_id === fileId`), then remove duplicates by line.
+- **Acceptance test:** `src/editor/Editor.monaco.test.tsx`: a two-file trace with the origin at `util.py:2` and the propagation step at `main.py:2`. At the propagation step `main.py` has its marker on line 2; `util.py` keeps its own. Fails now: no marker in `main.py`.
+- **Area:** frontend-editor-nav.
+- **Files:** `src/editor/Editor.tsx`, `src/editor/Editor.monaco.test.tsx`.
+
+#### S13: The final uncaught bar stays visible under the cursor
+- **Source:** Sol verification of step 4, major 13 (timeline, E1; `sol4-summary.md` section 3 item 13). It is the last-step bar that the step 4 fix lane listed as a candidate.
+- **Current state:** `draw.ts:74-80` draws an uncaught bar at `i * bw` with width `max(2, bw)`, so the last bucket spills past the canvas (100 buckets on 100 px: x from 99 to 101). The cursor (`:95-100`, a 2 px rectangle at `curX - 1` plus a handle) is painted after it and covers what is left. On a 7,207-step trace the Last command removed the only full-height red mark.
+- **What to do:** clamp the bar inside the canvas (`x + w <= width`) and, when the cursor falls on the bar, keep part of the bar visible beside the cursor (for example widen it on the side away from the edge, or draw the cursor shorter over the strip). The step positions of the other buckets do not change.
+- **Acceptance test:** `src/timeline/draw.test.ts` with the recorder mock: 100 buckets on 100 px, the last one uncaught, cursor on the last step. Every red fill rectangle lies inside `[0, 100]`, and at least one red rectangle has a part outside the cursor rectangle and below the handle. Existing bar tests stay green. Fails now: the bar runs from x=99 to 101 and the cursor covers it.
+- **Area:** frontend-panels.
+- **Files:** `src/timeline/draw.ts`, `src/timeline/draw.test.ts`.
+
+#### S5: The first input prompt takes the focus
+- **Source:** Sol verification of step 4, major 5 (console, C2/Q6; `sol4-summary.md` section 3 item 5).
+- **Current state:** Q6 says to focus the field unless focus is in the editor or another text field, but nothing focuses it when it appears (`src/panels/InputField.tsx:15-21` only restores focus after a send). After a click on Run the focus stays on the Run button: typing goes nowhere and Enter starts the program again (Chromium and WebKit; Playwright saw a second `start_run` and no `send_input`). The existing test `Console.test.tsx:586` pins "does not take the focus" for a request with focus on the body.
+- **What to do:** in `InputField.tsx` only (not at `controller.ts:421-424`), focus the field when it mounts, unless `document.activeElement` is inside Monaco or is another text field (`input`, `textarea`, `select`, content-editable). Replace the focus assertion of `Console.test.tsx:586` with the rule. The Console tab is already selected by the controller.
+- **Acceptance test:** `src/App.test.tsx` (real store and `backendFor`): click Run, emit `input_request`, type `Ada` and press Enter with no other click: one `start_run` and one `send_input` with `Ada`. With focus already in the editor (or the go-to text field) the field is not focused and that element keeps the focus. Fails now: the second Enter sends another `start_run`.
+- **Area:** frontend-console-input.
+- **Files:** `src/panels/InputField.tsx`, `src/App.test.tsx`, `src/panels/Console.test.tsx`.
+
+#### S16: A late reply does not take the focus back
+- **Source:** Sol verification of step 4, minor 3 (console; `sol4-summary.md` section 4 item 3).
+- **Current state:** `send` (`InputField.tsx:23-30`) records at send time whether the field had the focus (`refocus`), and the effect at `:15-21` focuses it again when the send ends, even if the user clicked into Monaco meanwhile. Sol: with the first reply held and a second prompt queued, a click in Monaco and the release of the reply moved the focus back to the field.
+- **What to do:** refocus only if the focus was lost because the field was disabled: when the send ends, `document.activeElement` is the body (or null). If it is another element, leave it there.
+- **Acceptance test:** `src/panels/Console.test.tsx`, reply held, a second prompt queued: (a) after a focus move to another element, releasing the reply leaves the focus there; (b) with no move, the field has the focus when the next prompt shows (the existing "keeps the focus" test stays green). Fails now: in (a) the focus moves back to the field.
+- **Area:** frontend-console-input.
+- **Files:** `src/panels/InputField.tsx`, `src/panels/Console.test.tsx`.
+
+#### S6: The input field and EOF stay reachable at 1000x640
+- **Source:** Sol verification of step 4, major 6 (console layout; `sol4-summary.md` section 3 item 6).
+- **Current state:** the bottom panel is `<Panel defaultSize="26%" minSize="8%" maxSize="60%">` (`src/App.tsx:128`). At 1000x640 8% is less than the tab strip plus the input row, so the divider can hide both controls: the badge says "Waiting for input" while a hit test at the field and EOF positions lands on the timeline canvas and the step counter.
+- **What to do:** a minimum height in pixels (react-resizable-panels 4.27 reads a number as pixels) that fits the tab strip and the input row, measured in the browser. Keep the percent `maxSize`. `App.tsx` is edited only at this line (U2 edits the dialog flag and mount elsewhere in the file).
+- **Acceptance test:** a new section of `scripts/browser-check.mjs` at 1000x640: emit an input request, drag the divider to its minimum, hit-test the centers of the field and of EOF (`elementFromPoint` returns the input and the button), click the field and answer; at the next prompt use EOF. Fails now: the hit test lands on the timeline.
+- **Area:** frontend-console-input.
+- **Files:** `src/App.tsx`, `scripts/browser-check.mjs`.
+
+#### S7: The whole input prompt is readable before answering
+- **Source:** Sol verification of step 4, major 7 (console, C2; `sol4-summary.md` section 3 item 7). Replaces the "multi-line prompt label" that the step 6 list held.
+- **Current state:** the pending prompt is a one-line label, `max-w-[40%] truncate` (`InputField.tsx:43-47`), and the console shows output only up to the step before the current one, so the rest of a menu is nowhere (`visibleUpto`, `Console.tsx:18-20`). Sol: a four-option menu showed 390 px of 798 px and an ellipsis in option 1 (Chromium); a three-option menu in WebKit showed the first line only.
+- **What to do:** show the prompt above the input row with its line breaks, wrapped, in an area of bounded height that scrolls (the label of the field keeps the accessible name). The field and EOF stay visible and `visibleUpto` is not changed. If the S6 minimum needs more room for a prompt area of two lines, raise that minimum here.
+- **Acceptance test:** `src/panels/Console.test.tsx`: a four-line menu prompt shows all four lines in the document (not truncated), and the field is still named by the prompt. A section of `scripts/browser-check.mjs` at 1000x640 with the divider at its minimum: scroll the prompt area to the last option, then type `3` and Enter: `send_input` gets `3`. Fails now: the label is truncated.
+- **Area:** frontend-console-input.
+- **Files:** `src/panels/InputField.tsx`, `src/App.tsx` (the S6 minimum, if raised), `src/panels/Console.test.tsx`, `scripts/browser-check.mjs`.
+
+---
+
+**Lane 5 call tree and Problems (stage 1; the only stage-1 lane that edits `CallTree.tsx` and `Problems.tsx`)**
+
+#### S9: The traceback of the selected problem shows without scrolling the list
+- **Source:** Sol verification of step 4, major 9 (Problems, N6; `sol4-summary.md` section 3 item 9). It is the N6 placement that the step 4 fix lane listed as a candidate.
+- **Current state:** `Problems.tsx:103-149` renders the traceback block (`:130-149`) inside the scrolling list, after every loaded row, and `onScroll` (`:92-99`) loads the next page when the list is scrolled near its end. With 1,200 caught groups and a final `IndexError` (7,207 steps) the traceback was over 4,300 px below the panel, and five trips toward it loaded more rows first.
+- **What to do:** split the panel into the list (the scroller that pages) and a separate detail area below it with a bounded height of its own (it scrolls inside), holding the traceback and the Copy button. Selecting a row shows the detail without any scrolling and without a new `get_problems`.
+- **Acceptance test:**
+  - `src/panels/Problems.test.tsx` with 1,200 caught groups (pages of 200) and one uncaught group: select the pinned uncaught row; the `data-traceback` element and the Copy button are not inside the list scroller, and no `get_problems` call is made beyond the first page.
+  - A section of `scripts/browser-check.mjs` at 1280x800 with the same data: the traceback and Copy boxes lie inside the visible panel without any scroll.
+  - Fails now: the traceback is inside the list, after the rows.
+- **Area:** frontend-panels.
+- **Files:** `src/panels/Problems.tsx`, `src/panels/Problems.test.tsx`, `scripts/browser-check.mjs`.
+
+#### S20: Problems mounts only the visible rows, and a slow refresh does not leave it empty
+- **Source:** Sol verification of step 4, minor 7 (Problems, N5; `sol4-summary.md` section 4 item 7). Also absorbs the step 4 recovery lane 5 minor "Problems tab stays empty while slow refreshes overtake each other" (`docs/plan-next-steps.md`, "Step 4 recovery lane 5 panels"), which was a step 8 item.
+- **Current state:**
+  - `Problems.tsx:105-128` mounts a button for every loaded group, so paging bounds the answer but not the DOM: 5,001 groups left 35,008 elements mounted, and later pages took 107-140 ms from scroll to paint in the production build.
+  - `load` (`:40-50`) drops every reply that is not the `newest` request, and the throttled effect (`:52-64`) starts a new load every 500 ms while `progress` arrives. If `get_problems` takes longer than that, no reply is applied before `done` (reproduced in the recovery lane: 700 ms delay, `progress` every 100 ms for 4 s, 0 rows).
+- **What to do:**
+  - Virtualize the list like the call tree does (`@tanstack/react-virtual`), keeping the group key (`g.origin`), the selection and the paging trigger. The pinned uncaught row stays first.
+  - Apply a reply when its request is newer than the last reply applied (drop only older replies and replies of another run), instead of only when it is the newest request.
+- **Acceptance test:**
+  - `src/panels/Problems.test.tsx` with 5,001 groups: scroll to the last group; it is reached, the mounted rows stay below a bound (the visible rows plus overscan, not 5,001), and the selection made earlier is kept.
+  - Same file, fake timers: `get_problems` answers after 700 ms and `progress` arrives every 100 ms for 4 s: rows show before `done`; an older reply that arrives after a newer one is dropped.
+  - A section of `scripts/browser-check.mjs` on the production build: page through 5,001 groups and count the mounted rows.
+  - Fails now: all rows are mounted, and the live list stays empty until `done`.
+- **Area:** frontend-panels.
+- **Files:** `src/panels/Problems.tsx`, `src/panels/Problems.test.tsx`, `scripts/browser-check.mjs`.
+
+#### S10: Keyboard focus in the call tree survives a page load
+- **Source:** Sol verification of step 4, major 10 (call tree, N2; `sol4-summary.md` section 3 item 10).
+- **Current state:** the placeholder of a child whose page is not loaded has the key `g<parent>:<i>` (`src/panels/CallTree.tsx:35`); the real row that replaces it has `c<id>` (`:39`). `activeKey` is one of them, and `active` (`:61`) falls back to index 0 (the module) when the key is no longer in `entries`. Sol: with 650 `identity()` calls, End and then the arrival of the last page left the tree scrolled to the last row but `aria-activedescendant` on the module, and Enter jumped to index 0 instead of 3249.
+- **What to do:** key the focus by parent and position among siblings (`<parent>:<i>`) for both the placeholder and the real row, so the key does not change when the page arrives. Reveal (`:125-131`, which sets the key `c<id>`) finds the entry by call id and then takes its position key. Keep the element ids (`calltree-<key>`) in step with it.
+- **Acceptance test:** `src/panels/CallTree.test.tsx`: a parent with 650 children, the last page held. Press End: the active row is the placeholder of the last child. Release the page: `aria-activedescendant` is the real last row, and Enter calls `goTo` with that call's `start_step`. Fails now: the active row is the module and Enter seeks 0.
+- **Area:** frontend-panels.
+- **Files:** `src/panels/CallTree.tsx`, `src/panels/CallTree.test.tsx`.
+
+#### S22: The module call opens when its first child arrives
+- **Source:** Sol verification of step 4, minor 9 (call tree; `sol4-summary.md` section 4 item 9).
+- **Current state:** `CallTree.tsx:73-77` sets `opened.current = runId` before it tests `root.child_count > 0`, so a first page that arrives with no children uses up the one automatic opening of the module. Sol: with the tab opened before the program called `square(5)`, the child stayed hidden even at the final refresh until the module was opened by hand.
+- **What to do:** record the automatic opening only when it is issued, that is when the root has a child. A later collapse by the user stays collapsed after a refresh.
+- **Acceptance test:** `src/panels/CallTree.test.tsx`: a live root with 0 children, then a refresh with 1: the module opens and the child shows. The user collapses the module and a later refresh keeps it collapsed. Fails now: the child stays hidden.
+- **Area:** frontend-panels.
+- **Files:** `src/panels/CallTree.tsx`, `src/panels/CallTree.test.tsx`.
+
+#### S21: Calls that were stopped do not read running
+- **Source:** Sol verification of step 4, minor 8 (call tree; `sol4-summary.md` section 4 item 8); decision Q18.
+- **Current state:** `CallTree.tsx:241-242` shows "running" for every call with `end_step === null`, also after the run is over. After Stop at an `input()` the module and the function still read "running" next to the Stopped badge.
+- **What to do:** when the run is done (Stop, step limit, error), a call without an end step shows "interrupted" (it: "interrotta"), without any result or exception (Q18). A call that has ended keeps its result. The text is a new key `callTree.interrupted` in `en.json` and `it.json`.
+- **Acceptance test:** `src/panels/CallTree.test.tsx`: a run with one finished call and one active call; while the run is live both behave as before (the active one reads running); after Stop (`done` with status stopped) the finished one still shows its result and the active one reads "interrupted". Fails now: the active call reads "running".
+- **Area:** frontend-panels.
+- **Files:** `src/panels/CallTree.tsx`, `src/i18n/en.json`, `src/i18n/it.json`, `src/panels/CallTree.test.tsx`.
+
+#### S23: Hovering a call shows its first step
+- **Source:** Sol verification of step 4, minor 10 (call tree, Q8; `sol4-summary.md` section 4 item 10).
+- **Current state:** the call row (`CallTree.tsx:213-247`) has no title. Hovering the `fact` row showed the line and the result but no step; the click went to index 4 correctly.
+- **What to do:** set the row's `title` to a translated "Step N" with `N = start_step + 1`, as the timeline numbers steps from 1 (key `callTree.step` in `en.json` and `it.json`).
+- **Acceptance test:** `src/panels/CallTree.test.tsx`: the `fact` row (start step 4) has the title "Step 5", and a click still calls `goTo(4)`. Fails now: the row has no title.
+- **Area:** frontend-panels.
+- **Files:** `src/panels/CallTree.tsx`, `src/i18n/en.json`, `src/i18n/it.json`, `src/panels/CallTree.test.tsx`.
+
+#### S11: Reveal shows the name of a deep call
+- **Source:** Sol verification of step 4, major 11 (call tree, N4; `sol4-summary.md` section 3 item 11); decision Q19.
+- **Current state:** a row is indented `8 + depth * INDENT` px (`CallTree.tsx:194`, `INDENT = 14`). Reveal scrolls the row into view vertically (`:79-87`) but not horizontally: at depth 402 (`count(400)`, 1,280x800) the name started at x=5,644 and only the selection stripe was visible.
+- **What to do:** cap the indentation at about 40% of the width of the tree (measure it with a `ResizeObserver`), and for a row deeper than the cap show its real depth as a small number before the function name (Q19). `aria-level` keeps the real depth.
+- **Acceptance test:**
+  - `src/panels/CallTree.test.tsx` with a mocked width: a row at depth 402 has its padding at the cap, shows the depth number, and a row at depth 3 is indented as before.
+  - A section of `scripts/browser-check.mjs` with a `count(400)` call chain at 1280x800: Reveal from a closed tree; the box of the selected function name intersects the visible box of the tree.
+  - Fails now: the padding runs off-screen.
+- **Area:** frontend-panels.
+- **Files:** `src/panels/CallTree.tsx`, `src/panels/CallTree.test.tsx`, `scripts/browser-check.mjs`.
+
+---
+
+**Lane 6 tracer and run-end fixes (stage 2; the only stage-2 lane that edits `tracer.py`)**
+
+#### F4: A project opened at a filesystem root is traced, and the library folders are not
+- **Source:** plan "Step 4 lane 4 editor and navigation" minor (M1, project at a filesystem root); scout-candidates section 2 item 4; Sol verification of step 4, minor 4 (Tracer, M1; `sol4-summary.md` section 4 item 4). A USB stick opened as `E:\` is the ordinary case.
+- **Current state:** `tracer/stepscope_tracer/tracer.py:251` sets `self.root = real(opts.root)`; `_check_user_file` (`:360-371`) tests `path.startswith(self.root + os.sep)`, which is `"//"` for `/` (and a doubled separator for a drive root on Windows), and `:370` cuts `len(self.root) + 1` characters. `--root /` gives a trace with 0 steps and no message (Sol: 0 steps with `/`, 7 with the containing folder; reproduced again on 3.9, 3.13 and 3.14). Fixing the prefix alone makes `--root /` trace the standard library: with only the separator fixed, steps were recorded in the interpreter's `json/__init__.py` and `json/encoder.py`. Nothing in `_check_user_file` excludes library folders (`DEFAULT_EXCLUDES`, `:75`, covers `site-packages` but not the standard library folder or a conda `envs/` folder). The same happens today when `$HOME` is opened as a project and the chosen Python lives under it (conda, uv, pyenv), and step 5 makes that common.
+- **What to do:**
+  - Compute once in `__init__` a root prefix that ends with exactly one separator, and use it in `:366` and `:370`.
+  - Treat a file under the running interpreter's `sysconfig` folders `stdlib`, `platstdlib`, `purelib` and `platlib` (each also as its real path; `viewers.LIB_DIRS` already lists three of them) as not a user file, in project mode, whatever the root.
+- **Acceptance test:** `tracer/tests/test_project.py`: a two-file project in a temp folder run with `--root /` (the entry imports the second file and calls `json.dumps`): steps are recorded in both project files and in no file under the interpreter's library folders. A unit case with a root that already ends with a separator. Fails now: 0 steps; with only the separator fixed, steps in standard library files. The Windows drive-root form is reasoned from the code and not run here.
+- **Area:** tracer.
+- **Files:** `tracer/stepscope_tracer/tracer.py`, `tracer/tests/test_project.py`.
+
+#### S8: Successful `yield from` and `await` are not problems
+- **Source:** Sol verification of step 4, major 8 (tracer/Problems, R2; `sol4-summary.md` section 3 item 8).
+- **Current state:** `_on_exception` (`tracer/stepscope_tracer/tracer.py:547-578`) records every exception event, including the StopIteration that CPython raises as the synthetic completion of a delegation: the normal end of a `yield from` and of an `await`. On 3.9 to 3.14 (Sol; reproduced on 3.9 and 3.14 when this plan was reviewed) one `yield from` and two `await`s gave three caught rows with an empty traceback; the generator row also came out of `get_problems`.
+- **What to do:** skip only that synthetic completion: a `StopIteration` with no user traceback, raised in a frame whose current instruction is the delegation opcode of that Python version (found with `dis`; it differs across 3.9-3.14). A `StopIteration` raised by the program, for example by `next()` on an exhausted generator and caught, stays recorded.
+- **Acceptance test:** `tracer/tests/test_exceptions.py` on 3.9-3.14 (the `await` case runs through `asyncio.run`): a generator that returns 2, delegated to with `yield from`, and a coroutine awaited twice (one `asyncio.sleep(0)`) produce no exception rows and no exception flag on any step; `next()` on an exhausted generator caught by the program still gives one caught row. Fails now: three rows.
+- **Area:** tracer.
+- **Files:** `tracer/stepscope_tracer/tracer.py`, `tracer/tests/test_exceptions.py`.
+
+#### S18: What is left after `except*` jumps back to the original raise
+- **Source:** Sol verification of step 4, minor 5 (tracer/Problems, R2; `sol4-summary.md` section 4 item 5).
+- **Current state:** the tracer follows an exception by identity (`entry.exc is exc`, `tracer.py:552`; `exc is propagating`, `_resolve_chain` `:627-642`; `finish_uncaught`, `:811-827`). After `except* ValueError` the group that continues is a new `ExceptionGroup` holding the remaining children, so it is not the pending one. Sol (3.11-3.14, reproduced): `raise ExceptionGroup("two", [ValueError("a"), TypeError("b")])` with only `ValueError` handled gave a caught group at step 3 and a separate uncaught group with its own origin at step 7, so the Problems jump went to step 7 although the final traceback pointed to the raise.
+- **What to do:** link the leftover group to the pending group when its children are the same objects as the unhandled children of the pending group and its traceback continues that propagation; the uncaught group then keeps the origin of the original raise, and its traceback shows only the unhandled children. A group newly raised inside a handler keeps its own origin.
+- **Acceptance test:** `tracer/tests/test_exceptions.py`, only on 3.11 and later (the source is kept in a string so that 3.9 and 3.10 still parse the file): the uncaught group's origin is the step of the original raise (step 3 in Sol's program) and its traceback names only `TypeError`; a group raised anew inside the `except*` handler has its own origin row. Fails now: the origin is the step 7 row.
+- **Area:** tracer.
+- **Files:** `tracer/stepscope_tracer/tracer.py`, `tracer/tests/test_exceptions.py`.
+
+#### S3: Project modules run from their current source, not from a stale .pyc
+- **Source:** Sol verification of step 4, major 3 (tracer, M1; `sol4-summary.md` section 3 item 3).
+- **Current state:** `tracer/run.py:43-45` puts the entry's folder on `sys.path`, and the imports of project modules (the entry is run at `:98-103`) go the normal way, which accepts a `.pyc` whose recorded size and mtime second match. The tracer stores the source later, as it reads the file at the first step in it (`tracer.py:373-385`). Sol (3.9-3.14): a same-length edit within the same mtime second still printed `10` and traced line 2, while the stored source had `return 20` on line 3. Stepscope never writes that `.pyc`, since Rust sets `PYTHONDONTWRITEBYTECODE=1` for every run (`src-tauri/src/runner.rs:770`); the stale file comes from a run outside Stepscope (terminal, IDLE) or from a filesystem with coarse timestamps (FAT: 2 s).
+- **What to do:** in project mode, load the modules whose source file is under the project root with a loader that reads the bytes now, compiles them (no `.pyc` read) and registers those same bytes as the stored source of the file (used by `_file_id` instead of reading the file again). Imports of files outside the root (standard library, site-packages) stay unchanged.
+- **Acceptance test:** `tracer/tests/test_project.py` on 3.9-3.14. Write `util.py` as `def f():\n    return 10\n\n`, import it once with a plain `python` (no `PYTHONDONTWRITEBYTECODE`) so that `__pycache__` holds its `.pyc`; rewrite it as `def f():\n\n    return 20\n` (the same length) and restore its mtime with `os.utime`. Run the tracer with `PYTHONDONTWRITEBYTECODE=1`, as the app does: the program prints `20`, the step is on line 3, and the stored source of `util.py` is the new text. Fails now: it prints `10` and the step is on line 2.
+- **Area:** tracer.
+- **Files:** `tracer/run.py`, `tracer/stepscope_tracer/tracer.py`, `tracer/tests/test_project.py`.
+
+#### S14: Uncaught timeline bars appear only after done(exception)
+- **Source:** Sol verification of step 4, minor 1 (runner/timeline, R1/Q11; `sol4-summary.md` section 4 item 1). Also absorbs the step 4 fix lane note "`get_timeline` panics when a request carries an older `n`" (`docs/plan-next-steps.md`, "Step 4 fix lane"), which was a step 8 item and is rewritten by this point.
+- **Current state:**
+  - `get_timeline` (`src-tauri/src/trace.rs:343-358`) marks the exception rows uncaught as soon as the last stored event has the FINAL flag. The tracer writes that event, then runs threading's shutdown and the `atexit` handlers (`tracer.py:880-893`) before `done`, so the timeline already shows solid uncaught bars while the run still says Running. Sol: a real `get_timeline` returned `uncaught: true` while an `atexit` callback waited.
+  - `Run::timeline` and `query` (`src-tauri/src/runner.rs:158-196`) pass only the readable count; `end` (`:223-251`) sets `readable` at `done` and publishes no status. The frontend (`Timeline.tsx:94-109`, `draw.ts:62-80`) draws whatever the buckets say.
+  - Older `n` (`trace.rs:360-362`): cached uncaught steps at or above `n` give a bucket index at or above the bucket count and a panic that poisons the cache mutex. Ordinary use does not hit it (one request in flight).
+- **What to do:**
+  - Rust: store the terminal status next to `readable` (set in `end`, under the same lock) and pass it to `get_timeline`; uncaught buckets are reported only when it is `exception`. Skip uncaught steps at or above `n`. No IPC type changes.
+  - Frontend: draw the uncaught style only when `run.done?.status === "exception"` (before that the bucket gets the caught tick), and redraw at `done` even if the buckets and the step count did not change. `draw.ts` is edited here after S13 (a flag in `DrawArgs`).
+- **Acceptance test:**
+  - `src-tauri/tests/runner.rs`: a program that raises and has an `atexit` handler that calls `input()`: while the handler waits, no bucket is `uncaught`; after the reply and `done(exception)`, the uncaught bucket is there; after Stop in the handler, none.
+  - `src-tauri/tests/trace.rs`: one `TimelineCache` reused with a smaller `n` does not panic and ignores steps at or above `n`.
+  - `src/timeline/Timeline.test.tsx`: before `done` the final exception bucket draws only a tick; after `done(exception)` the full bar, with the same step count.
+  - Fails now: `uncaught: true` before `done`.
+- **Area:** cross.
+- **Files:** `src-tauri/src/runner.rs`, `src-tauri/src/trace.rs`, `src-tauri/tests/runner.rs`, `src-tauri/tests/trace.rs`, `src/timeline/Timeline.tsx`, `src/timeline/draw.ts`, `src/timeline/Timeline.test.tsx`, `src/timeline/draw.test.ts`.
+
+---
+
+**Lane 7 interpreter detection and E2E (stage 2; edits neither `src/controller.ts` nor `src/store.ts`)**
+
+#### U3: The selector lists the detected interpreters
+- **Source:** PRD F14 (PATH, project venv, conda); TDD 5.1; decisions Q3, Q4.
+- **Current state:** after U2 the selector lists the app environment and a custom path only. `list_interpreters` exists after I6.
+- **What to do:**
+  - On the first focus of the selector, and on a "Refresh" option, call `list_interpreters({root})` with `root` = the project root, else the folder of the active tab's file, else null.
+  - Show each entry as `<source>: <path> (Python x.y.z)`; the Stepscope entry takes its version from the result. Choosing one sets `interpreter` (the Stepscope entry sets null).
+  - Keep the result for the session in a new module `src/interpreters.ts`, not in `src/store.ts` or `src/controller.ts` (lane 8 edits the store in the same stage). A failed call is reported and the Stepscope and custom entries stay; a chosen path that is not in the list stays as the custom entry.
+- **Acceptance test:** `src/components/InterpreterSelect.test.tsx` with the mocked backend. The first focus sends one `list_interpreters` with the project root; the options show the `.venv` and conda entries with their versions; choosing the `.venv` makes Run send its path; a second focus sends nothing; "Refresh" sends one more. Fails now: the command is never called.
+- **Area:** frontend-interpreter.
+- **Files:** `src/components/InterpreterSelect.tsx`, `src/interpreters.ts` (new), `src/i18n/en.json`, `src/i18n/it.json`, tests.
+
+#### X1: E2E acceptance criterion 3: numpy and pandas from a user venv chosen in the UI
+- **Source:** PRD criterion 3; integration#5 ("Verify an actual user-venv script through the desktop UI"); TDD 8.
+- **What to do:** `e2e/numpy-venv.spec.mjs`, on the step 4 harness (see the common E2E note).
+  1. `before` (own timeout, 300 s): `uv venv --python 3.13 <scratch>/venv` and `uv pip install --python <scratch>/venv/bin/python numpy pandas`. A missing `uv` fails with a clear message.
+  2. Write `ac3.py` under the `$HOME` scratch folder, outside the venv folder: `a = np.arange(6).reshape(2, 3)` and `df = pd.DataFrame({"x": [1, 2], "y": [0.5, 1.5]})`. Open it through the Recent menu.
+  3. In the selector choose "Custom path...", type the venv python path as created (not resolved), OK.
+  4. Run, wait for Finished, go to the last step.
+  5. Assert the ndarray card (chips `(2, 3)` and `int64`, `td.num` cells 0 to 5) and the DataFrame card (`thead th` with `x`/`int64` and `y`/`float64`).
+  6. Negative control: choose the Stepscope entry, Run: the run ends with `ModuleNotFoundError: No module named 'numpy'`.
+- **Acceptance test:** `npm run e2e` passes. Show that the spec fails with a wrong expectation (for example `(3, 2)` in a scratch copy), so it reads the app.
+- **Area:** e2e.
+- **Files:** `e2e/numpy-venv.spec.mjs` (new), `docs/TDD.md` section 8 (implementation detail: `uv` is needed for this spec).
+
+---
+
+**Lane 8 package UI and E2E (stage 2; the only stage-2 lane that edits `src/store.ts`)**
+
+#### U4: Packages tab with the installed packages of the app env
+- **Source:** PRD F15 ("lista dei pacchetti installati"); TDD 5.1 `pip_list`; decision Q7.
+- **Current state:** `BOTTOM_TABS` (`src/store.ts:61`) and `BottomTabs` (`src/components/BottomTabs.tsx:11-66`) have three tabs. No package UI exists.
+- **What to do:**
+  - Add a fourth tab "Packages": `BOTTOM_TABS`, the `LABEL` map and a panel in `BottomTabs`.
+  - `src/panels/Packages.tsx`: a heading that names the Stepscope environment, a name/version table from `pip_list` loaded the first time the tab is shown, a Refresh button, and the error text on failure.
+  - When `interpreter` is not null, a note: runs use that interpreter, and packages installed here go to the Stepscope environment.
+- **Acceptance test:** `src/panels/Packages.test.tsx` and `src/App.test.tsx`. Four tabs, and the arrow keys move over all four; opening Packages sends one `pip_list` and shows its rows; a rejection shows the error; with `interpreter` set the note shows. Fails now: there is no Packages tab.
+- **Area:** frontend-packages.
+- **Files:** `src/store.ts`, `src/components/BottomTabs.tsx`, `src/panels/Packages.tsx` (new), `src/i18n/en.json`, `src/i18n/it.json`, `src/test-support.ts`, tests.
+
+#### U5: Install a package from the Packages tab, with output and Cancel
+- **Source:** PRD F15 ("campo installa pacchetto"); TDD 5.1 (streaming on the Channel); decisions Q8, Q9.
+- **Current state:** after U4 the tab only lists packages.
+- **What to do:**
+  - A text field and an Install button. A `pipInstall(spec, onEvent)` helper in `src/trace/client.ts`, like `startRun`.
+  - Streamed lines in a monospaced log (the last 2,000 lines). A Cancel button sends `pip_cancel`.
+  - `ok` shows "Installed" and reloads the list; `failed` shows `message`; `cancelled` shows "Cancelled"; a rejection shows its text.
+  - Install is disabled for an empty field, while an install runs, and while a run is live or starting.
+- **Acceptance test:** `src/panels/Packages.test.tsx`. Type `numpy` and Install: `pip_install` gets `{spec: "numpy"}`, the lines appear, `ok` sends `pip_list` again. Cancel sends `pip_cancel`. With a live run Install is disabled. A rejected install shows its text. Fails now: there is no field.
+- **Area:** frontend-packages.
+- **Files:** `src/panels/Packages.tsx`, `src/trace/client.ts`, `src/i18n/en.json`, `src/i18n/it.json`, tests.
+
+#### X2: E2E: install a package offline and import it in a run
+- **Source:** PRD F15; TDD 8.
+- **What to do:** `e2e/packages.spec.mjs`. `e2e/wdio.conf.mjs` passes `PIP_NO_INDEX=1` and `PIP_FIND_LINKS=<scratch>/wheels` in the `tauri-driver` environment (the app inherits it). The spec's `before` writes a hand-built `stepscope_probe-1.0-py3-none-any.whl` there. Open the Packages tab, type `stepscope-probe`, Install, wait for "Installed"; the list shows `stepscope-probe 1.0`. Then run a file `import stepscope_probe; print(stepscope_probe.VALUE)` with the Stepscope entry: the console shows the value.
+- **Acceptance test:** `npm run e2e` passes. Show that the spec fails with a wrong expectation. No network is used.
+- **Area:** e2e.
+- **Files:** `e2e/packages.spec.mjs` (new), `e2e/wdio.conf.mjs`, `docs/TDD.md` section 8 (implementation detail).
+
+---
+
+**Lane 9 frontend viz cards (stage 2)**
+
+#### W1: The ndarray card of 3 or more dimensions names the right axes
+- **Source:** scout-viewers section 1 (found by reading); PRD F27.
+- **Current state:** for ndim >= 3 the preview is the last two axes, but `Grid` (`src/viz/objects.tsx:117`) and the estimate (`src/viz/size.ts:192`) compare it with `shape[0]` and `shape[1]`, and the section note (`objects.tsx:153`) prints `shape.slice(0, 2)`. For `(2, 3, 4)` the note reads "Leading 2x3 section only" under a 3x4 grid; for `(100, 60, 30)` the cut note reads "Showing 50 x 20 of 100 x 60"; for `(0, 2, 3)` (after V1) it reads "Showing 1 x 0 of 0 x 2".
+- **What to do:** for ndim >= 2 use the last two axes in the cut note and the estimate; the section note names the section (`[0, :, :]`) instead of a shape; an array with no cells shows no cut note.
+- **Acceptance test:** `src/viz/Viz.test.tsx` with hand-built records: `(2, 3, 4)` shows `[0, :, :]` and no cut note; `(100, 60, 30)` with a 50x20 preview shows "Showing 50 x 20 of 60 x 30"; `(0, 2, 3)` with preview `[]` shows no "Showing" text. `src/viz/size.test.ts`: the estimate counts the cut note for `(100, 60, 30)` and not for `(2, 3, 4)`. Fails now.
+- **Area:** frontend-viz.
+- **Files:** `src/viz/objects.tsx`, `src/viz/size.ts`, `src/i18n/en.json`, `src/i18n/it.json`, `src/viz/Viz.test.tsx`, `src/viz/size.test.ts`.
+
+#### W2: Section navigation in the ndarray card
+- **Source:** tracer#7, integration#5 ("support selecting ndarray slices"); PRD F27, N2, N9, F34; decision Q12.
+- **Current state:** the ndarray card (`src/viz/objects.tsx:142-157`) has no control; V2's `sections` are not read.
+- **What to do:**
+  - For ndim > 2, a control row in the card: Previous and Next buttons (with accessible names) and the label `[i, j, :, :]` plus `k of M`, over the stored sections (`preview`, then `sections`). When fewer sections are stored than the array has, a note: `M of N sections recorded`.
+  - The chosen index lives in `Viz` in a map keyed by oid, cleared on a new run like the inspector (`src/viz/Viz.tsx:134-138`), so it survives steps and card remounts; it is clamped when a later step stores fewer sections.
+  - The estimate (`size.ts`) uses the widest stored section plus the control row, so changing the section never changes the card's slot (F34).
+- **Acceptance test:**
+  - `src/viz/Viz.test.tsx` with the regenerated `libs` fixture: the cube shows `[0, :, :]`; Next shows 12 to 23 and `[1, :, :]`; a step forward and back keeps `[1, :, :]`; a new run shows `[0, :, :]`; the card's position is the same after Next.
+  - `scripts/browser-check.mjs`, a new section: clicking Next moves no card; with four 50x20 arrays in view, one changing per step, the cached-step p95 stays within the N2 budget of 16 ms.
+  - Fails now: there is no control.
+- **Area:** frontend-viz.
+- **Files:** `src/viz/objects.tsx`, `src/viz/Viz.tsx`, `src/viz/size.ts`, `src/i18n/en.json`, `src/i18n/it.json`, `src/viz/Viz.test.tsx`, `src/viz/size.test.ts`, `scripts/browser-check.mjs`.
+
+---
+
+### Not in step 5
+
+**Belongs to later steps**
+- Settings window and persistence of the interpreter choice (F42, which includes the F14 settings), session restore (F45), a "Preparing environment" status text while Run waits for the venv, a "Clear entry" action and a sidebar refresh after Save As: step 6.
+- Translated error text from interpreters and pip (integration#11, stable error codes): step 6.
+- Native checks that cannot run on this server: conda activation on Windows (`Library\bin` DLLs), `py -0p`, the WindowsApps alias, the macOS `/usr/bin/python3` installer prompt, the real AppImage mounted twice (TDD 9.3), E2E on Windows: step 7 matrix and step 8 native runners.
+- Route B for sections (a table read on demand) and a cell budget per snapshot, only if trace size needs them; N2 at 16 ms on reference hardware (the release check on Windows and macOS): step 8.
+- torch and other library objects with real libraries (torch was not run here; the claim that a tensor shows its type only comes from reading the code): step 8 verification.
+- Step 4 minors and candidates, as assigned in scout-candidates section 3 (the C2 multi-line prompt, the N6 traceback placement and the E1 last-step bar of the step 4 fix lane are now S7, S9 and S13). Step 6: limit validation, locale of counts, the Italian plural badge, the E4 notice. Step 7: rustfmt drift, the cfg-gated `Running` dead code, bundle targets, e2e scratch left on SIGINT. Step 8: timing-based tests and weak assertions, `get_calls` and `get_problems` paging, the `Run::end` read guard, stale `pressed`, right or middle click jumps, a trace tab next to a file tab of the same file, no tab for a file not yet in `run.files`.
+- Saving over another user's writable file in a sticky folder (EPERM at the rename, P2 candidate): step 8; not an ordinary student case, and the save fails with an error, it loses nothing.
+- Doc pass: known-issues "No UI code reads `exceptions.traceback`" (false since the Problems panel), the "F8/Shift+F8 exact targets" and "raw_output decoding across 8 KB" test gaps, the "tests skip as root" wording: step 8.
+
+**Accepted, no work (Q15, Q17)**
+- Index and column names, MultiIndex labels, `Period`, ndarray subclasses, `pd.Index` and `pd.Timestamp` cards, numpy scalars as separate cards, `"nan"` versus NaN, DataFrame head only: known-issues entries written by V4.
+- The working directory of a project run is the project root.
+
+**Not in the PRD**
+- Uninstall, upgrade or reset of the Stepscope environment; installing into a user's own environment; the tail of a DataFrame.
+
+### Source items (from the reviews, merged into the list above)
+
 - **tracer#7** (major, `tracer/stepscope_tracer/viewers.py:117-129; docs/PRD.md:87`)
   - Problem: The trace cannot support NumPy section navigation (F27): it permanently omits every section except the first. Empty leading axes can also discard the whole array view.
   - Evidence: `np.arange(24).reshape(2, 3, 4)` recorded only values 0-11 and a `sliceable` flag; there is no section data to retrieve from the finished trace. `np.empty((0, 2, 3))` became type-only opaque because the viewer indexed the empty axis at zero.
@@ -638,6 +1335,32 @@ In run 2716a813 the reviewers saw only the uncommitted diff, often empty because
   - Problem: An interrupted first-run venv may be treated as initialized forever without pip. Plain tracing can still work, but the advertised package workflow will not recover on retry.
   - Evidence: A targeted Rust test built the partial state with bundled `python -m venv --without-pip`. Real `pyenv::ensure` returned success, while the returned interpreter reported `No module named pip`.
   - Fix: Write a readiness marker only after venv creation and a pip check succeed. When it is absent, repair with `ensurepip` or finish initialization without deleting installed packages.
+
+**Sol verification of step 4 (evidence: /root/.cache/stepscope-work/sol4/sol4-summary.md)**
+- Major 1, pause lost at the limit: `tracer.py:767-779`, `controller.ts:414-427`, `runIo.ts:43-51` (S1).
+- Major 2, Undo lost and untouched files rewritten: `Editor.tsx:232-262`, `controller.ts:471-479` (S2).
+- Major 3, stale .pyc runs: `run.py:43-45,101-103`, `tracer.py:373-385` (S3).
+- Major 4, trace shown on a newer revision: `store.ts:141-148`, `Editor.tsx:83-119,185-208`, `controller.ts:663-670` (S4).
+- Major 5, first prompt not focused: `controller.ts:421-424`, `InputField.tsx:15-21,64-67` (S5).
+- Major 6, input row hidden at 1000x640: `App.tsx:127-130`, `InputField.tsx:42-59` (S6).
+- Major 7, multi-line menu truncated: `InputField.tsx:43-47`, `Console.tsx:18-20` (S7).
+- Major 8, `yield from` and `await` as problems: `tracer.py:547-578` (S8).
+- Major 9, traceback below the list: `Problems.tsx:92-105,130-149` (S9).
+- Major 10, keyboard target lost on page load: `CallTree.tsx:31-39,61,148-164` (S10).
+- Major 11, deep reveal offscreen: `CallTree.tsx:79-85,190-201` (S11).
+- Major 12, caught and uncaught on one line: `Editor.tsx:173-189,211-225` (S12).
+- Major 13, final bar under the cursor: `draw.ts:74-80,95-100` (S13).
+- Minor 1, uncaught before done: `trace.rs:343-363`, `runner.rs:185-195`, `Timeline.tsx:94-109`, `draw.ts:62-80` (S14).
+- Minor 2, Esc during pinned reopen: `controller.ts:484-505` (S15).
+- Minor 3, late reply steals focus: `InputField.tsx:15-29` (S16).
+- Minor 4, filesystem-root project: `tracer.py:360-371` (F4; S17 is not used).
+- Minor 5, `except*` remainder origin: `tracer.py:627-640,811-827` (S18).
+- Minor 6, same line in two files: `Editor.tsx:186-189` (S19).
+- Minor 7, Problems DOM unbounded: `Problems.tsx:78-83,103-129` (S20).
+- Minor 8, "running" after Stop: `CallTree.tsx:241-244` (S21).
+- Minor 9, module not opened on first child: `CallTree.tsx:71-77` (S22).
+- Minor 10, no step on hover: `CallTree.tsx:213-247` (S23).
+- Minor 11, E2E with a non-standard CARGO_TARGET_DIR: `e2e/run.mjs:69-79`, `wdio.conf.mjs:31`, `lib.rs:321-326` (S24).
 
 ## Step 6 (settings, i18n)
 
