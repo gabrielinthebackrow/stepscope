@@ -5,9 +5,9 @@ import type * as Monaco from "monaco-editor";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "@/i18n";
 import "@/monaco";
-import { resetApp } from "@/test-support";
+import { resetApp, startFixtureRun } from "@/test-support";
 import { useApp, type RunInfo } from "@/store";
-import { activateTab, newTab, requestQuit } from "@/controller";
+import { activateTab, goTo, newTab, requestQuit } from "@/controller";
 import { EditorPane } from "./Editor";
 
 beforeAll(() => {
@@ -134,5 +134,34 @@ describe("a programmatic text update belongs to no tab (review frontend#1, criti
     await vi.waitFor(() => expect(textOf(blank)).toBe("z = 0"));
     expect(dirty()).toEqual([blank]);
     expect(textOf("t1")).toBe(A);
+  });
+});
+
+describe("a caught and an uncaught exception on one line look different (review sol4 major 12, Q10)", () => {
+  // Monaco keeps its models across tests: start each one without the models of the others.
+  beforeEach(async () => {
+    for (const model of ((await loader.init()) as typeof Monaco).editor.getModels()) model.dispose();
+  });
+
+  test("the caught step shows the dashed underline alone, the uncaught origin comes back when the step changes", async () => {
+    await startFixtureRun("exception"); // line 2 raises twice: step 7 (caught) and step 15 (uncaught, the origin of the run's error)
+    render(<EditorPane />);
+    const monaco: typeof Monaco = await loader.init();
+    await vi.waitFor(() => expect(monaco.editor.getModels().length).toBe(1));
+    const model = monaco.editor.getModels()[0] as Monaco.editor.ITextModel;
+    const errors = (): number[] => monaco.editor.getModelMarkers({ resource: model.uri, owner: "stepscope" }).map((m) => m.startLineNumber).sort();
+    const dashed = (): number[] =>
+      model.getAllDecorations().filter((d) => d.options.inlineClassName === "exception-caught").map((d) => d.range.startLineNumber).sort();
+    await vi.waitFor(() => expect(errors()).toEqual([2]));
+    expect(dashed()).toEqual([]);
+    await act(() => goTo(7)); // caught, on the line of the uncaught origin
+    await vi.waitFor(() => expect(dashed()).toEqual([2]));
+    expect(errors()).toEqual([]);
+    await act(() => goTo(9)); // the same exception passing through line 6: each marker on its own line
+    await vi.waitFor(() => expect(dashed()).toEqual([6]));
+    expect(errors()).toEqual([2]);
+    await act(() => goTo(15)); // uncaught
+    await vi.waitFor(() => expect(dashed()).toEqual([]));
+    expect(errors()).toEqual([2]);
   });
 });
