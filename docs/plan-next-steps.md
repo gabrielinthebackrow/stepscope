@@ -1861,3 +1861,17 @@ Minor findings:
 - S23: the expand/collapse chevron inside a call row has no title of its own, so hovering it shows "Step N" too.
 - Lint: `src/panels/Problems.tsx:70` has an unused `eslint-disable` directive (`react-hooks/exhaustive-deps`), a warning that does not fail the gate. It was present before S20's edits (at line 63); remove it to keep lint clean.
 - Gate: the two N2 timing checks of `browser-check` (3,000-object list, 30 x 40 grid) fail intermittently when the machine is loaded (load average above about 25); they failed with and without the S11, S22 and S23 changes. See lane 8 above.
+
+## Step 5 lane 7 interpreter detection and E2E: status and candidates
+
+Closed: X1 (`e2e/numpy-venv.spec.mjs`, numpy and pandas from a user venv chosen in the UI, with the negative control; one sentence added to TDD 8). The gate passes with `STEPSCOPE_N2_SCALE=2`.
+
+Parked: U3 (the selector lists the detected interpreters), on `wip/step5-lane7-U3`, requirement conflict.
+- CONFLICT: the gate fails only on the N2 timing checks of `npm run browser-check` (3,000-object list, 621-object retargeted arrow, 30 x 40 grid; 16 ms budget), not on U3. The shared 16-thread host had a load average of 12 to 27, and 1 to 4 of those checks failed per run. A run without U3's changes failed 2 of the same checks, but it is not certain that run really excluded them: another lane's stash pop took the stash while it ran. U3 touches only `InterpreterSelect.tsx`, `interpreters.ts`, the two i18n files and the test file, none on the stepping or rendering path. No code fix exists short of loosening the PRD N2 budget. Proposed option: keep `STEPSCOPE_N2_SCALE=2` in the gate shell (approved for step 5 at line 658 and in `docs/workflows/step5.js` line 16). With it the full gate passes (35 files, 907 tests, e2e 4 of 4). The default 16 ms check still needs one run at scale 1 on an idle server at the end of step 5.
+
+Minor findings:
+- X1: `e2e/numpy-venv.spec.mjs:97` picks the Stepscope entry by its visible text `selectByVisibleText("Stepscope (Python 3.13)")`. U3 makes that label take its version from `list_interpreters`, so the spec would break when U3 lands. Select by the empty value (`selectByAttribute("value", "")`) instead; line 98 already asserts it.
+- X1: `sh()` (`e2e/numpy-venv.spec.mjs:37-41`) gives each `uv` command its own 240 s timeout. `spawnSync` blocks the event loop, so mocha's 300 s budget for `before` cannot fire, and the two commands together can take up to 480 s. A command killed by a signal is reported as `status null`. The TDD sentence does not say that `uv pip install numpy pandas` needs network access or a warm uv cache. This matters only on a slow or offline machine.
+
+Candidates:
+- None.
