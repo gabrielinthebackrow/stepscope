@@ -1861,3 +1861,16 @@ Minor findings:
 - S23: the expand/collapse chevron inside a call row has no title of its own, so hovering it shows "Step N" too.
 - Lint: `src/panels/Problems.tsx:70` has an unused `eslint-disable` directive (`react-hooks/exhaustive-deps`), a warning that does not fail the gate. It was present before S20's edits (at line 63); remove it to keep lint clean.
 - Gate: the two N2 timing checks of `browser-check` (3,000-object list, 30 x 40 grid) fail intermittently when the machine is loaded (load average above about 25); they failed with and without the S11, S22 and S23 changes. See lane 8 above.
+
+## Step 5 lane 9 frontend viz cards: status and candidates
+
+Closed: W1 (an ndarray of 3 or more dimensions compares its preview with the last two axes, in the cut note and in the estimate), W2 (Previous/Next section control, per-oid index in `Viz` cleared on a new run, estimate over every stored section). All points closed.
+
+Minor findings:
+
+- W1 test: `size.test.ts` '(2, 3, 4) counts the control row and no cut note' also passes on the old code (a 3x4 preview was not cut by the old `shape[0]`/`shape[1]` comparison), so it only guards against a false cut note. A case that fails before the fix is `(5, 2, 3)` with a 2x3 preview (old: cut, new: none). The `(100, 60, 30)` size test and the three `Viz.test.tsx` W1 tests do fail before the fix.
+- W2: the control row is hidden only when `sectionTotal(shape) === 0` (`objects.tsx` `Ndarray`, `size.ts` estimate). `(2, 0, 3)` and `(2, 3, 0)` still show "1 of 2" over an empty grid, as the tracer stores empty sections for them; only `(0, 2, 3)` hides the row.
+- W2: browser-check section 17 'clicking Next moves no card and changes no card size' holds only because its sections have the same width. The drawn width of a card follows the section it shows while its slot stays the same (Chromium probe: `(2, 3, 4)` 117 px then 119 px after Next; `(12, 2, 2)` with one wide section 120 to 131 px; `(1000, 1, 1)` 129 to 139 px). No card moves or overlaps (the estimate is at least 300 px wide and counts the widest section, Q12 and F34 hold), but the check name claims more than the code guarantees, and no test uses sections of different widths. The jsdom test of the same point compares the slot style, which comes from `estimate()` and cannot change with the section, so only the Chromium check shows the card stays in place.
+- W2: browser-check section 17 (four 50 x 20 arrays, one changing per step) measured p95 17.4 ms (scale 3 run) and 26.2 ms (reviewer, scale 2, load about 12). It passes at the VPS budgets but would not meet 16 ms on this host; check it with the other N2 budgets on reference hardware (Step 8).
+- Lint: `src/panels/Problems.tsx:70` has an unused `eslint-disable` directive (warning only, not from this lane).
+- Gate: the N2 timing checks of `browser-check` fail on this loaded host at scale 1 with or without these changes; the gate was run with `STEPSCOPE_N2_SCALE=3` (the reviewer also ran it at 2: passes, worst p95 25.8 ms on the 30 x 40 grid).
