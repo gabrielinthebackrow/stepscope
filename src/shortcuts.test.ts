@@ -86,6 +86,15 @@ describe("focusContext", () => {
     expect(focusContext(tab)).toBe("tab");
     for (const k of ["ArrowRight", "ArrowLeft", "Home", "End"]) expect(resolveShortcut(key(k), "tab")).toBeNull();
     expect(resolveShortcut(key("Escape"), "tab")).toBe("stop");
+    const tree = document.createElement("div");
+    tree.setAttribute("role", "tree");
+    expect(focusContext(tree)).toBe("tree");
+    const expander = document.createElement("button");
+    tree.append(expander);
+    expect(focusContext(expander)).toBe("tree");
+    for (const k of ["ArrowRight", "ArrowLeft", "Home", "End"]) expect(resolveShortcut(key(k), "tree")).toBeNull();
+    expect(resolveShortcut({ ...key("ArrowRight"), altKey: true }, "tree")).toBe("stepOver");
+    expect(resolveShortcut(key("Escape"), "tree")).toBe("stop");
     expect(focusContext(document.createElement("div"))).toBe("other");
     expect(focusContext(null)).toBe("other");
   });

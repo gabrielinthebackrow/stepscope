@@ -15,6 +15,8 @@
 //   11. after a jump between steps that are equal, the arrow of a reference starts at its dot (D5).
 //   12. the step counter does not change the scale of the timeline while seeking (review frontend#8).
 //   13. a step reached while the Console tab is hidden (display: none) is followed when the tab is shown again (N0).
+//   14. the call tree of 20,000 children keeps a bounded DOM, shows rows inside its panel, and a scroll to the end
+//       loads and shows the last one (N2 of the plan).
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -566,6 +568,54 @@ try {
     });
     console.log(`     console shown after a step reached while hidden: last line ${m.last}, scrollTop ${m.top} of ${m.height}`);
     check(m.last === "line 599" && m.visible, "the Console follows the output of a step reached while its tab was hidden");
+    await page.close();
+  }
+
+  // 3d. The call tree is virtualized over a real layout: 20,000 children of the module call give a bounded DOM, the rows
+  // are inside the panel, and the page under the scroll position is loaded and shown.
+  {
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    page.on("pageerror", (e) => console.log("page error:", e.message));
+    await page.route(/\/assets\/recursion-[^/]*\.js$/, (route) => {
+      const original = new URL(route.request().url()).pathname;
+      route.fulfill({
+        contentType: "text/javascript",
+        body: `import fx from "${original}?original";
+          const kids = Array.from({ length: 20000 }, (_, i) => ({ id: 1000 + i, parent: 1, func: "child" + i, file_id: 0, line: 1, start_step: 1, end_step: 2, ret: "None" }));
+          export default { ...fx, calls: [fx.calls[0], ...kids] };`,
+      });
+    });
+    await page.goto(`${served.url}/?fixture=recursion`);
+    await page.getByRole("button", { name: /^Run/ }).first().click();
+    await page.waitForFunction(() => document.querySelector('[aria-label="Timeline"]') !== null);
+    await page.getByRole("tab", { name: "Call tree" }).click();
+    await page.waitForFunction(() => document.querySelectorAll('[role="treeitem"]').length > 3, null, { timeout: 15000 });
+    const rows = () =>
+      page.evaluate(() => {
+        const box = document.querySelector('[role="tree"]').getBoundingClientRect();
+        const items = [...document.querySelectorAll('[role="treeitem"]')];
+        const inside = items.filter((r) => {
+          const b = r.getBoundingClientRect();
+          return b.height > 0 && b.bottom > box.top && b.top < box.bottom;
+        });
+        return { n: items.length, inside: inside.length, scrollHeight: document.querySelector('[role="tree"]').scrollHeight, text: items.map((r) => r.textContent).join("|") };
+      });
+    const first = await rows();
+    console.log(`     call tree of 20,001 rows: ${first.n} rows in the DOM, ${first.inside} in view, scrollHeight ${first.scrollHeight} px`);
+    check(first.n > 3 && first.n < 100 && first.inside > 3, "the call tree shows rows inside its panel with a bounded DOM");
+    check(first.text.includes("child0"), "the call tree shows the first child of the module call");
+    // A click on the chevron leaves the focus on the button: the arrows are still the tree's, not the timeline's.
+    // The current step only: the total still grows while the run streams in.
+    const counter = async () => (await page.locator('[title^="Go to step"]').textContent()).split(" / ")[0];
+    const stepBefore = await counter();
+    await page.getByRole("treeitem").first().getByRole("button", { name: "Collapse" }).click();
+    await page.keyboard.press("ArrowRight");
+    await page.waitForFunction(() => document.querySelectorAll('[role="treeitem"]').length > 3);
+    check((await counter()) === stepBefore, `ArrowRight after a click on the chevron expands the tree and leaves the timeline at step ${stepBefore}`);
+    await page.evaluate(() => { const t = document.querySelector('[role="tree"]'); t.scrollTop = t.scrollHeight; });
+    await page.waitForFunction(() => [...document.querySelectorAll('[role="treeitem"]')].some((r) => r.textContent.includes("child19999")), null, { timeout: 15000 }).catch(() => undefined);
+    const last = await rows();
+    check(last.text.includes("child19999") && last.n < 100, "a scroll to the end of the call tree loads and shows the last child, with a bounded DOM");
     await page.close();
   }
 

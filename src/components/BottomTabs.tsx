@@ -2,6 +2,7 @@
 // inactive, so the Console keeps its page cache and scroll position.
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { CallTree } from "@/panels/CallTree";
 import { Console } from "@/panels/Console";
 import { BOTTOM_TABS, useApp, type BottomTab } from "@/store";
 import { cn } from "@/lib/utils";
@@ -53,7 +54,7 @@ export function BottomTabs() {
       </div>
       <div className="min-h-0 flex-1">
         {panel("console", <Console />)}
-        {panel("callTree", <p className="px-3 py-2 text-[12px] text-muted">{t("callTree.placeholder")}</p>)}
+        {panel("callTree", <CallTree />)}
         {panel("problems", <p className="px-3 py-2 text-[12px] text-muted">{t("problems.placeholder")}</p>)}
       </div>
     </section>

@@ -23,8 +23,8 @@ export interface KeyInfo {
   shiftKey: boolean;
 }
 
-/** Where the focus is: Monaco, another text field, a tab of the bottom strip (it owns the arrows), a button, or elsewhere. */
-export type FocusContext = "editor" | "input" | "tab" | "button" | "other";
+/** Where the focus is: Monaco, another text field, a tab of the bottom strip or the call tree (they own the arrows), a button, or elsewhere. */
+export type FocusContext = "editor" | "input" | "tab" | "tree" | "button" | "other";
 
 export function focusContext(target: EventTarget | null): FocusContext {
   if (!(target instanceof HTMLElement)) return "other";
@@ -32,6 +32,8 @@ export function focusContext(target: EventTarget | null): FocusContext {
   if (target.classList.contains("inputarea") || target.classList.contains("native-edit-context")) return "editor";
   if (target.closest(".monaco-editor") || target.isContentEditable) return "input";
   if (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return "input";
+  // Also the expander button inside the tree: a click on it focuses the button, and the keys are still the tree's.
+  if (target.closest('[role="tree"]')) return "tree";
   if (target.tagName !== "BUTTON") return "other";
   return target.getAttribute("role") === "tab" ? "tab" : "button";
 }
@@ -49,8 +51,8 @@ export function resolveShortcut(e: KeyInfo, focus: FocusContext): ShortcutAction
   if (mod || e.altKey || e.shiftKey) return null;
   if (e.key === "Escape") return focus === "input" ? null : "stop";
   if (focus === "editor" || focus === "input") return null;
-  // The arrows, Home and End move between the tabs of the strip that has the focus, not along the timeline.
-  if (focus === "tab" && ["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return null;
+  // The arrows, Home and End move between the tabs of the strip, or the rows of the tree, that has the focus, not along the timeline.
+  if ((focus === "tab" || focus === "tree") && ["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return null;
   switch (e.key) {
     case "ArrowRight":
       return "stepForward";

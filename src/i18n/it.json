@@ -95,7 +95,13 @@
   },
   "callTree": {
     "title": "Albero delle chiamate",
-    "placeholder": "L'albero delle chiamate appare qui."
+    "placeholder": "L'albero delle chiamate appare qui.",
+    "line": "riga {{n}}",
+    "running": "in esecuzione",
+    "raised": "eccezione",
+    "loading": "Caricamento...",
+    "expand": "Espandi",
+    "collapse": "Comprimi"
   },
   "problems": {
     "title": "Problemi",

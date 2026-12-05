@@ -95,7 +95,13 @@
   },
   "callTree": {
     "title": "Call tree",
-    "placeholder": "The call tree appears here."
+    "placeholder": "The call tree appears here.",
+    "line": "line {{n}}",
+    "running": "running",
+    "raised": "raised",
+    "loading": "Loading...",
+    "expand": "Expand",
+    "collapse": "Collapse"
   },
   "problems": {
     "title": "Problems",

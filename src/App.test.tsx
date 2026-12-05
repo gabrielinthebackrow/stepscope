@@ -821,6 +821,41 @@ describe("bottom tab strip (N0)", () => {
     expect(useApp.getState().bottomTab).toBe("console"); // right, left, End to Problems, Home back to Console
   });
 
+  test("the arrows on the focused call tree move its rows, not the timeline", async () => {
+    await startFixtureRun("recursion");
+    render(<App />);
+    fireEvent.click(tab("Call tree"));
+    const tree = await screen.findByRole("tree");
+    tree.focus();
+    const before = useApp.getState().cur;
+    for (const key of ["ArrowRight", "End"]) {
+      await act(async () => fireEvent.keyDown(tree, { key }));
+      await act(async () => undefined);
+      expect(useApp.getState().cur).toBe(before);
+    }
+  });
+
+  test("the arrows on a focused expander of the call tree do not move the timeline either", async () => {
+    // jsdom has no layout: a 240px viewport gives the tree its rows.
+    const saved = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight");
+    Object.defineProperty(Element.prototype, "clientHeight", { configurable: true, get: (): number => 240 });
+    try {
+      await startFixtureRun("recursion");
+      render(<App />);
+      fireEvent.click(tab("Call tree"));
+      const expander = await screen.findByRole("button", { name: "Expand" });
+      expander.focus(); // a click on the chevron leaves the focus on it, not on the tree
+      const before = useApp.getState().cur;
+      for (const key of ["ArrowRight", "End"]) {
+        await act(async () => fireEvent.keyDown(document.activeElement as Element, { key }));
+        await act(async () => undefined);
+        expect(useApp.getState().cur).toBe(before);
+      }
+    } finally {
+      if (saved) Object.defineProperty(Element.prototype, "clientHeight", saved);
+    }
+  });
+
   test("Alt+ArrowRight on a focused tab steps over and leaves the selected tab alone", async () => {
     await startFixtureRun("recursion");
     render(<App />);
