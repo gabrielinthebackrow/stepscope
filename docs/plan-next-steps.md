@@ -1756,3 +1756,20 @@ Candidates (outside the list):
 - P2: the fallback runs only when creating the temp file fails (`atomic_write.rs:78-82`). A writable file of another user in a sticky folder (e.g. 0666 in /tmp) fails at `fs::rename` with EPERM, though an in-place write would work. Fall back to `write_in_place` on that error.
 - E5: `onMouseDown`/`onMouseUp` (`Editor.tsx:286-308`) ignore the mouse button, so a right or middle click on code with no selection jumps. Check `e.event.leftButton`.
 - E1: the uncaught bar is hidden when the cursor is on the last step: the last bucket shows 1 px (`draw.ts:76-78`) and the cursor line and knob (`draw.ts:95-100`) cover it. Clamp the bar inside the canvas and draw the cursor so it does not cover a strip mark.
+
+## Step 5 lane 5 call tree and Problems: status and candidates
+
+Closed: S9, S20, S10, S22, S21, S23, S11. All points closed.
+
+Minor findings:
+
+- S9: the browser-check section 3e (`scripts/browser-check.mjs`) does not test the acceptance as written. It uses a 3,000-line traceback and only checks that the top of `<pre data-traceback>` starts inside the detail area. With the fixture's real 6-line traceback at 1280x800 only the first line and a half are visible (pre y 702-822, panel ends at 731); `IndexError: ...` needs a scroll inside the detail. At the default bottom panel height (26%, `App.tsx:128`, about 146 px) no split shows Copy plus 6 lines plus the selected row. Record the reading "the start of the traceback is visible without scrolling", or ask whether the detail should get more of the panel.
+- S9 regression from the split: clicking one of the lower visible rows when nothing is selected mounts `problems-detail` (`max-h-[45%] shrink-0`), which shrinks the list from below and hides the row just clicked (1280x800: row at top 702, list ends at 666). Scroll the selected row into view after the detail mounts (`scrollIntoView({ block: "nearest" })`) or reserve the height. Untested.
+- S9: the section 3e log prints `${m.rows} rows loaded` (`scripts/browser-check.mjs:667,670`), but `rows` now counts mounted rows ("10 rows loaded" with 1,200 loaded). Reword to "rows mounted".
+- S20: a live `get_problems` reply sent before `done` is still applied if it arrives before the `done` reply (`Problems.tsx:52`, `mine < applied.current`). It renders with `status === "done"`, so a group with `caught=false` shows "uncaught" and `problemCount` counts it until the `done` reply corrects both (700 ms replies, `done` at 300 ms: count 1 at 750 ms, 0 at 1150 ms). Needs a slow `get_problems` at the end of the run. Fix: record the request number that `done` starts and drop lower ones.
+- S20: the test 'a reply to an older request that arrives after a newer one is dropped' also passes on the old code (it only guards against a regression); the other two S20 tests fail without the fix.
+- S11: the "Loading..." placeholder row of an unloaded page gets the capped padding but no depth number (the number is drawn only for call rows). Q19 asks for the real depth on any row deeper than the cap. Brief and cosmetic.
+- S22: the module row has no chevron while it has 0 children (`CallTree.tsx:216-224`), so it cannot be collapsed before its first child arrives.
+- S23: the expand/collapse chevron inside a call row has no title of its own, so hovering it shows "Step N" too.
+- Lint: `src/panels/Problems.tsx:70` has an unused `eslint-disable` directive (`react-hooks/exhaustive-deps`), a warning that does not fail the gate. It was present before S20's edits (at line 63); remove it to keep lint clean.
+- Gate: the two N2 timing checks of `browser-check` (3,000-object list, 30 x 40 grid) fail intermittently when the machine is loaded (load average above about 25); they failed with and without the S11, S22 and S23 changes. See lane 8 above.
