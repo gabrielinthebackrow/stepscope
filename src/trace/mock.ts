@@ -242,6 +242,7 @@ export function createMockBackend(): Backend {
     get_traceback: async ({ runId, origin }) => current(runId).getTraceback(origin),
     get_files: async ({ runId }) => current(runId).getFiles(),
     get_app_interpreter: async () => "/usr/bin/python3",
+    list_interpreters: async () => [{ path: "/usr/bin/python3", version: [3, 13, 0], source: "app" }],
     list_project_files: () => Promise.reject("list_project_files is not available in the dev mock"),
     write_text_file_atomic: () => Promise.reject("write_text_file_atomic is not available in the dev mock"),
   };

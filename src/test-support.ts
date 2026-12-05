@@ -45,6 +45,7 @@ export function backendFor(name: string, readable?: number): Backend {
     get_traceback: (a: Commands["get_traceback"]["args"]) => trace.getTraceback(a.origin),
     get_files: () => trace.getFiles(),
     get_app_interpreter: () => "/app/python",
+    list_interpreters: () => [{ path: "/app/python", version: [3, 13, 0], source: "app" }],
     stop_run: () => null,
     cancel_start: () => null,
     close_run: () => null,

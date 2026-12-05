@@ -289,6 +289,14 @@ export interface ProjectFiles {
   truncated: boolean;
 }
 
+/** An interpreter that `list_interpreters` offers. `path` is as found (absolute, not resolved to a base Python). */
+export interface Interpreter {
+  path: string;
+  /** `[major, minor, micro]`. */
+  version: [number, number, number];
+  source: "app" | "path" | "project" | "conda" | "py";
+}
+
 export interface CallStep {
   id: number;
   /** 0 for the root call. */
@@ -469,6 +477,8 @@ export interface Commands {
   get_files: { args: { runId: RunId }; result: TraceFile[] };
   /** Absolute path of the app environment's Python: the default `RunConfig.interpreter`. */
   get_app_interpreter: { args: Record<never, never>; result: string };
+  /** Pythons 3.9 or newer to run with, probed (5 s each, in parallel): the app environment first (listed while it is still being prepared), then `python3` and `python` in the PATH folders, `py -0p` (Windows), `<root>/.venv` and `<root>/venv`, and the conda environments. One entry per `(sys.prefix, version)`, the first kept. `root` is the absolute project folder, or `null`. */
+  list_interpreters: { args: { root: string | null }; result: Interpreter[] };
   /** The `.py` files under the absolute folder `root`, as sorted relative paths with `/`. Skips `.venv`, `venv`, `env`, `site-packages`, `__pycache__`, `.git` and `node_modules`; at most 5000 (`truncated`). */
   list_project_files: { args: { root: string }; result: ProjectFiles };
   /** Replaces the file at the absolute `path` with `text` whole or not at all: a failed save leaves the old file. */
@@ -476,4 +486,4 @@ export interface Commands {
 }
 
 /** Reserved names, not implemented yet. Shapes are defined when the feature lands. */
-export type ReservedCommand = "list_interpreters" | "pip_list" | "pip_install";
+export type ReservedCommand = "pip_list" | "pip_install";

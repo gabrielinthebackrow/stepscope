@@ -567,6 +567,11 @@ impl Runner {
         &self.app_python
     }
 
+    /// Python of the bundle, which the app environment is made from.
+    pub fn bundled_python(&self) -> &Path {
+        &self.bundled_python
+    }
+
     /// Creates the app environment unless it exists. Run at startup, so the first `start`
     /// does not wait for it.
     pub async fn ensure_env(&self) -> Res<()> {

@@ -89,9 +89,21 @@ fn python_command(python: &Path, args: &[&str]) -> Command {
     cmd
 }
 
-/// Runs `cmd`; an error carries `what` and the stderr of the process when it fails.
-async fn run_checked(mut cmd: Command, what: &str) -> Res<std::process::Output> {
-    let out = cmd.output().await.map_err(|e| format!("cannot {what}: {e}"))?;
+/// Runs `python args`; an error carries `what` and the stderr of the process when it fails.
+/// Starting an interpreter that was just copied can fail with "text file busy": another thread
+/// forked while the copy held the file open for writing, and the child keeps that descriptor
+/// until it runs its own program. It goes away in milliseconds, so the start is tried again.
+async fn run_checked(python: &Path, args: &[&str], what: &str) -> Res<std::process::Output> {
+    let mut busy = 0;
+    let out = loop {
+        match python_command(python, args).output().await {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && busy < 100 => {
+                busy += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            other => break other.map_err(|e| format!("cannot {what}: {e}"))?,
+        }
+    };
     if out.status.success() {
         return Ok(out);
     }
@@ -152,7 +164,7 @@ fn copy_bundle(src: &Path, dst: &Path) -> std::io::Result<()> {
 /// version comes from the bundled Python itself.
 async fn runtime_dir(bundled: &Path, data: &Path) -> Res<PathBuf> {
     let version = ["-c", "import sys; print('%d.%d.%d' % sys.version_info[:3])"];
-    let out = run_checked(python_command(bundled, &version), "probe the bundled Python").await?;
+    let out = run_checked(bundled, &version, "probe the bundled Python").await?;
     let version = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     if version.is_empty() {
         return Err("the bundled Python printed no version".into());
@@ -235,13 +247,13 @@ pub async fn ensure(bundled: &Path, data: &Path) -> Res<PathBuf> {
         }
         let env_arg = env.to_string_lossy();
         args.push(&env_arg);
-        run_checked(python_command(&stable, &args), "create the app environment").await?;
+        run_checked(&stable, &args, "create the app environment").await?;
     }
     let pip = ["-m", "pip", "--version"];
-    if run_checked(python_command(&python, &pip), "run pip").await.is_err() {
+    if run_checked(&python, &pip, "run pip").await.is_err() {
         let ensurepip = ["-m", "ensurepip", "--upgrade", "--default-pip"];
-        run_checked(python_command(&python, &ensurepip), "install pip").await?;
-        run_checked(python_command(&python, &pip), "run pip").await?;
+        run_checked(&python, &ensurepip, "install pip").await?;
+        run_checked(&python, &pip, "run pip").await?;
     }
     std::fs::write(&marker, "").map_err(|e| format!("cannot write {}: {e}", marker.display()))?;
     Ok(python)

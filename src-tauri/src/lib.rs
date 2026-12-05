@@ -33,6 +33,25 @@ async fn get_app_interpreter(runner: State<'_, Runner>) -> Res<String> {
     Ok(runner.app_python().to_string_lossy().into_owned())
 }
 
+/// The interpreters to offer (see `interpreters`): the app environment, PATH, the project's
+/// virtual environments and conda. `root` is the project folder, absolute, or null.
+#[tauri::command]
+async fn list_interpreters(
+    runner: State<'_, Runner>,
+    root: Option<String>,
+) -> Res<Vec<interpreters::Interpreter>> {
+    if root.as_deref().is_some_and(|r| !Path::new(r).is_absolute()) {
+        return Err("root must be an absolute path".into());
+    }
+    let found = interpreters::Discovery {
+        path_var: std::env::var_os("PATH").unwrap_or_default(),
+        root: root.map(PathBuf::from),
+        conda: std::env::var_os("CONDA_EXE").unwrap_or_else(|| "conda".into()),
+        py: cfg!(windows).then(|| "py".into()),
+    };
+    Ok(interpreters::discover(runner.app_python(), runner.bundled_python(), &found).await)
+}
+
 /// Saves a file whole or not at all (see `atomic_write`). The text is the new content of the file.
 //NOTE: unlike the fs plugin's write, this command is not limited to the plugin's scope: the window only loads the app's own pages.
 #[tauri::command]
@@ -269,6 +288,7 @@ fn route_quit<R: Runtime>(app: &AppHandle<R>, menu: &tauri::menu::Menu<R>) -> ta
 fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         get_app_interpreter,
+        list_interpreters,
         write_text_file_atomic,
         list_project_files,
         start_run,
@@ -552,7 +572,7 @@ mod tests {
             .filter(|l| l.starts_with("  ") && !l.starts_with("   "))
             .filter_map(|l| l.trim().split_once(": {").map(|(name, _)| name))
             .collect();
-        assert_eq!(names.len(), 20, "{names:?}");
+        assert_eq!(names.len(), 21, "{names:?}");
         let (_app, w, _rx) = build_app(None);
         for name in names {
             let err = call(&w, name, json!({})).err().map(|e| e.to_string());
@@ -768,6 +788,19 @@ mod tests {
         );
         let err = call(&w, "list_project_files", json!({"root": "relative"})).unwrap_err();
         assert!(err.as_str().unwrap().contains("not absolute"), "{err}");
+    }
+
+    #[test]
+    fn list_interpreters_answers_through_the_command_with_the_app_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_app, w, _rx) = build_app(Some(new_runner(dir.path())));
+        let list = call(&w, "list_interpreters", json!({"root": null})).unwrap();
+        let expected = pyenv::venv_python(&dir.path().join("env"));
+        assert_eq!(list[0]["path"], expected.to_string_lossy().as_ref());
+        assert_eq!(list[0]["source"], "app");
+        assert_eq!(list[0]["version"].as_array().unwrap().len(), 3);
+        let err = call(&w, "list_interpreters", json!({"root": "relative"})).unwrap_err();
+        assert!(err.as_str().unwrap().contains("absolute"), "{err}");
     }
 
     #[cfg(unix)]

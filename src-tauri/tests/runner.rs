@@ -1671,10 +1671,12 @@ fn marker_config(h: &Harness, marker: &Path) -> stepscope_lib::runner::RunConfig
 }
 
 /// Returns once `python -m venv` has started creating the app environment (its folder exists), which goes
-/// on for seconds (ensurepip): what follows lands inside the preparation, not after it.
+/// on for seconds (ensurepip): what follows lands inside the preparation, not after it. The folder
+/// appears only after the copy of the bundled Python to the runtime folder (about 110 MB), which
+/// takes longer when many tests run at once: wait up to 60 s.
 async fn wait_for_env_creation(h: &Harness) {
     let env = h.dir.path().join("env");
-    for _ in 0..600 {
+    for _ in 0..12_000 {
         if env.exists() {
             return;
         }
