@@ -2394,6 +2394,35 @@ describe("Run while it reopens the pinned file (S15)", () => {
     expect(useApp.getState().run).not.toBeNull();
   });
 
+  test("a pinned file that is gone is unpinned with an error that says so, and the next Run takes the active tab (F2)", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [util], activeId: "t1", project: { root: "/proj", entry: "/proj/main.py" } });
+    vi.mocked(readSourceFile)
+      .mockReset()
+      .mockImplementation(async (p) => (p === util.path ? util.text : Promise.reject(`failed to open file at path: ${p} with error: No such file or directory (os error 2)`)));
+    vi.mocked(startRun).mockClear();
+    await ctl.run();
+    expect(useApp.getState().error).toContain("/proj/main.py");
+    expect(useApp.getState().error).toContain("unpinned");
+    expect(useApp.getState().project).toEqual({ root: "/proj", entry: null });
+    expect(startRun).not.toHaveBeenCalled();
+    expect(useApp.getState().starting).toBeNull();
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/proj/util.py" });
+  });
+
+  test("Windows ERROR_PATH_NOT_FOUND (os error 3) unpins too, a permission error keeps the pin (F2)", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [util], activeId: "t1", project: { root: "/proj", entry: "/proj/main.py" } });
+    vi.mocked(readSourceFile).mockReset().mockRejectedValue("failed to open file at path: /proj/main.py with error: Permission denied (os error 13)");
+    await ctl.run();
+    expect(useApp.getState().error).toContain("Permission denied");
+    expect(useApp.getState().project?.entry).toBe("/proj/main.py");
+    vi.mocked(readSourceFile).mockReset().mockRejectedValue("failed to open file at path: /proj/main.py with error: The system cannot find the path specified. (os error 3)");
+    await ctl.run();
+    expect(useApp.getState().project?.entry).toBeNull();
+  });
+
   test("a pinned file that cannot be read reports the error and starts nothing", async () => {
     backendFor("recursion");
     useApp.setState({ tabs: [util], activeId: "t1", project: { root: "/proj", entry: "/proj/main.py" } });

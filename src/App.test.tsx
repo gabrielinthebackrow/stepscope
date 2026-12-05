@@ -1102,11 +1102,12 @@ describe("file tree sidebar (M2)", () => {
   test("Run with a pinned file that cannot be read reports it and runs nothing", async () => {
     files();
     useApp.setState({ project: { root: "/proj", entry: "/proj/gone.py" } });
-    vi.mocked(readSourceFile).mockRejectedValue("No such file or directory (os error 2)");
+    vi.mocked(readSourceFile).mockRejectedValue("Permission denied (os error 13)"); // a missing file unpins instead (F2, controller.test.tsx)
     render(<App />);
     await act(async () => run());
     expect(startRun).not.toHaveBeenCalled();
-    expect(await screen.findByRole("alert")).toHaveTextContent("No such file");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Permission denied");
+    expect(useApp.getState().project?.entry).toBe("/proj/gone.py");
   });
 
   test("a truncated list shows a notice, a complete one does not", async () => {

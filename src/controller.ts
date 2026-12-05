@@ -207,12 +207,15 @@ export async function openRecent(path: string): Promise<void> {
   }
 }
 
-/** The text of the file on disk, or null if it is missing (ENOENT, or ERROR_PATH_NOT_FOUND on Windows). Any other failure throws. */
+/** The read failed because the file is missing (ENOENT, or ERROR_PATH_NOT_FOUND on Windows). */
+const isMissing = (e: unknown): boolean => /\(os error [23]\)/.test(String(e));
+
+/** The text of the file on disk, or null if it is missing. Any other failure throws. */
 async function readDisk(path: string): Promise<string | null> {
   try {
     return await readSourceFile(path);
   } catch (e) {
-    if (/\(os error [23]\)/.test(String(e))) return null;
+    if (isMissing(e)) return null;
     throw e;
   }
 }
@@ -511,7 +514,9 @@ export async function run(): Promise<void> {
     } catch (e) {
       if (live()) {
         set({ starting: null });
-        report(e);
+        // A pinned file that is gone would fail every Run: it is unpinned, and the next Run takes the active tab (Q12).
+        if (isMissing(e)) set((st) => (st.project?.entry === reopen ? { project: { ...st.project, entry: null } } : st));
+        report(isMissing(e) ? i18n.t("errors.entryGone", { path: reopen }) : e);
       }
       return;
     }
