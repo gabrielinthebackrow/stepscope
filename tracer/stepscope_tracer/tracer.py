@@ -650,13 +650,28 @@ class Tracer:
             rows, exc, depth = item
             if depth < len(self.stack):
                 remaining.append(item)
-            elif exc is not None and exc is propagating and not kept:
+            elif exc is not None and not kept and (exc is propagating or self._leftover_of(exc, propagating)):
                 kept = rows
             else:
                 self._mark(rows, 1)
         self.chain = remaining
         self.chain_top = max((item[2] for item in remaining), default=0)
         return kept
+
+    def _leftover_of(self, pending, exc):
+        """Whether exc is what `except*` left of the group pending: a new group of the same child objects
+        (only the unhandled ones), whose traceback continues the one of pending."""
+        a, b = self._group(pending), self._group(exc) if exc is not None else None
+        if a is None or b is None or not b[1]:
+            return False
+        tb = EXC_TRACEBACK.__get__(pending)
+        ids = {id(c) for c in a[1]}
+        if tb is None or not all(id(c) in ids for c in b[1]):
+            return False
+        t = EXC_TRACEBACK.__get__(exc)
+        while t is not None and t is not tb:
+            t = t.tb_next
+        return t is tb
 
     def _message(self, exc):
         """str(exc) without user code: the builtin __str__ only when the arguments are plain values."""

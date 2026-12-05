@@ -726,3 +726,42 @@ def test_a_stop_iteration_raised_by_the_program_is_still_recorded(trace_run):
             pass
     """)
     assert outcomes(r.trace()) == {"StopIteration": [1]}
+
+
+# except* is a syntax error before 3.11: the program stays in a string, which is not parsed there.
+LEFTOVER = """
+    try:
+        raise ExceptionGroup("two", [ValueError("a"), TypeError("b")])
+    except* ValueError:
+        pass
+"""
+RERAISED_ANEW = """
+    try:
+        raise ExceptionGroup("two", [ValueError("a"), TypeError("b")])
+    except* ValueError:
+        raise ExceptionGroup("fresh", [KeyError("k")])
+"""
+
+
+@needs_groups
+def test_what_is_left_of_a_group_after_except_star_keeps_the_origin_of_the_raise(trace_run):
+    r = trace_run(LEFTOVER)
+    t = r.trace()
+    assert r.done["status"] == "exception", r.stderr
+    rows = t.exceptions()
+    first, last = rows[0], rows[-1]
+    assert first["step"] == t.steps_at(2, "exception")[0]
+    assert last["origin"] == first["step"] and last["caught"] == 0
+    assert "TypeError: b" in last["traceback"] and "ValueError: a" not in last["traceback"]
+
+
+@needs_groups
+def test_a_group_raised_anew_in_an_except_star_handler_has_its_own_origin(trace_run):
+    r = trace_run(RERAISED_ANEW)
+    t = r.trace()
+    assert r.done["status"] == "exception", r.stderr
+    rows = t.exceptions()
+    fresh = [e for e in rows if "fresh" in e["message"]]
+    assert fresh and all(e["origin"] == fresh[0]["step"] for e in fresh)
+    assert fresh[0]["origin"] != rows[0]["step"]
+    assert rows[-1]["caught"] == 0 and rows[-1]["origin"] != rows[0]["step"]
