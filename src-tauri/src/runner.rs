@@ -15,7 +15,7 @@ use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
-use crate::{interpreters, pyenv};
+use crate::{interpreters, packages, pyenv};
 use crate::trace::{self, Res, SourceLine, TimelineCache};
 use crate::tree::{process_alive, Tree, TAG_VAR};
 
@@ -578,6 +578,13 @@ impl Runner {
         let _guard = self.env_lock.lock().await;
         pyenv::ensure(&self.bundled_python, &self.data_dir).await?;
         Ok(())
+    }
+
+    /// The packages of the app environment, which is created first if it is not there yet. The
+    /// environment lock is not held while pip runs.
+    pub async fn pip_list(&self) -> Res<Vec<packages::PipPackage>> {
+        self.ensure_env().await?;
+        packages::pip_list(&self.app_python).await
     }
 
     /// Closing the tab (TDD 5.3): kills the run (even after its `done`) and deletes its trace.

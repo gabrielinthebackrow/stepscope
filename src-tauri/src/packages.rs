@@ -1,7 +1,17 @@
 //! Package specs typed by the user, checked before pip sees them (TDD 5.1, `pip_install`). pip
 //! reads a file for `-r`, and takes URLs, paths and `name @ url`: only plain names, extras and
-//! version specifiers get through.
+//! version specifiers get through. `pip_list` lists the packages of the app environment.
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tokio::process::Command;
+
+use crate::pyenv;
 use crate::trace::Res;
+
+const PIP_LIST_TIMEOUT: Duration = Duration::from_secs(30);
 
 const MAX_LEN: usize = 200;
 /// Characters that make an item a URL, a path, a direct reference or an environment marker.
@@ -68,6 +78,36 @@ fn check_specifier(part: &str) -> Result<(), String> {
     }
 }
 
+/// A package of the app environment, as `pip list --format=json` reports it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PipPackage {
+    pub name: String,
+    pub version: String,
+}
+
+/// Runs `<python> -m pip list --format=json --disable-pip-version-check` with the environment of
+/// the app interpreter and a 30 s limit (the process is killed when it is over). A failure is
+/// the last error line of pip.
+pub async fn pip_list(python: &Path) -> Res<Vec<PipPackage>> {
+    let mut cmd = Command::new(python);
+    pyenv::clean_python_env(&mut cmd);
+    cmd.args(["-m", "pip", "list", "--format=json", "--disable-pip-version-check"])
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let out = tokio::time::timeout(PIP_LIST_TIMEOUT, cmd.output())
+        .await
+        .map_err(|_| "pip list timed out after 30 s".to_string())?
+        .map_err(|e| format!("cannot run pip: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let last = stderr.lines().rev().find(|l| !l.trim().is_empty());
+        return Err(last.map_or_else(|| format!("pip list failed: {}", out.status), |l| l.trim().to_owned()));
+    }
+    serde_json::from_slice(&out.stdout).map_err(|e| format!("cannot read the output of pip list: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,5 +163,13 @@ mod tests {
         ] {
             assert!(parse_spec(spec).is_err(), "{spec:?}");
         }
+    }
+
+    #[test]
+    fn reads_the_json_of_pip_list() {
+        let json = br#"[{"name": "pip", "version": "26.0"}, {"name": "Foo", "version": "1.0", "editable_project_location": "/x"}]"#;
+        let list: Vec<PipPackage> = serde_json::from_slice(json).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!((list[1].name.as_str(), list[1].version.as_str()), ("Foo", "1.0"));
     }
 }

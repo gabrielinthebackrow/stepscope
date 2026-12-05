@@ -297,6 +297,12 @@ export interface Interpreter {
   source: "app" | "path" | "project" | "conda" | "py";
 }
 
+/** A package of the app environment. */
+export interface PipPackage {
+  name: string;
+  version: string;
+}
+
 export interface CallStep {
   id: number;
   /** 0 for the root call. */
@@ -479,6 +485,8 @@ export interface Commands {
   get_app_interpreter: { args: Record<never, never>; result: string };
   /** Pythons 3.9 or newer to run with, probed (5 s each, in parallel): the app environment first (listed while it is still being prepared), then `python3` and `python` in the PATH folders, `py -0p` (Windows), `<root>/.venv` and `<root>/venv`, and the conda environments. One entry per `(sys.prefix, version)`, the first kept. `root` is the absolute project folder, or `null`. */
   list_interpreters: { args: { root: string | null }; result: Interpreter[] };
+  /** The packages installed in the app environment (`pip list`), created first if needed. Rejects with the last error line of pip, or after 30 s. */
+  pip_list: { args: Record<never, never>; result: PipPackage[] };
   /** The `.py` files under the absolute folder `root`, as sorted relative paths with `/`. Skips `.venv`, `venv`, `env`, `site-packages`, `__pycache__`, `.git` and `node_modules`; at most 5000 (`truncated`). */
   list_project_files: { args: { root: string }; result: ProjectFiles };
   /** Replaces the file at the absolute `path` with `text` whole or not at all: a failed save leaves the old file. */
@@ -486,4 +494,4 @@ export interface Commands {
 }
 
 /** Reserved names, not implemented yet. Shapes are defined when the feature lands. */
-export type ReservedCommand = "pip_list" | "pip_install";
+export type ReservedCommand = "pip_install";

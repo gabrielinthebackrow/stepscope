@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, expectTypeOf, test } from "vitest";
 import { FIND_QUERY, RUN_CONFIG, RUN_EVENT, SOURCE_LINE } from "./key-tables";
 import type {
-  CallsPage, CallStep, Commands, ExceptionRow, ExceptionSummary, Interpreter, OutputPage, ProjectFiles, Problems, ReservedCommand, RunId, StepBatch, Timeline,
+  CallsPage, CallStep, Commands, ExceptionRow, ExceptionSummary, Interpreter, OutputPage, PipPackage, ProjectFiles, Problems, ReservedCommand, RunId, StepBatch, Timeline,
   TraceFile,
 } from "./types";
 
@@ -30,11 +30,12 @@ const ARGS: { [C in keyof Commands]: Record<keyof Commands[C]["args"], true> } =
   get_files: { runId: true },
   get_app_interpreter: {},
   list_interpreters: { root: true },
+  pip_list: {},
   list_project_files: { root: true },
   write_text_file_atomic: { path: true, text: true },
 };
 
-const RESERVED = ["pip_list", "pip_install"] as const;
+const RESERVED = ["pip_install"] as const;
 
 test("type level: reserved commands are not in Commands", () => {
   expectTypeOf<ReservedCommand>().toEqualTypeOf<(typeof RESERVED)[number]>();
@@ -84,6 +85,7 @@ const RESULT: { [C in keyof Commands]: string } = {
   get_files: "TraceFile[]",
   get_app_interpreter: "string",
   list_interpreters: "Interpreter[]",
+  pip_list: "PipPackage[]",
   list_project_files: "ProjectFiles",
   write_text_file_atomic: "null",
 };
@@ -108,6 +110,7 @@ test("type level: the documented result names are the result types", () => {
   expectTypeOf<Commands["get_files"]["result"]>().toEqualTypeOf<TraceFile[]>();
   expectTypeOf<Commands["get_app_interpreter"]["result"]>().toEqualTypeOf<string>();
   expectTypeOf<Commands["list_interpreters"]["result"]>().toEqualTypeOf<Interpreter[]>();
+  expectTypeOf<Commands["pip_list"]["result"]>().toEqualTypeOf<PipPackage[]>();
   expectTypeOf<Commands["list_project_files"]["result"]>().toEqualTypeOf<ProjectFiles>();
   expectTypeOf<Commands["write_text_file_atomic"]["result"]>().toEqualTypeOf<null>();
 });
@@ -133,7 +136,7 @@ test("argument names are camelCase, as seen from JS", () => {
   }
 });
 
-test("ipc.md reserves the two names and does not list them as commands", () => {
+test("ipc.md reserves the name and does not list it as a command", () => {
   const listed = COMMANDS_TABLE.map((r) => r[0]?.replaceAll("`", ""));
   for (const name of RESERVED) {
     expect(doc).toContain("`" + name + "`");

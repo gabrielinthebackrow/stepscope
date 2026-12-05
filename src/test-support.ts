@@ -46,6 +46,7 @@ export function backendFor(name: string, readable?: number): Backend {
     get_files: () => trace.getFiles(),
     get_app_interpreter: () => "/app/python",
     list_interpreters: () => [{ path: "/app/python", version: [3, 13, 0], source: "app" }],
+    pip_list: () => [{ name: "pip", version: "26.0" }],
     stop_run: () => null,
     cancel_start: () => null,
     close_run: () => null,

@@ -40,6 +40,7 @@ Normative contract between the React frontend and the Rust core. The TypeScript 
 | `get_files` | `runId` | `TraceFile[]` |
 | `get_app_interpreter` | none | `string` |
 | `list_interpreters` | `root` | `Interpreter[]` |
+| `pip_list` | none | `PipPackage[]` |
 | `list_project_files` | `root` | `ProjectFiles` |
 | `write_text_file_atomic` | `path`, `text` | `null` |
 
@@ -47,11 +48,13 @@ Normative contract between the React frontend and the Rust core. The TypeScript 
 
 `list_interpreters` lists the Pythons the user can run with, as `{path, version: [major, minor, micro], source}` where `source` is `app`, `path`, `project`, `conda` or `py`. `root` is the absolute project folder or `null` (a relative `root` rejects). The order is: the app environment (`path` is `get_app_interpreter`, `version` is the one of the bundled Python it is made from, so it is listed while the environment is still being prepared); `python3` and `python` in each `PATH` folder; on Windows the paths of `py -0p`; `<root>/.venv` and `<root>/venv`; the prefixes of `conda env list --json`. Every other candidate is probed like the check of `start_run` (parallel, 5 s each; `py -0p` and `conda` also have 5 s): one that fails, or is older than 3.9, is dropped, and so is a Windows `...\WindowsApps\python.exe` alias, without a probe. Paths stay as found, never resolved (a venv `bin/python` stays that, not its base). Entries with the same `(sys.prefix, version)` are one: the first is kept. The command does not reject for a missing source.
 
+`pip_list` lists the packages of the app environment as `{name, version}` (`pip list --format=json`). It first waits for the environment to exist, like `start_run` with the app interpreter (the same lock, released before pip runs), then runs `<app python> -m pip list --format=json --disable-pip-version-check` with the environment of the app interpreter and a 30 s limit (the process is killed after it). A failure rejects with the last error line of pip (or `pip list timed out after 30 s`, or the error of the environment creation).
+
 `list_project_files` lists the project for the sidebar: the `.py` files under the absolute folder `root` as `{files, truncated}`. `files` are paths relative to `root` with `/`, sorted. Folders named `.venv`, `venv`, `env`, `site-packages`, `__pycache__` (the tracer's default exclusions), `.git` and `node_modules` are skipped at any depth. A symlink to a folder is not entered, and a symlink to a file is listed only if it points inside `root`. At most 5000 files are returned, with `truncated` true when there are more (the folders are walked in name order, so the cut is the same on every call). A relative `root`, or one that is not a readable folder, rejects with a string. It reads the disk directly, not through the fs plugin scope, so `capabilities/default.json` is unchanged.
 
 `write_text_file_atomic` saves a file for the editor: `text` goes to a synced temporary file in the folder of `path`, which then replaces the file in one rename. A failed save rejects with `cannot write <path>: <reason>` and leaves the old file as it was and no temporary file. `path` must be absolute; a symlink is written through, the mode of an existing file is kept, a file the user cannot write (tested by opening it for writing, not by its mode bits) is refused. If the folder does not allow a temporary file (permission denied or read-only filesystem) but the file is writable, it is rewritten in place and the old bytes are put back on failure; a crash in the middle of that write can leave a partial file. It replaces the fs plugin's `writeTextFile`, which truncates the file before writing. The command is not limited to the plugin's scope (the window only loads the app's own pages).
 
-Reserved, not implemented, do not use: `pip_list`, `pip_install`. Their shapes are defined when the feature lands (TDD 5.1, 5.2).
+Reserved, not implemented, do not use: `pip_install`. Its shape is defined when the feature lands (TDD 5.1, 5.2).
 
 ### Run lifecycle
 

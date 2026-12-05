@@ -34,6 +34,12 @@ async fn get_app_interpreter(runner: State<'_, Runner>) -> Res<String> {
     Ok(runner.app_python().to_string_lossy().into_owned())
 }
 
+/// The packages installed in the app environment (see `packages`).
+#[tauri::command]
+async fn pip_list(runner: State<'_, Runner>) -> Res<Vec<packages::PipPackage>> {
+    runner.pip_list().await
+}
+
 /// The interpreters to offer (see `interpreters`): the app environment, PATH, the project's
 /// virtual environments and conda. `root` is the project folder, absolute, or null.
 #[tauri::command]
@@ -290,6 +296,7 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
     tauri::generate_handler![
         get_app_interpreter,
         list_interpreters,
+        pip_list,
         write_text_file_atomic,
         list_project_files,
         start_run,
@@ -573,7 +580,7 @@ mod tests {
             .filter(|l| l.starts_with("  ") && !l.starts_with("   "))
             .filter_map(|l| l.trim().split_once(": {").map(|(name, _)| name))
             .collect();
-        assert_eq!(names.len(), 21, "{names:?}");
+        assert_eq!(names.len(), 22, "{names:?}");
         let (_app, w, _rx) = build_app(None);
         for name in names {
             let err = call(&w, name, json!({})).err().map(|e| e.to_string());
@@ -802,6 +809,15 @@ mod tests {
         assert_eq!(list[0]["version"].as_array().unwrap().len(), 3);
         let err = call(&w, "list_interpreters", json!({"root": "relative"})).unwrap_err();
         assert!(err.as_str().unwrap().contains("absolute"), "{err}");
+    }
+
+    #[test]
+    fn pip_list_answers_through_the_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_app, w, _rx) = build_app(Some(new_runner(dir.path())));
+        let list = call(&w, "pip_list", json!({})).unwrap();
+        let pip = list.as_array().unwrap().iter().find(|p| p["name"] == "pip");
+        assert!(pip.is_some_and(|p| p["version"].is_string()), "{list}");
     }
 
     #[cfg(unix)]
