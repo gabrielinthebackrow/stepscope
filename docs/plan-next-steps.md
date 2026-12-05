@@ -1002,3 +1002,34 @@ Minor findings:
 - The developer's report of a red gate was wrong. The N2 numbers it quotes (p95 42 ms, medians 16.6 and 45.9 ms against 16 ms) come from `browser-check` run without `STEPSCOPE_N2_SCALE=3`, the approved VPS setting (see above). With the scale exported, `npm run browser-check` passes (28.3, 16.6 and 36.6 ms against 48 ms). No budget needs loosening, and the diff only touches `e2e/*`.
 
 Candidates (outside the list): none.
+
+## Step 4 fix lane: status and candidates
+
+Closed: M4.1 (the trace tab text is built with `plain(file.source)`, and `editTab` ignores trace tabs, so a BOM can no longer make one dirty; test in `src/controller.test.tsx`). All points closed. `npm run browser-check` was run without `STEPSCOPE_N2_SCALE=3`: its two N2 timing checks fail with or without the change (see lane 8 above).
+
+Minor findings:
+
+- P2: `write_in_place` (`atomic_write.rs:95-104`) drops the rollback result (`drop(restored)`). If putting the old bytes back also fails, the file on disk is partial and the user sees only the first error. Add the rollback error to the message; no test covers a failed rollback.
+- P2: case (c) of `tests/atomic_write.rs` (mode 0444) also passes on the old mode-bit check, and the "other owner, mode 0644" variant is untested. Only the ETXTBSY test (Linux-only) separates old from new code.
+- R1: `get_timeline` panics when a request carries an older `n` than the cache has seen (`trace.rs:360-362`): cached uncaught steps `>= n` give an index `>= nb`, and the panic poisons the `TimelineCache` mutex for the run. Skip steps `>= n` and add a test that reuses one cache with a smaller `n`. Ordinary use does not hit it (`Timeline.tsx` keeps one request in flight).
+- R2: the cap `limit.min(MAX_PAGE)` (`trace.rs:751`) is not tested (`src-tauri/tests/trace.rs:628` only asserts `is_ok()` on 3 groups); and nothing pins that `caught` comes from the last row of a group (every fixture group has uniform `caught`). Hand-build rows: more than 10,000 groups, and a group whose first and last rows differ.
+- R2: OFFSET paging scans every row before the offset (400k rows: 0.68 s at offset 199,900). Keyset paging (`o.rowid > last`) if N5's scroll paging reaches those depths.
+- R4: `locate_call` recursive CTE (`trace.rs:579-589`) has no `c.id < up.id` guard (a corrupt `calls` cycle would loop), and the `s.start_step < ?2` filter forces a row lookup per earlier sibling. Test gap: the recursion fixture gives every non-root call one sibling, so offsets at inner levels are untested (use a fib(5)-like trace, or `run_with_wide_parent`).
+- R5: on a real trace (200k children, `ret` at its 100-char cap) `get_calls` takes 28-62 ms, about 1.7 times the synthetic 27 ms, so at or over the 50 ms threshold. The plan is still a covering-index or index-range bound (`calls_parent` is not covering). Update `docs/known-issues.md` ('get_calls on a very wide parent') and the comment in `src-tauri/tests/trace.rs`. The known 75 ms page at offset 400k on 500k children is above the threshold too.
+- R6: `caps_the_list_and_says_so` (`src-tauri/tests/project.rs`) does not check which files survive the cap (a folder's files come before its subfolders).
+- N6: the traceback block is drawn after every loaded row in the scrolling list (`Problems.tsx:103-149`), so with many caught exceptions it is off screen, and scrolling to it loads the next page. Move it outside the list (own area with max height) or scroll it into view; test that it is not a sibling after the paged rows.
+- C3: `resuming` (`src/runIo.ts:40`) is not reset by `resetApp` (`src/test-support.ts:93`); one failing test cascades into the rest of its block. Export a reset or release held replies in `afterEach`.
+- E5: a press on a line number that is released outside the editor leaves `pressed` set (`Editor.tsx:285-308`), and a later mouse-up over the editor jumps to the stale line. Clear it on `onMouseLeave` or a window `pointerup`. No test covers Shift+drag with a selection either (deliberate NOTE).
+- E4: a notice set while playback runs disappears within one tick (`goTo(c+1, "play")` calls `clearNotice()`, `controller.ts:822`). Clear only on user seeks or stop playback on a jump.
+- E4: "No caller to step out to" and "No next breakpoint hit" are false during a live run or a run cut short inside a function (`find_depth`, `trace.rs:461-467`, returns None because the caller is not traced yet). Reword.
+- M1: `run()` reads `get().project` twice across awaits (`controller.ts:471`, `:540`); a folder opened while Run prepares gives a run whose root differs from the one the tabs were saved for. Take `project` once at the start.
+- M3: TDD 6.1 (`docs/TDD.md` around line 291) does not say that in project mode Run saves the dirty project tabs, checks the clean ones and stops on a conflict. After `prepareProject` only the entry is re-checked for `dirty`, so an edit typed in another module during its save starts the run anyway (harmless, M4 shows the traced source): apply the check or extend the NOTE.
+- M4: opening a real tab for a file that has a trace tab leaves both open (`load`, `controller.ts:120-127`, matches only `t.path`), and `breakpointLines` counts the breakpoints of both. Close or reuse the trace tab.
+- M4: during a live run a step in a file not yet in `run.files` gets no tab (`tabShowing`, `controller.ts:664-665`) and nothing retries when `get_files` answers. Pick the tab again after `patchRun(id, { files })`.
+- X1: an interrupted run (SIGINT) leaves `/tmp/stepscope-e2e-<id>` and `node_modules/.e2e-build.lock` (`wdio.conf.mjs`, `run.mjs`); `lockBuild` can wait forever on a reused PID. Handle SIGINT/SIGTERM or keep the scratch folder under the worktree.
+
+Candidates (outside the list):
+
+- P2: the fallback runs only when creating the temp file fails (`atomic_write.rs:78-82`). A writable file of another user in a sticky folder (e.g. 0666 in /tmp) fails at `fs::rename` with EPERM, though an in-place write would work. Fall back to `write_in_place` on that error.
+- E5: `onMouseDown`/`onMouseUp` (`Editor.tsx:286-308`) ignore the mouse button, so a right or middle click on code with no selection jumps. Check `e.event.leftButton`.
+- E1: the uncaught bar is hidden when the cursor is on the last step: the last bucket shows 1 px (`draw.ts:76-78`) and the cursor line and knob (`draw.ts:95-100`) cover it. Clamp the bar inside the canvas and draw the cursor so it does not cover a strip mark.
