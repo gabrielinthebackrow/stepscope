@@ -27,7 +27,7 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 ## Rust core phase
 
 - **Old runtime folders stay.** The app copies the bundled Python to `<app_data>/runtime/<version>/python` (about 110 MB per Python version); folders of older versions are never deleted (`src-tauri/src/pyenv.rs`).
-- **`clean_python_env` on user interpreters.** It also runs for user-chosen interpreters, so `PYTHONPATH` and `PYTHONHOME` set in the user's shell are dropped. The intended behavior is not decided or tested.
+- **Environment of a user interpreter.** The app interpreter runs without `PYTHONHOME` and `PYTHONPATH`. A user interpreter runs without `PYTHONHOME` and keeps the user's `PYTHONPATH` minus its entries under `$APPDIR` (dropped when nothing is left). `$APPDIR` entries are also dropped from `PATH` and `LD_LIBRARY_PATH` for both (`src-tauri/src/pyenv.rs`).
 - **Test gaps.** Not asserted:
   - deletion of the WAL sidecars;
   - `clean_python_env` keeping outside PATH entries and removing all-APPDIR variables;

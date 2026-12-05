@@ -33,10 +33,22 @@ pub fn venv_python(env: &Path) -> PathBuf {
 /// LD_LIBRARY_PATH and PATH, so programs do not load the bundle's libraries.
 pub fn clean_python_env(cmd: &mut Command) {
     cmd.env_remove("PYTHONHOME").env_remove("PYTHONPATH");
+    drop_appdir_entries(cmd, &["LD_LIBRARY_PATH", "PATH"]);
+}
+
+/// Like `clean_python_env`, for an interpreter the user chose: it keeps the user's PYTHONPATH
+/// minus its entries inside the AppImage (a venv may rely on it). PYTHONHOME is still removed.
+pub fn clean_user_python_env(cmd: &mut Command) {
+    cmd.env_remove("PYTHONHOME");
+    drop_appdir_entries(cmd, &["LD_LIBRARY_PATH", "PATH", "PYTHONPATH"]);
+}
+
+/// Removes the entries under `$APPDIR` from the path lists `names`; a list left empty is removed.
+fn drop_appdir_entries(cmd: &mut Command, names: &[&str]) {
     let Some(appdir) = std::env::var_os("APPDIR") else {
         return;
     };
-    for name in ["LD_LIBRARY_PATH", "PATH"] {
+    for name in names {
         let Some(value) = std::env::var_os(name) else {
             continue;
         };

@@ -741,7 +741,11 @@ impl Runner {
     fn spawn(&self, cfg: &RunConfig, db: &Path, tag: &str) -> Res<tokio::process::Child> {
         let interpreter = Path::new(&cfg.interpreter);
         let mut cmd = Command::new(interpreter);
-        pyenv::clean_python_env(&mut cmd);
+        if interpreter == self.app_python {
+            pyenv::clean_python_env(&mut cmd);
+        } else {
+            pyenv::clean_user_python_env(&mut cmd);
+        }
         cmd.args(["-X", "utf8", "-u"])
             .arg(&self.tracer)
             .arg("--db")
