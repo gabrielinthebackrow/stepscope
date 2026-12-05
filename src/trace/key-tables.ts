@@ -82,7 +82,13 @@ export const HEAP_KEYS: {
   int: { v: "optional", t: "optional", len: "optional", f: "optional" },
   float: { v: "optional", t: "optional", len: "optional", f: "optional" },
   str: { v: "optional", t: "optional", len: "optional", f: "optional" },
-  ndarray: { shape: "required", dtype: "required", preview: "required", sliceable: "required" },
+  ndarray: {
+    shape: "required",
+    dtype: "required",
+    preview: "required",
+    sections: "optional",
+    sliceable: "required",
+  },
   dataframe: {
     shape: "required",
     columns: "required",

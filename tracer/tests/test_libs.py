@@ -125,9 +125,62 @@ def test_numpy_arrays_with_an_empty_axis_keep_their_view(trace_run):
     assert deref(s, var(s, "lead")) == {"k": "ndarray", "shape": [0, 2, 3], "dtype": "float64",
                                         "preview": [], "sliceable": True}
     assert deref(s, var(s, "mid")) == {"k": "ndarray", "shape": [3, 0, 2], "dtype": "float64",
-                                       "preview": [], "sliceable": True}
+                                       "preview": [], "sections": [[], []], "sliceable": True}
     assert deref(s, var(s, "flat")) == {"k": "ndarray", "shape": [0, 5], "dtype": "float64",
                                         "preview": [], "sliceable": False}
+
+
+def test_numpy_arrays_of_3_or_more_dimensions_store_their_sections(trace_run):
+    pytest.importorskip("numpy")
+    r = trace_run("""
+        import numpy as np
+        cube = np.arange(24).reshape(2, 3, 4)
+        four = np.arange(48).reshape(2, 2, 3, 4)
+        flat = np.zeros((10, 50, 20))
+        wide = np.zeros((10, 60, 30))
+        thin = np.zeros((3000, 1, 1))
+        single = np.zeros((1, 3, 4))
+        grid = np.zeros((3, 4))
+        end = 0
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    s = t.state(t.count() - 1)
+    cube = deref(s, var(s, "cube"))
+    assert cube["preview"] == [[0, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10, 11]]
+    assert cube["sections"] == [[[12, 13, 14, 15], [16, 17, 18, 19], [20, 21, 22, 23]]]
+    four = deref(s, var(s, "four"))
+    # C order over the leading axes: [0, 1], [1, 0], [1, 1]
+    assert [sec[0][0] for sec in four["sections"]] == [12, 24, 36]
+    assert four["preview"][0][0] == 0
+    # 2000 cells fit in SECTION_CELLS = 2048, 3000 do not
+    assert len(deref(s, var(s, "flat"))["sections"]) == 1
+    wide = deref(s, var(s, "wide"))
+    assert len(wide["sections"]) == 1 and len(wide["sections"][0]) == 50 and len(wide["sections"][0][0]) == 20
+    thin = deref(s, var(s, "thin"))
+    assert len(thin["sections"]) == 2047  # the preview is the 2048th cell
+    assert "sections" not in deref(s, var(s, "single"))
+    assert "sections" not in deref(s, var(s, "grid"))
+
+
+def test_numpy_array_section_changes_show_up_in_the_delta_of_the_array_only(trace_run):
+    pytest.importorskip("numpy")
+    r = trace_run("""
+        import numpy as np
+        a = np.zeros((2, 2, 2))
+        a[1, 0, 0] = 7
+        end = 0
+    """)
+    t = r.trace()
+    before, after = r.state_at_line(3), r.state_at_line(4)
+    oid = str(var(before, "a")["r"])
+    assert deref(before, var(before, "a"))["sections"][0] == [[0.0, 0.0], [0.0, 0.0]]
+    assert deref(after, var(after, "a"))["sections"][0] == [[7.0, 0.0], [0.0, 0.0]]
+    delta = t.data(r.step_at_line(4))
+    assert list(delta["hset"]) == [oid]
+    record = delta["hset"][oid]
+    assert record["preview"] == [[0.0, 0.0], [0.0, 0.0]]
+    assert record["sections"][0] == [[7.0, 0.0], [0.0, 0.0]]
 
 
 def test_numpy_arrays_are_previewed_without_the_print_formatter_of_the_program(trace_run):

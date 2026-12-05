@@ -4,6 +4,7 @@ Every function here may raise: the encoder turns any exception into a type-only
 opaque object.
 """
 import datetime
+import itertools
 import math
 import os
 import reprlib
@@ -16,6 +17,7 @@ from types import MethodType, ModuleType, WrapperDescriptorType
 MAX_SAFE_INT = 2 ** 53
 PREVIEW_ROWS = 50
 PREVIEW_COLS = 20
+SECTION_CELLS = 2048  # cells stored for one array of 3 or more dimensions, the preview included
 REPR_LIMIT = 200
 
 _repr = reprlib.Repr()
@@ -220,6 +222,7 @@ def opaque(o, t, preview, safe_repr):
 def ndarray(o):
     shape = [int(n) for n in o.shape]
     ndim = len(shape)
+    sections = []
     if ndim == 0:
         preview = scalar(o.tolist())
     elif ndim == 1:
@@ -227,11 +230,18 @@ def ndarray(o):
     elif 0 in shape[:-2]:
         preview = []  # no leading section to index
     else:
-        # The leading 2D section; sliceable tells that other sections are not included.
-        index = (0,) * (ndim - 2) + (slice(0, PREVIEW_ROWS), slice(0, PREVIEW_COLS))
-        preview = o[index].tolist()
-    return {"k": "ndarray", "shape": shape, "dtype": str(o.dtype),
-            "preview": scalar(preview), "sliceable": ndim > 2}
+        # 2D sections in C order over the leading axes: the first is the preview, the next ones fit the
+        # cell budget (all sections have the same size; an empty one counts as a cell).
+        crop = (slice(0, PREVIEW_ROWS), slice(0, PREVIEW_COLS))
+        cells = max(1, min(shape[-2], PREVIEW_ROWS) * min(shape[-1], PREVIEW_COLS))
+        at = itertools.islice(itertools.product(*(range(n) for n in shape[:-2])), SECTION_CELLS // cells)
+        sections = [o[i + crop].tolist() for i in at]
+        preview = sections.pop(0)
+    d = {"k": "ndarray", "shape": shape, "dtype": str(o.dtype),
+         "preview": scalar(preview), "sliceable": ndim > 2}
+    if sections:
+        d["sections"] = scalar(sections)
+    return d
 
 
 def dataframe(o):

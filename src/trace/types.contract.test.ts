@@ -226,6 +226,29 @@ describe("numpy and pandas views", () => {
     expect(cube?.k === "ndarray" && [cube.sliceable, dims(cube.preview)]).toEqual([true, [3, 4]]);
   });
 
+  test("a 3-d array stores its other sections, and every ndarray stays within the cell budget", () => {
+    const cube = objs.find((o) => o.k === "ndarray" && o.shape.length === 3);
+    expect(cube?.k === "ndarray" && cube.sections).toEqual([
+      [
+        [12, 13, 14, 15],
+        [16, 17, 18, 19],
+        [20, 21, 22, 23],
+      ],
+    ]);
+    const cells = (c: Cell): number => (Array.isArray(c) ? c.reduce<number>((n, i) => n + cells(i), 0) : 1);
+    for (const o of objs) {
+      if (o.k !== "ndarray") continue;
+      expect(o.sections === undefined || o.shape.length > 2).toBe(true);
+      const stored = cells(o.preview) + (o.sections ?? []).reduce<number>((n, s) => n + cells(s), 0);
+      expect(stored).toBeLessThanOrEqual(2048);
+      for (const s of o.sections ?? []) {
+        const [rows = 0, cols = 0] = dims(s);
+        expect(rows).toBeLessThanOrEqual(50);
+        expect(cols).toBeLessThanOrEqual(20);
+      }
+    }
+  });
+
   test("non-finite floats arrive as strings", () => {
     const text = JSON.stringify(objs);
     expect(text).toContain('"nan"');

@@ -132,7 +132,7 @@ Tipi di HeapObject (`k`):
 | `generator` | `name`, stato (creato, sospeso, terminato) |
 | `range`, `bytes` | rappresentazione compatta |
 | `str`, `int`, `float` | solo in modalita' `--primitives heap` (F32) |
-| `ndarray` | `shape`, `dtype`, `preview` (fino a 50x20 celle), `sliceable` |
+| `ndarray` | `shape`, `dtype`, `preview` (fino a 50x20 celle), `sliceable`; oltre 2 dimensioni anche `sections` (le sezioni 2D successive alla prima, 50x20 ciascuna, fino a 2048 celle in tutto) |
 | `dataframe`, `series` | `shape`, `columns`, `dtypes`, `index`, `rows` (anteprima) |
 | `opaque` | `type`, `repr` abbreviato, attributi pubblici di primo livello |
 
