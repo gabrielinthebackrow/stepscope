@@ -10,13 +10,23 @@ import { CallTree } from "./CallTree";
 
 beforeEach(() => resetApp());
 
-// jsdom has no layout: give every scroll area a 240px viewport (10 rows of 24px).
+// jsdom has no layout: give every scroll area a 240px viewport (10 rows of 24px), and the width that a test sets (0: not measured).
 const saved = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight");
+const savedWidth = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth");
+let width = 0;
 beforeAll(() => {
   Object.defineProperty(Element.prototype, "clientHeight", { configurable: true, get: (): number => 240 });
+  Object.defineProperty(Element.prototype, "clientWidth", { configurable: true, get: (): number => width });
+  // like the real one, it reports the size when it starts to observe
+  vi.stubGlobal("ResizeObserver", class { constructor(private cb: () => void) {} observe(): void { this.cb(); } unobserve(): void {} disconnect(): void {} });
 });
 afterAll(() => {
   if (saved) Object.defineProperty(Element.prototype, "clientHeight", saved);
+  if (savedWidth) Object.defineProperty(Element.prototype, "clientWidth", savedWidth);
+  vi.unstubAllGlobals();
+});
+beforeEach(() => {
+  width = 0;
 });
 
 const tree = (): HTMLElement => screen.getByRole("tree");
@@ -116,6 +126,55 @@ describe("call tree (N2)", () => {
     expect(fact).toHaveAttribute("title", "Step 5"); // call 2 starts at step 4
     fireEvent.click(fact);
     await waitFor(() => expect(cur()).toBe(4));
+  });
+
+  test("a deep call is indented at most 40% of the width of the tree and shows its real depth (S11, Q19)", async () => {
+    width = 500; // the cap is 200 px
+    // jsdom has no layout: the content is 402 rows of 24px, and Element.scrollTo, which the virtualizer uses, does not exist
+    const height = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight");
+    Object.defineProperty(Element.prototype, "scrollHeight", { configurable: true, get: (): number => 402 * 24 });
+    onTestFinished(() => {
+      if (height) Object.defineProperty(Element.prototype, "scrollHeight", height);
+    });
+    Object.defineProperty(Element.prototype, "scrollTo", {
+      configurable: true,
+      value(this: Element, o: ScrollToOptions): void {
+        this.scrollTop = o.top ?? 0;
+        this.dispatchEvent(new Event("scroll"));
+      },
+    });
+    onTestFinished(() => void Reflect.deleteProperty(Element.prototype, "scrollTo"));
+    await startFixtureRun("recursion");
+    // A chain: call k is the only child of call k - 1, down to call 402 (count(400) and the module)
+    const last = 402;
+    const real = vi.mocked(command).getMockImplementation() as (cmd: string, args: unknown) => Promise<unknown>;
+    vi.mocked(command).mockImplementation((async (cmd: string, args: { parent: number }) => {
+      if (cmd === "locate_call") return Array.from({ length: last }, (_, i) => ({ id: i + 1, parent: i, offset: 0 }));
+      if (cmd !== "get_calls") return real(cmd, args);
+      const id = args.parent + 1;
+      const calls: CallRow[] = id > last ? [] : [{ id, parent: args.parent, func: `f${id}`, file_id: 0, line: 1, start_step: 1, end_step: 2, ret: "None", child_count: id < last ? 1 : 0 }];
+      return { calls, total: calls.length };
+    }) as never);
+    const snap = useApp.getState().snap;
+    if (!snap) throw new Error("no snapshot");
+    act(() => useApp.setState({ snap: { ...snap, meta: { ...snap.meta, call_id: last } } }));
+    useApp.setState({ bottomTab: "callTree" });
+    render(<CallTree />);
+    await waitFor(() => expect(items().length).toBeGreaterThan(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "Reveal current call" }));
+    const at = (level: number): HTMLElement | undefined => items().find((r) => r.getAttribute("aria-level") === String(level));
+    await waitFor(() => expect(at(last)).toBeDefined());
+    expect(at(last)?.style.paddingLeft).toBe("208px"); // 8 + the cap of 200
+    expect(at(last)?.querySelector("[data-depth]")?.textContent).toBe("402");
+    expect(at(last)).toHaveAttribute("aria-level", "402");
+
+    // Near the top the rows are indented as before, with no number
+    tree().scrollTop = 0;
+    fireEvent.scroll(tree());
+    await waitFor(() => expect(at(4)).toBeDefined());
+    expect(at(4)?.style.paddingLeft).toBe("50px"); // 8 + 3 * 14
+    expect(at(4)?.querySelector("[data-depth]")).toBeNull();
   });
 
   test("the keyboard walks the tree: Down, Right to expand, Enter to jump, Left to collapse", async () => {

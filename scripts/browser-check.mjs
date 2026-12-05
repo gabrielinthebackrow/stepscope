@@ -18,6 +18,7 @@
 //   14. the call tree of 20,000 children keeps a bounded DOM, shows rows inside its panel, and a scroll to the end
 //       loads and shows the last one (N2 of the plan).
 //   15. the traceback of the selected problem and its Copy button are inside the panel, below the list, with no scroll (S9).
+//   15c. Reveal of a call 402 levels deep shows its name inside the tree, with its depth as a number (S11).
 //   16. the Problems list of 5,002 groups mounts only the rows in view, and its last group is reached (S20).
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
@@ -618,6 +619,48 @@ try {
     await page.waitForFunction(() => [...document.querySelectorAll('[role="treeitem"]')].some((r) => r.textContent.includes("child19999")), null, { timeout: 15000 }).catch(() => undefined);
     const last = await rows();
     check(last.text.includes("child19999") && last.n < 100, "a scroll to the end of the call tree loads and shows the last child, with a bounded DOM");
+    await page.close();
+  }
+
+  // 3d2. Reveal of a call 402 levels deep, the chain of count(400) with the module (S11, Q19): the indentation stops at 40% of
+  // the width of the tree, the real depth is a number before the name, and the name is inside the visible tree.
+  {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    page.on("pageerror", (e) => console.log("page error:", e.message));
+    await page.route(/\/assets\/recursion-[^/]*\.js$/, (route) => {
+      const original = new URL(route.request().url()).pathname;
+      route.fulfill({
+        contentType: "text/javascript",
+        body: `import fx from "${original}?original";
+          const chain = Array.from({ length: 401 }, (_, i) => ({ id: i + 2, parent: i + 1, func: "count", file_id: 0, line: 1, start_step: 1, end_step: 2, ret: "None" }));
+          export default { ...fx, calls: [fx.calls[0], ...chain], steps: fx.steps.map((s) => ({ ...s, call_id: 402 })) };`,
+      });
+    });
+    await page.goto(`${served.url}/?fixture=recursion`);
+    await page.getByRole("button", { name: /^Run/ }).first().click();
+    await page.waitForFunction(() => document.querySelector('[aria-label="Timeline"]') !== null);
+    await page.getByRole("tab", { name: "Call tree" }).click();
+    await page.waitForFunction(() => document.querySelectorAll('[role="treeitem"]').length > 1, null, { timeout: 15000 });
+    await page.getByRole("treeitem").first().getByRole("button", { name: "Collapse" }).click();
+    await page.waitForFunction(() => document.querySelectorAll('[role="treeitem"]').length === 1);
+    await page.getByRole("button", { name: "Reveal current call" }).click();
+    await page.waitForFunction(() => document.querySelector('[role="treeitem"][aria-level="402"]') !== null, null, { timeout: 15000 });
+    await page.waitForTimeout(300);
+    const m = await page.evaluate(() => {
+      const tree = document.querySelector('[role="tree"]').getBoundingClientRect();
+      const row = document.querySelector('[role="treeitem"][aria-level="402"]');
+      const name = [...row.querySelectorAll("span")].find((s) => s.textContent === "count").getBoundingClientRect();
+      const num = row.querySelector("[data-depth]");
+      return {
+        left: name.left - tree.left,
+        width: tree.width,
+        shown: name.right > tree.left && name.left < tree.right && name.bottom > tree.top && name.top < tree.bottom,
+        num: num?.textContent,
+      };
+    });
+    console.log(`     reveal at depth 402, 1280x800: the name starts ${Math.round(m.left)} px into a tree of ${Math.round(m.width)} px, depth number ${m.num}`);
+    check(m.shown, "Reveal of a call 402 levels deep shows the function name inside the visible tree");
+    check(m.num === "402" && m.left < m.width * 0.5, "a row deeper than the cap is indented at most 40% of the tree and shows its depth");
     await page.close();
   }
 

@@ -12,6 +12,8 @@ import { CALLS_PAGE, closeCalls, loadCallsPage, openCalls, revealCall, useCalls,
 
 const ROW = 24;
 const INDENT = 14;
+/** The indentation of a row stops at this part of the width of the tree: a deeper row shows its depth as a number (Q19). */
+const MAX_INDENT = 0.4;
 
 /** A visible row: a call, or the place of a child whose page is not here yet. The key is `<parent>:<position among the siblings>` for both, so it does not change when the page arrives. */
 type Entry =
@@ -54,6 +56,8 @@ export function CallTree() {
   const over = useApp((s) => s.run?.status === "done");
   const entries = useMemo(() => flatten(parents), [parents]);
   const scroller = useRef<HTMLDivElement>(null);
+  // Width of the tree in px, 0 until it is measured.
+  const [width, setWidth] = useState(0);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   // The id of the call that Reveal has opened the path to: selected and scrolled to once its row is in `entries`.
   const [revealed, setRevealed] = useState<number | null>(null);
@@ -65,6 +69,15 @@ export function CallTree() {
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtual = useVirtualizer({ count: entries.length, getScrollElement: () => scroller.current, estimateSize: () => ROW, overscan: 6 });
   const visible = virtual.getVirtualItems();
+
+  const hasRun = runId !== undefined;
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setWidth(Math.floor(el.clientWidth)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [hasRun]);
 
   useEffect(() => {
     if (shown && runId !== undefined) void openCalls(0);
@@ -193,7 +206,9 @@ export function CallTree() {
           {visible.map((v) => {
             const e = entries[v.index];
             if (!e) return null;
-            const style = { height: ROW, transform: `translateY(${v.start}px)`, paddingLeft: 8 + e.depth * INDENT };
+            const cap = width > 0 ? Math.floor(width * MAX_INDENT) : Infinity;
+            const deep = e.depth * INDENT > cap;
+            const style = { height: ROW, transform: `translateY(${v.start}px)`, paddingLeft: 8 + Math.min(e.depth * INDENT, cap) };
             const owns = e.kind === "call" && e.call.id === owner;
             const common = {
               role: "treeitem",
@@ -238,6 +253,11 @@ export function CallTree() {
                   </button>
                 ) : (
                   <span className="size-4 shrink-0" />
+                )}
+                {deep && (
+                  <span data-depth className="shrink-0 text-[10px] tabular-nums text-muted">
+                    {e.depth + 1}
+                  </span>
                 )}
                 <span className="font-mono font-medium">{c.func}</span>
                 <span className="text-muted">{t("callTree.line", { n: c.line })}</span>
