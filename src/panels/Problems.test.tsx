@@ -79,6 +79,33 @@ describe("traceback detail (F38, N6)", () => {
   });
 });
 
+describe("traceback placement (S9)", () => {
+  test("the traceback and Copy of the pinned uncaught row are outside the list scroller, with no further get_problems", async () => {
+    await startFixtureRun("exception");
+    const caught = (i: number): ProblemGroup => ({ origin: 1000 + i, first_step: 1, last_step: 1, type: "ValueError", message: `m${i}`, caught: true, frames: 1 });
+    const uncaught: ProblemGroup = { origin: UNCAUGHT, first_step: UNCAUGHT, last_step: UNCAUGHT, type: "IndexError", message: "list index out of range", caught: false, frames: 1 };
+    const impl = vi.mocked(command).getMockImplementation() as (c: string, a: Record<string, unknown>) => Promise<unknown>;
+    const asks: number[] = [];
+    vi.mocked(command).mockImplementation(((cmd: string, a: { offset: number; limit: number }) => {
+      if (cmd !== "get_problems") return impl(cmd, a);
+      asks.push(a.offset);
+      const n = Math.max(0, Math.min(a.limit, 1200 - a.offset));
+      return Promise.resolve({ groups: Array.from({ length: n }, (_, i) => caught(a.offset + i)), total: 1201, uncaught });
+    }) as never);
+    const { container, getByTestId, getByRole } = render(<Problems />);
+    await vi.waitFor(() => expect(container.querySelectorAll("[data-origin]")).toHaveLength(201));
+
+    fireEvent.click(row(container, UNCAUGHT));
+    await vi.waitFor(() => expect(block(container)).not.toBeNull());
+
+    const list = getByTestId("problems-list");
+    expect(list.contains(block(container))).toBe(false);
+    expect(list.contains(getByRole("button", { name: "Copy traceback" }))).toBe(false);
+    expect(list.contains(row(container, UNCAUGHT))).toBe(true);
+    expect(asks).toEqual([0]);
+  });
+});
+
 const origins = (c: HTMLElement): number[] => [...c.querySelectorAll<HTMLElement>("[data-origin]")].map((r) => Number(r.dataset.origin));
 const badge = (c: HTMLElement, origin: number): HTMLElement => {
   const el = row(c, origin).querySelector<HTMLElement>("[data-badge]");
@@ -158,7 +185,7 @@ describe("problem list (F38, N5)", () => {
     await vi.waitFor(() => expect(container.querySelectorAll("[data-origin]").length).toBe(asks[0]?.limit));
     expect(asks.map((a) => a.offset)).toEqual([0]);
 
-    await act(async () => fireEvent.scroll(getByTestId("problems")));
+    await act(async () => fireEvent.scroll(getByTestId("problems-list")));
     await vi.waitFor(() => expect(container.querySelectorAll("[data-origin]")).toHaveLength((asks[0]?.limit ?? 0) * 2));
     expect(asks.some((a) => a.offset === asks[0]?.limit)).toBe(true);
   });

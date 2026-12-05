@@ -100,35 +100,37 @@ export function Problems() {
 
   const detail = shown && shown.runId === runId && shown.origin === origin ? shown : null;
   return (
-    <div data-testid="problems" onScroll={onScroll} className="h-full overflow-auto bg-surface px-3 py-2 text-[12px]">
-      {rows.length === 0 && <span className="text-muted">{t("problems.empty")}</span>}
-      {rows.map((g) => {
-        const kind = badgeOf(g);
-        const { Icon, cls } = BADGES[kind];
-        return (
-          <button
-            key={g.origin}
-            type="button"
-            data-origin={g.origin}
-            aria-pressed={g.origin === origin}
-            onClick={() => {
-              if (runId === undefined) return;
-              setSelected({ runId, origin: g.origin });
-              void goTo(g.first_step);
-            }}
-            className={cn("flex w-full items-center gap-2 py-0.5 text-left", g.origin === origin && "bg-accent-soft")}
-          >
-            <span data-badge={kind} className={cn("inline-flex shrink-0 items-center gap-1", cls)}>
-              <Icon aria-hidden className="size-3.5" />
-              {t(`problems.${kind}`)}
-            </span>
-            <span className="font-mono">{g.type}</span>
-            <span>{g.message}</span>
-          </button>
-        );
-      })}
+    <div data-testid="problems" className="flex h-full flex-col bg-surface text-[12px]">
+      <div data-testid="problems-list" onScroll={onScroll} className="min-h-0 flex-1 overflow-auto px-3 py-2">
+        {rows.length === 0 && <span className="text-muted">{t("problems.empty")}</span>}
+        {rows.map((g) => {
+          const kind = badgeOf(g);
+          const { Icon, cls } = BADGES[kind];
+          return (
+            <button
+              key={g.origin}
+              type="button"
+              data-origin={g.origin}
+              aria-pressed={g.origin === origin}
+              onClick={() => {
+                if (runId === undefined) return;
+                setSelected({ runId, origin: g.origin });
+                void goTo(g.first_step);
+              }}
+              className={cn("flex w-full items-center gap-2 py-0.5 text-left", g.origin === origin && "bg-accent-soft")}
+            >
+              <span data-badge={kind} className={cn("inline-flex shrink-0 items-center gap-1", cls)}>
+                <Icon aria-hidden className="size-3.5" />
+                {t(`problems.${kind}`)}
+              </span>
+              <span className="font-mono">{g.type}</span>
+              <span>{g.message}</span>
+            </button>
+          );
+        })}
+      </div>
       {detail && (
-        <div className="mt-2 border-t border-border pt-2">
+        <div data-testid="problems-detail" className="max-h-[45%] shrink-0 overflow-auto border-t border-border px-3 py-2">
           {detail.text === null ? (
             <span className="text-muted">{t("problems.noTraceback")}</span>
           ) : (
