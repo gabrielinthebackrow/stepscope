@@ -20,6 +20,7 @@
 //   15. the traceback of the selected problem and its Copy button are inside the panel, below the list, with no scroll (S9).
 //   15c. Reveal of a call 402 levels deep shows its name inside the tree, with its depth as a number (S11).
 //   16. the Problems list of 5,002 groups mounts only the rows in view, and its last group is reached (S20).
+//   17. the install log of the Packages tab keeps its height beside a list of 7 packages in the default panel (U5).
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -758,6 +759,26 @@ try {
     console.log(`     5,002 problem groups paged to the end: ${first} rows mounted at first, at most ${most} while paging, scrollHeight ${m.scrollHeight} px`);
     check(reached && m.lastInside, "paging through 5,002 problem groups reaches the last one, inside the list");
     check(first > 0 && most < 100, "the Problems list mounts only the rows in view while paging through 5,002 groups");
+    await page.close();
+  }
+
+  // 3g. The install log of the Packages tab (U5): in the default 1400x900 layout the panel is about 188 px high, and the
+  // log (max 160 px) must keep its height beside the list of 7 packages instead of being squeezed to its padding.
+  {
+    const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    page.on("pageerror", (e) => console.log("page error:", e.message));
+    await page.goto(`${served.url}/?fixture=recursion`);
+    await page.getByRole("tab", { name: "Packages" }).click();
+    await page.getByRole("textbox", { name: "Package to install" }).fill("numpy");
+    await page.getByRole("button", { name: "Install" }).click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="packages-log"]') !== null, null, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid="packages"] tbody tr').length === 7, null, { timeout: 15000 });
+    const m = await page.evaluate(() => {
+      const log = document.querySelector('[data-testid="packages-log"]');
+      return { logH: log.getBoundingClientRect().height, panelH: document.querySelector('[data-testid="packages"]').clientHeight, scrolls: log.scrollHeight > log.clientHeight };
+    });
+    console.log(`     install log: ${m.logH} px high in a ${m.panelH} px panel with 7 packages listed`);
+    check(m.logH >= 150 && m.scrolls, "the install log keeps its height (about 10 lines) beside a list of 7 packages");
     await page.close();
   }
 

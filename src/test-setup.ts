@@ -7,7 +7,7 @@ import { afterEach, vi } from "vitest";
 afterEach(cleanup);
 
 // The UI tests run without Tauri: the backend and the plugins are replaced (see test-support.ts).
-vi.mock("@/trace/client", () => ({ command: vi.fn(), startRun: vi.fn(), inTauri: true, isMock: false }));
+vi.mock("@/trace/client", () => ({ command: vi.fn(), startRun: vi.fn(), pipInstall: vi.fn(), inTauri: true, isMock: false }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));
 vi.mock("@tauri-apps/api/window", () => {
   const win = { onCloseRequested: vi.fn(async () => () => undefined), destroy: vi.fn(async () => undefined) };

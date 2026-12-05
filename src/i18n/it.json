@@ -168,6 +168,12 @@
     "heading": "Pacchetti dell'ambiente Stepscope",
     "refresh": "Aggiorna",
     "name": "Pacchetto",
+    "field": "Pacchetto da installare",
+    "install": "Installa",
+    "cancel": "Annulla",
+    "installed": "Installato",
+    "cancelled": "Annullato",
+    "failed": "pip è terminato con codice {{code}}",
     "version": "Versione",
     "note": "Le esecuzioni usano {{path}}. I pacchetti installati qui vanno nell'ambiente Stepscope, non in quell'interprete."
   },
