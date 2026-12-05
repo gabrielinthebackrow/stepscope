@@ -686,3 +686,43 @@ def test_exceptions_are_indexed_by_step_and_by_origin(trace_run):
     names = db.execute("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='exceptions'")
     indexes = {name: [c[2] for c in db.execute("PRAGMA index_info(%s)" % name)] for (name,) in names.fetchall()}
     assert indexes == {"exceptions_step": ["step"], "exceptions_origin": ["origin"]}
+
+
+def test_a_finished_yield_from_and_await_are_not_exceptions(trace_run):
+    r = trace_run("""
+        import asyncio
+        def inner():
+            yield 1
+            return 2
+        def outer():
+            return (yield from inner())
+        async def leaf():
+            await asyncio.sleep(0)
+            return 1
+        async def main():
+            return await leaf() + await leaf()
+        assert list(outer()) == [1]
+        assert asyncio.run(main()) == 2
+    """)
+    t = r.trace()
+    assert r.done["status"] == "ok"
+    assert t.exceptions() == []
+    assert [row["idx"] for row in t.rows() if row["event"] == 3] == []
+
+
+def test_a_stop_iteration_raised_by_the_program_is_still_recorded(trace_run):
+    r = trace_run("""
+        def inner():
+            yield 1
+            return 2
+        def outer():
+            return (yield from inner())
+        list(outer())
+        g = inner()
+        list(g)
+        try:
+            next(g)
+        except StopIteration:
+            pass
+    """)
+    assert outcomes(r.trace()) == {"StopIteration": [1]}

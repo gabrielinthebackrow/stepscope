@@ -62,6 +62,9 @@ def _ops(*names):
 # last line (Entry.raised).
 RETURN_OPS = _ops("RETURN_VALUE", "RETURN_CONST")
 RAISE_OPS = _ops("RAISE_VARARGS", "RERAISE")
+# The instruction of a frame that finishes a yield from or an await: YIELD_FROM on 3.9 and 3.10, SEND
+# on 3.11, END_SEND on 3.12 and later. The StopIteration of the delegate's return is an event there.
+DELEGATION_OPS = _ops("YIELD_FROM", "SEND", "END_SEND")
 SUSPEND_OPS = RETURN_OPS | _ops("YIELD_VALUE", "YIELD_FROM", "SEND", "RESUME", "LOAD_CONST")
 GENERATOR_FLAGS = (inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR
                    | inspect.CO_ITERABLE_COROUTINE)
@@ -557,9 +560,12 @@ class Tracer:
 
     def _on_exception(self, arg):
         t, exc, tb = arg
+        entry = self.stack[-1]
+        if t is StopIteration and tb is None and entry.frame.f_lasti >= 0 \
+                and entry.frame.f_code.co_code[entry.frame.f_lasti] in DELEGATION_OPS:
+            return  # the end of a yield from or an await, not a problem
         if t is RecursionError:
             scrub_limit_error(tb)
-        entry = self.stack[-1]
         if entry.rows and entry.exc is exc and (id(tb) == entry.tb or self._came_back(entry.frame, tb, entry.tb)):
             # Raised again (bare raise, end of a finally, a helper that re-raises): it is not caught after all.
             if entry.handled:
