@@ -119,6 +119,7 @@
     "line": "riga {{n}}",
     "running": "in esecuzione",
     "interrupted": "interrotta",
+    "step": "Passo {{n}}",
     "raised": "eccezione",
     "loading": "Caricamento...",
     "expand": "Espandi",

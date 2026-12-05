@@ -217,6 +217,7 @@ export function CallTree() {
                 {...common}
                 aria-expanded={c.child_count > 0 ? e.open : undefined}
                 aria-current={c.id === owner ? "true" : undefined}
+                title={t("callTree.step", { n: c.start_step + 1 })}
                 onClick={() => {
                   setActiveKey(e.key);
                   scroller.current?.focus();

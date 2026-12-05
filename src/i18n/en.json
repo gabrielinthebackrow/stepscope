@@ -119,6 +119,7 @@
     "line": "line {{n}}",
     "running": "running",
     "interrupted": "interrupted",
+    "step": "Step {{n}}",
     "raised": "raised",
     "loading": "Loading...",
     "expand": "Expand",

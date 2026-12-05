@@ -110,6 +110,14 @@ describe("call tree (N2)", () => {
     await waitFor(() => expect(cur()).toBe(4)); // call 2 starts at step 4
   });
 
+  test("hovering a call shows its first step, numbered from 1 like the timeline (S23)", async () => {
+    await shown();
+    const fact = rowOf("→ 120");
+    expect(fact).toHaveAttribute("title", "Step 5"); // call 2 starts at step 4
+    fireEvent.click(fact);
+    await waitFor(() => expect(cur()).toBe(4));
+  });
+
   test("the keyboard walks the tree: Down, Right to expand, Enter to jump, Left to collapse", async () => {
     await shown();
     act(() => tree().focus());
