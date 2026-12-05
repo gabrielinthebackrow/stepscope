@@ -13,7 +13,7 @@ Development moves from the CloudBlast VPS to the OVH server, starting with step 
   - the list is in `docs/plan-next-steps.md`, "## Step 5": decisions Q1-Q19, the closed list, the execution plan, "Not in step 5" and the source items;
   - it has 51 points in 9 lanes, in two stages. It covers F13-F15, F27-F29, criterion 3, the seven review findings, and the 24 Sol findings (S1-S24; S17 was merged into F4);
   - the points are in `docs/workflows/step5-points.json` and the script is `docs/workflows/step5.js`.
-- **Decisions Q1-Q19 of step 5 are proposed and wait for the user's approval** (through the coordinator). Launch only after approval. A changed decision changes its points first, in the plan and in the JSON.
+- **Decisions Q1-Q19 of step 5 were approved by the user on 5/12, as written** (Q10: N10 read as "no automatic connection", no PRD change). If the user later changes one, update its points first, in the plan and in the JSON.
 
 ## Development method
 
@@ -96,7 +96,7 @@ Workflow agents use Anthropic models only. The independent verification after ea
 
 ## Step 5: how to launch on OVH
 
-1. **Approval.** The user approves decisions Q1-Q19 (through the coordinator). Apply any change to the plan and to `step5-points.json`, and commit.
+1. **Approval.** Done: decisions Q1-Q19 were approved on 5/12.
 2. **Paths.** Main clone `/root/git/personale/stepscope`, clean on `main` and up to date with `origin/main`. Work dir `/root/.cache/stepscope-work`.
 3. **Pre-launch checks**, on `main`, in a scratch worktree under the work dir, under `nice -n 10`:
    - `npm run browser-check` at the default budget;
@@ -119,7 +119,6 @@ Workflow agents use Anthropic models only. The independent verification after ea
 
 ## Open items
 
-- **Decisions Q1-Q19 of step 5:** awaiting the user. Q10 (N10 read as "no automatic connection" so that F15 installs are allowed) and Q11 (array sections stored in the trace, at most 2,048 cells per array) matter most.
 - **User may revise step 4 decisions.** Each change becomes a point.
 - **Platform tests.** Windows and macOS testing will be done by people the user knows. There are no CI runners yet; CI is step 7.
 - **Orca coordination.** The coordinator is an Orca terminal. Send to it with `orca orchestration send --to <id> --type status --subject ... --body ...`, and read its messages with `orca orchestration check --terminal <own id>`. Terminal IDs are specific to each machine.

@@ -609,7 +609,7 @@ In run 2716a813 the reviewers saw only the uncommitted diff, often empty because
 
 ## Step 5 (interpreters, packages, numpy/pandas views)
 
-### Step 5 decisions (proposed, awaiting the user's approval)
+### Step 5 decisions (approved by the user on 5/12: Q1-Q19 as written; Q10 with N10 read as "no automatic connection", no PRD change)
 
 - Q1 Stable runtime for the app venv: on first use Rust copies the bundled Python to `<app_data>/runtime/<version>/` on every platform (about 110 MB on disk; N7 counts only the installer) and builds `<app_data>/env` from that copy. An existing env is re-pointed once and keeps its packages. Older runtime folders are left in place. TDD 5.2 changes only as an implementation detail.
 - Q2 The chosen interpreter is a store field `interpreter` (null = the Stepscope environment), global, session only until the settings of F42 (step 6) persist it. A project `.venv` is listed, never selected by itself.
