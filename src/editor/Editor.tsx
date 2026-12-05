@@ -2,7 +2,7 @@
 import MonacoEditor from "@monaco-editor/react";
 import type * as Monaco from "monaco-editor";
 import { Lock } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { discardTrace, editTab, jumpToLine, moveBreakpoints, reportFor, toggleBreakpoint } from "@/controller";
 import { activeTab, locksEditor, tabFileId, useApp } from "@/store";
@@ -80,7 +80,8 @@ export function EditorPane() {
     knownIds.current = ids;
   }, [m, tabIds]);
 
-  const fileId = tabFileId(run, tab);
+  // Not per step: comparing the tab text with the traced source (tabFileId) costs a pass over the text, N2.
+  const fileId = useMemo(() => tabFileId(run, tab), [run, tab]);
   // A pending launch owns its entry tab: an edit now would not be the text that the run attaches with.
   const readOnly = locksEditor(run) || (starting !== null && starting === tab?.id) || tab?.trace !== undefined;
 
