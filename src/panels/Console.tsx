@@ -159,17 +159,24 @@ export function Console() {
   }, [pages, first, last, upto, carry]);
   // Stderr is red where the program raised an exception. Only the steps of the stderr text on screen are asked
   // (never the whole exception history of the run).
-  const errKey = useMemo(
-    () => [...new Set(lines.flatMap((l) => l.spans.filter((s) => s.stream === 2).map((s) => s.step)))].sort((a, b) => a - b).join(","),
-    [lines],
-  );
-  const [failing, setFailing] = useState<{ runId: number; steps: Set<number> } | null>(null);
+  const errKey = useMemo(() => {
+    const steps = new Set<number>();
+    for (const l of lines) for (const s of l.spans) if (s.stream === 2) steps.add(s.step);
+    return [...steps].sort((a, b) => a - b).join(",");
+  }, [lines]);
+  // `asked` are the steps the reply covers: stderr of any other step is of unknown state and is drawn plain until it arrives.
+  const [failing, setFailing] = useState<{ runId: number; asked: Set<number>; steps: Set<number> } | null>(null);
   useEffect(() => {
     if (runId === undefined || errKey === "") return;
     let stale = false;
-    command("get_exceptions_at", { runId, steps: errKey.split(",").map(Number) })
-      .then((rows) => !stale && setFailing({ runId, steps: new Set(rows.map((r) => r.step)) }))
-      .catch((e) => reportFor(runId, e));
+    const asked = errKey.split(",").map(Number);
+    command("get_exceptions_at", { runId, steps: asked })
+      .then((rows) => !stale && setFailing({ runId, asked: new Set(asked), steps: new Set(rows.map((r) => r.step)) }))
+      .catch((e) => {
+        reportFor(runId, e);
+        // Not known to be an exception: set apart, not red.
+        if (!stale) setFailing({ runId, asked: new Set(asked), steps: new Set() });
+      });
     return () => {
       stale = true;
     };
@@ -221,6 +228,7 @@ export function Console() {
     setSlid({ at, first: up ? first - 1 : first + 1 });
   };
 
+  const known = failing?.runId === runId ? failing : null;
   const empty = total === 0 && raw === "" && (upto < 0 || ready);
   const loading = upto >= 0 && lines.length === 0 && !empty;
   return (
@@ -246,7 +254,7 @@ export function Console() {
               data-step={s.step}
               className={cn(
                 // Red is reserved for exceptions (PRD 8.2): other stderr text is only set apart.
-                s.stream === 2 && (failing?.runId === runId && failing?.steps.has(s.step) ? "text-danger" : "text-muted italic"),
+                s.stream === 2 && known?.asked.has(s.step) && (known.steps.has(s.step) ? "text-danger" : "text-muted italic"),
                 s.step >= (cur ?? 0) - 1 && "rounded-sm bg-accent-soft",
               )}
             >

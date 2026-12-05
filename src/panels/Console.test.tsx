@@ -117,6 +117,30 @@ describe("console (F36)", () => {
     expect(err()?.className).toContain("italic");
   });
 
+  test("stderr whose state is not known yet is neither muted italic nor red, then settles once get_exceptions_at answers", async () => {
+    await startFixtureRun("exception");
+    const reply = holdReplies((cmd) => cmd === "get_exceptions_at");
+    const { container } = render(<Console />);
+    await act(() => goTo(19));
+    await vi.waitFor(() => expect(container.textContent).toContain("Traceback"));
+    const err = (): HTMLElement | undefined => [...container.querySelectorAll<HTMLElement>("[data-step]")].find((x) => x.textContent?.includes("Traceback"));
+    await vi.waitFor(() => expect(vi.mocked(command).mock.calls.some((c) => c[0] === "get_exceptions_at")).toBe(true));
+    expect(err()?.className).not.toContain("text-muted");
+    expect(err()?.className).not.toContain("italic");
+    expect(err()?.className).not.toContain("text-danger");
+    await act(async () => reply.release());
+    await vi.waitFor(() => expect(err()?.className).toContain("text-danger"));
+  });
+
+  test("a window with no stderr never asks get_exceptions_at", async () => {
+    await startFixtureRun("exception");
+    const { container } = render(<Console />);
+    await act(() => goTo(12));
+    await vi.waitFor(() => expect(texts(container)).toEqual(["caught list index out of range"]));
+    await settle();
+    expect(vi.mocked(command).mock.calls.filter((c) => c[0] === "get_exceptions_at")).toEqual([]);
+  });
+
   test("the raw tracer output section appears only when there is some", async () => {
     await startFixtureRun("exception");
     const { container } = render(<Console />);
