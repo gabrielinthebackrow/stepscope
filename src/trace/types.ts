@@ -303,6 +303,17 @@ export interface PipPackage {
   version: string;
 }
 
+/** A line of pip's output (stdout or stderr) during `pip_install`. */
+export type PipEvent = { t: "line"; text: string };
+
+export interface PipResult {
+  status: "ok" | "failed" | "cancelled";
+  /** Exit code of pip; `null` when it was killed. */
+  code: number | null;
+  /** Pip's last `ERROR:` line when it failed; `null` otherwise. */
+  message: string | null;
+}
+
 export interface CallStep {
   id: number;
   /** 0 for the root call. */
@@ -487,11 +498,10 @@ export interface Commands {
   list_interpreters: { args: { root: string | null }; result: Interpreter[] };
   /** The packages installed in the app environment (`pip list`), created first if needed. Rejects with the last error line of pip, or after 30 s. */
   pip_list: { args: Record<never, never>; result: PipPackage[] };
+  /** Installs the packages of `spec` (space separated PEP 508 names with optional extras and versions; no URL, path or option) into the app environment, streaming pip's output. One at a time; rejects while a run is live or a `start_run` is pending, and `start_run` with the app interpreter rejects while it runs. Failure of pip is a `failed` result, not a rejection. */
+  pip_install: { args: { spec: string; onEvent: Channel<PipEvent> }; result: PipResult };
   /** The `.py` files under the absolute folder `root`, as sorted relative paths with `/`. Skips `.venv`, `venv`, `env`, `site-packages`, `__pycache__`, `.git` and `node_modules`; at most 5000 (`truncated`). */
   list_project_files: { args: { root: string }; result: ProjectFiles };
   /** Replaces the file at the absolute `path` with `text` whole or not at all: a failed save leaves the old file. */
   write_text_file_atomic: { args: { path: string; text: string }; result: null };
 }
-
-/** Reserved names, not implemented yet. Shapes are defined when the feature lands. */
-export type ReservedCommand = "pip_install";

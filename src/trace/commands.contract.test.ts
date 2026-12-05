@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, expectTypeOf, test } from "vitest";
 import { FIND_QUERY, RUN_CONFIG, RUN_EVENT, SOURCE_LINE } from "./key-tables";
 import type {
-  CallsPage, CallStep, Commands, ExceptionRow, ExceptionSummary, Interpreter, OutputPage, PipPackage, ProjectFiles, Problems, ReservedCommand, RunId, StepBatch, Timeline,
+  CallsPage, CallStep, Commands, ExceptionRow, ExceptionSummary, Interpreter, OutputPage, PipPackage, PipResult, ProjectFiles, Problems, RunId, StepBatch, Timeline,
   TraceFile,
 } from "./types";
 
@@ -31,17 +31,10 @@ const ARGS: { [C in keyof Commands]: Record<keyof Commands[C]["args"], true> } =
   get_app_interpreter: {},
   list_interpreters: { root: true },
   pip_list: {},
+  pip_install: { spec: true, onEvent: true },
   list_project_files: { root: true },
   write_text_file_atomic: { path: true, text: true },
 };
-
-const RESERVED = ["pip_install"] as const;
-
-test("type level: reserved commands are not in Commands", () => {
-  expectTypeOf<ReservedCommand>().toEqualTypeOf<(typeof RESERVED)[number]>();
-  expectTypeOf<Extract<ReservedCommand, keyof Commands>>().toEqualTypeOf<never>();
-  expectTypeOf<keyof Commands>().toEqualTypeOf<keyof typeof ARGS>();
-});
 
 const doc = readFileSync(join(import.meta.dirname, "../../docs/ipc.md"), "utf8");
 
@@ -86,6 +79,7 @@ const RESULT: { [C in keyof Commands]: string } = {
   get_app_interpreter: "string",
   list_interpreters: "Interpreter[]",
   pip_list: "PipPackage[]",
+  pip_install: "PipResult",
   list_project_files: "ProjectFiles",
   write_text_file_atomic: "null",
 };
@@ -111,6 +105,7 @@ test("type level: the documented result names are the result types", () => {
   expectTypeOf<Commands["get_app_interpreter"]["result"]>().toEqualTypeOf<string>();
   expectTypeOf<Commands["list_interpreters"]["result"]>().toEqualTypeOf<Interpreter[]>();
   expectTypeOf<Commands["pip_list"]["result"]>().toEqualTypeOf<PipPackage[]>();
+  expectTypeOf<Commands["pip_install"]["result"]>().toEqualTypeOf<PipResult>();
   expectTypeOf<Commands["list_project_files"]["result"]>().toEqualTypeOf<ProjectFiles>();
   expectTypeOf<Commands["write_text_file_atomic"]["result"]>().toEqualTypeOf<null>();
 });
@@ -133,14 +128,6 @@ test("ipc.md lists exactly the commands, argument names and results of Commands"
 test("argument names are camelCase, as seen from JS", () => {
   for (const args of Object.values(ARGS)) {
     for (const name of Object.keys(args)) expect(name).toMatch(/^[a-z]+(?:[A-Z][a-z]+)*$/);
-  }
-});
-
-test("ipc.md reserves the name and does not list it as a command", () => {
-  const listed = COMMANDS_TABLE.map((r) => r[0]?.replaceAll("`", ""));
-  for (const name of RESERVED) {
-    expect(doc).toContain("`" + name + "`");
-    expect(listed).not.toContain(name);
   }
 });
 

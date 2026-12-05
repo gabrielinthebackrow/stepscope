@@ -3,15 +3,22 @@
 //! version specifiers get through. `pip_list` lists the packages of the app environment.
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tokio::process::Command;
+use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+use tokio::process::{Child, Command};
 
 use crate::pyenv;
 use crate::trace::Res;
+use crate::tree::{Tree, TAG_VAR};
 
 const PIP_LIST_TIMEOUT: Duration = Duration::from_secs(30);
+/// An install that is not over by then is killed.
+pub const INSTALL_LIMIT: Duration = Duration::from_secs(10 * 60);
+/// How long the pipes are read after pip exited: a survivor could hold them open forever.
+const DRAIN_WAIT: Duration = Duration::from_secs(2);
 
 const MAX_LEN: usize = 200;
 /// Characters that make an item a URL, a path, a direct reference or an environment marker.
@@ -106,6 +113,125 @@ pub async fn pip_list(python: &Path) -> Res<Vec<PipPackage>> {
         return Err(last.map_or_else(|| format!("pip list failed: {}", out.status), |l| l.trim().to_owned()));
     }
     serde_json::from_slice(&out.stdout).map_err(|e| format!("cannot read the output of pip list: {e}"))
+}
+
+/// What `pip_install` streams to the Channel: a line of pip's stdout or stderr.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum PipEvent {
+    Line { text: String },
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PipStatus {
+    Ok,
+    Failed,
+    Cancelled,
+}
+
+/// How an install ended. `message` is pip's last `ERROR:` line when it failed.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct PipResult {
+    pub status: PipStatus,
+    pub code: Option<i32>,
+    pub message: Option<String>,
+}
+
+/// `pip install` of `items` (already checked by `parse_spec`, so they come after `--`) in its
+/// own process group, tagged for the kill of its tree, with `extra_env` added.
+pub fn install_command(python: &Path, items: &[String], extra_env: &[(String, String)], tag: &str) -> Command {
+    let mut cmd = Command::new(python);
+    pyenv::clean_python_env(&mut cmd);
+    cmd.args(["-m", "pip", "install", "--disable-pip-version-check", "--no-input"])
+        .args(["--progress-bar", "off", "--retries", "1", "--timeout", "15", "--"])
+        .args(items)
+        .env(TAG_VAR, tag)
+        .env("PYTHONUNBUFFERED", "1")
+        .envs(extra_env.iter().map(|(k, v)| (k, v)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    // A group of its own, so the kill reaches every subprocess of pip.
+    #[cfg(unix)]
+    cmd.process_group(0);
+    // CREATE_NO_WINDOW | CREATE_SUSPENDED: `Tree::new` puts the process in its job before it runs.
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000 | 0x0000_0004);
+    cmd
+}
+
+/// How the pip process ended.
+pub struct Finished {
+    /// `None` when it was killed by a signal or could not be waited for.
+    pub code: Option<i32>,
+    pub success: bool,
+    pub timed_out: bool,
+    /// The last line that starts with `ERROR:`, without that prefix.
+    pub last_error: Option<String>,
+}
+
+/// Sends the lines of `src` to `emit` as they arrive, and remembers the last `ERROR:` one.
+async fn stream_lines(
+    src: impl AsyncRead + Unpin,
+    emit: Arc<dyn Fn(PipEvent) + Send + Sync>,
+    last_error: Arc<Mutex<Option<String>>>,
+) {
+    let mut reader = BufReader::new(src);
+    let mut raw = Vec::new();
+    loop {
+        raw.clear();
+        match reader.read_until(b'\n', &mut raw).await {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let text = String::from_utf8_lossy(&raw).trim_end_matches(['\r', '\n']).to_owned();
+        if let Some(error) = text.strip_prefix("ERROR:") {
+            *last_error.lock().unwrap() = Some(error.trim().to_owned());
+        }
+        emit(PipEvent::Line { text });
+    }
+}
+
+/// Streams the output of `child` and waits for it, at most `limit`: then its tree is killed.
+/// `tree` must contain `child`.
+pub async fn finish(
+    mut child: Child,
+    tree: &Tree,
+    emit: Arc<dyn Fn(PipEvent) + Send + Sync>,
+    limit: Duration,
+) -> Finished {
+    let last_error = Arc::new(Mutex::new(None));
+    let mut readers = vec![];
+    if let Some(out) = child.stdout.take() {
+        readers.push(tokio::spawn(stream_lines(out, emit.clone(), last_error.clone())));
+    }
+    if let Some(err) = child.stderr.take() {
+        readers.push(tokio::spawn(stream_lines(err, emit, last_error.clone())));
+    }
+    let waited = tokio::time::timeout(limit, child.wait()).await;
+    let timed_out = waited.is_err();
+    let status = match waited {
+        Ok(status) => status.ok(),
+        Err(_) => {
+            tree.kill();
+            child.wait().await.ok()
+        }
+    };
+    for reader in readers {
+        let aborter = reader.abort_handle();
+        if tokio::time::timeout(DRAIN_WAIT, reader).await.is_err() {
+            aborter.abort();
+        }
+    }
+    let last_error = last_error.lock().unwrap().take();
+    Finished {
+        code: status.and_then(|s| s.code()),
+        success: status.is_some_and(|s| s.success()) && !timed_out,
+        timed_out,
+        last_error,
+    }
 }
 
 #[cfg(test)]

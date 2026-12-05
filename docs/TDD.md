@@ -246,7 +246,7 @@ Con `--limit 0` non c'e' soglia.
 | `get_exceptions_at(id, steps)` | Ultima riga di eccezione di ciascun passo richiesto, senza traceback: usata dal refresh live al posto di `get_exceptions` |
 | `cancel_start()` | Annulla gli `start_run` non ancora spawnati (Stop durante la preparazione del venv) |
 | `list_interpreters(root)` | Interprete dell'app, PATH (`python3`, `python`, `py -0p` su Windows), `.venv`/`venv` di `root` (cartella assoluta del progetto, o `null`), ambienti conda (`conda env list --json`) |
-| `pip_list()` / `pip_install(name)` | Sull'ambiente dell'app, output in streaming sul Channel |
+| `pip_list()` / `pip_install(spec)` | Sull'ambiente dell'app, output in streaming sul Channel. `spec` e' un elenco di pacchetti PEP 508 separati da spazi (niente URL, percorsi, opzioni). Risultato `{status: ok \| failed \| cancelled, code, message}`; `message` e' l'ultima riga `ERROR:` di pip. Uno alla volta, mai durante un run (dettagli in `docs/ipc.md`) |
 
 La lettura del database avviene su un pool di connessioni in sola lettura (WAL permette letture concorrenti alla scrittura del tracer). Le query lunghe girano in `spawn_blocking`.
 

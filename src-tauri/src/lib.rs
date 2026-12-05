@@ -40,6 +40,20 @@ async fn pip_list(runner: State<'_, Runner>) -> Res<Vec<packages::PipPackage>> {
     runner.pip_list().await
 }
 
+/// Installs packages into the app environment, streaming pip's output to `on_event`.
+#[tauri::command]
+async fn pip_install(
+    runner: State<'_, Runner>,
+    spec: String,
+    on_event: Channel<packages::PipEvent>,
+) -> Res<packages::PipResult> {
+    runner
+        .pip_install(&spec, move |event| {
+            let _ = on_event.send(event);
+        })
+        .await
+}
+
 /// The interpreters to offer (see `interpreters`): the app environment, PATH, the project's
 /// virtual environments and conda. `root` is the project folder, absolute, or null.
 #[tauri::command]
@@ -297,6 +311,7 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
         get_app_interpreter,
         list_interpreters,
         pip_list,
+        pip_install,
         write_text_file_atomic,
         list_project_files,
         start_run,
@@ -580,7 +595,7 @@ mod tests {
             .filter(|l| l.starts_with("  ") && !l.starts_with("   "))
             .filter_map(|l| l.trim().split_once(": {").map(|(name, _)| name))
             .collect();
-        assert_eq!(names.len(), 22, "{names:?}");
+        assert_eq!(names.len(), 23, "{names:?}");
         let (_app, w, _rx) = build_app(None);
         for name in names {
             let err = call(&w, name, json!({})).err().map(|e| e.to_string());

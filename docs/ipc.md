@@ -41,6 +41,7 @@ Normative contract between the React frontend and the Rust core. The TypeScript 
 | `get_app_interpreter` | none | `string` |
 | `list_interpreters` | `root` | `Interpreter[]` |
 | `pip_list` | none | `PipPackage[]` |
+| `pip_install` | `spec`, `onEvent: Channel<PipEvent>` | `PipResult` |
 | `list_project_files` | `root` | `ProjectFiles` |
 | `write_text_file_atomic` | `path`, `text` | `null` |
 
@@ -54,7 +55,7 @@ Normative contract between the React frontend and the Rust core. The TypeScript 
 
 `write_text_file_atomic` saves a file for the editor: `text` goes to a synced temporary file in the folder of `path`, which then replaces the file in one rename. A failed save rejects with `cannot write <path>: <reason>` and leaves the old file as it was and no temporary file. `path` must be absolute; a symlink is written through, the mode of an existing file is kept, a file the user cannot write (tested by opening it for writing, not by its mode bits) is refused. If the folder does not allow a temporary file (permission denied or read-only filesystem) but the file is writable, it is rewritten in place and the old bytes are put back on failure; a crash in the middle of that write can leave a partial file. It replaces the fs plugin's `writeTextFile`, which truncates the file before writing. The command is not limited to the plugin's scope (the window only loads the app's own pages).
 
-Reserved, not implemented, do not use: `pip_install`. Its shape is defined when the feature lands (TDD 5.1, 5.2).
+`pip_install` installs packages into the app environment. `spec` is checked first (`packages::parse_spec`): items separated by whitespace, each a PEP 508 name with optional extras and version specifiers; an empty spec, more than 200 characters, a leading `-`, and any `@`, `/`, `\`, `:` or `;` reject, so pip never sees an option, URL or path. It rejects (a string, nothing runs) when another install is running (`a package installation is already running`), when a run's process is still alive or a `start_run` has not returned (`a run is active: stop it before installing packages`), and after the app began closing. Otherwise it waits for the environment (as `pip_list`), then runs `<app python> -m pip install --disable-pip-version-check --no-input --progress-bar off --retries 1 --timeout 15 -- <items>` in a process tree of its own (the one of a run), with a 10 minute limit, and sends each line of its stdout and stderr as `{t: "line", text}` on `onEvent` (without the line break). The result is `{status, code, message}`: `ok` (`code` 0), `failed` (`code` is the exit code, `null` if killed; `message` is the text after pip's last `ERROR:`, or `pip exited with code N`, or a notice of the time limit), `cancelled` (the app closed during the install, which kills pip). While it runs (also while it waits for the environment) `start_run` with the app interpreter rejects with `a package installation is running`; other interpreters are not affected.
 
 ### Run lifecycle
 
