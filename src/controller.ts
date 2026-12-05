@@ -561,8 +561,8 @@ export async function run(): Promise<void> {
     // The UI drops the previous run now, but Rust retires it only when start_run accepts the new one.
     previous = get().run?.id;
     set({ ...withoutTraceTabs(get()), run: null, cur: null, snap: null, prev: null, timeline: null, layout: new Map(), selected: null, editWarning: false, notice: null, error: null, starting: tab.id });
-    // NOTE: interpreter discovery (F14) arrives with TDD step 5: until then the app environment runs everything.
-    const interpreter = await command("get_app_interpreter", {});
+    // NOTE: interpreter discovery (F14) arrives with TDD step 5: until then only the app environment, or the one the store holds.
+    const interpreter = get().interpreter ?? (await command("get_app_interpreter", {}));
     if (launch !== epoch || !live()) return closePrevious();
     // A file inside the open project runs in project mode, rooted at the project; any other file runs alone.
     const project = get().project;

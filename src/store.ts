@@ -103,6 +103,8 @@ export interface AppState {
   error: string | null;
   /** Step count at which a run pauses (F11): an integer >= 0, 0 for none. The settings dialog (F42) writes it. */
   limit: number;
+  /** Path of the Python that runs the program (F14); null is the app environment. Session only: the settings dialog (F42) writes it. */
+  interpreter: string | null;
 }
 
 export const useApp = create<AppState>(() => ({
@@ -134,6 +136,7 @@ export const useApp = create<AppState>(() => ({
   notice: null,
   error: null,
   limit: 10_000,
+  interpreter: null,
 }));
 
 export const activeTab = (s: AppState): Tab | undefined => s.tabs.find((t) => t.id === s.activeId);

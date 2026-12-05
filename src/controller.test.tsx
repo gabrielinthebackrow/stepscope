@@ -46,6 +46,20 @@ describe("running", () => {
     expect(useApp.getState().tabs[0]?.dirty).toBe(false);
   });
 
+  test("Run uses the chosen interpreter when there is one, else the app environment (U1)", async () => {
+    const b = backendFor("recursion");
+    useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x = 1", dirty: false, rev: 0, disk: "x = 1" }], activeId: "t1" });
+    vi.mocked(readSourceFile).mockResolvedValue("x = 1");
+    const asked = (): number => b.log.filter((l) => l.cmd === "get_app_interpreter").length;
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ interpreter: "/app/python" });
+    expect(asked()).toBe(1);
+    useApp.setState({ interpreter: "/home/u/venv/bin/python" });
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[1]?.[0]).toMatchObject({ interpreter: "/home/u/venv/bin/python" });
+    expect(asked()).toBe(1);
+  });
+
   test("Run on an untitled tab asks for a path, writes the buffer there and runs that file", async () => {
     backendFor("recursion");
     useApp.setState({ tabs: [{ id: "t1", path: null, name: "untitled.py", text: "print(1)", dirty: true, rev: 1, disk: null }], activeId: "t1" });
