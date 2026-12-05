@@ -245,6 +245,7 @@ export function createMockBackend(): Backend {
     list_interpreters: async () => [{ path: "/usr/bin/python3", version: [3, 13, 0], source: "app" }],
     pip_list: async () => [{ name: "pip", version: "26.0" }],
     pip_install: () => Promise.reject("pip_install is not available in the dev mock"),
+    pip_cancel: async () => null,
     list_project_files: () => Promise.reject("list_project_files is not available in the dev mock"),
     write_text_file_atomic: () => Promise.reject("write_text_file_atomic is not available in the dev mock"),
   };

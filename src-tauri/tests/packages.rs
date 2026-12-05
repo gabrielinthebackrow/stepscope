@@ -10,6 +10,7 @@ use std::time::Duration;
 use common::{status_of, Harness};
 use stepscope_lib::packages::{PipEvent, PipResult, PipStatus};
 use stepscope_lib::trace;
+use stepscope_lib::tree::process_alive;
 use tokio::sync::mpsc::unbounded_channel;
 
 const BUILD_WHEEL: &str = r#"
@@ -152,4 +153,94 @@ async fn no_install_while_a_run_is_starting_or_live() {
     let live = h.runner.pip_install("x", |_| {}).await.unwrap_err();
     assert!(live.contains("run"), "{live}");
     h.runner.close(id).await.unwrap();
+}
+
+/// A pip that waits for ever: the index is a socket that accepts and never answers. A
+/// `sitecustomize` on its PYTHONPATH writes the pid of the process to `pid`.
+struct Hung {
+    _listener: std::net::TcpListener,
+    pid: std::path::PathBuf,
+}
+
+fn hang_pip(h: &Harness) -> Hung {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/simple", listener.local_addr().unwrap());
+    let site = h.dir.path().join("site");
+    std::fs::create_dir(&site).unwrap();
+    let pid = h.dir.path().join("pip.pid");
+    let code = format!("import os\nopen({:?}, 'w').write(str(os.getpid()))\n", pid.to_string_lossy());
+    std::fs::write(site.join("sitecustomize.py"), code).unwrap();
+    *h.runner.pip_env.lock().unwrap() = vec![
+        ("PIP_INDEX_URL".into(), url),
+        ("PYTHONPATH".into(), site.to_string_lossy().into_owned()),
+    ];
+    Hung { _listener: listener, pid }
+}
+
+/// The pid pip wrote, once it is there (the environment may still be created first).
+async fn pip_pid(hung: &Hung) -> u32 {
+    for _ in 0..1200 {
+        if let Ok(text) = std::fs::read_to_string(&hung.pid) {
+            if let Ok(pid) = text.trim().parse() {
+                return pid;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("pip did not start");
+}
+
+#[tokio::test]
+async fn pip_cancel_ends_the_install_and_leaves_no_process() {
+    let h = Harness::new();
+    let hung = hang_pip(&h);
+    let install = h.runner.pip_install("slow-one", |_| {});
+    let cancel = async {
+        let pid = pip_pid(&hung).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(process_alive(pid));
+        let at = std::time::Instant::now();
+        h.runner.pip_cancel();
+        (pid, at)
+    };
+    let (result, (pid, at)) = tokio::join!(install, cancel);
+    let result = result.unwrap();
+    assert_eq!(result.status, PipStatus::Cancelled, "{result:?}");
+    assert_eq!(result.message, None);
+    assert!(at.elapsed() < Duration::from_secs(2), "{:?}", at.elapsed());
+    assert!(!process_alive(pid), "pip {pid} is still there");
+
+    // With no install a cancel does nothing and is not remembered: the next install runs.
+    h.runner.pip_cancel();
+    *h.runner.pip_env.lock().unwrap() = vec![("PIP_NO_INDEX".into(), "1".into())];
+    let next = h.runner.pip_install("not-there", |_| {}).await.unwrap();
+    assert_eq!(next.status, PipStatus::Failed, "{next:?}");
+}
+
+#[tokio::test]
+async fn pip_cancel_while_the_environment_is_prepared_starts_no_pip() {
+    let h = Harness::new();
+    let install = h.runner.pip_install("slow-one", |_| {});
+    let cancel = async { h.runner.pip_cancel() };
+    let (result, ()) = tokio::join!(install, cancel);
+    let result = result.unwrap();
+    assert_eq!(result, PipResult { status: PipStatus::Cancelled, code: None, message: None });
+}
+
+#[tokio::test]
+async fn shutdown_ends_the_install_and_leaves_no_process() {
+    let h = Harness::new();
+    let hung = hang_pip(&h);
+    let install = h.runner.pip_install("slow-one", |_| {});
+    let close = async {
+        let pid = pip_pid(&hung).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let at = std::time::Instant::now();
+        h.runner.shutdown().await;
+        (pid, at)
+    };
+    let (result, (pid, at)) = tokio::join!(install, close);
+    assert_eq!(result.unwrap().status, PipStatus::Cancelled);
+    assert!(at.elapsed() < Duration::from_secs(2), "{:?}", at.elapsed());
+    assert!(!process_alive(pid), "pip {pid} is still there");
 }

@@ -32,6 +32,7 @@ const ARGS: { [C in keyof Commands]: Record<keyof Commands[C]["args"], true> } =
   list_interpreters: { root: true },
   pip_list: {},
   pip_install: { spec: true, onEvent: true },
+  pip_cancel: {},
   list_project_files: { root: true },
   write_text_file_atomic: { path: true, text: true },
 };
@@ -80,6 +81,7 @@ const RESULT: { [C in keyof Commands]: string } = {
   list_interpreters: "Interpreter[]",
   pip_list: "PipPackage[]",
   pip_install: "PipResult",
+  pip_cancel: "null",
   list_project_files: "ProjectFiles",
   write_text_file_atomic: "null",
 };
@@ -106,6 +108,7 @@ test("type level: the documented result names are the result types", () => {
   expectTypeOf<Commands["list_interpreters"]["result"]>().toEqualTypeOf<Interpreter[]>();
   expectTypeOf<Commands["pip_list"]["result"]>().toEqualTypeOf<PipPackage[]>();
   expectTypeOf<Commands["pip_install"]["result"]>().toEqualTypeOf<PipResult>();
+  expectTypeOf<Commands["pip_cancel"]["result"]>().toEqualTypeOf<null>();
   expectTypeOf<Commands["list_project_files"]["result"]>().toEqualTypeOf<ProjectFiles>();
   expectTypeOf<Commands["write_text_file_atomic"]["result"]>().toEqualTypeOf<null>();
 });

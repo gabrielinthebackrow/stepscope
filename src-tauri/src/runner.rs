@@ -500,8 +500,11 @@ struct Lifecycle {
     /// A package installation is going on (or waits for the environment): no run with the app
     /// interpreter may start.
     installing: bool,
-    /// The process tree of the installation, for the kill at shutdown.
+    /// The process tree of the installation, for `pip_cancel` and the kill at shutdown.
     install: Option<Arc<Tree>>,
+    /// `pip_cancel` came during this installation: it ends as `cancelled`, and no pip starts if
+    /// it was still waiting for the environment.
+    install_cancelled: bool,
 }
 
 impl Lifecycle {
@@ -537,6 +540,7 @@ impl Drop for Installing<'_> {
         let mut life = self.0.lock().unwrap();
         life.installing = false;
         life.install = None;
+        life.install_cancelled = false;
     }
 }
 
@@ -587,6 +591,7 @@ impl Runner {
                 starting: 0,
                 installing: false,
                 install: None,
+                install_cancelled: false,
             }),
             start_lock: tokio::sync::Mutex::new(()),
             fail_containment: AtomicBool::new(false),
@@ -651,9 +656,14 @@ impl Runner {
             Installing(&self.life)
         };
         self.ensure_env().await?;
-        let (child, tree) = self.spawn_pip(&items)?;
+        let Some((child, tree)) = self.spawn_pip(&items)? else {
+            return Ok(PipResult { status: PipStatus::Cancelled, code: None, message: None });
+        };
         let finished = packages::finish(child, &tree, Arc::new(emit), packages::INSTALL_LIMIT).await;
-        let cancelled = self.life.lock().unwrap().shutdown;
+        let cancelled = {
+            let life = self.life.lock().unwrap();
+            life.shutdown || life.install_cancelled
+        };
         Ok(if finished.success {
             PipResult { status: PipStatus::Ok, code: finished.code, message: None }
         } else if cancelled {
@@ -671,9 +681,23 @@ impl Runner {
         })
     }
 
-    /// Spawns pip under the lock that shutdown takes, so it cannot start after shutdown looked
-    /// for it, and records its tree for the kill.
-    fn spawn_pip(&self, items: &[String]) -> Res<(tokio::process::Child, Arc<Tree>)> {
+    /// Kills the process tree of the running installation, whose `pip_install` then returns
+    /// `cancelled`. During the wait for the environment it keeps pip from starting. With no
+    /// installation it does nothing.
+    pub fn pip_cancel(&self) {
+        let mut life = self.life.lock().unwrap();
+        if !life.installing {
+            return;
+        }
+        life.install_cancelled = true;
+        if let Some(install) = &life.install {
+            install.kill();
+        }
+    }
+
+    /// Spawns pip under the lock that `shutdown` and `pip_cancel` take, so it cannot start
+    /// after they looked for it, and records its tree for their kill. `None`: cancelled already.
+    fn spawn_pip(&self, items: &[String]) -> Res<Option<(tokio::process::Child, Arc<Tree>)>> {
         // Unique among processes of the app, like the trace path that tags a run.
         let n = self.next_id.fetch_add(1, Ordering::Relaxed);
         let tag = self.runs_dir.join(std::process::id().to_string()).join(format!("pip-{n}"));
@@ -683,6 +707,9 @@ impl Runner {
         if life.shutdown {
             return Err(Self::closing_error());
         }
+        if life.install_cancelled {
+            return Ok(None);
+        }
         let mut child = packages::install_command(&self.app_python, items, &extra, &tag)
             .spawn()
             .map_err(|e| format!("cannot start pip: {e}"))?;
@@ -690,7 +717,7 @@ impl Runner {
             Ok(tree) => {
                 let tree = Arc::new(tree);
                 life.install = Some(tree.clone());
-                Ok((child, tree))
+                Ok(Some((child, tree)))
             }
             // Not contained: it must not run, nor be left unreaped.
             Err(e) => {
