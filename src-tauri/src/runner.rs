@@ -15,7 +15,7 @@ use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
-use crate::pyenv;
+use crate::{interpreters, pyenv};
 use crate::trace::{self, Res, SourceLine, TimelineCache};
 use crate::tree::{process_alive, Tree, TAG_VAR};
 
@@ -649,6 +649,7 @@ impl Runner {
         let env = if Path::new(&cfg.interpreter) == self.app_python {
             self.ensure_env().await
         } else {
+            interpreters::require(Path::new(&cfg.interpreter)).await?;
             Ok(())
         };
         // The environment can take a while: shutdown, a cancel or a newer start may have come in the meantime.

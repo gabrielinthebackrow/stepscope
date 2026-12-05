@@ -323,7 +323,7 @@ async fn events_are_forwarded_in_wire_format() {
 }
 
 #[tokio::test]
-async fn malformed_config_rejects_and_spawn_failure_is_an_event() {
+async fn malformed_config_rejects() {
     let h = Harness::new();
     let mut cfg = h.config("x = 1\n");
     cfg.entry = "main.py".into();
@@ -340,21 +340,6 @@ async fn malformed_config_rejects_and_spawn_failure_is_an_event() {
     let mut cfg = h.config("x = 1\n");
     cfg.primitives = "all".into();
     assert!(h.runner.start(cfg, |_| {}).await.is_err());
-
-    let mut cfg = h.config("x = 1\n");
-    cfg.interpreter = "/nonexistent/python".into();
-    let (id, mut events) = h.start(cfg).await;
-    events.done().await;
-    assert!(matches!(
-        &events.seen[..],
-        [RunEvent::Error { .. }, RunEvent::Done { .. }]
-    ));
-    let done = serde_json::to_value(events.seen.last().unwrap()).unwrap();
-    assert_eq!(
-        (done["status"].as_str(), done["steps"].as_u64()),
-        (Some("error"), Some(0))
-    );
-    assert!(h.runner.get(id).unwrap().send_input(None).await.is_err());
 }
 
 #[tokio::test]
@@ -499,6 +484,82 @@ async fn kill_after_done_reaches_a_process_that_outlived_it() {
         events.settle(200).await;
         assert_eq!(events.done_count(), 1, "{action}");
     }
+}
+
+/// An executable script that stands for an interpreter: the probe runs it with `-c` and reads what it prints.
+#[cfg(unix)]
+fn fake_interpreter(h: &Harness, body: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let path = h.dir.path().join("fake-python");
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_missing_interpreter_is_rejected_before_any_run() {
+    let h = Harness::new();
+    let mut cfg = h.config("x = 1\n");
+    cfg.interpreter = "/nonexistent/python".into();
+    let err = h.runner.start(cfg, |_| {}).await.unwrap_err();
+    assert_eq!(err, "interpreter not found: /nonexistent/python");
+    assert!(h.runner.get(1).is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_interpreter_below_3_9_is_rejected() {
+    let h = Harness::new();
+    let mut cfg = h.config("x = 1\n");
+    let fake = fake_interpreter(&h, "echo '(3, 8, 20) /usr'");
+    cfg.interpreter = fake.clone();
+    let err = h.runner.start(cfg, |_| {}).await.unwrap_err();
+    assert_eq!(err, format!("{fake} is Python 3.8.20; Stepscope needs Python 3.9 or newer"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_interpreter_that_fails_the_probe_is_not_a_usable_python() {
+    let h = Harness::new();
+    let mut cfg = h.config("x = 1\n");
+    let fake = fake_interpreter(&h, "echo 'ModuleNotFoundError: No module named sqlite3' >&2; exit 1");
+    cfg.interpreter = fake.clone();
+    let err = h.runner.start(cfg, |_| {}).await.unwrap_err();
+    assert_eq!(err, format!("{fake} is not a usable Python: ModuleNotFoundError: No module named sqlite3"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_interpreter_that_hangs_is_killed_after_5_seconds() {
+    let h = Harness::new();
+    let mut cfg = h.config("x = 1\n");
+    cfg.interpreter = fake_interpreter(&h, "exec sleep 30");
+    let began = Instant::now();
+    let err = h.runner.start(cfg, |_| {}).await.unwrap_err();
+    assert!(err.contains("is not a usable Python: timed out"), "{err}");
+    assert!(began.elapsed() < Duration::from_secs(15));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_user_venv_runs_a_program() {
+    let h = Harness::new();
+    let venv = h.dir.path().join("user-venv");
+    let made = std::process::Command::new(common::python())
+        .args(["-m", "venv", "--without-pip"])
+        .arg(&venv)
+        .env_remove("PYTHONHOME")
+        .env_remove("PYTHONPATH")
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let mut cfg = h.config("print('hi')\n");
+    cfg.interpreter = stepscope_lib::pyenv::venv_python(&venv).to_string_lossy().into_owned();
+    assert_ne!(Path::new(&cfg.interpreter), h.runner.app_python());
+    let (id, mut events) = h.start(cfg).await;
+    assert_eq!(status_of(&events.done().await), "ok");
+    assert_eq!(output_text(&h.runner.get(id).unwrap()), "hi\n");
 }
 
 #[tokio::test]
