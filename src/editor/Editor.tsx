@@ -188,7 +188,8 @@ export function EditorPane() {
     if (uncaught && !shadowed) problems.push(uncaught);
     if (exceptionHere && hereUncaught) problems.push({ file_id: exceptionHere.file_id, line: exceptionHere.line, text: hereText });
     const markers: Monaco.editor.IMarkerData[] = problems
-      .filter((p, i) => p.file_id === fileId && p.line <= model.getLineCount() && problems.findIndex((q) => q.line === p.line) === i)
+      .filter((p) => p.file_id === fileId)
+      .filter((p, i, own) => p.line <= model.getLineCount() && own.findIndex((q) => q.line === p.line) === i)
       .map((p) => ({
         severity: m.monaco.MarkerSeverity.Error,
         message: p.text ?? t("editor.exception"),
