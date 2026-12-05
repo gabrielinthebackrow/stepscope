@@ -1,5 +1,6 @@
 pub mod atomic_write;
 pub mod interpreters;
+pub mod packages;
 pub mod project;
 pub mod pyenv;
 pub mod runner;
