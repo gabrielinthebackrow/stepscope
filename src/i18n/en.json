@@ -28,6 +28,16 @@
     "discard": "Don't save",
     "cancel": "Cancel"
   },
+  "interp": {
+    "label": "Python interpreter",
+    "app": "Stepscope (Python 3.13)",
+    "custom": "Custom path...",
+    "title": "Custom Python interpreter",
+    "path": "Absolute path of the python executable",
+    "browse": "Browse...",
+    "ok": "OK",
+    "cancel": "Cancel"
+  },
   "limit": {
     "stoppedAt": "Stopped at {{steps}} steps",
     "double": "Double the limit",

@@ -28,6 +28,16 @@
     "discard": "Non salvare",
     "cancel": "Annulla"
   },
+  "interp": {
+    "label": "Interprete Python",
+    "app": "Stepscope (Python 3.13)",
+    "custom": "Percorso personalizzato...",
+    "title": "Interprete Python personalizzato",
+    "path": "Percorso assoluto dell'eseguibile python",
+    "browse": "Sfoglia...",
+    "ok": "OK",
+    "cancel": "Annulla"
+  },
   "limit": {
     "stoppedAt": "Fermato a {{steps}} passi",
     "double": "Raddoppia la soglia",

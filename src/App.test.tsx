@@ -39,6 +39,39 @@ test("the top bar shows the app name and the primary actions from the i18n catal
   expect(screen.getByRole("button", { name: /Stop/ })).toBeDisabled();
 });
 
+describe("the interpreter selector in the top bar (F14)", () => {
+  const customValue = (): string => [...screen.getByRole<HTMLSelectElement>("combobox", { name: "Python interpreter" }).options].find((o) => o.text === "Custom path...")?.value ?? "";
+
+  test("the selector is left of Run and shows the Stepscope environment", () => {
+    render(<TopBar />);
+    const select = screen.getByRole("combobox", { name: "Python interpreter" });
+    expect(select).toHaveDisplayValue("Stepscope (Python 3.13)");
+    expect(select.compareDocumentPosition(screen.getByRole("button", { name: /Run/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("the dialog makes the workspace inert, a typed path is run, and Esc afterwards changes nothing", async () => {
+    const b = backendFor("recursion");
+    useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: "x" }], activeId: "t1" });
+    const { container } = render(<App />);
+    expect(container.querySelector("[inert]")).toBeNull();
+    const select = screen.getByRole("combobox", { name: "Python interpreter" });
+    fireEvent.change(select, { target: { value: customValue() } });
+    expect(container.querySelector("[inert]")).not.toBeNull();
+    expect(screen.getByRole("dialog", { name: "Custom Python interpreter" })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox", { name: "Absolute path of the python executable" }), { target: { value: "/home/u/venv/bin/python" } });
+    fireEvent.click(screen.getByRole("button", { name: "OK" }));
+    expect(container.querySelector("[inert]")).toBeNull();
+    expect(select).toHaveDisplayValue("/home/u/venv/bin/python");
+    await act(async () => run());
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ interpreter: "/home/u/venv/bin/python" });
+    expect(b.log.some((l) => l.cmd === "get_app_interpreter")).toBe(false);
+    fireEvent.change(select, { target: { value: customValue() } });
+    fireEvent.keyDown(document.body, { key: "Escape", cancelable: true });
+    expect(container.querySelector("[inert]")).toBeNull();
+    expect(useApp.getState().interpreter).toBe("/home/u/venv/bin/python");
+  });
+});
+
 describe("the console input field (F9, F36)", () => {
   test("Space and the arrows typed in the field do not drive the timeline; Enter answers; a failure shows in the banner", async () => {
     const b = await startFixtureRun("recursion", { live: true });

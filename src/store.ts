@@ -105,6 +105,8 @@ export interface AppState {
   limit: number;
   /** Path of the Python that runs the program (F14); null is the app environment. Session only: the settings dialog (F42) writes it. */
   interpreter: string | null;
+  /** The dialog of the custom interpreter path is open (F14). */
+  interpreterOpen: boolean;
 }
 
 export const useApp = create<AppState>(() => ({
@@ -137,6 +139,7 @@ export const useApp = create<AppState>(() => ({
   error: null,
   limit: 10_000,
   interpreter: null,
+  interpreterOpen: false,
 }));
 
 export const activeTab = (s: AppState): Tab | undefined => s.tabs.find((t) => t.id === s.activeId);

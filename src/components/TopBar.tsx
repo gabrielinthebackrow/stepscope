@@ -3,6 +3,7 @@ import { FileCode2, FolderOpen, FolderTree, History, Play, Plus, Save, Settings,
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { activateTab, newTab, openFile, openFolder, openRecent, requestClose, run, saveTab, stop } from "@/controller";
+import { InterpreterSelect } from "@/components/InterpreterSelect";
 import { cn } from "@/lib/utils";
 import { activeTab, isLive, useApp } from "@/store";
 
@@ -131,6 +132,7 @@ export function TopBar() {
           {status === "done" && done ? t(`status.done.${done.status}`) : t(`status.${status}`)}
         </span>
       )}
+      <InterpreterSelect />
       <button className="btn btn-primary" onClick={() => void run()} title={`${t("top.run")} (Ctrl+Enter)`}>
         <Play size={13} fill="currentColor" />
         {t("top.run")}
