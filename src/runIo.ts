@@ -1,8 +1,15 @@
 // Answers to the input requests of the run (F9, F36). The prompts wait in `run.inputs`, oldest first, as Rust answers them.
 import { reportFor } from "@/controller";
-import { useApp } from "@/store";
+import { useApp, type RunInfo } from "@/store";
 import { command } from "@/trace/client";
 import type { RunId } from "@/trace/types";
+
+/** A `progress` event. A pause stays while the count is not above the paused one: the program still waits for its own Continue. */
+export const withProgress = (run: RunInfo, steps: number): RunInfo =>
+  run.status === "paused" && steps <= run.steps ? run : { ...run, steps, status: run.inputs.length > 0 ? "input" : "running" };
+
+/** An `input_request` event: the prompt is queued, a pause stays. */
+export const withInputRequest = (run: RunInfo, prompt: string): RunInfo => ({ ...run, inputs: [...run.inputs, prompt], status: run.status === "paused" ? "paused" : "input" });
 
 /** The run whose send_input has not answered yet: one answer at a time per run. */
 let inFlight: RunId | null = null;

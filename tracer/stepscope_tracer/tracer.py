@@ -768,8 +768,9 @@ class Tracer:
         """Commit pending rows every 100 ms, also while the program is blocked in a library call."""
         while not self._stop.wait(COMMIT_SECONDS):
             try:
-                if self.store.dirty():
-                    self.commit()
+                with self.store.lock:  # the check and the commit are one: a pause that committed first leaves nothing to send
+                    if self.store.dirty():
+                        self.commit()
             except Exception:
                 self.fail()
 

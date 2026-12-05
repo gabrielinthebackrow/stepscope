@@ -117,6 +117,37 @@ def test_step_limit_pause_continue_and_stop(start):
     assert r.proc.returncode == 0
 
 
+def test_no_progress_with_the_paused_count_follows_limit_reached(start):
+    # The program swaps in a barrier for Store.dirty: the committer's first check that finds rows holds it
+    # until limit_reached is sent (or 1 s passes, when the check holds the lock the pause needs).
+    r = start("""
+        import sys, threading, time
+        store = sys.modules["stepscope_tracer.store"]
+        ipc = sys.modules["stepscope_tracer.ipc"]
+        sent, held = threading.Event(), []
+        real_dirty, real_send = store.Store.dirty, ipc.Channel.send
+        def dirty(self):
+            found = real_dirty(self)
+            if found and not held:
+                held.append(1)
+                sent.wait(1)
+            return found
+        def send(self, msg):
+            real_send(self, msg)
+            if msg["t"] == "limit_reached":
+                sent.set()
+        store.Store.dirty, ipc.Channel.send = dirty, send
+        time.sleep(0.3)  # the committer checks and is held meanwhile
+        for i in range(1000):
+            pass
+    """, limit=300)
+    assert r.until("limit_reached")["steps"] == 300
+    after = r.messages_within(1.5)
+    assert [m for m in after if m["t"] == "progress" and m["steps"] >= 300] == [], after
+    r.send({"t": "stop"})
+    r.drive()
+
+
 def test_step_limit_continue_without_limit_runs_to_the_end(trace_run):
     r = trace_run("for i in range(100):\n    pass\n", limit=30, continues=[0])
     assert r.done["status"] == "ok"

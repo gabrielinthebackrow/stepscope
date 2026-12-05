@@ -5,6 +5,7 @@ import i18n from "@/i18n";
 import { activeTab, isLive, tabFileId, useApp, type AppState, type RunInfo, type Tab } from "@/store";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { sha256Hex } from "@/lib/sha256";
+import { withInputRequest, withProgress } from "@/runIo";
 import { command, inTauri, isMock, startRun } from "@/trace/client";
 import type { Snapshot } from "@/trace/reconstruct";
 import { StateStore } from "@/trace/states";
@@ -413,13 +414,13 @@ function onEvent(id: RunId, e: RunEvent): void {
   switch (e.t) {
     case "progress":
       if (states) states.steps = e.steps;
-      // A request that is still unanswered keeps the status at "input".
-      set((s) => (s.run?.id === id ? { run: { ...s.run, steps: e.steps, status: s.run.inputs.length > 0 ? "input" : "running" } } : s));
+      // A request that is still unanswered keeps the status at "input"; a pause stays (runIo).
+      set((s) => (s.run?.id === id ? { run: withProgress(s.run, e.steps) } : s));
       if (get().cur === null && e.steps > 0) showFirst();
       void refreshMeta(id);
       break;
     case "input_request":
-      set((s) => (s.run?.id === id ? { run: { ...s.run, status: "input", inputs: [...s.run.inputs, e.prompt] } } : s));
+      set((s) => (s.run?.id === id ? { run: withInputRequest(s.run, e.prompt) } : s));
       set({ bottomTab: "console" });
       break;
     case "limit_reached":

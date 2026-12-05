@@ -7,6 +7,7 @@ import { act, render, screen } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import * as ctl from "./controller";
 import "./i18n";
+import { LimitBanner } from "./components/LimitBanner";
 import { TopBar } from "./components/TopBar";
 import { fileIdOf, locksEditor, useApp } from "./store";
 import { command, startRun } from "./trace/client";
@@ -1839,6 +1840,54 @@ describe("resuming a step-limit pause (F11)", () => {
     reply.release();
     await resuming;
     expect(status()).toBe("done");
+  });
+
+  describe("the pause stays until its own Continue is accepted (S1)", () => {
+    test("a progress with the paused count keeps the pause and its banner, and Double asks for 2 * steps", async () => {
+      const b = await startFixtureRun("recursion", { live: true });
+      render(<LimitBanner />);
+      await act(async () => b.emit({ t: "limit_reached", steps: 10000 }));
+      await act(async () => b.emit({ t: "progress", steps: 10000 }));
+      expect(status()).toBe("paused");
+      await act(async () => screen.getByRole("button", { name: "Double the limit" }).click());
+      expect(continues(b)).toEqual([{ runId: 1, limit: 20000 }]);
+    });
+
+    test("an input request while paused queues the prompt, and its answer leaves the pause", async () => {
+      const b = await startFixtureRun("recursion", { live: true });
+      b.emit({ t: "limit_reached", steps: 10000 });
+      b.emit({ t: "input_request", prompt: "Name? " });
+      expect(status()).toBe("paused");
+      expect(useApp.getState().run?.inputs).toEqual(["Name? "]);
+      expect(await submitInput("Ada")).toBe(true);
+      expect(status()).toBe("paused");
+      expect(useApp.getState().run?.inputs).toEqual([]);
+    });
+
+    test("a progress above the paused count means the program went on, and the late reply then changes nothing", async () => {
+      const b = await startFixtureRun("recursion", { live: true });
+      b.emit({ t: "limit_reached", steps: 10000 });
+      const reply = holdReplies((cmd) => cmd === "continue_run");
+      const resuming = resumeRun("double");
+      b.emit({ t: "progress", steps: 10100 });
+      expect(status()).toBe("running");
+      reply.release();
+      await resuming;
+      expect(status()).toBe("running");
+      expect(useApp.getState().run?.steps).toBe(10100);
+    });
+
+    test("a reply for the pause at 10000 that arrives after limit_reached(20000) leaves that pause", async () => {
+      const b = await startFixtureRun("recursion", { live: true });
+      b.emit({ t: "limit_reached", steps: 10000 });
+      const reply = holdReplies((cmd) => cmd === "continue_run");
+      const resuming = resumeRun("double");
+      b.emit({ t: "limit_reached", steps: 20000 });
+      reply.release();
+      await resuming;
+      expect(status()).toBe("paused");
+      expect(useApp.getState().run?.steps).toBe(20000);
+    });
   });
 });
 
