@@ -63,6 +63,54 @@ describe("the console input field (F9, F36)", () => {
   });
 });
 
+describe("the step-limit banner (F11)", () => {
+  const sent = (b: Backend, cmd: string): Record<string, unknown>[] => b.log.filter((l) => l.cmd === cmd).map((l) => l.args);
+  const banner = (): HTMLElement => screen.getByRole("region", { name: /Stopped at 1,000 steps/ });
+
+  async function paused(): Promise<Backend> {
+    const b = await startFixtureRun("recursion", { live: true });
+    render(<App />);
+    expect(screen.queryByRole("region", { name: /Stopped at/ })).toBeNull();
+    act(() => b.emit({ t: "limit_reached", steps: 1000 }));
+    return b;
+  }
+
+  test("it reads the step count and offers three buttons", async () => {
+    await paused();
+    expect(within(banner()).getAllByRole("button").map((x) => x.textContent)).toEqual([
+      "Double the limit",
+      "Continue without a limit",
+      "Stop",
+    ]);
+  });
+
+  test("Double the limit sends the doubled count", async () => {
+    const b = await paused();
+    await act(async () => fireEvent.click(within(banner()).getByRole("button", { name: "Double the limit" })));
+    expect(sent(b, "continue_run")).toEqual([{ runId: 1, limit: 2000 }]);
+    await vi.waitFor(() => expect(screen.queryByRole("region", { name: /Stopped at/ })).toBeNull());
+  });
+
+  test("Continue without a limit sends 0", async () => {
+    const b = await paused();
+    await act(async () => fireEvent.click(within(banner()).getByRole("button", { name: "Continue without a limit" })));
+    expect(sent(b, "continue_run")).toEqual([{ runId: 1, limit: 0 }]);
+  });
+
+  test("Stop stops the run", async () => {
+    const b = await paused();
+    await act(async () => fireEvent.click(within(banner()).getByRole("button", { name: "Stop" })));
+    expect(sent(b, "stop_run")).toEqual([{ runId: 1 }]);
+  });
+
+  test("the banner is gone after progress", async () => {
+    const b = await paused();
+    expect(banner()).toBeInTheDocument();
+    act(() => b.emit({ t: "progress", steps: 1001 }));
+    expect(screen.queryByRole("region", { name: /Stopped at/ })).toBeNull();
+  });
+});
+
 describe("keyboard shortcuts drive the app (TDD 6.4)", () => {
   const cur = (): number | null => useApp.getState().cur;
   const key = (target: Element, init: KeyboardEventInit): void => {

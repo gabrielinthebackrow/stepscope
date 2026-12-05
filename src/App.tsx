@@ -6,6 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { CloseDialog } from "@/components/CloseDialog";
 import { ConflictDialog } from "@/components/ConflictDialog";
 import { GoToDialog } from "@/components/GoToDialog";
+import { LimitBanner } from "@/components/LimitBanner";
 import { QuitDialog } from "@/components/QuitDialog";
 import { TopBar } from "@/components/TopBar";
 import * as ctl from "@/controller";
@@ -123,6 +124,7 @@ export default function App() {
             </section>
           </Panel>
         </Group>
+        <LimitBanner />
         <Timeline />
       </div>
       <GoToDialog />

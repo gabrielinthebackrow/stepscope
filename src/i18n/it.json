@@ -25,6 +25,11 @@
     "discard": "Non salvare",
     "cancel": "Annulla"
   },
+  "limit": {
+    "stoppedAt": "Fermato a {{steps}} passi",
+    "double": "Raddoppia la soglia",
+    "unlimited": "Continua senza soglia"
+  },
   "status": {
     "running": "In esecuzione",
     "input": "In attesa di input",

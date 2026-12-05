@@ -25,6 +25,11 @@
     "discard": "Don't save",
     "cancel": "Cancel"
   },
+  "limit": {
+    "stoppedAt": "Stopped at {{steps}} steps",
+    "double": "Double the limit",
+    "unlimited": "Continue without a limit"
+  },
   "status": {
     "running": "Running",
     "input": "Waiting for input",
