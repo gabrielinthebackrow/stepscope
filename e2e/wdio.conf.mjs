@@ -1,6 +1,6 @@
 // WebdriverIO against the real app: tauri-driver (started here, stopped when the run ends) drives
 // WebKitWebDriver (Linux) or msedgedriver (Windows), which start the debug binary built by e2e/run.mjs.
-// The app keeps its data (Python venv, runs, WebKit storage) in a scratch folder, not in the user's.
+// The app keeps its data (Python venv, runs, WebKit storage) in a scratch folder, not in the user's. pip works offline there.
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -43,7 +43,15 @@ export const config = {
     process.once("exit", stopDriver);
     driver = spawn(join(homedir(), ".cargo", "bin", "tauri-driver"), ["--port", String(PORT), "--native-port", String(NATIVE_PORT)], {
       stdio: ["ignore", process.stdout, process.stderr],
-      env: { ...process.env, XDG_DATA_HOME: join(scratch, "data"), XDG_CACHE_HOME: join(scratch, "cache"), XDG_CONFIG_HOME: join(scratch, "config") },
+      env: {
+        ...process.env,
+        XDG_DATA_HOME: join(scratch, "data"),
+        XDG_CACHE_HOME: join(scratch, "cache"),
+        XDG_CONFIG_HOME: join(scratch, "config"),
+        // pip never reaches a package index: packages.spec.mjs installs from the wheel it writes here.
+        PIP_NO_INDEX: "1",
+        PIP_FIND_LINKS: join(scratch, "wheels"),
+      },
     });
     const failed = new Promise((_, reject) => driver.once("error", reject));
     const listening = (async () => {
