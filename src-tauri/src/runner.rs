@@ -512,7 +512,8 @@ pub struct Runner {
     runs_dir: PathBuf,
     tracer: PathBuf,
     bundled_python: PathBuf,
-    env_dir: PathBuf,
+    /// The app data folder: the app environment and the runtime copy of the bundled Python.
+    data_dir: PathBuf,
     /// Python of the app environment (TDD 5.2), the default interpreter.
     app_python: PathBuf,
     /// Serializes the creation of the app environment (startup task and `start`).
@@ -533,14 +534,14 @@ impl Runner {
         runs_dir: PathBuf,
         tracer: PathBuf,
         bundled_python: PathBuf,
-        env_dir: PathBuf,
+        data_dir: PathBuf,
     ) -> Self {
         Runner {
             runs_dir,
             tracer,
             bundled_python,
-            app_python: pyenv::venv_python(&env_dir),
-            env_dir,
+            app_python: pyenv::venv_python(&pyenv::env_dir(&data_dir)),
+            data_dir,
             env_lock: tokio::sync::Mutex::new(()),
             next_id: AtomicU64::new(1),
             life: Mutex::new(Lifecycle {
@@ -570,7 +571,7 @@ impl Runner {
     /// does not wait for it.
     pub async fn ensure_env(&self) -> Res<()> {
         let _guard = self.env_lock.lock().await;
-        pyenv::ensure(&self.bundled_python, &self.env_dir).await?;
+        pyenv::ensure(&self.bundled_python, &self.data_dir).await?;
         Ok(())
     }
 

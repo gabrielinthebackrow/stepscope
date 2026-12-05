@@ -201,13 +201,13 @@ async fn get_files(runner: State<'_, Runner>, run_id: u64) -> Res<Vec<trace::Tra
 /// Startup (TDD 5.2, 5.3): removes the traces of dead sessions, registers the runner and
 /// starts creating the app environment, so the first run does not wait for it.
 /// `resources` is the `resources` folder of the bundle.
-fn setup<R: Runtime>(app: &AppHandle<R>, runs_dir: PathBuf, resources: PathBuf, env_dir: PathBuf) {
+fn setup<R: Runtime>(app: &AppHandle<R>, runs_dir: PathBuf, resources: PathBuf, data_dir: PathBuf) {
     runner::cleanup_stale(&runs_dir);
     app.manage(Runner::new(
         runs_dir,
         resources.join("tracer").join("run.py"),
         pyenv::bundled_python(&resources),
-        env_dir,
+        data_dir,
     ));
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -323,7 +323,7 @@ pub fn run() {
                 app.handle(),
                 app.path().app_cache_dir()?.join("runs"),
                 app.path().resource_dir()?.join("resources"),
-                app.path().app_data_dir()?.join("env"),
+                app.path().app_data_dir()?,
             );
             Ok(())
         })
@@ -360,7 +360,7 @@ mod tests {
             dir.join("runs"),
             resources.join("tracer").join("run.py"),
             pyenv::bundled_python(&resources),
-            dir.join("env"),
+            dir.to_path_buf(),
         )
     }
 
@@ -894,7 +894,7 @@ mod tests {
     #[test]
     fn setup_cleans_up_creates_the_environment_and_exit_kills_the_run() {
         let dir = tempfile::tempdir().unwrap();
-        let (runs, env) = (dir.path().join("runs"), dir.path().join("env"));
+        let runs = dir.path().join("runs");
         let python = pyenv::bundled_python(&resources());
         let mut dead = std::process::Command::new(&python)
             .args(["-c", "pass"])
@@ -912,7 +912,7 @@ mod tests {
         }
 
         let app = mock_builder().build(mock_context(noop_assets())).unwrap();
-        setup(app.handle(), runs.clone(), resources(), env.clone());
+        setup(app.handle(), runs.clone(), resources(), dir.path().to_path_buf());
         // TDD 5.3: leftovers of dead sessions go, live ones stay.
         assert!(!runs.join(dead_pid.to_string()).exists());
         assert!(runs.join(live.id().to_string()).exists());

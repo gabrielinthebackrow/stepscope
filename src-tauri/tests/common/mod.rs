@@ -107,7 +107,7 @@ impl Harness {
             dir.path().join("runs"),
             tracer,
             pyenv::bundled_python(&resources()),
-            dir.path().join("env"),
+            dir.path().to_path_buf(),
         );
         Harness { runner, dir }
     }

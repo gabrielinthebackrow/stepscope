@@ -1,5 +1,7 @@
-//! The app's own Python environment (TDD 5.2): a venv in `<app_data>/env` created from the
-//! bundled CPython on first use. The bundle can be read-only, the venv is not inside it.
+//! The app's own Python environment (TDD 5.2): a venv in `<app_data>/env` created on first use
+//! from a stable copy of the bundled CPython in `<app_data>/runtime/<version>/python`. The bundle
+//! can be read-only and an AppImage mounts it at a new path on every launch, so the venv is
+//! neither inside it nor based on it.
 use std::path::{Path, PathBuf};
 
 use tokio::process::Command;
@@ -84,14 +86,89 @@ async fn run_checked(mut cmd: Command, what: &str) -> Res<std::process::Output> 
     Err(format!("cannot {what}: {}", String::from_utf8_lossy(&out.stderr)))
 }
 
-/// Python of the app environment. A missing venv is created. A venv whose bundled Python moved
-/// (an AppImage mounts at a new path on every launch, the interpreter links in `bin` then
-/// dangle) is repaired in place: the installed packages are kept (TDD 5.2, F15). The env is
-/// ready only with pip: a venv with a `pyvenv.cfg` is never cleared, it is repaired in place.
-pub async fn ensure(bundled: &Path, env: &Path) -> Res<PathBuf> {
+/// The app environment folder inside the app data folder.
+pub fn env_dir(data: &Path) -> PathBuf {
+    data.join("env")
+}
+
+/// The `python` folder of the bundle that holds `bundled` (see `bundled_python`).
+fn python_root(bundled: &Path) -> PathBuf {
+    let bin = bundled.parent().expect("bundled python folder");
+    if cfg!(windows) {
+        bin.to_path_buf()
+    } else {
+        bin.parent().expect("bundled python root").to_path_buf()
+    }
+}
+
+/// Copies a folder tree, keeping symlinks on Unix (the bundle's Python has them).
+fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let (from, to) = (entry.path(), dst.join(entry.file_name()));
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_tree(&from, &to)?;
+        } else if cfg!(unix) && kind.is_symlink() {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(std::fs::read_link(&from)?, &to)?;
+        } else {
+            std::fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies the bundled Python to `dst` through a temporary sibling folder and a rename, so a
+/// half copy is never used. A concurrent instance that renamed first wins.
+fn copy_bundle(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let tmp = dst.with_extension(format!("tmp-{}", std::process::id()));
+    std::fs::create_dir_all(tmp.parent().expect("runtime folder"))?;
+    let _ = std::fs::remove_dir_all(&tmp);
+    let renamed = copy_tree(src, &tmp).and_then(|()| std::fs::rename(&tmp, dst));
+    if renamed.is_err() {
+        let _ = std::fs::remove_dir_all(&tmp);
+        if dst.is_dir() {
+            return Ok(());
+        }
+    }
+    renamed
+}
+
+/// Python of the stable copy of the bundle for `<data>/runtime/<version>/python`, made on first
+/// use. The version comes from the bundled Python itself. Older runtime folders stay.
+async fn stable_python(bundled: &Path, data: &Path) -> Res<PathBuf> {
+    let version = ["-c", "import sys; print('%d.%d.%d' % sys.version_info[:3])"];
+    let out = run_checked(python_command(bundled, &version), "probe the bundled Python").await?;
+    let version = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if version.is_empty() {
+        return Err("the bundled Python printed no version".into());
+    }
+    let runtime = data.join("runtime").join(version);
+    let stable = bundled_python(&runtime);
+    if !stable.exists() {
+        let (src, dst) = (python_root(bundled), runtime.join("python"));
+        tokio::task::spawn_blocking(move || copy_bundle(&src, &dst))
+            .await
+            .map_err(|e| format!("cannot copy the bundled Python: {e}"))?
+            .map_err(|e| format!("cannot copy the bundled Python: {e}"))?;
+    }
+    Ok(stable)
+}
+
+/// Python of the app environment `<data>/env`. A missing venv is created from the stable copy
+/// of the bundled Python. A venv made from another Python (an older version of the app based it
+/// on the bundle itself, which an AppImage mounts at a new path on every launch) is re-pointed
+/// to the copy in place: the installed packages are kept (TDD 5.2, F15). The env is ready only
+/// with pip: a venv with a `pyvenv.cfg` is never cleared, it is repaired in place.
+pub async fn ensure(bundled: &Path, data: &Path) -> Res<PathBuf> {
+    let stable = stable_python(bundled, data).await?;
+    let env = env_dir(data);
+    let env = env.as_path();
     let python = venv_python(env);
     let marker = env.join(READY);
-    let made = python.exists() && made_from(env, bundled);
+    let made = python.exists() && made_from(env, &stable);
     if made && marker.exists() {
         return Ok(python);
     }
@@ -116,7 +193,7 @@ pub async fn ensure(bundled: &Path, env: &Path) -> Res<PathBuf> {
         }
         let env_arg = env.to_string_lossy();
         args.push(&env_arg);
-        run_checked(python_command(bundled, &args), "create the app environment").await?;
+        run_checked(python_command(&stable, &args), "create the app environment").await?;
     }
     let pip = ["-m", "pip", "--version"];
     if run_checked(python_command(&python, &pip), "run pip").await.is_err() {
