@@ -771,6 +771,8 @@ describe("bottom tab strip (N0)", () => {
 
   test("Call tree shows its panel and hides the console, which stays mounted with its scroll position", () => {
     render(<App />);
+    // NOTE: jsdom has no layout, so the scrollTop checks pass even if the node were unmounted and rebuilt. The node
+    // identity checks are the real guard; the real scroll behaviour across a tab switch is exercised in scripts/browser-check.mjs.
     const consoleNode = screen.getByTestId("console");
     consoleNode.scrollTop = 40;
     fireEvent.click(tab("Call tree"));
@@ -782,6 +784,15 @@ describe("bottom tab strip (N0)", () => {
     expect(consoleNode).toBeVisible();
     expect(screen.getByTestId("console")).toBe(consoleNode);
     expect(consoleNode.scrollTop).toBe(40);
+  });
+
+  test("the Problems placeholder is neutral: it does not claim there are no problems", () => {
+    render(<App />);
+    fireEvent.click(tab("Problems"));
+    const panel = document.getElementById(tab("Problems").getAttribute("aria-controls") ?? "");
+    expect(panel).toBeVisible();
+    expect(panel).toHaveTextContent("Problems appear here.");
+    expect(panel).not.toHaveTextContent(/no problems/i);
   });
 
   test("ArrowRight on a focused tab moves the selection, ArrowLeft wraps back", () => {
