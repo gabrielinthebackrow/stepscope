@@ -107,6 +107,12 @@
   "bottomTabs": {
     "label": "Pannelli inferiori"
   },
+  "files": {
+    "label": "File del progetto",
+    "entry": "File di ingresso",
+    "setEntry": "Imposta come ingresso: {{path}}",
+    "truncated": "Sono mostrati solo i primi {{n}} file."
+  },
   "callTree": {
     "title": "Albero delle chiamate",
     "placeholder": "L'albero delle chiamate appare qui.",

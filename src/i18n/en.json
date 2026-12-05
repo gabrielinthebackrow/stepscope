@@ -107,6 +107,12 @@
   "bottomTabs": {
     "label": "Bottom panels"
   },
+  "files": {
+    "label": "Project files",
+    "entry": "Entry file",
+    "setEntry": "Set as entry: {{path}}",
+    "truncated": "Only the first {{n}} files are shown."
+  },
   "callTree": {
     "title": "Call tree",
     "placeholder": "The call tree appears here.",

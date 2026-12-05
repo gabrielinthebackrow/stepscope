@@ -51,6 +51,13 @@ export interface Project {
   entry: string | null;
 }
 
+/** The `.py` files of the project folder `root` as relative paths with `/`, for the sidebar (`list_project_files`). */
+export interface ProjectListing {
+  root: string;
+  files: string[];
+  truncated: boolean;
+}
+
 export const BOTTOM_TABS = ["console", "callTree", "problems"] as const;
 export type BottomTab = (typeof BOTTOM_TABS)[number];
 
@@ -60,6 +67,8 @@ export interface AppState {
   /** Breakpoint lines per tab id. */
   breakpoints: Record<string, number[]>;
   project: Project | null;
+  /** Listing of the open project, null until it is read. */
+  projectFiles: ProjectListing | null;
   recent: string[];
   run: RunInfo | null;
   /** Current step, null until the first step is readable. */
@@ -99,6 +108,7 @@ export const useApp = create<AppState>(() => ({
   activeId: "",
   breakpoints: {},
   project: null,
+  projectFiles: null,
   recent: [],
   run: null,
   cur: null,
