@@ -583,7 +583,7 @@ describe("input field (F9, F36)", () => {
     return { b, view };
   }
 
-  test("a request shows a textbox named by the prompt and an EOF button, and does not take the focus", async () => {
+  test("a request shows a textbox named by the prompt and an EOF button, and takes the focus from the body", async () => {
     await startFixtureRun("recursion", { live: true }).then((b) => {
       render(<Console />);
       expect(screen.queryByRole("textbox")).toBeNull();
@@ -592,7 +592,44 @@ describe("input field (F9, F36)", () => {
     });
     expect(field("Name?")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /EOF/ })).toBeEnabled();
-    expect(document.activeElement).not.toBe(field());
+    expect(document.activeElement).toBe(field());
+  });
+
+  test.each([
+    ["an input", () => document.createElement("input")],
+    ["a textarea", () => document.createElement("textarea")],
+    ["a select", () => document.createElement("select")],
+    ["a content-editable element", () => {
+        const el = document.createElement("div");
+        el.setAttribute("contenteditable", "true"); // jsdom does not reflect the contentEditable property
+        el.tabIndex = 0;
+        return el;
+      }],
+    ["the Monaco edit context", () => Object.assign(document.createElement("div"), { className: "native-edit-context", tabIndex: 0 })],
+  ])("a request does not take the focus from %s", async (_name, make) => {
+    const b = await startFixtureRun("recursion", { live: true });
+    render(<Console />);
+    const other = make();
+    // Monaco keeps its edit context inside `.monaco-editor`
+    const host = document.body.appendChild(document.createElement("div"));
+    if (other.className === "native-edit-context") host.className = "monaco-editor";
+    host.append(other);
+    other.focus();
+    expect(document.activeElement).toBe(other);
+    act(() => b.emit({ t: "input_request", prompt: "Name? " }));
+    expect(field("Name?")).toBeInTheDocument();
+    expect(document.activeElement).toBe(other);
+    host.remove();
+  });
+
+  test("a button that has the focus (Run) hands it to the field", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    render(<Console />);
+    const button = document.body.appendChild(document.createElement("button"));
+    button.focus();
+    act(() => b.emit({ t: "input_request", prompt: "Name? " }));
+    expect(document.activeElement).toBe(field());
+    button.remove();
   });
 
   test("the pending prompt is a visible label in front of the field and is its accessible name", async () => {

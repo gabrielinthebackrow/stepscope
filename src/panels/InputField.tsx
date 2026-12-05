@@ -4,6 +4,11 @@ import { useTranslation } from "react-i18next";
 import { sendEof, submitInput } from "@/runIo";
 import { useApp } from "@/store";
 
+/** Focus in the editor (Monaco keeps it in a textarea or an edit context inside `.monaco-editor`) or in another text field. */
+function typingElsewhere(el: Element | null): boolean {
+  return el !== null && el.closest("input, textarea, select, [contenteditable]:not([contenteditable=false]), .monaco-editor") !== null;
+}
+
 function Field({ prompt }: { prompt: string }) {
   const { t } = useTranslation();
   const [text, setText] = useState("");
@@ -11,6 +16,11 @@ function Field({ prompt }: { prompt: string }) {
   const box = useRef<HTMLInputElement>(null);
   const id = useId();
   const refocus = useRef(false);
+
+  // The request takes the focus (Q6), so that the answer can be typed at once, unless the user is typing somewhere else.
+  useEffect(() => {
+    if (!typingElsewhere(document.activeElement)) box.current?.focus();
+  }, []);
 
   // A disabled field cannot take the focus: it comes back once the send is over, if the user had it in the field.
   useEffect(() => {
