@@ -534,6 +534,18 @@ New points: C3.1 (status `input`, not `running`, after `resumeRun` with input re
 
 Plan (`docs/workflows/step4r.js`, points in `docs/workflows/step4r-points.json`): stage A runs lanes 2 (C2, C3.1, C4, C6), 3 (N0-N3) and 7 (X1.1, X2, X3) from their branches while lanes 4 and 6 merge into `step4`; then lanes 2, 3 and 7 merge; stage B runs from `step4` lanes 5 (N5, N4, N7), 6 (M2, M6) and 8 (X4); then they merge and main fast-forwards. A point that cannot close is parked on `wip/<lane>-<id>`, the coordinator is told at once, and the lane goes on with the points that do not depend on it. Merge commits list the points they bring.
 
+### Step 4 re-review of the points of run 2716a813
+
+In run 2716a813 the reviewers saw only the uncommitted diff, often empty because of the runtime snapshots, so its blocking=0 results were not reliable. A review-only pass (reviewer + tests-expert, same rules, limited to each point) checked P2, R1-R6, T1, T2, N6, P1, C1, C3, C5, E3, E2, E5, E4, M1, M4, M5, M3, E1 and X1 against the real diff of their lane, and checked that they still hold on main (d0d5d61). 23 points: no blocking finding. M4: one blocking finding, which becomes M4.1. Its minors and candidates are recorded in "Step 4 fix lane: status and candidates". Plan (`docs/workflows/step4f.js`, points in `docs/workflows/step4f-points.json`): one lane from main closes M4.1 with the usual gate and review, then the full gate with E2E, then main fast-forwards.
+
+#### M4.1: A BOM makes a trace-source tab dirty
+- **Source:** re-review of run 2716a813 (blocking finding on M4); M4 "They are never saved and not dirty".
+- **Current state:** `tabShowing` (`src/controller.ts`, around 673-676) copies `TraceFile.source` into the trace tab text unchanged. The tracer keeps a leading UTF-8 BOM (`tracer.py` reads the module with `decode("utf-8", "replace")`). Monaco drops the BOM from `getValue()` and @monaco-editor/react calls `setValue` on the read-only editor, so the change reaches `onChange`, then `editTab(trace-N, text without the BOM)` (`Editor.tsx` around 255-263); `editTab` (`controller.ts` around 96-98) has no trace guard. The tab becomes dirty (`rev` 1). Reproduced in Chromium on the bench bundle: the `project` fixture with a BOM added to `util.py`, Run, 7 x ArrowRight: `util.py (trace)` shows the "Unsaved changes" dot. Closing the window then opens the Quit dialog whose "Save all" does nothing (`saveTab` returns null for a trace tab), and the tab's X opens the Close dialog whose Save does nothing.
+- **What to do:** build the trace tab text without the BOM (`plain(file.source)`, as `fs.ts` does for file tabs), and make `editTab` ignore trace tabs so no editor change can make one dirty.
+- **Acceptance test:** `src/controller.test.tsx`: a trace whose `util.py` source starts with a BOM; `goTo` into `util.py` opens the trace tab; its text has no BOM; `editTab` on it (what the editor's `onChange` does after `setValue`) leaves it not dirty, and closing the window does not ask to save. Fails now: the tab text keeps the BOM and `editTab` makes the tab dirty. (The fake Monaco cannot show the `setValue` path, so the test drives `editTab` directly.)
+- **Area:** frontend-editor-nav.
+- **Files:** `src/controller.ts`, `src/controller.test.tsx`.
+
 ### Not in step 4
 
 - T3 raw stdin (`open(0)`, `os.read(0, n)`): stays EOF (Q2); TDD 4.6 updated with the user's approval.

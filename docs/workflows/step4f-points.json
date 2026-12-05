@@ -1,0 +1,18 @@
+{
+ "lanes": {
+  "f": {
+   "name": "Step 4 fix lane",
+   "branch": "step4-fix",
+   "base": "main",
+   "gate": "G_UI",
+   "points": [
+    {
+     "id": "M4.1",
+     "title": "A BOM makes a trace-source tab dirty",
+     "body": "- **Source:** re-review of run 2716a813 (blocking finding on M4); M4 \"They are never saved and not dirty\".\n- **Current state:** `tabShowing` (`src/controller.ts`, around 673-676) copies `TraceFile.source` into the trace tab text unchanged. The tracer keeps a leading UTF-8 BOM (`tracer.py` reads the module with `decode(\"utf-8\", \"replace\")`). Monaco drops the BOM from `getValue()` and @monaco-editor/react calls `setValue` on the read-only editor, so the change reaches `onChange`, then `editTab(trace-N, text without the BOM)` (`Editor.tsx` around 255-263); `editTab` (`controller.ts` around 96-98) has no trace guard. The tab becomes dirty (`rev` 1). Reproduced in Chromium on the bench bundle: the `project` fixture with a BOM added to `util.py`, Run, 7 x ArrowRight: `util.py (trace)` shows the \"Unsaved changes\" dot. Closing the window then opens the Quit dialog whose \"Save all\" does nothing (`saveTab` returns null for a trace tab), and the tab's X opens the Close dialog whose Save does nothing.\n- **What to do:** build the trace tab text without the BOM (`plain(file.source)`, as `fs.ts` does for file tabs), and make `editTab` ignore trace tabs so no editor change can make one dirty.\n- **Acceptance test:** `src/controller.test.tsx`: a trace whose `util.py` source starts with a BOM; `goTo` into `util.py` opens the trace tab; its text has no BOM; `editTab` on it (what the editor's `onChange` does after `setValue`) leaves it not dirty, and closing the window does not ask to save. Fails now: the tab text keeps the BOM and `editTab` makes the tab dirty. (The fake Monaco cannot show the `setValue` path, so the test drives `editTab` directly.)\n- **Area:** frontend-editor-nav.\n- **Files:** `src/controller.ts`, `src/controller.test.tsx`.",
+     "deps": []
+    }
+   ]
+  }
+ }
+}
