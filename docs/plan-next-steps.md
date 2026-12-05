@@ -809,3 +809,15 @@ Minor findings:
 
 Candidates:
 (none)
+
+## Step 4 recovery lane 2 console and input: status and candidates
+
+Closed: C2 (visible prompt label in front of the input field), C3.1 (status `input` after `resumeRun` with requests pending), C4 (pause banner with Double, No limit and Stop), C6 (stderr neutral until `get_exceptions_at` answers, cheaper `errKey`). All points closed.
+
+Minor findings:
+- **Long and multi-line prompts (C2).** The label in `src/panels/InputField.tsx:45` uses `truncate` and `max-w-[40%]`: a prompt like `input("Menu:\n1) add\n2) quit\nChoice: ")` is squashed onto one line and a long one is cut with an ellipsis. There is no `title`, and the prompt is not in the Console while the request is pending (output stops at `cur-1`). The accessible name stays complete. The spec does not decide this. Possible fix: `whitespace-pre-wrap` or `break-words` instead of `truncate`, or at least `title={prompt}`. jsdom cannot see it, so no test covers it.
+- **Locale of counts (C4).** `src/components/LimitBanner.tsx:12` uses `steps.toLocaleString()` (system locale); the timeline uses `n.toLocaleString(i18n.language)` (`src/timeline/Timeline.tsx:78`). With the UI in Italian on an en-US system the banner reads "1,000" and the timeline "1.000". `GoToDialog.tsx:29` has the same mismatch.
+- **Test gaps (C6).** The test "a window with no stderr never asks get_exceptions_at" (`src/panels/Console.test.tsx:135-142`) also passes on the old code (it returned early when `errKey === ""`): it is a guard, and the `errKey` cost change has no test that fails before it. `errKey` still scans every span of the window on each `lines` change (now one loop, no allocation per span). No test covers the reject path (`Console.tsx:175-179`): a failed lookup reports the error and turns the stderr to muted italic, never red and not neutral forever.
+
+Candidates:
+- With `STEPSCOPE_N2_SCALE=3` the whole gate passes. Without it, `browser-check` fails three N2 "< 16 ms" checks (3,000-object list, 621-object retargeted arrow, 30 x 40 grid) on the VPS, also with the change stashed; the 16 ms check on reference hardware is already tracked in Step 8. One run also hit a 30 s timeout in `openState` (`scripts/browser-check.mjs:85`, wait for `[data-oid]`) and did not repeat in four later runs: a possible load flake, not seen again.
