@@ -948,3 +948,13 @@ Minor findings:
 - Two simultaneous runs interfere. `e2e/wdio.conf.mjs` uses the fixed port 4444 (tauri-driver uses 4445 for WebKitWebDriver), and its startup check passes as soon as anything answers `/status` on 4444. It rejects only on the driver's `error` event, not when tauri-driver exits early because the port is taken. A second run then uses the first run's driver, runs the app without its own XDG scratch folder, and its session dies when the first run's `onComplete` kills that driver. Fix: also reject on the driver's `exit` event before it is listening, or pick a free port and pass a matching `--native-port`.
 
 Candidates (outside the list): none.
+
+## Step 4 recovery lane 8 E2E input: status and candidates
+
+Closed: X4 (`e2e/input.spec.mjs`: `input()` answered from the console input field, `Name? Ada` and `Hi Ada` in the console). All points closed.
+
+Minor findings:
+
+- The developer's report of a red gate was wrong. The N2 numbers it quotes (p95 42 ms, medians 16.6 and 45.9 ms against 16 ms) come from `browser-check` run without `STEPSCOPE_N2_SCALE=3`, the approved VPS setting (see above). With the scale exported, `npm run browser-check` passes (28.3, 16.6 and 36.6 ms against 48 ms). No budget needs loosening, and the diff only touches `e2e/*`.
+
+Candidates (outside the list): none.
