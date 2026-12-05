@@ -977,9 +977,9 @@ describe("bottom tab strip (N0)", () => {
   const strip = (): HTMLElement => screen.getByRole("tablist", { name: "Bottom panels" });
   const tab = (name: string): HTMLElement => within(strip()).getByRole("tab", { name });
 
-  test("three tabs exist, Console selected, each controlling its panel", () => {
+  test("four tabs exist, Console selected, each controlling its panel", () => {
     render(<App />);
-    expect(within(strip()).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Console", "Call tree", "Problems"]);
+    expect(within(strip()).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Console", "Call tree", "Problems", "Packages"]);
     expect(tab("Console")).toHaveAttribute("aria-selected", "true");
     expect(tab("Call tree")).toHaveAttribute("aria-selected", "false");
     for (const t of within(strip()).getAllByRole("tab")) {
@@ -1023,7 +1023,30 @@ describe("bottom tab strip (N0)", () => {
     expect(useApp.getState().bottomTab).toBe("callTree");
     fireEvent.keyDown(tab("Call tree"), { key: "ArrowLeft" });
     fireEvent.keyDown(tab("Console"), { key: "ArrowLeft" });
-    expect(tab("Problems")).toHaveAttribute("aria-selected", "true");
+    expect(tab("Packages")).toHaveAttribute("aria-selected", "true");
+    expect(tab("Packages")).toHaveFocus();
+    // the arrows walk over all four tabs
+    const seen: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
+      seen.push(useApp.getState().bottomTab);
+    }
+    expect(seen).toEqual(["console", "callTree", "problems", "packages"]);
+    fireEvent.keyDown(tab("Packages"), { key: "Home" });
+    expect(useApp.getState().bottomTab).toBe("console");
+    fireEvent.keyDown(tab("Console"), { key: "End" });
+    expect(useApp.getState().bottomTab).toBe("packages");
+  });
+
+  test("the Packages tab shows the Packages panel and asks pip_list once", async () => {
+    const b = backendFor("recursion");
+    render(<App />);
+    expect(b.log.filter((l) => l.cmd === "pip_list")).toHaveLength(0);
+    fireEvent.click(tab("Packages"));
+    const panel = document.getElementById(tab("Packages").getAttribute("aria-controls") ?? "");
+    expect(panel).toBeVisible();
+    expect(await within(panel as HTMLElement).findByText("26.0")).toBeVisible();
+    expect(b.log.filter((l) => l.cmd === "pip_list")).toHaveLength(1);
   });
 
   test("the arrows, Home and End on a focused tab do not move the timeline", async () => {
@@ -1037,7 +1060,7 @@ describe("bottom tab strip (N0)", () => {
       await act(async () => undefined);
     }
     expect(useApp.getState().cur).toBe(1);
-    expect(useApp.getState().bottomTab).toBe("console"); // right, left, End to Problems, Home back to Console
+    expect(useApp.getState().bottomTab).toBe("console"); // right, left, End to Packages, Home back to Console
   });
 
   test("the arrows on the focused call tree move its rows, not the timeline", async () => {

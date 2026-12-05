@@ -163,6 +163,14 @@
     "copy": "Copy traceback",
     "noTraceback": "No traceback for this exception."
   },
+  "packages": {
+    "title": "Packages",
+    "heading": "Packages of the Stepscope environment",
+    "refresh": "Refresh",
+    "name": "Package",
+    "version": "Version",
+    "note": "Runs use {{path}}. Packages installed here go to the Stepscope environment, not to that interpreter."
+  },
   "quitDialog": {
     "title": "Unsaved changes",
     "message": "Unsaved changes in: {{names}}. Save them before closing the window?",

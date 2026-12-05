@@ -163,6 +163,14 @@
     "copy": "Copia il traceback",
     "noTraceback": "Nessun traceback per questa eccezione."
   },
+  "packages": {
+    "title": "Pacchetti",
+    "heading": "Pacchetti dell'ambiente Stepscope",
+    "refresh": "Aggiorna",
+    "name": "Pacchetto",
+    "version": "Versione",
+    "note": "Le esecuzioni usano {{path}}. I pacchetti installati qui vanno nell'ambiente Stepscope, non in quell'interprete."
+  },
   "quitDialog": {
     "title": "Modifiche non salvate",
     "message": "Modifiche non salvate in: {{names}}. Salvarle prima di chiudere la finestra?",
