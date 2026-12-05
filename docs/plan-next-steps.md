@@ -1881,3 +1881,48 @@ Candidates (outside the list):
 - A normal `async for` over an async generator that ends leaves one caught `StopAsyncIteration` row (empty message) and one exception step (3.9-3.14): the synthetic end of iteration at END_ASYNC_FOR, outside S8's `yield from`/`await` scope.
 - `for x in g()` where the generator ends with `return 5` (not None) records a caught `StopIteration('5')` row and an exception step (3.9-3.14), from FOR_ITER's exception trace. Same before and after S8.
 - Python 3.11 only, existing crash: a `KeyError` thrown into a generator that delegates with `yield from`, where the inner generator catches it and returns (`def inner(): try: x = yield 1; yield x` / `except KeyError: return 9`; `def outer(): r = yield from inner(); yield r`; `g = outer(); next(g); g.send(4); g.throw(KeyError)`), ends the run with status `error` (`IndexError` at `self.stack[-1]`, `tracer.py:432`, `local_trace`) although natively it prints 9. On 3.12+ the same program records a caught `StopIteration('9')` row: the completion through `throw()` lands on CLEANUP_THROW, not on a delegation opcode, so S8's check misses it.
+
+## Step 5 lane 9 frontend viz cards: status and candidates
+
+Closed: W1 (an ndarray of 3 or more dimensions compares its preview with the last two axes, in the cut note and in the estimate), W2 (Previous/Next section control, per-oid index in `Viz` cleared on a new run, estimate over every stored section). All points closed.
+
+Minor findings:
+
+- W1 test: `size.test.ts` '(2, 3, 4) counts the control row and no cut note' also passes on the old code (a 3x4 preview was not cut by the old `shape[0]`/`shape[1]` comparison), so it only guards against a false cut note. A case that fails before the fix is `(5, 2, 3)` with a 2x3 preview (old: cut, new: none). The `(100, 60, 30)` size test and the three `Viz.test.tsx` W1 tests do fail before the fix.
+- W2: the control row is hidden only when `sectionTotal(shape) === 0` (`objects.tsx` `Ndarray`, `size.ts` estimate). `(2, 0, 3)` and `(2, 3, 0)` still show "1 of 2" over an empty grid, as the tracer stores empty sections for them; only `(0, 2, 3)` hides the row.
+- W2: browser-check section 17 'clicking Next moves no card and changes no card size' holds only because its sections have the same width. The drawn width of a card follows the section it shows while its slot stays the same (Chromium probe: `(2, 3, 4)` 117 px then 119 px after Next; `(12, 2, 2)` with one wide section 120 to 131 px; `(1000, 1, 1)` 129 to 139 px). No card moves or overlaps (the estimate is at least 300 px wide and counts the widest section, Q12 and F34 hold), but the check name claims more than the code guarantees, and no test uses sections of different widths. The jsdom test of the same point compares the slot style, which comes from `estimate()` and cannot change with the section, so only the Chromium check shows the card stays in place.
+- W2: browser-check section 17 (four 50 x 20 arrays, one changing per step) measured p95 17.4 ms (scale 3 run) and 26.2 ms (reviewer, scale 2, load about 12). It passes at the VPS budgets but would not meet 16 ms on this host; check it with the other N2 budgets on reference hardware (Step 8).
+- Lint: `src/panels/Problems.tsx:70` has an unused `eslint-disable` directive (warning only, not from this lane).
+- Gate: the N2 timing checks of `browser-check` fail on this loaded host at scale 1 with or without these changes; the gate was run with `STEPSCOPE_N2_SCALE=3` (the reviewer also ran it at 2: passes, worst p95 25.8 ms on the 30 x 40 grid).
+
+## Step 5 lane 8 package UI and E2E: status and candidates
+
+Closed: U4, U5, X2. All points closed.
+
+Minor findings:
+
+- U4: `src/panels/Packages.tsx:18-30,57-73` shows nothing while a `pip_list` request is in flight (on first launch it waits for `ensure_env`), and a Refresh click gives no visible response. When a Refresh fails after a success, the old table stays under the error and looks current. A pending flag (disable Refresh, clear or dim the stale table on error) would fix both.
+- U5: the install log (`Packages.tsx:101-105`, `max-h-40 overflow-auto`) does not follow new lines, so the newest lines (often past 10 for a normal install) stay off-screen until the user scrolls. Set `scrollTop = scrollHeight` when `log` changes while the log is at the bottom, as `Console.tsx:198,208` does.
+- U5: the real `pipInstall` (`src/trace/client.ts:38-43`) is in no unit test: `src/test-setup.ts:10` mocks the whole client, and `Packages.test.tsx:111` only checks that the mocked helper got "numpy". A wrong command name or argument key, or a missing `onmessage`, would pass. Add a client test (`vi.importActual`, stub backend) that checks the command `pip_install`, the args `{spec, onEvent}` and the line forwarding.
+- U5: the Cancel handler (`Packages.tsx:87`) drops a rejection of `pip_cancel` silently (`.catch(() => undefined)`). Send it to `setOutcome({ kind: "error", ... })`.
+- X2: `e2e/packages.spec.mjs:96-101`: the comment says a failed install is reported "at once", but webdriverio 10.2.0 keeps retrying a `waitUntil` condition that throws (`node_modules/webdriverio/build/node.js:7745-7769`), so it fails only after the 100 s timeout (with the right message). Record the alert in the condition and return true, then assert after the wait; or fix the comment.
+- X2: `e2e/packages.spec.mjs:113`: if the import fails, the run ends with an error status, not Finished, and test 2 waits 100 s to fail with only "the run did not finish", hiding the `ModuleNotFoundError`. Wait for any terminal status, then check it is Finished with the console lines in the message.
+- Gate: the N2 timing checks of `browser-check` (3,000-object list, 621 objects, 30 x 40 grid) failed intermittently under load in all three points, with and without the changes. They passed at `STEPSCOPE_N2_SCALE=2` and at lower load. See lane 5 above.
+
+Candidates (outside the list):
+
+(none)
+
+## Step 5 lane 7 interpreter detection and E2E: status and candidates
+
+Closed: X1 (`e2e/numpy-venv.spec.mjs`, numpy and pandas from a user venv chosen in the UI, with the negative control; one sentence added to TDD 8). The gate passes with `STEPSCOPE_N2_SCALE=2`.
+
+Parked: U3 (the selector lists the detected interpreters), on `wip/step5-lane7-U3`, requirement conflict.
+- CONFLICT: the gate fails only on the N2 timing checks of `npm run browser-check` (3,000-object list, 621-object retargeted arrow, 30 x 40 grid; 16 ms budget), not on U3. The shared 16-thread host had a load average of 12 to 27, and 1 to 4 of those checks failed per run. A run without U3's changes failed 2 of the same checks, but it is not certain that run really excluded them: another lane's stash pop took the stash while it ran. U3 touches only `InterpreterSelect.tsx`, `interpreters.ts`, the two i18n files and the test file, none on the stepping or rendering path. No code fix exists short of loosening the PRD N2 budget. Proposed option: keep `STEPSCOPE_N2_SCALE=2` in the gate shell (approved for step 5 at line 658 and in `docs/workflows/step5.js` line 16). With it the full gate passes (35 files, 907 tests, e2e 4 of 4). The default 16 ms check still needs one run at scale 1 on an idle server at the end of step 5.
+
+Minor findings:
+- X1: `e2e/numpy-venv.spec.mjs:97` picks the Stepscope entry by its visible text `selectByVisibleText("Stepscope (Python 3.13)")`. U3 makes that label take its version from `list_interpreters`, so the spec would break when U3 lands. Select by the empty value (`selectByAttribute("value", "")`) instead; line 98 already asserts it.
+- X1: `sh()` (`e2e/numpy-venv.spec.mjs:37-41`) gives each `uv` command its own 240 s timeout. `spawnSync` blocks the event loop, so mocha's 300 s budget for `before` cannot fire, and the two commands together can take up to 480 s. A command killed by a signal is reported as `status null`. The TDD sentence does not say that `uv pip install numpy pandas` needs network access or a warm uv cache. This matters only on a slow or offline machine.
+
+Candidates:
+- None.
