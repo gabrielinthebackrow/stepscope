@@ -224,6 +224,8 @@ def ndarray(o):
         preview = scalar(o.tolist())
     elif ndim == 1:
         preview = o[:PREVIEW_ROWS].tolist()
+    elif 0 in shape[:-2]:
+        preview = []  # no leading section to index
     else:
         # The leading 2D section; sliceable tells that other sections are not included.
         index = (0,) * (ndim - 2) + (slice(0, PREVIEW_ROWS), slice(0, PREVIEW_COLS))

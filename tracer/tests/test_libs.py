@@ -110,6 +110,26 @@ def test_numpy_arrays(trace_run):
     assert np.__version__  # the library is only imported by the user program
 
 
+def test_numpy_arrays_with_an_empty_axis_keep_their_view(trace_run):
+    pytest.importorskip("numpy")
+    r = trace_run("""
+        import numpy as np
+        lead = np.empty((0, 2, 3))
+        mid = np.empty((3, 0, 2))
+        flat = np.empty((0, 5))
+        end = 0
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    s = t.state(t.count() - 1)
+    assert deref(s, var(s, "lead")) == {"k": "ndarray", "shape": [0, 2, 3], "dtype": "float64",
+                                        "preview": [], "sliceable": True}
+    assert deref(s, var(s, "mid")) == {"k": "ndarray", "shape": [3, 0, 2], "dtype": "float64",
+                                       "preview": [], "sliceable": True}
+    assert deref(s, var(s, "flat")) == {"k": "ndarray", "shape": [0, 5], "dtype": "float64",
+                                        "preview": [], "sliceable": False}
+
+
 def test_numpy_arrays_are_previewed_without_the_print_formatter_of_the_program(trace_run):
     pytest.importorskip("numpy")
     r = trace_run("""
