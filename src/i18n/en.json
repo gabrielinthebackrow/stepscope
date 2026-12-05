@@ -30,7 +30,8 @@
   },
   "interp": {
     "label": "Python interpreter",
-    "app": "Stepscope (Python 3.13)",
+    "app": "Stepscope (Python {{version}})",
+    "refresh": "Refresh",
     "custom": "Custom path...",
     "title": "Custom Python interpreter",
     "path": "Absolute path of the python executable",

@@ -4,12 +4,17 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import "../i18n";
 import { run } from "@/controller";
 import { useApp } from "@/store";
-import { backendFor, resetApp } from "@/test-support";
-import { startRun } from "@/trace/client";
+import { backendFor, resetApp, type Backend } from "@/test-support";
+import { useInterpreters } from "@/interpreters";
+import { command, startRun } from "@/trace/client";
+import type { Interpreter } from "@/trace/types";
 import { InterpreterDialog } from "./InterpreterDialog";
 import { InterpreterSelect } from "./InterpreterSelect";
 
-beforeEach(() => resetApp());
+beforeEach(() => {
+  resetApp();
+  useInterpreters.setState(useInterpreters.getInitialState(), true);
+});
 
 const PATH = "/home/u/venv/bin/python";
 const select = (): HTMLSelectElement => screen.getByRole("combobox", { name: "Python interpreter" });
@@ -25,10 +30,10 @@ const chooseCustom = (): void => choose("Custom path...");
 const type = (value: string): void => void fireEvent.change(field(), { target: { value } });
 
 describe("the interpreter selector (F14)", () => {
-  test("shows the Stepscope environment selected, and offers the custom path", () => {
+  test("shows the Stepscope environment selected, and offers Refresh and the custom path", () => {
     mount();
     expect(select()).toHaveDisplayValue("Stepscope (Python 3.13)");
-    expect([...select().options].map((o) => o.text)).toEqual(["Stepscope (Python 3.13)", "Custom path..."]);
+    expect([...select().options].map((o) => o.text)).toEqual(["Stepscope (Python 3.13)", "Refresh", "Custom path..."]);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -113,5 +118,114 @@ describe("the interpreter selector (F14)", () => {
     last.focus();
     fireEvent.keyDown(last, { key: "Tab", cancelable: true });
     expect(field()).toHaveFocus();
+  });
+});
+
+const VENV: Interpreter = { path: "/p/.venv/bin/python", version: [3, 12, 4], source: "project" };
+const CONDA: Interpreter = { path: "/opt/conda/envs/ds/bin/python", version: [3, 11, 9], source: "conda" };
+const APP: Interpreter = { path: "/app/python", version: [3, 13, 2], source: "app" };
+const calls = (b: Backend): Backend["log"] => b.log.filter((l) => l.cmd === "list_interpreters");
+const labels = (): string[] => [...select().options].map((o) => o.text);
+
+/** Answers `list_interpreters` with `answer()` (a throw rejects), keeping the call in the backend log. */
+function listing(b: Backend, answer: () => Interpreter[]): void {
+  const impl = vi.mocked(command).getMockImplementation() as (c: string, a: Record<string, unknown>) => Promise<unknown>;
+  vi.mocked(command).mockImplementation(((cmd: string, args: Record<string, unknown>) => {
+    if (cmd !== "list_interpreters") return impl(cmd, args);
+    b.log.push({ cmd, args });
+    try {
+      return Promise.resolve(answer());
+    } catch (e) {
+      return Promise.reject(e);
+    }
+  }) as never);
+}
+const focus = async (): Promise<void> => void (await act(async () => void fireEvent.focus(select())));
+
+describe("the detected interpreters (U3)", () => {
+  test("first focus lists once with the project root; the entries show their versions; Run sends the chosen one; Refresh lists again", async () => {
+    const b = backendFor("recursion");
+    listing(b, () => [APP, VENV, CONDA]);
+    useApp.setState({
+      project: { root: "/p", entry: null },
+      tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: "x" }],
+      activeId: "t1",
+    });
+    mount();
+    expect(calls(b)).toHaveLength(0);
+    await focus();
+    expect(calls(b)).toEqual([{ cmd: "list_interpreters", args: { root: "/p" } }]);
+    expect(labels()).toEqual([
+      "Stepscope (Python 3.13)",
+      "project: /p/.venv/bin/python (Python 3.12.4)",
+      "conda: /opt/conda/envs/ds/bin/python (Python 3.11.9)",
+      "Refresh",
+      "Custom path...",
+    ]);
+    choose("project: /p/.venv/bin/python (Python 3.12.4)");
+    expect(useApp.getState().interpreter).toBe(VENV.path);
+    expect(select()).toHaveDisplayValue("project: /p/.venv/bin/python (Python 3.12.4)");
+    await act(() => run());
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ interpreter: VENV.path });
+    await focus();
+    expect(calls(b)).toHaveLength(1);
+    choose("Refresh");
+    await act(async () => undefined);
+    expect(calls(b)).toHaveLength(2);
+    expect(useApp.getState().interpreter).toBe(VENV.path); // Refresh is an action, not a choice
+    choose("Stepscope (Python 3.13)");
+    expect(useApp.getState().interpreter).toBeNull();
+  });
+
+  test("the Stepscope entry takes its version from the result", async () => {
+    const b = backendFor("recursion");
+    listing(b, () => [APP]);
+    mount();
+    await focus();
+    expect(labels()[0]).toBe("Stepscope (Python 3.13)");
+    listing(b, () => [{ ...APP, version: [3, 14, 0] }]);
+    choose("Refresh");
+    await act(async () => undefined);
+    expect(labels()[0]).toBe("Stepscope (Python 3.14)");
+    expect(labels()).toHaveLength(3);
+  });
+
+  test("without a project the root is the folder of the active file, else null", async () => {
+    const b = backendFor("recursion");
+    listing(b, () => [APP]);
+    mount();
+    await focus();
+    expect(calls(b)[0]?.args).toEqual({ root: null });
+    useApp.setState({ tabs: [{ id: "t1", path: "/w/sub/a.py", name: "a.py", text: "x", dirty: false, rev: 0, disk: "x" }], activeId: "t1" });
+    choose("Refresh");
+    await act(async () => undefined);
+    expect(calls(b)[1]?.args).toEqual({ root: "/w/sub" });
+  });
+
+  test("a failed call is reported, Stepscope and Custom path stay, and the next focus tries again", async () => {
+    const b = backendFor("recursion");
+    let fail = true;
+    listing(b, () => {
+      if (fail) throw "root must be absolute";
+      return [APP, VENV];
+    });
+    mount();
+    await focus();
+    expect(useApp.getState().error).toBe("root must be absolute");
+    expect(labels()).toEqual(["Stepscope (Python 3.13)", "Refresh", "Custom path..."]);
+    fail = false;
+    await focus();
+    expect(calls(b)).toHaveLength(2);
+    expect(labels()).toHaveLength(4);
+  });
+
+  test("a chosen path that is not in the list stays as the custom entry", async () => {
+    const b = backendFor("recursion");
+    listing(b, () => [APP, VENV]);
+    useApp.setState({ interpreter: PATH });
+    mount();
+    await focus();
+    expect(labels()).toEqual(["Stepscope (Python 3.13)", "project: /p/.venv/bin/python (Python 3.12.4)", PATH, "Refresh", "Custom path..."]);
+    expect(select()).toHaveDisplayValue(PATH);
   });
 });
