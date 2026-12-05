@@ -1756,3 +1756,13 @@ Candidates (outside the list):
 - P2: the fallback runs only when creating the temp file fails (`atomic_write.rs:78-82`). A writable file of another user in a sticky folder (e.g. 0666 in /tmp) fails at `fs::rename` with EPERM, though an in-place write would work. Fall back to `write_in_place` on that error.
 - E5: `onMouseDown`/`onMouseUp` (`Editor.tsx:286-308`) ignore the mouse button, so a right or middle click on code with no selection jumps. Check `e.event.leftButton`.
 - E1: the uncaught bar is hidden when the cursor is on the last step: the last bucket shows 1 px (`draw.ts:76-78`) and the cursor line and knob (`draw.ts:95-100`) cover it. Clamp the bar inside the canvas and draw the cursor so it does not cover a strip mark.
+
+## Step 5 lane 2 tracer viewers: status and candidates
+
+Closed: V1 (empty leading axis keeps its view), V2 (`sections` of 3-D+ arrays), V3 (ints beyond 2^53 as exact text), V4 (DataFrame cells keep their column type, `pd.NA`), V5 (datetime64/timedelta64 as text). All points closed.
+
+- Slow tracing for 3-D arrays with many small sections: `viewers.py:237` indexes numpy once per section (up to 2048) and the encoder rebuilds every ndarray at each step. 2000-iteration loops, 3.13: `(1000, 2, 2)` 0.21 s -> 2.29 s; `(480, 640, 3)` 0.29 s -> 1.52 s; `(3000, 1, 1)` about 2.4 s -> 40 s. `viewers.ndarray` alone: 2.4 ms vs 0.17 ms. One advanced-index call (`idx = np.unravel_index(np.arange(k), shape[:-2]); o[idx + crop].tolist()`) gives the same result. Do it, or note it in known-issues for step 8 (N5).
+- A visible DataFrame costs about twice as much to encode per step: `viewers.dataframe` (`viewers.py:251-261`) builds one Series per previewed column (1000x30 float: about 143 us -> 291 us; 3x3: 77 -> 90 us). It comes with the column-by-column approach; no cache for dataframes in `encoder.py`. Step 8 measures.
+- Sparse DataFrame columns regressed (niche): `SparseArray.tolist()` returns numpy scalars, so `pd.DataFrame({"s": pd.arrays.SparseArray([0, 1])})` gives rows `[[0], ["<int64>"]]` (before: `[[0], [1]]`). Fix by converting numpy scalar cells in `scalar` or by densifying sparse columns.
+- A big int inside a list cell shows in quotes (`pd.Series([[2**60]])`, object arrays holding lists): `CellView`/`cellText` show `["1152921504606846976"]`. Digits are exact; cosmetic, in line with Q15 (list text).
+- An int too big for `str` (object array holding `10**5000`, over the 4300-digit limit of Python 3.11+) makes `scalar` raise `ValueError`, and the array becomes a type-only `opaque` card. Not an ordinary student case.
