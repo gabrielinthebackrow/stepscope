@@ -36,6 +36,8 @@ export const config = {
 
   onPrepare: async () => {
     scratch = mkdtempSync(join(tmpdir(), "stepscope-e2e-"));
+    // The workers inherit it: a spec finds the processes of this run by the scratch path in their STEPSCOPE_RUN tag.
+    process.env.STEPSCOPE_E2E_SCRATCH = scratch;
     process.once("exit", stopDriver);
     driver = spawn(join(homedir(), ".cargo", "bin", "tauri-driver"), ["--port", String(PORT), "--native-port", String(NATIVE_PORT)], {
       stdio: ["ignore", process.stdout, process.stderr],
