@@ -178,3 +178,28 @@ def test_global_state_of_a_helper_module_is_shown_while_stepping_through_its_fun
     # the entry module is still the bottom frame, and no scope is added for it
     assert [f["name"] for f in t.state(t.count() - 1)["frames"]] == ["<module>"]
     assert t.state(t.count() - 1)["frames"][0]["vars"]["second"] == {"v": 2}
+
+
+def test_project_at_the_filesystem_root_traces_the_project_and_not_the_libraries(trace_run):
+    import sysconfig
+    r = trace_run({
+        "main.py": "import json\nimport util\nresult = util.double(len(json.dumps({'a': 1})))\n",
+        "util.py": "def double(x):\n    return x * 2\n",
+    }, root="/")
+    t = r.trace()
+    paths = {f["path"] for f in t.files()}
+    assert r.done["status"] == "ok"
+    assert {p.replace(r.root + "/", "") for p in paths} == {"main.py", "util.py"}
+    assert {x["file_id"] for x in t.rows()} == {f["id"] for f in t.files()}
+    libs = {sysconfig.get_path(n) for n in ("stdlib", "platstdlib", "purelib", "platlib")}
+    assert not [p for p in paths if any(p.startswith(d + "/") for d in libs)]
+
+
+def test_root_prefix_ends_with_exactly_one_separator():
+    import os
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    from stepscope_tracer.tracer import with_sep
+    assert with_sep(os.sep) == os.sep
+    assert with_sep(os.sep + "a") == os.sep + "a" + os.sep
+    assert with_sep(os.sep + "a" + os.sep) == os.sep + "a" + os.sep

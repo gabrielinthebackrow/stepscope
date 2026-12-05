@@ -33,7 +33,7 @@ class Run:
 
     def __init__(self, tmp_path, files, entry="main.py", limit=0, preview=100,
                  primitives="inline", show_stdlib=False, exclude=(), single_file=False,
-                 user_args=(), file_size_limit=None, entry_sha256=None):
+                 user_args=(), file_size_limit=None, entry_sha256=None, root=None):
         if isinstance(files, str):
             files = {entry: files}
         self.root = os.path.join(str(tmp_path), "proj")
@@ -44,7 +44,7 @@ class Run:
                 f.write(textwrap.dedent(source).lstrip("\n"))
         self.entry = os.path.join(self.root, entry)
         self.db = os.path.join(str(tmp_path), "trace.sqlite")
-        cmd = [sys.executable, "-X", "utf8", "-u", RUN_PY, "--db", self.db, "--root", self.root,
+        cmd = [sys.executable, "-X", "utf8", "-u", RUN_PY, "--db", self.db, "--root", root or self.root,
                "--entry", self.entry, "--limit", str(limit), "--preview", str(preview),
                "--primitives", primitives]
         if show_stdlib:

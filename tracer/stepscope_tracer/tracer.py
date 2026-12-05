@@ -8,6 +8,7 @@ import operator
 import os
 import sqlite3
 import sys
+import sysconfig
 import threading
 import traceback
 import zlib
@@ -77,6 +78,16 @@ DEFAULT_EXCLUDES = (".venv", "venv", "env", "site-packages", "__pycache__")
 
 def real(path):
     return os.path.normcase(os.path.realpath(path))
+
+
+def with_sep(path):
+    """path ending with exactly one separator: '/' and 'E:\\' already do, '/a' does not."""
+    return path if path.endswith(os.sep) else path + os.sep
+
+
+# The running interpreter's library folders are never the user's files, whatever the project root.
+# path in _check_user_file is already a real path, so the real path of each folder is what matches.
+LIBRARY_PREFIXES = tuple({with_sep(real(sysconfig.get_path(n))) for n in ("stdlib", "platstdlib", "purelib", "platlib")})
 
 
 def plain(a, budget):
@@ -248,7 +259,7 @@ class Tracer:
         self.chan = chan
         self.limit = opts.limit
         self.single = opts.single_file
-        self.root = real(opts.root)
+        self.root_prefix = with_sep(real(opts.root))
         self.entry = real(opts.entry)
         self.entry_source = None  # the bytes that run.py compiled, decoded: the stored source of the entry
         self.excluded_paths = [real(os.path.join(opts.root, x)) for x in opts.exclude]
@@ -363,11 +374,11 @@ class Tracer:
         path = real(filename)
         if self.single:
             return path == self.entry
-        if not path.startswith(self.root + os.sep):
+        if not path.startswith(self.root_prefix) or path.startswith(LIBRARY_PREFIXES):
             return False
         if any(path == x or path.startswith(x + os.sep) for x in self.excluded_paths):
             return False
-        directories = path[len(self.root) + 1:].split(os.sep)[:-1]
+        directories = path[len(self.root_prefix):].split(os.sep)[:-1]
         return not any(d in self.excluded_names for d in directories)
 
     def _file_id(self, filename):
