@@ -6,7 +6,7 @@ import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "./i18n";
 import App from "./App";
 import { TopBar } from "./components/TopBar";
-import { closeTab, editTab, goTo, run, stopPlay, toggleBreakpoint } from "./controller";
+import { closeTab, editTab, goTo, openFolder, run, stopPlay, toggleBreakpoint } from "./controller";
 import { useApp, type Tab } from "./store";
 import { fake } from "./test-monaco";
 import { backendFor, holdReplies, resetApp, startFixtureRun, type Backend } from "./test-support";
@@ -1050,6 +1050,31 @@ describe("file tree sidebar (M2)", () => {
     expect(within(sidebar()).queryByRole("button", { name: "mod.py" })).toBeNull();
     fireEvent.click(dir);
     expect(within(sidebar()).getByRole("button", { name: "mod.py" })).toBeInTheDocument();
+  });
+
+  test("opening the same folder again lists it again, and a folder collapsed before is expanded in another project (F3)", async () => {
+    files();
+    let listing = LISTING;
+    const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+    vi.mocked(command).mockImplementation(((cmd: string, args: Record<string, unknown>) =>
+      cmd === "list_project_files" ? Promise.resolve(listing) : impl(cmd, args)) as never);
+    const listed = (): unknown[] => vi.mocked(command).mock.calls.filter(([cmd]) => cmd === "list_project_files");
+    vi.mocked(pick).mockResolvedValue("/p");
+    render(<App />);
+    await act(async () => openFolder());
+    await within(sidebar()).findByRole("button", { name: "main.py" });
+    expect(listed()).toHaveLength(1);
+    listing = { files: [...LISTING.files, "new.py"], truncated: false };
+    await act(async () => openFolder());
+    await within(sidebar()).findByRole("button", { name: "new.py" });
+    expect(listed()).toHaveLength(2);
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "pkg" }));
+    expect(within(sidebar()).getByRole("button", { name: "pkg" })).toHaveAttribute("aria-expanded", "false");
+    vi.mocked(pick).mockResolvedValue("/q");
+    await act(async () => openFolder());
+    await within(sidebar()).findByRole("button", { name: "new.py" });
+    expect(within(sidebar()).getByRole("button", { name: "pkg" })).toHaveAttribute("aria-expanded", "true");
+    expect(listed()).toHaveLength(3);
   });
 
   test("a click opens the file as a tab, and a second click activates the tab instead of opening another", async () => {

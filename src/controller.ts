@@ -159,7 +159,11 @@ export async function openFolder(): Promise<void> {
     requireTauri();
     // recursive: the dialog also grants read access to the whole tree, outside $HOME too.
     const dir = await open({ directory: true, multiple: false, recursive: true });
-    if (typeof dir === "string") set({ project: { root: dir, entry: null } });
+    if (typeof dir !== "string") return;
+    // The sidebar loads the list when the root changes: the same folder again is listed here, as files may have appeared outside the app.
+    const same = get().project?.root === dir;
+    set({ project: { root: dir, entry: null }, projectFiles: null });
+    if (same) await loadProjectFiles(dir);
   } catch (e) {
     report(e);
   }

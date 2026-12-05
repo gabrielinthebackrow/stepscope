@@ -57,6 +57,7 @@ export default function App() {
   const { t } = useTranslation();
   const error = useApp((s) => s.error);
   const hasProject = useApp((s) => s.project !== null);
+  const root = useApp((s) => s.project?.root); // a new project starts the sidebar over (its folders are open again)
   // A conflict counts only if its tab exists: the dialog renders nothing otherwise, and the workspace would stay inert.
   const dialog = useApp((s) => s.closing !== null || s.goToOpen || s.tabs.some((t) => t.id === s.conflict) || s.quitting);
 
@@ -110,7 +111,7 @@ export default function App() {
               {hasProject && (
                 <>
                   <Panel id="panel-files" defaultSize="16%" minSize="8%" maxSize="30%">
-                    <FileTree />
+                    <FileTree key={root} />
                   </Panel>
                   <Separators />
                 </>
