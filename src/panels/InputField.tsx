@@ -52,23 +52,29 @@ function Field({ prompt }: { prompt: string }) {
   };
 
   return (
-    <div className="flex shrink-0 items-center gap-2 border-t border-border bg-surface px-3 py-1.5">
-      {/* The console shows output up to the step before the current one: the pending prompt is not in it yet. */}
-      <label htmlFor={id} className="max-w-[40%] shrink-0 truncate font-mono text-[12px]">
+    <div className="flex min-h-0 shrink flex-col border-t border-border bg-surface">
+      {/* The console shows output up to the step before the current one: the pending prompt is not in it yet, so it is shown whole here
+          (a menu has many lines): wrapped, with its line breaks, in an area of bounded height that scrolls. */}
+      <label
+        htmlFor={id}
+        className="block max-h-28 min-h-0 shrink overflow-y-auto px-3 pt-1.5 font-mono text-[12px] leading-4 break-words whitespace-pre-wrap"
+      >
         {prompt === "" ? t("console.input") : prompt}
       </label>
-      <input
-        id={id}
-        ref={box}
-        value={text}
-        disabled={sending}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={onKeyDown}
-        className="min-w-0 flex-1 rounded-md border border-border bg-surface-2 px-2 py-0.5 font-mono text-[12px]"
-      />
-      <button type="button" className="btn" disabled={sending} onClick={() => void send(true)}>
-        {t("console.eof")}
-      </button>
+      <div className="flex shrink-0 items-center gap-2 px-3 py-1.5">
+        <input
+          id={id}
+          ref={box}
+          value={text}
+          disabled={sending}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={onKeyDown}
+          className="min-w-0 flex-1 rounded-md border border-border bg-surface-2 px-2 py-0.5 font-mono text-[12px]"
+        />
+        <button type="button" className="btn" disabled={sending} onClick={() => void send(true)}>
+          {t("console.eof")}
+        </button>
+      </div>
     </div>
   );
 }

@@ -642,6 +642,22 @@ describe("input field (F9, F36)", () => {
     expect(label.compareDocumentPosition(field()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  test("a four-line menu prompt is shown whole above the row, wrapped, in a scrolling area, and still names the field", async () => {
+    const menu = "Menu\n1) add\n2) remove\n3) list\n4) quit\nChoice? ";
+    await waiting(menu);
+    const label = (field() as HTMLInputElement).labels?.[0] as HTMLElement;
+    expect(label.textContent).toBe(menu);
+    for (const line of ["Menu", "1) add", "2) remove", "3) list", "4) quit", "Choice?"]) expect(label).toHaveTextContent(line);
+    // line breaks kept and wrapped, not cut to one line with an ellipsis; a bounded height that scrolls
+    expect(label).toHaveClass("whitespace-pre-wrap");
+    expect(label).not.toHaveClass("truncate");
+    expect(label.className).toMatch(/\bmax-h-/);
+    expect(label).toHaveClass("overflow-y-auto");
+    expect(label.compareDocumentPosition(field()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(field()).toHaveAccessibleName(/^Menu\s+1\) add\s+2\) remove\s+3\) list\s+4\) quit\s+Choice\?$/);
+    expect(screen.getByRole("button", { name: /EOF/ })).toBeVisible();
+  });
+
   test("a request without a prompt still has an accessible name", async () => {
     await waiting("");
     expect(field(/input/i)).toBeInTheDocument();

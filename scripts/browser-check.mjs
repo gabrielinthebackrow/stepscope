@@ -1155,6 +1155,66 @@ try {
     check((await sends()) === 2, "a click on EOF sends the end of input (send_input called twice)");
     await page.close();
   }
+  // 14. A multi-line prompt (a menu) is readable before answering (review sol4 major 7): at 1000x640 with the divider at its
+  // minimum the prompt area shows at least two lines, scrolls to the last option, and the answer typed after it is sent.
+  {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 640 } });
+    page.on("pageerror", (e) => console.log("page error:", e.message));
+    await page.addInitScript(() => {
+      Object.defineProperty(Object.prototype, "onmessage", {
+        configurable: true,
+        set(v) {
+          window.__onEvent = v;
+          Object.defineProperty(this, "onmessage", { value: v, writable: true, configurable: true, enumerable: true });
+        },
+      });
+    });
+    await page.goto(`${served.url}/?fixture=recursion`);
+    await page.getByRole("button", { name: /^Run/ }).first().click();
+    await page.waitForFunction(() => document.querySelector('[aria-label="Timeline"]') !== null);
+    await page.waitForTimeout(1500);
+    const menu = "Menu\n1) add a very long first option that has to wrap inside the prompt area instead of being cut with an ellipsis\n2) remove\n3) list\n4) rename\n5) copy\n6) quit\nChoice? ";
+    await page.evaluate((p) => window.__onEvent({ t: "input_request", prompt: p }), menu);
+    const field = page.getByRole("textbox", { name: /Choice/ });
+    await field.waitFor();
+    const divider = await page.locator('[role="separator"][aria-orientation="horizontal"]').boundingBox();
+    await page.mouse.move(divider.x + divider.width / 2, divider.y + divider.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(divider.x + divider.width / 2, 639, { steps: 20 });
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+    const area = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="console"]').nextElementSibling.querySelector("label");
+      const line = parseFloat(getComputedStyle(el).lineHeight);
+      const box = el.getBoundingClientRect();
+      return { client: el.clientHeight, scroll: el.scrollHeight, line, ellipsis: getComputedStyle(el).textOverflow, bottom: box.bottom, top: box.top };
+    });
+    console.log(`     prompt area at the smallest panel: ${area.client} px of ${area.scroll} px, line ${area.line} px, text-overflow ${area.ellipsis}`);
+    check(area.client >= 2 * area.line, "the prompt area shows at least two lines at the smallest bottom panel");
+    check(area.scroll > area.client, "a long menu does not fit the area, so it scrolls");
+    check(area.ellipsis !== "ellipsis", "the prompt is wrapped, not cut with an ellipsis");
+    const last = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="console"]').nextElementSibling.querySelector("label");
+      el.scrollTop = el.scrollHeight;
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const rects = [...range.getClientRects()];
+      const lastRect = rects.at(-1);
+      const box = el.getBoundingClientRect();
+      return { atEnd: Math.abs(el.scrollTop + el.clientHeight - el.scrollHeight) <= 1, inside: lastRect.top >= box.top - 1 && lastRect.bottom <= box.bottom + 1 };
+    });
+    check(last.atEnd && last.inside, "scrolled to the end, the last line of the menu is inside the prompt area");
+    const box = await field.boundingBox();
+    const hit = await field.evaluate((el, [x, y]) => document.elementFromPoint(x, y) === el, [box.x + box.width / 2, box.y + box.height / 2]);
+    check(hit, "the field is still reachable below the prompt area");
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.keyboard.type("3");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(300);
+    // the dev mock rejects send_input and keeps the typed text: the call count and the text show what was sent
+    check((await page.evaluate(() => window.__calls?.send_input ?? 0)) === 1 && (await field.inputValue()) === "3", "typing 3 and Enter after the menu sends the answer 3");
+    await page.close();
+  }
 } finally {
   await browser?.close();
   server?.close();
