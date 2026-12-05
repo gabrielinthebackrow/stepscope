@@ -268,6 +268,30 @@ def test_numpy_ints_beyond_2_pow_53_arrive_as_exact_text(trace_run):
     assert cube["preview"] == [[str(2 ** 60)]] and cube["sections"] == [[[str(2 ** 61)]]]
 
 
+def test_numpy_datetime_and_timedelta_arrays_show_text_not_integers(trace_run):
+    pytest.importorskip("numpy")
+    r = trace_run("""
+        import numpy as np
+        ns = np.array(["2020-01-01T00:00:00.000000001", "NaT"], dtype="datetime64[ns]")
+        sec = np.array([1_000_000_000], dtype="timedelta64[ns]")
+        day = np.array(["2020-01-01"], dtype="datetime64[D]")
+        grid = np.array([["2020-01-01", "2020-01-02"]], dtype="datetime64[D]")
+        cube = np.array([[[1]], [[2]]], dtype="timedelta64[s]")
+        one = np.array("2020-01-01T00:00:05", dtype="datetime64[s]")
+        end = 0
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    s = t.state(t.count() - 1)
+    assert deref(s, var(s, "ns"))["preview"] == ["2020-01-01T00:00:00.000000001", "NaT"]
+    assert deref(s, var(s, "sec"))["preview"] == ["1000000000 nanoseconds"]
+    assert deref(s, var(s, "day"))["preview"] == ["2020-01-01"]
+    assert deref(s, var(s, "grid"))["preview"] == [["2020-01-01", "2020-01-02"]]
+    cube = deref(s, var(s, "cube"))
+    assert cube["preview"] == [["1 seconds"]] and cube["sections"] == [[["2 seconds"]]]
+    assert deref(s, var(s, "one"))["preview"] == "2020-01-01T00:00:05"
+
+
 def test_pandas_ints_beyond_2_pow_53_arrive_as_exact_text(trace_run):
     pytest.importorskip("pandas")
     r = trace_run("""

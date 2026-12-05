@@ -223,14 +223,22 @@ def opaque(o, t, preview, safe_repr):
     return d
 
 
+def element_texts(a):
+    """Nested lists of str(element): tolist() turns datetime64 and timedelta64 into integers."""
+    if a.ndim == 0:
+        return str(a[()])
+    return [str(x) for x in a] if a.ndim == 1 else [element_texts(r) for r in a]
+
+
 def ndarray(o):
     shape = [int(n) for n in o.shape]
     ndim = len(shape)
     sections = []
+    tolist = element_texts if o.dtype.kind in "Mm" else lambda a: a.tolist()
     if ndim == 0:
-        preview = scalar(o.tolist())
+        preview = scalar(tolist(o))
     elif ndim == 1:
-        preview = o[:PREVIEW_ROWS].tolist()
+        preview = tolist(o[:PREVIEW_ROWS])
     elif 0 in shape[:-2]:
         preview = []  # no leading section to index
     else:
@@ -239,7 +247,7 @@ def ndarray(o):
         crop = (slice(0, PREVIEW_ROWS), slice(0, PREVIEW_COLS))
         cells = max(1, min(shape[-2], PREVIEW_ROWS) * min(shape[-1], PREVIEW_COLS))
         at = itertools.islice(itertools.product(*(range(n) for n in shape[:-2])), SECTION_CELLS // cells)
-        sections = [o[i + crop].tolist() for i in at]
+        sections = [tolist(o[i + crop]) for i in at]
         preview = sections.pop(0)
     d = {"k": "ndarray", "shape": shape, "dtype": str(o.dtype),
          "preview": scalar(preview), "sliceable": ndim > 2}
