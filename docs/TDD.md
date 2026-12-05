@@ -254,6 +254,7 @@ La lettura del database avviene su un pool di connessioni in sola lettura (WAL p
 
 - **Inclusione**: python-build-standalone 3.13 `install_only_stripped` viene scaricato in build da `scripts/fetch-python.mjs` per il target corrente e incluso come risorsa Tauri (`resources/python`).
 - **Ambiente dell'app**: al primo avvio Rust crea un venv in `<app_data>/env` con `python -m venv`. Questo venv e' l'interprete "Stepscope (Python 3.13)" predefinito e la destinazione di `pip_install` (F15). Il venv non sta dentro il bundle, che su AppImage e macOS e' in sola lettura.
+- **Pronto solo con pip** (dettaglio di implementazione): `pyenv::ensure` scrive `<env>/.stepscope-ready` solo dopo che il venv esiste e `python -m pip --version` riesce; l'ambiente e' pronto se l'interprete esiste, `pyvenv.cfg` dice che e' stato creato dal Python del bundle dov'e' ora, e il marker c'e'. Un venv con `pyvenv.cfg` ma senza marker (creazione interrotta, senza pip) non viene mai cancellato con `--clear`: si ripristina sul posto (`venv --upgrade` se l'interprete manca o il bundle si e' spostato), poi `python -m ensurepip --upgrade --default-pip` se pip manca, poi il marker. I pacchetti installati restano.
 - **Versione minima**: `list_interpreters` interroga ogni candidato con `-c "import sys; print(sys.version_info[:3])"` e scarta quelli sotto la 3.9.
 
 ### 5.3 Ciclo di vita

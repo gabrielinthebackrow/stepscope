@@ -155,3 +155,50 @@ fn bundled_python_is_small_and_has_no_big_aliases() {
     let python = pyenv::bundled_python(&common::resources());
     assert!(std::fs::symlink_metadata(&python).unwrap().is_file());
 }
+
+#[tokio::test]
+async fn environment_without_pip_gets_pip_and_keeps_packages() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = dir.path().join("env");
+    let bundled = pyenv::bundled_python(&common::resources());
+    // What an interrupted `python -m venv` leaves: the venv without pip.
+    let made = Command::new(&bundled)
+        .args(["-m", "venv", "--without-pip"])
+        .arg(&env)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let python = pyenv::venv_python(&env);
+    let out = run(
+        &python,
+        "import sysconfig; print(sysconfig.get_paths()['purelib'])",
+    );
+    let purelib = String::from_utf8(out.stdout).unwrap();
+    std::fs::write(Path::new(purelib.trim()).join("fakepkg.py"), "VALUE = 42\n").unwrap();
+
+    let python = pyenv::ensure(&bundled, &env).await.unwrap();
+    let pip = Command::new(&python)
+        .args(["-m", "pip", "--version"])
+        .output()
+        .unwrap();
+    assert!(
+        pip.status.success(),
+        "{}",
+        String::from_utf8_lossy(&pip.stderr)
+    );
+    let out = run(&python, "import fakepkg; print(fakepkg.VALUE)");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "42");
+    assert!(env.join(".stepscope-ready").is_file());
+
+    // A ready environment is left alone.
+    let before = std::fs::metadata(env.join("pyvenv.cfg"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    pyenv::ensure(&bundled, &env).await.unwrap();
+    let after = std::fs::metadata(env.join("pyvenv.cfg"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    assert_eq!(before, after);
+}
