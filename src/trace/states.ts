@@ -84,7 +84,7 @@ export class StateStore {
       if (step.idx < from) continue;
       const snap = snaps[next++];
       if (!snap) break;
-      this.weights.set(snap, Object.keys(snap.state.heap).length * HEAP_KEY_BYTES + brought);
+      this.weights.set(snap, snap.heapSize * HEAP_KEY_BYTES + brought);
       brought = 0;
     }
     for (const s of snaps) this.cache.set(s.meta.idx, s);
