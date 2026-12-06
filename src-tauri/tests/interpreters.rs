@@ -101,7 +101,7 @@ async fn missing_sources_give_only_the_app_interpreter() {
 
 /// The rejection of `require` as JSON: `{code, params, message}`.
 async fn rejection(path: &Path) -> serde_json::Value {
-    let err = require(path).await.unwrap_err();
+    let err = require(path, Path::new("/")).await.unwrap_err();
     serde_json::from_str(&err).unwrap_or_else(|e| panic!("not JSON ({e}): {err}"))
 }
 
@@ -192,4 +192,53 @@ async fn a_relative_path_entry_is_searched_from_the_launch_folder() {
     let expected = launch.join(&relative).join("python3");
     assert_eq!(on_path, [expected.to_str().unwrap()]);
     assert!(expected.is_absolute() && expected.to_str().unwrap().contains(".."));
+}
+
+/// A pyenv-style shim: runs the Python named in `./.python-version` of its working directory.
+fn shim(dir: &Path) -> PathBuf {
+    let path = dir.join("shim").join("python");
+    script(&path, "exec \"$(cat .python-version)\" \"$@\"");
+    path
+}
+
+#[tokio::test]
+async fn probes_run_from_the_project_root_without_importing_its_modules() {
+    let dir = tempfile::tempdir().unwrap();
+    let python = common::python();
+    let shim = shim(dir.path());
+    let version = |p: &Path| format!("{}\n", p.display());
+
+    // Discovery: the root holds `.python-version` and modules that would break or mark a probe.
+    let root = dir.path().join("proj");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join(".python-version"), version(&python)).unwrap();
+    std::fs::write(root.join("sqlite3.py"), "raise ImportError('trap')\n").unwrap();
+    std::fs::write(
+        root.join("sitecustomize.py"),
+        "open('imported-sitecustomize', 'w').close()\n",
+    )
+    .unwrap();
+    let found = Discovery {
+        path_var: shim.parent().unwrap().into(),
+        root: Some(root.clone()),
+        conda: dir.path().join("no-conda").into(),
+        py: None,
+    };
+    let app_python = pyenv::venv_python(&dir.path().join("data").join("env"));
+    let list = discover(&app_python, &python, &found).await;
+    let bundled = list.iter().find(|i| i.source == Source::App).unwrap();
+    let on_path: Vec<_> = list.iter().filter(|i| i.source == Source::Path).collect();
+    assert_eq!(on_path.len(), 1, "{list:?}");
+    assert_eq!(on_path[0].path, shim.to_str().unwrap());
+    assert_eq!(on_path[0].version, bundled.version);
+    assert!(!root.join("imported-sitecustomize").exists());
+
+    // The check of `start_run`, then a run with the shim, the app started somewhere else.
+    require(&shim, &root).await.unwrap();
+    let h = common::Harness::new();
+    std::fs::write(h.root().join(".python-version"), version(&python)).unwrap();
+    let mut cfg = h.config("print('hi')\n");
+    cfg.interpreter = shim.to_string_lossy().into_owned();
+    let (_, mut events) = h.start(cfg).await;
+    assert_eq!(common::status_of(&events.done().await), "ok");
 }
