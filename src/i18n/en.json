@@ -122,7 +122,9 @@
       "prevBreakpoint": "No earlier breakpoint hit",
       "nextLine": "No later run of this line",
       "prevLine": "No earlier run of this line",
-      "stepOut": "No caller to step out to"
+      "stepOut": "No caller to step out to",
+      "noBreakpoints": "No breakpoints set",
+      "notYet": "Not traced yet"
     }
   },
   "bottomTabs": {

@@ -128,20 +128,19 @@ export function Timeline() {
 
   const live = run !== null && steps > 0;
   const atEnd = cur !== null && cur >= steps - 1;
-  // The counter is monospaced: reserve the width of its longest label ("total / total", at least the old 7 rem), so that the
+  // The counter is monospaced: reserve the width of its longest label ("total / total", at least 13 characters), so that the
   // canvas, which takes the rest of the row, keeps its scale while the digits of the current step grow.
   const reserved = Math.max(`${formatCount(steps)} / ${formatCount(steps)}`.length, 13);
 
   return (
     <div className="relative flex items-center gap-3 border-t border-border bg-surface px-3 py-2">
-      {notice !== null && (
-        <div
-          role="status"
-          className="pointer-events-none absolute right-3 bottom-full z-10 mb-1 rounded-md border border-border bg-surface-2 px-2 py-1 text-[12px] text-foreground shadow-sm"
-        >
-          {t(notice)}
-        </div>
-      )}
+      {/* Always mounted, so that a screen reader sees the text arrive; empty, it has no box. */}
+      <div
+        role="status"
+        className={`pointer-events-none absolute right-3 bottom-full z-10 mb-1 ${notice !== null ? "rounded-md border border-border bg-surface-2 px-2 py-1 text-[12px] text-foreground shadow-sm" : ""}`}
+      >
+        {notice !== null && t(notice)}
+      </div>
       <div className="flex items-center">
         <button className="btn-icon" disabled={!live} onClick={() => void first()} title={t("timeline.first")} aria-label={t("timeline.first")}>
           <SkipBack size={15} />

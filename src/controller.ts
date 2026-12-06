@@ -2,7 +2,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import i18n from "@/i18n";
-import { activeTab, isLive, plain, sameText, tabFileId, useApp, type AppState, type RunInfo, type Tab } from "@/store";
+import { activeTab, isLive, plain, sameText, tabFileId, useApp, type AppState, type Notice, type RunInfo, type Tab } from "@/store";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { sha256Hex } from "@/lib/sha256";
 import { translateError } from "@/errors";
@@ -871,11 +871,17 @@ function clearNotice(): void {
   if (get().notice !== null) set({ notice: null });
 }
 
+/** The text for a search that found nothing: while the run is live, a target past the cursor may only be not traced yet. */
+function nothingFound(empty: Notice, ahead: boolean): Notice {
+  return ahead && isLive(get().run) ? "timeline.notice.notYet" : empty;
+}
+
 /**
  * A search for a step to go to. Like a seek it takes the navigation token first, so a newer intent wins over its late answer.
  * `empty` is the i18n key of the text shown when nothing is found (Q16); without it the jump stays silent.
+ * `ahead`: the target lies past the cursor, so while the run is live "nothing found" only means "not traced yet".
  */
-async function findAndGo(query: (from: number) => FindQuery, empty?: string): Promise<void> {
+async function findAndGo(query: (from: number) => FindQuery, empty?: Notice, ahead = false): Promise<void> {
   const { run: current, cur } = get();
   if (!current || cur === null) return;
   const token = ++navToken;
@@ -885,7 +891,7 @@ async function findAndGo(query: (from: number) => FindQuery, empty?: string): Pr
     const found = await command("find_step", { runId: current.id, query: query(cur) });
     if (token !== navToken || get().run?.id !== current.id) return;
     if (found !== null) await goTo(found);
-    else if (empty) set({ notice: empty });
+    else if (empty) set({ notice: nothingFound(empty, ahead) });
   } catch (e) {
     if (token === navToken) reportFor(current.id, e);
   } finally {
@@ -894,12 +900,20 @@ async function findAndGo(query: (from: number) => FindQuery, empty?: string): Pr
 }
 
 export const stepOver = (): Promise<void> => findAndGo((from) => ({ kind: "step_over", from }));
-export const stepOut = (): Promise<void> => findAndGo((from) => ({ kind: "step_out", from }), "timeline.notice.stepOut");
+// The module frame (depth 1) has no caller now or later: only a deeper frame may have one that is not traced yet.
+export const stepOut = (): Promise<void> => findAndGo((from) => ({ kind: "step_out", from }), "timeline.notice.stepOut", (get().snap?.meta.depth ?? 0) > 1);
 
 export function jumpBreakpoint(direction: "next" | "prev"): Promise<void> {
+  if (!get().run || get().cur === null) return Promise.resolve(); // nothing to jump in, as for the other searches
   const breakpoints = breakpointLines();
-  if (breakpoints.length === 0) return Promise.resolve();
-  return findAndGo((from) => ({ kind: "breakpoint", direction, breakpoints, from }), `timeline.notice.${direction}Breakpoint`);
+  const empty = `timeline.notice.${direction}Breakpoint` as const;
+  if (breakpoints.length === 0) {
+    // "None set" only when there is no line at all: breakpoints in tabs outside the trace are set, they can only not be hit.
+    const anySet = Object.values(get().breakpoints).some((lines) => lines.length > 0);
+    set({ notice: anySet ? nothingFound(empty, direction === "next") : "timeline.notice.noBreakpoints" });
+    return Promise.resolve();
+  }
+  return findAndGo((from) => ({ kind: "breakpoint", direction, breakpoints, from }), empty, direction === "next");
 }
 
 /** Click on a line of the editor: next or previous execution of that line (F21). */

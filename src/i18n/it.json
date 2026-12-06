@@ -122,7 +122,9 @@
       "prevBreakpoint": "Nessun breakpoint precedente raggiunto",
       "nextLine": "Nessuna esecuzione successiva di questa riga",
       "prevLine": "Nessuna esecuzione precedente di questa riga",
-      "stepOut": "Nessun chiamante a cui uscire"
+      "stepOut": "Nessun chiamante a cui uscire",
+      "noBreakpoints": "Nessun breakpoint impostato",
+      "notYet": "Non ancora tracciato"
     }
   },
   "bottomTabs": {

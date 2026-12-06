@@ -40,6 +40,9 @@ export interface RunInfo {
   inputs: string[];
 }
 
+/** The keys of the short texts of the timeline area (`timeline.notice.*`). */
+export type Notice = `timeline.notice.${"nextBreakpoint" | "prevBreakpoint" | "nextLine" | "prevLine" | "stepOut" | "noBreakpoints" | "notYet"}`;
+
 /** A variable picked by a click (F33). */
 export interface Selection {
   fid: number;
@@ -101,7 +104,7 @@ export interface AppState extends Settings {
   /** The user tried to edit while a trace exists (F6). */
   editWarning: boolean;
   /** i18n key of the short text shown in the timeline area after a jump that found nothing (Q16), cleared by the next navigation. */
-  notice: string | null;
+  notice: Notice | null;
   error: string | null;
   /** The dialog of the custom interpreter path is open (F14). */
   interpreterOpen: boolean;

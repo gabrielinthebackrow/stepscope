@@ -521,6 +521,70 @@ describe("navigation", () => {
     expect(useApp.getState().notice).toBeNull();
   });
 
+  test("F8 and Shift+F8 with no breakpoint set show noBreakpoints and send no query", async () => {
+    const b = await startFixtureRun("recursion");
+    const before = b.log.length;
+    await ctl.jumpBreakpoint("next");
+    expect(useApp.getState().notice).toBe("timeline.notice.noBreakpoints");
+    expect(b.log.length).toBe(before);
+    await ctl.goTo(3);
+    expect(useApp.getState().notice).toBeNull();
+    await ctl.jumpBreakpoint("prev");
+    expect(useApp.getState().notice).toBe("timeline.notice.noBreakpoints");
+  });
+
+  test("F8 before a Run or with breakpoints only outside the trace never says that none is set", async () => {
+    useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: null }], activeId: "t1" });
+    ctl.toggleBreakpoint("t1", 2);
+    await ctl.jumpBreakpoint("next"); // no run: nothing happens
+    expect(useApp.getState().notice).toBeNull();
+    ctl.toggleBreakpoint("t1", 2); // off again
+    await startFixtureRun("recursion");
+    ctl.toggleBreakpoint("other-tab", 7); // set, but in a tab that the trace does not know
+    expect(ctl.breakpointLines()).toEqual([]);
+    await ctl.jumpBreakpoint("next");
+    expect(useApp.getState().notice).toBe("timeline.notice.nextBreakpoint");
+    await ctl.jumpBreakpoint("prev");
+    expect(useApp.getState().notice).toBe("timeline.notice.prevBreakpoint");
+  });
+
+  test("step out at the module level of a live run keeps the true text: no caller can ever exist", async () => {
+    await startFixtureRun("recursion", { live: true });
+    const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+    vi.mocked(command).mockImplementation(((cmd: string, args: Record<string, unknown>) => (cmd === "find_step" ? Promise.resolve(null) : impl(cmd, args))) as never);
+    await ctl.goTo(0);
+    expect(useApp.getState().snap?.meta.depth).toBe(1);
+    await ctl.stepOut();
+    expect(useApp.getState().notice).toBe("timeline.notice.stepOut");
+  });
+
+  test("in a live run the targets that are not traced yet say so; a finished run keeps the true texts", async () => {
+    const findNothing = (): void => {
+      const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+      vi.mocked(command).mockImplementation(((cmd: string, args: Record<string, unknown>) => (cmd === "find_step" ? Promise.resolve(null) : impl(cmd, args))) as never);
+    };
+    await startFixtureRun("recursion", { live: true });
+    findNothing();
+    ctl.toggleBreakpoint("t1", 4);
+    await ctl.goTo(5); // inside a call
+    expect(useApp.getState().snap?.meta.depth).toBeGreaterThan(1);
+    await ctl.stepOut();
+    expect(useApp.getState().notice).toBe("timeline.notice.notYet");
+    await ctl.jumpBreakpoint("next");
+    expect(useApp.getState().notice).toBe("timeline.notice.notYet");
+    await ctl.jumpBreakpoint("prev"); // everything before the cursor is traced: the text is true
+    expect(useApp.getState().notice).toBe("timeline.notice.prevBreakpoint");
+
+    resetApp();
+    await startFixtureRun("recursion");
+    findNothing();
+    ctl.toggleBreakpoint("t1", 4);
+    await ctl.stepOut();
+    expect(useApp.getState().notice).toBe("timeline.notice.stepOut");
+    await ctl.jumpBreakpoint("next");
+    expect(useApp.getState().notice).toBe("timeline.notice.nextBreakpoint");
+  });
+
   test("next and previous breakpoint use the breakpoints of the tabs that the trace knows", async () => {
     const b = await startFixtureRun("recursion");
     const before = b.log.length;
