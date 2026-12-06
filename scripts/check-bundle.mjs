@@ -4,7 +4,8 @@
 // - content: every installer is unpacked and must hold the bundled Python and exactly the tracer files
 //   of the repository (same names, same SHA-256): an installer built before a tracer change fails.
 //   The expected files are the ones scripts/prepare-resources.mjs ships: run.py and stepscope_tracer/**/*.py.
-// Usage: node scripts/check-bundle.mjs [bundle directory] (default: src-tauri/target/release/bundle).
+// Usage: node scripts/check-bundle.mjs [bundle directory] [--expect appimage,deb,rpm] (default: src-tauri/target/release/bundle).
+// --expect lists the installer kinds (bundle/<kind>/ folders) that must hold an installer: a missing kind is a FAIL line.
 // - Linux installers (AppImage, deb, rpm): the bundled Python runs and traces a program.
 // - AppImage: from its read-only mount the Python creates a venv, and the bundle is not writable.
 // Every subprocess is bounded (extract 120 s, Python and tracer runs 30 s, mount 30 s): a timeout is a FAIL line.
@@ -13,7 +14,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const MIB = 1024 * 1024;
@@ -160,8 +161,11 @@ async function checkReadOnlyMount(file, timeouts) {
   }
 }
 
-/** Checks every installer under `bundle`. Resolves to true when any check failed. `timeouts` overrides TIMEOUTS_MS. */
-export async function main(bundle, repoDir, timeouts = {}) {
+/**
+ * Checks every installer under `bundle`. Resolves to true when any check failed.
+ * `options.expect` lists the kinds (folder names) that must hold an installer; the other options override TIMEOUTS_MS.
+ */
+export async function main(bundle, repoDir, { expect = [], ...timeouts } = {}) {
   const limits = { ...TIMEOUTS_MS, ...timeouts };
   // Stepscope.app.tar.gz is the macOS updater archive (the dmg is the installer): it holds no bundled Python layout to check.
   const installers = files(bundle).filter(
@@ -169,6 +173,11 @@ export async function main(bundle, repoDir, timeouts = {}) {
   );
   if (installers.length === 0) throw new Error(`no installer found under ${bundle}`);
   let failed = false;
+  const kinds = new Set(installers.map((f) => basename(dirname(f))));
+  for (const kind of expect.filter((k) => !kinds.has(k))) {
+    failed = true;
+    console.log(`FAIL ${join(bundle, kind)}: no ${kind} installer found`);
+  }
   for (const file of installers) {
     const ext = Object.keys(BUDGET_MIB).find((e) => file.endsWith(e));
     const size = statSync(file).size / MIB;
@@ -188,5 +197,8 @@ export async function main(bundle, repoDir, timeouts = {}) {
 
 // realpath: a script started through a symlinked path must not skip the checks silently.
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exit((await main(process.argv[2] ?? BUNDLE, join(ROOT, "tracer"))) ? 1 : 0);
+  const args = process.argv.slice(2);
+  const flag = args.indexOf("--expect");
+  const expect = flag < 0 ? [] : (args.splice(flag, 2)[1] ?? "").split(",").filter(Boolean);
+  process.exit((await main(args[0] ?? BUNDLE, join(ROOT, "tracer"), { expect })) ? 1 : 0);
 }

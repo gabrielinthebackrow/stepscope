@@ -70,8 +70,8 @@ describe("main", () => {
 if [ "$1" = "-c" ]; then echo "(3, 13)"; else echo '{"t":"done","status":"ok"}'; fi
 `;
 
-  /** A pacman-style package (a .tar.gz) with a stub Python, so the Linux content checks run end to end. */
-  function fakeBundle(tracer: Record<string, string>, python = STUB_PYTHON): string {
+  /** One package (a .tar.gz) per kind folder, with a stub Python, so the Linux content checks run end to end. */
+  function fakeBundle(tracer: Record<string, string>, python = STUB_PYTHON, kinds = ["pacman"]): string {
     const stage = join(tmp, "stage");
     const resources = join(stage, "data", "usr", "lib", "Stepscope", "resources");
     put(join(resources, "tracer"), tracer);
@@ -79,8 +79,10 @@ if [ "$1" = "-c" ]; then echo "(3, 13)"; else echo '{"t":"done","status":"ok"}';
     chmodSync(join(resources, "python", "bin", "python3"), 0o755);
     symlinkSync("python3", join(resources, "python", "bin", "python3.13"));
     const bundle = join(tmp, "bundle");
-    mkdirSync(join(bundle, "pacman"), { recursive: true });
-    execFileSync("tar", ["-czf", join(bundle, "pacman", "Fake.tar.gz"), "-C", stage, "data"]);
+    for (const kind of kinds) {
+      mkdirSync(join(bundle, kind), { recursive: true });
+      execFileSync("tar", ["-czf", join(bundle, kind, "Fake.tar.gz"), "-C", stage, "data"]);
+    }
     return bundle;
   }
 
@@ -101,6 +103,25 @@ if [ "$1" = "-c" ]; then echo "(3, 13)"; else echo '{"t":"done","status":"ok"}';
     expect(log).toHaveBeenCalledWith(
       expect.stringContaining("the tracer differs from tracer/ in: stepscope_tracer/tracer.py"),
     );
+  });
+
+  describe("expected installer kinds", () => {
+    test("a bundle with only deb/ fails naming the missing rpm", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      put(join(tmp, "repo"), repoTracer);
+      const bundle = fakeBundle(repoTracer, STUB_PYTHON, ["deb"]);
+      expect(await main(bundle, join(tmp, "repo"), { expect: ["deb", "rpm"] })).toBe(true);
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/FAIL .*rpm/));
+      expect(log).not.toHaveBeenCalledWith(expect.stringMatching(/FAIL .*deb\b/));
+    });
+
+    test("a bundle with deb/ and rpm/ passes", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      put(join(tmp, "repo"), repoTracer);
+      const bundle = fakeBundle(repoTracer, STUB_PYTHON, ["deb", "rpm"]);
+      expect(await main(bundle, join(tmp, "repo"), { expect: ["deb", "rpm"] })).toBe(false);
+      expect(log).not.toHaveBeenCalledWith(expect.stringContaining("FAIL"));
+    });
   });
 
   describe("the macOS update archive", () => {
