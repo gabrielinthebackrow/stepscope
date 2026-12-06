@@ -71,11 +71,11 @@ if [ "$1" = "-c" ]; then echo "(3, 13)"; else echo '{"t":"done","status":"ok"}';
 `;
 
   /** A pacman-style package (a .tar.gz) with a stub Python, so the Linux content checks run end to end. */
-  function fakeBundle(tracer: Record<string, string>): string {
+  function fakeBundle(tracer: Record<string, string>, python = STUB_PYTHON): string {
     const stage = join(tmp, "stage");
     const resources = join(stage, "data", "usr", "lib", "Stepscope", "resources");
     put(join(resources, "tracer"), tracer);
-    put(join(resources, "python", "bin"), { python3: STUB_PYTHON });
+    put(join(resources, "python", "bin"), { python3: python });
     chmodSync(join(resources, "python", "bin", "python3"), 0o755);
     symlinkSync("python3", join(resources, "python", "bin", "python3.13"));
     const bundle = join(tmp, "bundle");
@@ -101,6 +101,57 @@ if [ "$1" = "-c" ]; then echo "(3, 13)"; else echo '{"t":"done","status":"ok"}';
     expect(log).toHaveBeenCalledWith(
       expect.stringContaining("the tracer differs from tracer/ in: stepscope_tracer/tracer.py"),
     );
+  });
+
+  // The fakes hang on purpose: POSIX shell scripts only.
+  describe.skipIf(process.platform === "win32")("a subprocess that never ends", () => {
+    const fast = { extract: 400, run: 400, mount: 400 };
+    const SLEEPS = `#!/bin/sh\nsleep 100\n`;
+    const SLEEPS_ON_TRACER = `#!/bin/sh\nif [ "$1" = "-c" ]; then echo "(3, 13)"; else sleep 100; fi\n`;
+
+    function appImage(body: string): string {
+      const bundle = join(tmp, "bundle");
+      mkdirSync(join(bundle, "appimage"), { recursive: true });
+      writeFileSync(join(bundle, "appimage", "Fake.AppImage"), `#!/bin/sh\n${body}\n`);
+      chmodSync(join(bundle, "appimage", "Fake.AppImage"), 0o755);
+      return bundle;
+    }
+
+    test("an extraction that sleeps fails with a FAIL line naming the step", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      put(join(tmp, "repo"), repoTracer);
+      expect(await main(appImage("sleep 100"), join(tmp, "repo"), fast)).toBe(true);
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/FAIL .*Fake\.AppImage: extraction timed out/));
+    }, 10_000);
+
+    test("a Python run that sleeps fails with a FAIL line naming the step", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      put(join(tmp, "repo"), repoTracer);
+      expect(await main(fakeBundle(repoTracer, SLEEPS), join(tmp, "repo"), fast)).toBe(true);
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/FAIL .*Fake\.tar\.gz: the Python run timed out/));
+    }, 10_000);
+
+    test("a tracer run that sleeps fails with a FAIL line naming the step", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      put(join(tmp, "repo"), repoTracer);
+      expect(await main(fakeBundle(repoTracer, SLEEPS_ON_TRACER), join(tmp, "repo"), fast)).toBe(true);
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/FAIL .*Fake\.tar\.gz: the tracer run timed out/));
+    }, 10_000);
+
+    test("a mount that never prints a mount point fails with a FAIL line naming the step", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      put(join(tmp, "repo"), repoTracer);
+      // --appimage-extract unpacks a good bundle (stub Python, current tracer); --appimage-mount hangs.
+      const stage = join(tmp, "stage");
+      const resources = join(stage, "squashfs-root", "usr", "lib", "Stepscope", "resources");
+      put(join(resources, "tracer"), repoTracer);
+      put(join(resources, "python", "bin"), { python3: STUB_PYTHON });
+      chmodSync(join(resources, "python", "bin", "python3"), 0o755);
+      symlinkSync("python3", join(resources, "python", "bin", "python3.13"));
+      const body = `if [ "$1" = "--appimage-extract" ]; then cp -a "${join(stage, "squashfs-root")}" .; else sleep 100; fi`;
+      expect(await main(appImage(body), join(tmp, "repo"), fast)).toBe(true);
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/FAIL .*Fake\.AppImage: the mount timed out/));
+    }, 10_000);
   });
 
   test("started through a symlink, the script still runs and exits 1 when there is no installer", () => {
