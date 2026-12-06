@@ -3,6 +3,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Modal } from "@/components/Modal";
 import { goTo } from "@/controller";
+import { formatCount } from "@/i18n/format";
 import { useApp } from "@/store";
 
 export function GoToDialog() {
@@ -26,7 +27,7 @@ export function GoToDialog() {
     <Modal onCancel={close} labelledBy="goto-label" role="dialog" className="popover w-72 p-3">
       <form onSubmit={submit}>
         <label id="goto-label" className="mb-1.5 block text-[12px] font-medium" htmlFor="goto-step">
-          {t("timeline.goToStep", { max: steps.toLocaleString() })}
+          {t("timeline.goToStep", { max: formatCount(steps) })}
         </label>
         <input
           id="goto-step"
