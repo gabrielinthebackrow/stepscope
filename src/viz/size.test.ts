@@ -69,6 +69,11 @@ describe("W1: the estimate of an array of 3 or more dimensions compares its prev
     expect(estimate(nd([2, 3, 4], 3, 4, [grid(3, 4)])).h - estimate(nd([3, 4], 3, 4)).h).toBe(NOTE);
   });
 
+  test("W3: a row is one text, so one more character in every cell of 4 columns adds 4 monospace characters", () => {
+    const wide = (v: number) => estimate({ ...nd([30, 4], 30, 4), preview: grid(30, 4, v) } as HeapObject).w;
+    expect(wide(10000000)).toBeCloseTo(wide(1000000) + 4 * 7.2, 6);
+  });
+
   describe("W2: the room of the control row and of every stored section", () => {
     test("fewer sections stored than the array has adds the note of how many are recorded", () => {
       expect(estimate(nd([4, 3, 4], 3, 4, [grid(3, 4)])).h - estimate(nd([2, 3, 4], 3, 4, [grid(3, 4)])).h).toBe(NOTE);

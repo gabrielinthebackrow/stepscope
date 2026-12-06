@@ -266,7 +266,7 @@ describe("numpy and pandas (F27, F28, F29)", () => {
 
   describe("section navigation of an array of 3 or more dimensions (W2)", () => {
     const libs = () => snapshots("libs");
-    const cells = (c: HTMLElement) => [...box(c, 1).querySelectorAll("td.num")].map((td) => td.textContent);
+    const cells = (c: HTMLElement) => [...box(c, 1).querySelectorAll("td.num")].flatMap((td) => (td.textContent ?? "").trim().split(/\s+/));
     const range = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => String(from + i));
     const next = (c: HTMLElement) => fireEvent.click(within(box(c, 1)).getByRole("button", { name: "Next section" }));
     const where = (c: HTMLElement) => {
@@ -332,6 +332,36 @@ describe("numpy and pandas (F27, F28, F29)", () => {
       expect(box(container, 1).textContent).toContain("[1, 1, :, :]");
       expect(box(container, 1).textContent).toContain("4 of 4");
       expect(box(container, 1).textContent).not.toContain("recorded");
+    });
+  });
+
+  describe("a grid row is one text node (W3)", () => {
+    const next = (c: HTMLElement) => fireEvent.click(within(box(c, 1)).getByRole("button", { name: "Next section" }));
+    const rowsOf = (c: HTMLElement) => [...box(c, 1).querySelectorAll("tbody tr")].map((tr) => tr.querySelector("td")?.textContent ?? "");
+    const pad = (cells: string[], widths: number[]) => cells.map((s, j) => s.padStart(widths[j] ?? 0)).join("  ");
+    const grid = (rows: number, cols: number, f: (i: number, j: number) => number) => Array.from({ length: rows }, (_, i) => Array.from({ length: cols }, (_, j) => f(i, j)));
+    const cube = (shape: number[], preview: unknown, sections: unknown[]): State => ({
+      frames: [frame({})],
+      heap: { "1": { k: "ndarray", shape, dtype: "int64", preview, sections, sliceable: true } as HeapObject },
+    });
+
+    test("a 50 x 20 card has one td per row, with the cells of the row padded to the column width", () => {
+      const first = grid(50, 20, (i, j) => i * 20 + j);
+      const second = grid(50, 20, (i, j) => 1000 + i * 20 + j);
+      const { container } = showState(cube([2, 50, 20], first, [second]));
+      expect(box(container, 1).querySelectorAll("td").length).toBeLessThanOrEqual(50);
+      const widths = Array.from({ length: 20 }, (_, j) => Math.max(...[...first, ...second].map((r) => String(r[j]).length)));
+      expect(rowsOf(container)[3]).toBe(pad((first[3] ?? []).map(String), widths));
+      next(container);
+      expect(rowsOf(container)[3]).toBe(pad((second[3] ?? []).map(String), widths));
+    });
+
+    test("sections with cells of different widths give rows of the same length", () => {
+      const { container } = showState(cube([2, 3, 4], grid(3, 4, (i, j) => i + j), [grid(3, 4, (i, j) => 123456 * (i + j + 1))]));
+      const lengths = new Set(rowsOf(container).map((r) => r.length));
+      next(container);
+      for (const r of rowsOf(container)) lengths.add(r.length);
+      expect(lengths.size).toBe(1);
     });
   });
 
