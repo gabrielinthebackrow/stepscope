@@ -1,8 +1,14 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
 const ROOT = join(import.meta.dirname, "..");
+
+/** A JSON file of the repository, by path under the root. */
+function readJson(path: string) {
+  return JSON.parse(readFileSync(join(ROOT, path), "utf8"));
+}
 
 describe("release configuration of the repository", () => {
   test("every version file is 1.0.0 (TDD 10)", () => {
@@ -12,5 +18,17 @@ describe("release configuration of the repository", () => {
     });
     expect(run.stderr).toBe("");
     expect(run.status).toBe(0);
+  });
+
+  test("the shared Tauri file has no bundle targets", () => {
+    expect(readJson("src-tauri/tauri.conf.json").bundle).not.toHaveProperty("targets");
+  });
+
+  test.each([
+    ["windows", ["nsis"]],
+    ["linux", ["appimage", "deb", "rpm"]],
+    ["macos", ["app", "dmg"]],
+  ])("the %s file lists exactly its installers", (platform, targets) => {
+    expect(readJson(`src-tauri/tauri.${platform}.conf.json`)).toEqual({ bundle: { targets } });
   });
 });
