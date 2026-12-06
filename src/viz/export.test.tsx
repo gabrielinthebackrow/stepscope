@@ -1,5 +1,7 @@
-import { act, render } from "@testing-library/react";
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { save } from "@tauri-apps/plugin-dialog";
+import { writeFile, writeTextFile } from "@tauri-apps/plugin-fs";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "@/i18n";
 import { resetApp } from "@/test-support";
 import { useApp } from "@/store";
@@ -7,6 +9,10 @@ import type { Snapshot } from "@/trace/reconstruct";
 import type { HeapObject, State } from "@/trace/types";
 import { exportWorld } from "./export";
 import { Viz } from "./Viz";
+
+// html-to-image needs a browser (fonts, images, layout): it answers with a fixed SVG here, as the data URL it returns.
+vi.mock("html-to-image", () => ({ toSvg: vi.fn(async () => `data:image/svg+xml;charset=utf-8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg"></svg>')}`) }));
+vi.mock("@tauri-apps/plugin-fs", () => ({ readFile: vi.fn(), writeFile: vi.fn(), writeTextFile: vi.fn() }));
 
 // A small viewport and a heap whose slots lie far outside it: the culling of Viz draws only a few cards.
 const proto = HTMLElement.prototype;
@@ -88,5 +94,93 @@ describe("export mode (F39)", () => {
     await expect(exporting(() => Promise.reject(new Error("boom")))).rejects.toThrow("boom");
     await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
     expect(cards(container)).toBe(before);
+  });
+});
+
+describe("the PNG and SVG buttons (F39)", () => {
+  const PNG = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0]);
+  const small: State = { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { a: { r: 1 } } }], heap: { "1": list(3) } };
+
+  beforeAll(() => {
+    // jsdom decodes no image and encodes no canvas: the canvas gives a PNG signature
+    HTMLImageElement.prototype.decode = async () => undefined;
+    HTMLCanvasElement.prototype.toBlob = function (callback: BlobCallback) {
+      callback(new Blob([PNG], { type: "image/png" }));
+    };
+  });
+  afterEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  });
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false; // the export waits for real frames
+    useApp.setState({ tabs: [{ id: "t1", path: "/h/prog.py", name: "prog.py", text: "", dirty: false, rev: 0, disk: "" }], activeId: "t1" });
+  });
+
+  function show(withSnapshot = true): void {
+    if (withSnapshot) useApp.setState({ snap: { meta: { idx: 2 }, state: small } as unknown as Snapshot, prev: null, run: { id: 1, files: [] } as never, cur: 2 });
+    render(<Viz />);
+  }
+  const click = (name: string): void => void fireEvent.click(screen.getByRole("button", { name }));
+
+  test("both are disabled without a snapshot", () => {
+    show(false);
+    expect(screen.getByRole("button", { name: "PNG" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "SVG" })).toBeDisabled();
+  });
+
+  test("SVG asks for a path named after the tab and the step, and writes the text there", async () => {
+    vi.mocked(save).mockResolvedValue("/h/a.svg");
+    show();
+    click("SVG");
+    await vi.waitFor(() => expect(writeTextFile).toHaveBeenCalledTimes(1));
+    expect(save).toHaveBeenCalledWith({ defaultPath: "prog.py-step-3.svg", filters: [{ name: "SVG", extensions: ["svg"] }] });
+    const [path, text] = vi.mocked(writeTextFile).mock.calls[0] as [string, string];
+    expect(path).toBe("/h/a.svg");
+    expect(text.startsWith("<svg")).toBe(true);
+    expect(writeFile).not.toHaveBeenCalled();
+  });
+
+  test("PNG writes the bytes of a PNG", async () => {
+    vi.mocked(save).mockResolvedValue("/h/a.png");
+    show();
+    click("PNG");
+    await vi.waitFor(() => expect(writeFile).toHaveBeenCalledTimes(1));
+    expect(save).toHaveBeenCalledWith({ defaultPath: "prog.py-step-3.png", filters: [{ name: "PNG", extensions: ["png"] }] });
+    const [path, bytes] = vi.mocked(writeFile).mock.calls[0] as [string, Uint8Array];
+    expect(path).toBe("/h/a.png");
+    expect([...bytes.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    expect(writeTextFile).not.toHaveBeenCalled();
+  });
+
+  test("a cancelled dialog writes nothing and reports nothing", async () => {
+    vi.mocked(save).mockResolvedValue(null);
+    show();
+    click("SVG");
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(writeTextFile).not.toHaveBeenCalled();
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(useApp.getState().error).toBeNull();
+    expect(screen.getByRole("button", { name: "SVG" })).toBeEnabled();
+  });
+
+  test("a failed write goes to the error banner and the buttons work again", async () => {
+    vi.mocked(save).mockResolvedValue("/h/a.svg");
+    vi.mocked(writeTextFile).mockRejectedValue(new Error("disk full"));
+    show();
+    click("SVG");
+    await vi.waitFor(() => expect(useApp.getState().error).toBe("disk full"));
+    await vi.waitFor(() => expect(screen.getByRole("button", { name: "SVG" })).toBeEnabled());
+  });
+
+  test("both buttons are busy while the file is made", async () => {
+    let release: (path: string) => void = () => undefined;
+    vi.mocked(save).mockReturnValue(new Promise((r) => (release = r)));
+    show();
+    click("PNG");
+    await vi.waitFor(() => expect(screen.getByRole("button", { name: "SVG" })).toBeDisabled());
+    expect(screen.getByRole("button", { name: "Exporting..." })).toBeDisabled();
+    release("/h/a.png");
+    await vi.waitFor(() => expect(screen.getByRole("button", { name: "PNG" })).toBeEnabled());
   });
 });

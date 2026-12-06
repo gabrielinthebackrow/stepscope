@@ -97,7 +97,10 @@
     "closeAttributes": "Close attributes",
     "zoomIn": "Zoom in",
     "zoomOut": "Zoom out",
-    "fit": "Fit to window"
+    "fit": "Fit to window",
+    "exportPng": "PNG",
+    "exportSvg": "SVG",
+    "exporting": "Exporting..."
   },
   "timeline": {
     "first": "First step (Home)",

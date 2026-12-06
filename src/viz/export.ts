@@ -125,7 +125,7 @@ export async function renderSvg(world: HTMLElement): Promise<string> {
 const MAX_PNG_SIDE = 8192;
 
 /** The i18n key of the error that `renderPng` rejects with. */
-const EXPORT_FAILED = "errors.exportFailed";
+export const EXPORT_FAILED = "errors.exportFailed";
 
 /** The world as a PNG at the screen's pixel ratio, scaled down to MAX_PNG_SIDE on its longest side. */
 export async function renderPng(world: HTMLElement): Promise<Blob> {

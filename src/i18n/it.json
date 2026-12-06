@@ -97,7 +97,10 @@
     "closeAttributes": "Chiudi gli attributi",
     "zoomIn": "Ingrandisci",
     "zoomOut": "Riduci",
-    "fit": "Adatta alla finestra"
+    "fit": "Adatta alla finestra",
+    "exportPng": "PNG",
+    "exportSvg": "SVG",
+    "exporting": "Esportazione..."
   },
   "timeline": {
     "first": "Primo passo (Home)",

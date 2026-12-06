@@ -2,15 +2,17 @@
 import { Maximize, ZoomIn, ZoomOut } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { useApp } from "@/store";
+import { report } from "@/controller";
+import { activeTab, useApp } from "@/store";
 import type { HeapObject, State } from "@/trace/types";
 import { VizContext, type VizCtx } from "./context";
 import { diffStates } from "./diff";
-import { registerWorldExport, type WorldExport } from "./export";
+import { EXPORT_FAILED, registerWorldExport, type WorldExport } from "./export";
 import { Frames } from "./Frames";
 import { childRefs, extent, GAP_X, GAP_Y, layout, rootRefs, slotXY, UNIT_H, UNIT_W, type Memory, type Slot } from "./layout";
 import { Inspector, ObjectBox } from "./objects";
 import { crossingRow } from "./route";
+import { saveWorld, type ExportKind } from "./save";
 import { estimate } from "./size";
 
 interface View {
@@ -135,6 +137,9 @@ export function Viz() {
   const [arrows, setArrows] = useState<Arrow[]>([]);
   // Export mode (F39): every card is in the DOM and the world is at scale 1, whatever the zoom and pan.
   const [exporting, setExporting] = useState(false);
+  // The file being made by a button (the dialog, the capture and the write).
+  const [saving, setSaving] = useState<ExportKind | null>(null);
+  const tabName = useApp((s) => activeTab(s)?.name ?? "stepscope");
   // The opaque object whose attributes the inspector shows, in the run it was opened in (one at a time: two open lists
   // would cover each other).
   const [inspected, setInspected] = useState<{ run: number | null; oid: number } | null>(null);
@@ -446,6 +451,18 @@ export function Viz() {
     drag.current = null;
   };
 
+  const saveAs = async (kind: ExportKind): Promise<void> => {
+    if (!snap) return;
+    setSaving(kind);
+    try {
+      await saveWorld(kind, `${tabName}-step-${snap.meta.idx + 1}.${kind}`);
+    } catch (e) {
+      report(e instanceof Error && e.message === EXPORT_FAILED ? new Error(t(EXPORT_FAILED)) : e);
+    } finally {
+      setSaving(null);
+    }
+  };
+
   const zoomBy = (factor: number): void => {
     const vp = viewport.current;
     if (!vp) return;
@@ -559,6 +576,11 @@ export function Viz() {
         <button className="btn-icon" onClick={fit} title={t("viz.fit")} aria-label={t("viz.fit")}>
           <Maximize size={15} />
         </button>
+        {(["png", "svg"] as const).map((kind) => (
+          <button key={kind} className="btn h-7 px-2" disabled={!snap || saving !== null} onClick={() => void saveAs(kind)}>
+            {saving === kind ? t("viz.exporting") : t(kind === "png" ? "viz.exportPng" : "viz.exportSvg")}
+          </button>
+        ))}
       </div>
     </div>
   );
