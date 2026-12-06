@@ -23,11 +23,30 @@ jobs:
           node-version: 22
       - run: node scripts/check-version.mjs "$GITHUB_REF_NAME"
 
-  windows:
+  build:
     needs: version
     # The version job is skipped (not failed) when there is no tag.
     if: ${{ !cancelled() && needs.version.result != 'failure' }}
-    runs-on: windows-2025
+    name: build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # TDD 7: NSIS only on Windows (tauri.conf.json has `targets: all`, which also builds an MSI).
+          - os: windows-2025
+            args: --bundles nsis
+            bundle: src-tauri/target/release/bundle
+            expect: nsis
+          # Each Mac DMG is built, and so can be started, on its own architecture.
+          - os: macos-15
+            args: --target aarch64-apple-darwin
+            bundle: src-tauri/target/aarch64-apple-darwin/release/bundle
+            expect: dmg
+          - os: macos-15-intel
+            args: ""
+            bundle: src-tauri/target/release/bundle
+            expect: dmg
     permissions:
       contents: write
     defaults:
@@ -67,6 +86,12 @@ jobs:
           releaseName: Stepscope ${{ steps.release.outputs.tag }}
           releaseBody: ${{ steps.release.outputs.notes }}
           releaseDraft: true
-          # TDD 7: NSIS only on Windows (tauri.conf.json has `targets: all`, which also builds an MSI).
-          args: --bundles nsis
-      - run: node scripts/check-bundle.mjs src-tauri/target/release/bundle --expect nsis
+          args: ${{ matrix.args }}
+      - run: node scripts/check-bundle.mjs ${{ matrix.bundle }} --expect ${{ matrix.expect }}
+      - name: Minimum macOS version and signature (RC3, RC4)
+        if: runner.os == 'macOS'
+        run: |
+          app=$(echo ${{ matrix.bundle }}/macos/*.app)
+          /usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$app/Contents/Info.plist" | sed 's/^/LSMinimumSystemVersion=/'
+          # Evidence only: an unsigned app (Intel today, before RC4) must not fail the leg.
+          codesign -dv "$app" || echo "codesign exit $?"
