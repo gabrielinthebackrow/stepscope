@@ -29,6 +29,10 @@ jobs:
     if: ${{ !cancelled() && needs.version.result != 'failure' }}
     name: build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    container:
+      image: ${{ matrix.container }}
+      # FUSE for the AppImage mount check of check-bundle.mjs.
+      options: --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor:unconfined
     strategy:
       fail-fast: false
       matrix:
@@ -37,22 +41,35 @@ jobs:
           - os: windows-2025
             args: --bundles nsis
             bundle: src-tauri/target/release/bundle
-            expect: nsis
+            check: --expect nsis
           # Each Mac DMG is built, and so can be started, on its own architecture.
           - os: macos-15
             args: --target aarch64-apple-darwin
             bundle: src-tauri/target/aarch64-apple-darwin/release/bundle
-            expect: dmg
+            check: --expect dmg
           - os: macos-15-intel
             args: ""
             bundle: src-tauri/target/release/bundle
-            expect: dmg
+            check: --expect dmg
+          # Built on Ubuntu 22.04 (glibc 2.35, PRD criterion 9), in a container because the 22.04 runner retires
+          # in April 2027. The glibc check fails an AppImage that needs a newer glibc.
+          - os: ubuntu-24.04
+            container: ubuntu:22.04
+            args: ""
+            bundle: src-tauri/target/release/bundle
+            check: --expect appimage,deb,rpm --glibc-max 2.35
     permissions:
       contents: write
     defaults:
       run:
         shell: bash
     steps:
+      - name: Tauri packages
+        if: matrix.container
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y git curl wget file ca-certificates build-essential pkg-config \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev libxdo-dev patchelf rpm cpio libarchive-tools fuse libfuse2
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
@@ -81,13 +98,15 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # No FUSE for the AppImage tools (linuxdeploy) while bundling.
+          APPIMAGE_EXTRACT_AND_RUN: 1
         with:
           tagName: ${{ steps.release.outputs.tag }}
           releaseName: Stepscope ${{ steps.release.outputs.tag }}
           releaseBody: ${{ steps.release.outputs.notes }}
           releaseDraft: true
           args: ${{ matrix.args }}
-      - run: node scripts/check-bundle.mjs ${{ matrix.bundle }} --expect ${{ matrix.expect }}
+      - run: node scripts/check-bundle.mjs "$GITHUB_WORKSPACE/${{ matrix.bundle }}" ${{ matrix.check }}
       - name: Minimum macOS version and signature (RC3, RC4)
         if: runner.os == 'macOS'
         run: |
