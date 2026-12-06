@@ -2,8 +2,10 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Modal } from "@/components/Modal";
+import { setEditorFontSize } from "@/editor/font";
 import { setLanguage } from "@/i18n";
 import { DEFAULTS, LIMIT_MAX, PREVIEW_MAX, isInt, saveSettings, splitArgs, type Settings } from "@/settings/settings";
+import { applyTheme } from "@/theme";
 import { activeTab, useApp, type AppState } from "@/store";
 
 /** A count typed as digits only: "-3", "1.5" and "" are NaN. */
@@ -36,21 +38,26 @@ function Form() {
   const path = entryPath(start);
   const [argLine, setArgLine] = useState(path === null ? "" : (start.args[path] ?? ""));
   const [language, setLanguageChoice] = useState(start.language);
+  const [theme, setTheme] = useState(start.theme);
+  const [fontSize, setFontSize] = useState(String(start.editorFontSize));
   const [failed, setFailed] = useState(false);
 
   const limitOk = noLimit || isInt(count(limit), 0, LIMIT_MAX);
   const previewOk = isInt(count(preview), 1, PREVIEW_MAX);
   const argsOk = closed(argLine);
+  const fontOk = isInt(count(fontSize), 10, 24);
   const close = (): void => useApp.setState({ settingsOpen: false });
   const submit = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
-    if (!limitOk || !previewOk || !argsOk) return;
+    if (!limitOk || !previewOk || !argsOk || !fontOk) return;
     const patch: Partial<Settings> = {
       limit: noLimit ? 0 : count(limit),
       preview: count(preview),
       primitives: simple ? "inline" : "heap",
       showStdlib: stdlib,
       language,
+      theme,
+      editorFontSize: count(fontSize),
     };
     if (path !== null) {
       const others = Object.fromEntries(Object.entries(start.args).filter(([p]) => p !== path));
@@ -63,6 +70,8 @@ function Form() {
     }
     useApp.setState({ ...patch, settingsOpen: false });
     setLanguage(language);
+    applyTheme(theme);
+    setEditorFontSize(count(fontSize));
   };
 
   return (
@@ -107,7 +116,7 @@ function Form() {
         </section>
         <section className="mb-3">
           <h3 className="mb-1.5 text-[12px] font-medium text-muted">{t("settings.appearance")}</h3>
-          <div className="flex items-center gap-2 text-[12px]">
+          <div className="mb-1 flex items-center gap-2 text-[12px]">
             <label htmlFor="settings-language">{t("settings.language")}</label>
             <select id="settings-language" className={field} value={language} onChange={(e) => setLanguageChoice(e.target.value as Settings["language"])}>
               <option value="system">{t("settings.languageSystem")}</option>
@@ -115,6 +124,19 @@ function Form() {
               <option value="it">Italiano</option>
             </select>
           </div>
+          <div className="mb-1 flex items-center gap-2 text-[12px]">
+            <label htmlFor="settings-theme">{t("settings.theme")}</label>
+            <select id="settings-theme" className={field} value={theme} onChange={(e) => setTheme(e.target.value as Settings["theme"])}>
+              <option value="system">{t("settings.languageSystem")}</option>
+              <option value="light">{t("settings.themeLight")}</option>
+              <option value="dark">{t("settings.themeDark")}</option>
+            </select>
+          </div>
+          <div className="flex items-center gap-2 text-[12px]">
+            <label htmlFor="settings-font">{t("settings.fontSize")}</label>
+            <input id="settings-font" type="number" className={field} value={fontSize} onChange={(e) => setFontSize(e.target.value)} />
+          </div>
+          {!fontOk && <p className="mt-1 text-[11px] text-danger" role="alert">{t("settings.fontSizeInvalid")}</p>}
         </section>
         {/* The Shortcuts section is filled by ST7. */}
         <section className="mb-3">
@@ -124,7 +146,7 @@ function Form() {
         {failed && <p className="mb-2 text-[11px] text-danger" role="alert">{t("settings.saveFailed")}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={close}>{t("settings.cancel")}</button>
-          <button type="submit" className="btn btn-primary" disabled={!limitOk || !previewOk || !argsOk}>{t("settings.save")}</button>
+          <button type="submit" className="btn btn-primary" disabled={!limitOk || !previewOk || !argsOk || !fontOk}>{t("settings.save")}</button>
         </div>
       </form>
     </Modal>

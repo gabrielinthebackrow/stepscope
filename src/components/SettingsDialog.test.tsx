@@ -5,6 +5,8 @@ import { load } from "@tauri-apps/plugin-store";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "@/i18n";
 import { setLanguage } from "@/i18n";
+import { useEditorFont, setEditorFontSize } from "@/editor/font";
+import { applyTheme } from "@/theme";
 import App from "@/App";
 import { stopPlay } from "@/controller";
 import { useApp, type Tab } from "@/store";
@@ -224,8 +226,12 @@ describe("the arguments of the file that Run would run (F10)", () => {
   });
 });
 
-describe("the language (F40)", () => {
-  afterEach(() => act(() => setLanguage("en")));
+describe("the language (F40), theme and font size (F41)", () => {
+  afterEach(() => {
+    act(() => setLanguage("en"));
+    act(() => setEditorFontSize(13));
+    applyTheme("system");
+  });
 
   test("choosing Italiano and Save switches the top bar at once and stores the choice", async () => {
     const user = userEvent.setup();
@@ -245,28 +251,74 @@ describe("the language (F40)", () => {
     expect((await load("settings.json")).set).toHaveBeenCalledWith("language", "it");
   });
 
-  test("Cancel keeps the language", async () => {
+  test("Dark and a font size of 16 are applied at once and stored", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    const theme = within(dialog).getByRole("combobox", { name: "Theme" });
+    expect(within(theme).getAllByRole("option").map((o) => o.textContent)).toEqual(["System", "Light", "Dark"]);
+    expect(theme).toHaveValue("system");
+    const font = within(dialog).getByRole("spinbutton", { name: "Editor font size" });
+    expect(font).toHaveValue(13);
+    await user.selectOptions(theme, "Dark");
+    await user.clear(font);
+    await user.type(font, "16");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(useEditorFont.getState().editorFontSize).toBe(16);
+    expect(useApp.getState()).toMatchObject({ theme: "dark", editorFontSize: 16 });
+    const store = await load("settings.json");
+    expect(store.set).toHaveBeenCalledWith("theme", "dark");
+    expect(store.set).toHaveBeenCalledWith("editorFontSize", 16);
+  });
+
+  test("a font size outside 10 to 24 disables Save with a message", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    const font = within(dialog).getByRole("spinbutton", { name: "Editor font size" });
+    for (const bad of ["30", "9", "12.5"]) {
+      await user.clear(font);
+      await user.type(font, bad);
+      expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(within(dialog).getByText("Use a whole number from 10 to 24.")).toBeInTheDocument();
+    }
+  });
+
+  test("Cancel keeps the language and the theme", async () => {
     const user = userEvent.setup();
     render(<App />);
     await user.click(screen.getByRole("button", { name: "Settings" }));
     const dialog = screen.getByRole("dialog", { name: "Settings" });
     await user.selectOptions(within(dialog).getByRole("combobox", { name: "Language" }), "Italiano");
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Theme" }), "Dark");
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.getByRole("button", { name: /Run/ })).toBeInTheDocument();
     expect(useApp.getState().language).toBe("system");
+    expect(document.documentElement.getAttribute("data-theme")).toBeNull();
   });
 
-  test("a saved language wins over the system language before the first render", async () => {
+  test("a saved language, theme and font size are applied before the first render", async () => {
     vi.spyOn(navigator, "language", "get").mockReturnValue("it-IT");
     act(() => setLanguage("system"));
-    await (await load("settings.json")).set("language", "en");
+    const store = await load("settings.json");
+    await store.set("language", "en");
+    await store.set("theme", "dark");
+    await store.set("editorFontSize", 16);
+    let atFirstRender: { theme: string | null; font: number } | undefined;
     document.body.innerHTML = '<div id="root"></div>';
     vi.doMock("@/monaco", () => ({}));
     vi.doMock("@/session", () => ({ startSession: vi.fn() }));
-    vi.doMock("react-dom/client", () => ({ createRoot: () => ({ render: (el: ReactNode) => void render(el) }) }));
+    vi.doMock("react-dom/client", () => ({ createRoot: () => ({ render: (el: ReactNode) => {
+          atFirstRender = { theme: document.documentElement.getAttribute("data-theme"), font: useEditorFont.getState().editorFontSize };
+          render(el);
+        } }) }));
     await import("@/main");
     expect(await screen.findByRole("button", { name: /Run/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Esegui/ })).toBeNull();
+    expect(atFirstRender).toEqual({ theme: "dark", font: 16 });
     vi.doUnmock("react-dom/client");
     vi.restoreAllMocks();
   });
