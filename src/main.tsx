@@ -8,9 +8,13 @@ import "./index.css";
 import "./i18n";
 import "./monaco";
 import App from "./App";
+import { loadSettings } from "./settings/settings";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("missing #root element");
+// The saved settings are in the store before the first render, so nothing flashes with the defaults.
+// An unreadable settings file leaves the defaults.
+await loadSettings().catch((e: unknown) => console.error("settings not loaded", e));
 createRoot(root).render(
   <StrictMode>
     <App />

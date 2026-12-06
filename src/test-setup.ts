@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
-import { afterEach, vi } from "vitest";
+import { afterEach, beforeEach, vi } from "vitest";
 
 // vitest has no globals, so Testing Library neither unmounts nor enables act() by itself.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -14,6 +14,17 @@ vi.mock("@tauri-apps/api/window", () => {
   return { getCurrentWindow: () => win };
 });
 vi.mock("@tauri-apps/plugin-fs", () => ({ readFile: vi.fn() }));
+// The settings file: one in-memory store for the whole run, emptied before each test (a test seeds it through `load("settings.json")`).
+const stored = vi.hoisted(() => new Map<string, unknown>());
+vi.mock("@tauri-apps/plugin-store", () => {
+  const store = {
+    get: vi.fn(async (k: string) => stored.get(k)),
+    set: vi.fn(async (k: string, v: unknown) => void stored.set(k, v)),
+    save: vi.fn(async () => undefined),
+  };
+  return { load: vi.fn(async () => store) };
+});
+beforeEach(() => stored.clear());
 vi.mock("@/fs", () => ({ readSourceFile: vi.fn(), writeTextFileAtomic: vi.fn() }));
 
 // jsdom has no canvas: a context that accepts every call (a test can replace it, see theme.test.ts).

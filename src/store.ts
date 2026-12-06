@@ -1,5 +1,6 @@
 // UI and run state. Backend access lives in controller.ts.
 import { create } from "zustand";
+import type { Settings } from "@/settings/settings";
 import type { Memory } from "@/viz/layout";
 import type { Snapshot } from "@/trace/reconstruct";
 import type { RunEvent, RunId, Timeline, TraceFile } from "@/trace/types";
@@ -61,7 +62,8 @@ export interface ProjectListing {
 export const BOTTOM_TABS = ["console", "callTree", "problems", "packages"] as const;
 export type BottomTab = (typeof BOTTOM_TABS)[number];
 
-export interface AppState {
+/** The settings (F42) are fields of the state: `loadSettings` fills them at start, `limit` is the step count at which a run pauses (F11), `interpreter` the Python of F14 (null: the app one). */
+export interface AppState extends Settings {
   tabs: Tab[];
   activeId: string;
   /** Breakpoint lines per tab id. */
@@ -101,10 +103,6 @@ export interface AppState {
   /** i18n key of the short text shown in the timeline area after a jump that found nothing (Q16), cleared by the next navigation. */
   notice: string | null;
   error: string | null;
-  /** Step count at which a run pauses (F11): an integer >= 0, 0 for none. The settings dialog (F42) writes it. */
-  limit: number;
-  /** Path of the Python that runs the program (F14); null is the app environment. Session only: the settings dialog (F42) writes it. */
-  interpreter: string | null;
   /** The dialog of the custom interpreter path is open (F14). */
   interpreterOpen: boolean;
 }
@@ -140,6 +138,14 @@ export const useApp = create<AppState>(() => ({
   limit: 10_000,
   interpreter: null,
   interpreterOpen: false,
+  preview: 100,
+  primitives: "inline",
+  showStdlib: false,
+  customInterpreter: null,
+  args: {},
+  language: "system",
+  theme: "system",
+  editorFontSize: 13,
 }));
 
 export const activeTab = (s: AppState): Tab | undefined => s.tabs.find((t) => t.id === s.activeId);
