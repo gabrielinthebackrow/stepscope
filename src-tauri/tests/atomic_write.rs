@@ -240,8 +240,10 @@ mod unix_access {
     }
 
     /// Kills the child on drop so that the tempdir can be removed.
+    #[cfg(target_os = "linux")]
     struct Running(std::process::Child);
 
+    #[cfg(target_os = "linux")]
     impl Drop for Running {
         fn drop(&mut self) {
             drop(self.0.kill());
