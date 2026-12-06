@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterAll, beforeAll, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
-import "@/i18n";
+import i18n from "@/i18n";
 import { useApp } from "@/store";
 import { command } from "@/trace/client";
 import { resetApp, startFixtureRun } from "@/test-support";
@@ -207,6 +207,19 @@ describe("problem list (F38, N5)", () => {
     render(<BottomTabs />);
     const tab = screen.getByRole("tab", { name: /Problems/ });
     await vi.waitFor(() => expect(within(tab).getByLabelText("1 uncaught")).toHaveTextContent("1"));
+  });
+
+  test.each([
+    ["en", 1, "1 uncaught"],
+    ["en", 2, "2 uncaught"],
+    ["it", 1, "1 non catturata"],
+    ["it", 2, "2 non catturate"],
+  ])("the badge label of the Problems tab in %s with %i uncaught reads %s", async (lng, count, label) => {
+    onTestFinished(() => void i18n.changeLanguage("en"));
+    await i18n.changeLanguage(lng);
+    render(<BottomTabs />);
+    await act(async () => useApp.setState({ problemCount: count }));
+    expect(screen.getByLabelText(label)).toHaveTextContent(String(count));
   });
 
   test("a live propagating row is not counted on the tab", async () => {
