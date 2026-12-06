@@ -3,6 +3,7 @@ import { open as pick } from "@tauri-apps/plugin-dialog";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Modal } from "@/components/Modal";
+import { chooseInterpreter } from "@/interpreters";
 import { useApp } from "@/store";
 
 /** POSIX `/x`, Windows `C:\x` or `C:/x`, and UNC `\\server\x`. */
@@ -10,7 +11,7 @@ const isAbsolute = (path: string): boolean => /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(p
 
 function Form() {
   const { t } = useTranslation();
-  const [value, setValue] = useState(() => useApp.getState().interpreter ?? "");
+  const [value, setValue] = useState(() => useApp.getState().interpreter ?? useApp.getState().customInterpreter ?? "");
   const path = value.trim();
   const valid = isAbsolute(path);
 
@@ -18,7 +19,8 @@ function Form() {
   const submit = (e: FormEvent): void => {
     e.preventDefault();
     if (!valid) return;
-    useApp.setState({ interpreter: path, interpreterOpen: false });
+    chooseInterpreter(path, true);
+    useApp.setState({ interpreterOpen: false });
   };
   const browse = async (): Promise<void> => {
     try {

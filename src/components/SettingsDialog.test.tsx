@@ -341,3 +341,14 @@ test("the Shortcuts section lists every shortcut, read-only", async () => {
   expect(text("Step over")).toContain("Alt+→");
   expect(text("Next breakpoint")).toContain("F8");
 });
+
+test("the Run section shows the current interpreter read-only, with a hint to change it in the top bar", async () => {
+  const user = userEvent.setup();
+  useApp.setState({ interpreter: "/x/python" });
+  render(<App />);
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  const dialog = screen.getByRole("dialog", { name: "Settings" });
+  expect(within(dialog).getByText("/x/python")).toBeInTheDocument();
+  expect(within(dialog).getByText("Change it in the top bar.")).toBeInTheDocument();
+  expect(within(dialog).getAllByRole("combobox").map((c) => c.id)).not.toContain("settings-interpreter");
+});

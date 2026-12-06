@@ -1,6 +1,6 @@
-// Python interpreter of the run (PRD 8.1, F14): the app environment, the detected ones, or a path the user typed. Session only until step 6 (F42).
+// Python interpreter of the run (PRD 8.1, F14): the app environment, the detected ones, or a path the user typed. Stored in the settings (F42).
 import { useTranslation } from "react-i18next";
-import { ensureInterpreters, refreshInterpreters, useInterpreters } from "@/interpreters";
+import { chooseInterpreter, ensureInterpreters, refreshInterpreters, useInterpreters } from "@/interpreters";
 import { useApp } from "@/store";
 
 /** Values of the options that are actions: an interpreter path is absolute, so it is never one of these. */
@@ -19,7 +19,7 @@ export function InterpreterSelect() {
   const onChange = (value: string): void => {
     if (value === CUSTOM) useApp.setState({ interpreterOpen: true });
     else if (value === REFRESH) void refreshInterpreters();
-    else useApp.setState({ interpreter: value === "" ? null : value });
+    else chooseInterpreter(value === "" ? null : value);
   };
 
   return (

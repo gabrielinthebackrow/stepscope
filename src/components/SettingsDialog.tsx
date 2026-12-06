@@ -98,6 +98,10 @@ function Form() {
             </div>
           )}
           {!argsOk && <p className="mb-2 text-[11px] text-danger" role="alert">{t("settings.argsInvalid")}</p>}
+          <p className="mb-2 text-[12px]">
+            {t("settings.interpreter")}: <span className="font-mono">{start.interpreter ?? t("settings.interpreterApp")}</span>
+            <span className="ml-1 text-[11px] text-muted">{t("settings.interpreterHint")}</span>
+          </p>
           <label className="flex items-center gap-1.5 text-[12px]">
             <input type="checkbox" checked={stdlib} onChange={(e) => setStdlib(e.target.checked)} />
             {t("settings.stdlib")}

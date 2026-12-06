@@ -1,6 +1,7 @@
 // The interpreters detected for the selector (PRD F14, TDD 5.1): kept for the session, outside the store.
 import { create } from "zustand";
 import { report } from "@/controller";
+import { saveSettings, type Settings } from "@/settings/settings";
 import { activeTab, useApp } from "@/store";
 import { command } from "@/trace/client";
 import type { Interpreter } from "@/trace/types";
@@ -48,4 +49,11 @@ export async function refreshInterpreters(): Promise<void> {
 /** The first focus of the selector: lists once per session, and again only while no call has answered. */
 export async function ensureInterpreters(): Promise<void> {
   if (!useInterpreters.getState().loaded) await refreshInterpreters();
+}
+
+/** Chooses the interpreter (null: the app one) and stores it (F42); a typed or picked path is also the last custom path. A failed write is reported and the choice stays for the session. */
+export function chooseInterpreter(interpreter: string | null, custom = false): void {
+  const patch: Partial<Settings> = custom ? { interpreter, customInterpreter: interpreter } : { interpreter };
+  useApp.setState(patch);
+  saveSettings(patch).catch(report);
 }

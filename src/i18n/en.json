@@ -255,6 +255,9 @@
     "applies": "Changes apply from the next Run.",
     "saveFailed": "The settings could not be saved.",
     "args": "Arguments for {{name}}",
-    "argsInvalid": "A double quote is not closed."
+    "argsInvalid": "A double quote is not closed.",
+    "interpreter": "Interpreter",
+    "interpreterApp": "Stepscope environment",
+    "interpreterHint": "Change it in the top bar."
   }
 }

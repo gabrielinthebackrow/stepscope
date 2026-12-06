@@ -255,6 +255,9 @@
     "applies": "Le modifiche valgono dalla prossima esecuzione.",
     "saveFailed": "Non è stato possibile salvare le impostazioni.",
     "args": "Argomenti per {{name}}",
-    "argsInvalid": "Un doppio apice non è chiuso."
+    "argsInvalid": "Un doppio apice non è chiuso.",
+    "interpreter": "Interprete",
+    "interpreterApp": "Ambiente Stepscope",
+    "interpreterHint": "Cambialo nella barra in alto."
   }
 }
