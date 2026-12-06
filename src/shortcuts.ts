@@ -1,20 +1,39 @@
 // Keyboard shortcuts (TDD 6.4). Arrows, Home, End and Space drive the timeline only when the
 // focus is not in the editor or in a text field.
 
-export type ShortcutAction =
-  | "run"
-  | "stop"
-  | "stepForward"
-  | "stepBack"
-  | "stepOver"
-  | "stepOut"
-  | "first"
-  | "last"
-  | "playPause"
-  | "nextBreakpoint"
-  | "prevBreakpoint"
-  | "goTo"
-  | "save";
+export const SHORTCUT_ACTIONS = [
+  "run",
+  "stop",
+  "stepForward",
+  "stepBack",
+  "stepOver",
+  "stepOut",
+  "first",
+  "last",
+  "playPause",
+  "nextBreakpoint",
+  "prevBreakpoint",
+  "goTo",
+  "save",
+] as const;
+export type ShortcutAction = (typeof SHORTCUT_ACTIONS)[number];
+
+/** The list of the settings dialog (F44, read-only): one row per action, the key text as the user presses it (Cmd stands in for Ctrl on macOS). */
+export const SHORTCUTS: readonly { action: ShortcutAction; label: string; keys: string }[] = [
+  { action: "run", label: "shortcuts.run", keys: "Ctrl/Cmd+Enter" },
+  { action: "stop", label: "shortcuts.stop", keys: "Esc" },
+  { action: "stepForward", label: "shortcuts.stepForward", keys: "→" },
+  { action: "stepBack", label: "shortcuts.stepBack", keys: "←" },
+  { action: "stepOver", label: "shortcuts.stepOver", keys: "Alt+→" },
+  { action: "stepOut", label: "shortcuts.stepOut", keys: "Shift+Alt+→" },
+  { action: "first", label: "shortcuts.first", keys: "Home" },
+  { action: "last", label: "shortcuts.last", keys: "End" },
+  { action: "playPause", label: "shortcuts.playPause", keys: "Space" },
+  { action: "nextBreakpoint", label: "shortcuts.nextBreakpoint", keys: "F8" },
+  { action: "prevBreakpoint", label: "shortcuts.prevBreakpoint", keys: "Shift+F8" },
+  { action: "goTo", label: "shortcuts.goTo", keys: "Ctrl/Cmd+G" },
+  { action: "save", label: "shortcuts.save", keys: "Ctrl/Cmd+S" },
+];
 
 export interface KeyInfo {
   key: string;

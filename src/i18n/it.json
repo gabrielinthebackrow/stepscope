@@ -214,6 +214,21 @@
     "update_failed": "L'aggiornamento non è riuscito: {{detail}}",
     "env_failed": "Impossibile preparare l'ambiente Python ({{step}}): {{detail}}"
   },
+  "shortcuts": {
+    "run": "Esegui",
+    "stop": "Ferma",
+    "stepForward": "Passo avanti",
+    "stepBack": "Passo indietro",
+    "stepOver": "Step over",
+    "stepOut": "Step out",
+    "first": "Primo passo",
+    "last": "Ultimo passo",
+    "playPause": "Riproduci / pausa",
+    "nextBreakpoint": "Breakpoint successivo",
+    "prevBreakpoint": "Breakpoint precedente",
+    "goTo": "Vai al passo",
+    "save": "Salva"
+  },
   "settings": {
     "title": "Impostazioni",
     "run": "Esecuzione",

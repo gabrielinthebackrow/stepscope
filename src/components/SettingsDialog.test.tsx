@@ -4,7 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { load } from "@tauri-apps/plugin-store";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "@/i18n";
+import en from "@/i18n/en.json";
 import { setLanguage } from "@/i18n";
+import { SHORTCUTS } from "@/shortcuts";
 import { useEditorFont, setEditorFontSize } from "@/editor/font";
 import { applyTheme } from "@/theme";
 import App from "@/App";
@@ -322,4 +324,20 @@ describe("the language (F40), theme and font size (F41)", () => {
     vi.doUnmock("react-dom/client");
     vi.restoreAllMocks();
   });
+});
+
+test("the Shortcuts section lists every shortcut, read-only", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  const dialog = screen.getByRole("dialog", { name: "Settings" });
+  const rows = within(within(dialog).getByRole("list")).getAllByRole("listitem");
+  expect(rows).toHaveLength(SHORTCUTS.length);
+  SHORTCUTS.forEach((shortcut, i) => {
+    expect(rows[i]).toHaveTextContent(en.shortcuts[shortcut.action]);
+    expect(within(rows[i]!).getByText(shortcut.keys)).toBeInTheDocument();
+  });
+  const text = (name: string) => rows.find((r) => r.textContent?.includes(name))?.textContent;
+  expect(text("Step over")).toContain("Alt+→");
+  expect(text("Next breakpoint")).toContain("F8");
 });

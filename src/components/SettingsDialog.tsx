@@ -5,6 +5,7 @@ import { Modal } from "@/components/Modal";
 import { setEditorFontSize } from "@/editor/font";
 import { setLanguage } from "@/i18n";
 import { DEFAULTS, LIMIT_MAX, PREVIEW_MAX, isInt, saveSettings, splitArgs, type Settings } from "@/settings/settings";
+import { SHORTCUTS } from "@/shortcuts";
 import { applyTheme } from "@/theme";
 import { activeTab, useApp, type AppState } from "@/store";
 
@@ -75,7 +76,7 @@ function Form() {
   };
 
   return (
-    <Modal onCancel={close} labelledBy="settings-title" role="dialog" className="popover w-[32rem] p-4">
+    <Modal onCancel={close} labelledBy="settings-title" role="dialog" className="popover max-h-[calc(100vh-10rem)] w-[32rem] overflow-y-auto p-4">
       <form onSubmit={(e) => void submit(e)}>
         <h2 id="settings-title" className="mb-3 text-[13px] font-semibold">{t("settings.title")}</h2>
         <section className="mb-3">
@@ -138,9 +139,16 @@ function Form() {
           </div>
           {!fontOk && <p className="mt-1 text-[11px] text-danger" role="alert">{t("settings.fontSizeInvalid")}</p>}
         </section>
-        {/* The Shortcuts section is filled by ST7. */}
         <section className="mb-3">
           <h3 className="mb-1.5 text-[12px] font-medium text-muted">{t("settings.shortcuts")}</h3>
+          <ul className="text-[12px]">
+            {SHORTCUTS.map((r) => (
+              <li key={r.action} className="flex justify-between py-0.5">
+                <span>{t(r.label)}</span>
+                <kbd className="font-mono text-muted">{r.keys}</kbd>
+              </li>
+            ))}
+          </ul>
         </section>
         <p className="mb-2 text-[11px] text-muted">{t("settings.applies")}</p>
         {failed && <p className="mb-2 text-[11px] text-danger" role="alert">{t("settings.saveFailed")}</p>}
