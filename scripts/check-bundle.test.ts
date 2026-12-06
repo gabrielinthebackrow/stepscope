@@ -1,9 +1,10 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { main, staleTracerFiles } from "./check-bundle.mjs";
+import { checkGlibc } from "./check-glibc.mjs";
 
 let tmp: string;
 beforeEach(() => {
@@ -147,19 +148,56 @@ if [ "$1" = "-c" ]; then echo "(3, 13)"; else echo '{"t":"done","status":"ok"}';
     });
   });
 
+  /** A shell script standing in for an AppImage: `body` runs for every option (--appimage-extract, --appimage-mount). */
+  function appImage(body: string): string {
+    const bundle = join(tmp, "bundle");
+    mkdirSync(join(bundle, "appimage"), { recursive: true });
+    writeFileSync(join(bundle, "appimage", "Fake.AppImage"), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(bundle, "appimage", "Fake.AppImage"), 0o755);
+    return bundle;
+  }
+
+  /** The tree `--appimage-extract` unpacks: a good bundle (stub Python, current tracer) plus a copy of /bin/sh. */
+  function squashfsRoot(): string {
+    const root = join(tmp, "stage", "squashfs-root");
+    const resources = join(root, "usr", "lib", "Stepscope", "resources");
+    put(join(resources, "tracer"), repoTracer);
+    put(join(resources, "python", "bin"), { python3: STUB_PYTHON });
+    chmodSync(join(resources, "python", "bin", "python3"), 0o755);
+    symlinkSync("python3", join(resources, "python", "bin", "python3.13"));
+    mkdirSync(join(root, "usr", "bin"), { recursive: true });
+    copyFileSync("/bin/sh", join(root, "usr", "bin", "sh"));
+    return root;
+  }
+
+  describe.skipIf(process.platform !== "linux")("the glibc check of an AppImage", () => {
+    test("a tree needing more glibc than glibcMax fails with a glibc line naming the file", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      put(join(tmp, "repo"), repoTracer);
+      const root = squashfsRoot();
+      const [major, minor] = (checkGlibc(root).highest ?? "").split(".").map(Number);
+      const body = `if [ "$1" = "--appimage-extract" ]; then cp -a "${root}" .; else sleep 100; fi`;
+      const options = { glibcMax: `${major}.${minor - 1}`, mount: 400 };
+      expect(await main(appImage(body), join(tmp, "repo"), options)).toBe(true);
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/FAIL .*Fake\.AppImage: glibc: .*usr\/bin\/sh needs GLIBC_/));
+    });
+
+    test("the same tree passes the glibc check when glibcMax is its need", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      put(join(tmp, "repo"), repoTracer);
+      const root = squashfsRoot();
+      const body = `if [ "$1" = "--appimage-extract" ]; then cp -a "${root}" .; else sleep 100; fi`;
+      const options = { glibcMax: checkGlibc(root).highest, mount: 400 };
+      await main(appImage(body), join(tmp, "repo"), options);
+      expect(log).not.toHaveBeenCalledWith(expect.stringMatching(/FAIL .*glibc/));
+    });
+  });
+
   // The fakes hang on purpose: POSIX shell scripts only.
   describe.skipIf(process.platform === "win32")("a subprocess that never ends", () => {
     const fast = { extract: 400, run: 400, mount: 400 };
     const SLEEPS = `#!/bin/sh\nsleep 100\n`;
     const SLEEPS_ON_TRACER = `#!/bin/sh\nif [ "$1" = "-c" ]; then echo "(3, 13)"; else sleep 100; fi\n`;
-
-    function appImage(body: string): string {
-      const bundle = join(tmp, "bundle");
-      mkdirSync(join(bundle, "appimage"), { recursive: true });
-      writeFileSync(join(bundle, "appimage", "Fake.AppImage"), `#!/bin/sh\n${body}\n`);
-      chmodSync(join(bundle, "appimage", "Fake.AppImage"), 0o755);
-      return bundle;
-    }
 
     test("an extraction that sleeps fails with a FAIL line naming the step", async () => {
       const log = vi.spyOn(console, "log").mockImplementation(() => {});

@@ -4,8 +4,10 @@
 // - content: every installer is unpacked and must hold the bundled Python and exactly the tracer files
 //   of the repository (same names, same SHA-256): an installer built before a tracer change fails.
 //   The expected files are the ones scripts/prepare-resources.mjs ships: run.py and stepscope_tracer/**/*.py.
-// Usage: node scripts/check-bundle.mjs [bundle directory] [--expect appimage,deb,rpm] (default: src-tauri/target/release/bundle).
+// Usage: node scripts/check-bundle.mjs [bundle directory] [--expect appimage,deb,rpm] [--glibc-max 2.35]
+// (default bundle: src-tauri/target/release/bundle).
 // --expect lists the installer kinds (bundle/<kind>/ folders) that must hold an installer: a missing kind is a FAIL line.
+// --glibc-max: an AppImage whose ELF files need a newer glibc fails (scripts/check-glibc.mjs; default 2.35, Ubuntu 22.04).
 // - Linux installers (AppImage, deb, rpm): the bundled Python runs and traces a program.
 // - AppImage: from its read-only mount the Python creates a venv, and the bundle is not writable.
 // Every subprocess is bounded (extract 120 s, Python and tracer runs 30 s, mount 30 s): a timeout is a FAIL line.
@@ -16,6 +18,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkGlibc } from "./check-glibc.mjs";
 
 const MIB = 1024 * 1024;
 const BUDGET_MIB = { ".deb": 60, ".rpm": 60, ".msi": 60, ".exe": 60, ".dmg": 60, ".tar.gz": 60, ".AppImage": 160 };
@@ -23,6 +26,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BUNDLE = join(ROOT, "src-tauri", "target", "release", "bundle");
 /** Milliseconds each subprocess may take before it is killed and the step fails. */
 const TIMEOUTS_MS = { extract: 120_000, run: 30_000, mount: 30_000 };
+/** Oldest supported glibc: Ubuntu 22.04 (PRD criterion 9). */
+const GLIBC_MAX = "2.35";
 const VERSION_CODE = "import sys; print(sys.version_info[:2])";
 
 /** Installers are files directly inside bundle/<kind>/. Subfolders are build intermediates. */
@@ -112,8 +117,8 @@ function checkTracer(python, run, dir, ms) {
   if (done.t !== "done" || done.status !== "ok") throw new Error(`the tracer ended with ${JSON.stringify(done)}`);
 }
 
-/** Throws unless the installer ships Python 3.13 and the tracer, and (Linux) both work. */
-function checkContent(file, repoDir, timeouts) {
+/** Throws unless the installer ships Python 3.13 and the tracer, and (Linux) both work; an AppImage must also load on `glibcMax`. */
+function checkContent(file, repoDir, timeouts, glibcMax) {
   const dir = mkdtempSync(join(tmpdir(), "stepscope-bundle-"));
   try {
     unpack(file, dir, timeouts.extract);
@@ -123,6 +128,11 @@ function checkContent(file, repoDir, timeouts) {
     if (!python || !run) throw new Error(`missing ${python ? "resources/tracer/run.py" : "the bundled Python"}`);
     const stale = staleTracerFiles(dirname(run), repoDir);
     if (stale.length > 0) throw new Error(`the tracer differs from tracer/ in: ${stale.join(", ")}; rebuild the installer`);
+    if (file.endsWith(".AppImage")) {
+      const { highest, over } = checkGlibc(join(dir, "squashfs-root"), glibcMax);
+      console.log(`     ${file}: highest glibc needed ${highest ? `GLIBC_${highest}` : "none"} (max ${glibcMax})`);
+      if (over.length > 0) throw new Error(`glibc: ${over.map((o) => `${o.file} needs GLIBC_${o.version}`).join(", ")} (max ${glibcMax})`);
+    }
     if (windows || file.endsWith(".dmg")) return;
     const out = runBounded("the Python run", timeouts.run, python, ["-c", VERSION_CODE], { encoding: "utf8" }).trim();
     if (out !== "(3, 13)") throw new Error(`bundled Python printed ${out}, expected (3, 13)`);
@@ -163,9 +173,10 @@ async function checkReadOnlyMount(file, timeouts) {
 
 /**
  * Checks every installer under `bundle`. Resolves to true when any check failed.
- * `options.expect` lists the kinds (folder names) that must hold an installer; the other options override TIMEOUTS_MS.
+ * `options.expect` lists the kinds (folder names) that must hold an installer, `options.glibcMax` is the highest
+ * glibc an AppImage may need; the other options override TIMEOUTS_MS.
  */
-export async function main(bundle, repoDir, { expect = [], ...timeouts } = {}) {
+export async function main(bundle, repoDir, { expect = [], glibcMax = GLIBC_MAX, ...timeouts } = {}) {
   const limits = { ...TIMEOUTS_MS, ...timeouts };
   // Stepscope.app.tar.gz is the macOS updater archive (the dmg is the installer): it holds no bundled Python layout to check.
   const installers = files(bundle).filter(
@@ -185,7 +196,7 @@ export async function main(bundle, repoDir, { expect = [], ...timeouts } = {}) {
     failed ||= over;
     console.log(`${over ? "FAIL" : "ok  "} ${file}: ${size.toFixed(1)} MiB (budget ${BUDGET_MIB[ext]})`);
     try {
-      checkContent(file, repoDir, limits);
+      checkContent(file, repoDir, limits, glibcMax);
       if (file.endsWith(".AppImage")) await checkReadOnlyMount(file, limits);
     } catch (e) {
       failed = true;
@@ -198,7 +209,12 @@ export async function main(bundle, repoDir, { expect = [], ...timeouts } = {}) {
 // realpath: a script started through a symlinked path must not skip the checks silently.
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  const flag = args.indexOf("--expect");
-  const expect = flag < 0 ? [] : (args.splice(flag, 2)[1] ?? "").split(",").filter(Boolean);
-  process.exit((await main(args[0] ?? BUNDLE, join(ROOT, "tracer"), { expect })) ? 1 : 0);
+  /** Removes `--name value` from `args` and returns the value (undefined when the flag is absent). */
+  const take = (name) => {
+    const at = args.indexOf(name);
+    return at < 0 ? undefined : (args.splice(at, 2)[1] ?? "");
+  };
+  const expect = (take("--expect") ?? "").split(",").filter(Boolean);
+  const glibcMax = take("--glibc-max") ?? GLIBC_MAX;
+  process.exit((await main(args[0] ?? BUNDLE, join(ROOT, "tracer"), { expect, glibcMax })) ? 1 : 0);
 }
