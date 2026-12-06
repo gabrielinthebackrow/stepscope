@@ -99,6 +99,10 @@ export function TopBar() {
             )}
           </div>
         ))}
+      </div>
+
+      {/* Outside the scrolling tab strip: the file commands keep their size and stay in view. */}
+      <div className="flex shrink-0 items-center gap-0.5">
         <button className="btn-icon" onClick={newTab} title={t("top.newFile")} aria-label={t("top.newFile")}>
           <Plus size={15} />
         </button>
