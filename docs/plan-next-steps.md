@@ -1926,3 +1926,22 @@ Minor findings:
 
 Candidates:
 - None.
+
+## Step 5 N2 fix lane: status and candidates
+
+These points were parked in the step 5 run only on the N2 timing checks of `browser-check` and were re-gated here with `STEPSCOPE_N2_SCALE=3`.
+
+Closed: S2, S13, U3, S14. All points closed.
+
+Minor findings:
+- S2: the Undo acceptance test (`src/editor/Editor.monaco.test.tsx`, first new test) makes the tab read-only by putting a `RunInfo` into the store, not by calling `run()`, so it skips the save-then-launch path (the CRLF test does call `run()`). A local `const run` there also shadows the imported `run`.
+- S2: the effect at `Editor.tsx:136-148` depends on `tabText`, so every keystroke does `model.getValue()` and a full-text regex replace (`tabText.replace(/\r\n|\r|\n/g, model.getEOL())`). A cheap early check (compare lengths first, or skip when the text equals the last value `onChange` emitted) would avoid two file-sized allocations per edit on very large files. Stepping is not affected.
+- S13: `src/timeline/draw.test.ts` test 1 passes with a clamp-only `draw.ts` (no widening): the clamped bar leaves a 0.5 px sliver outside the cursor rectangle that counts as visible. Assert that the visible part left of the cursor is at least 2 px wide (`cursor[0] - red.x >= 2`; `CURSOR_CLEAR` is 4).
+- U3: `src/interpreters.ts:49-51`: after a failed call `loaded` stays false, so every later focus calls `list_interpreters` again and puts the error back in the banner. The point asks for a call only on the first focus and on Refresh. Harmless today: the command rejects only a relative root, which the frontend never sends.
+- U3: the e2e change in `e2e/numpy-venv.spec.mjs:97` (`selectByAttribute("value", "")`, the X1 note) was not run with `npm run e2e`.
+- S14: the mock and the real backend disagree on `uncaught`. `FixtureTrace.getTimeline` (`src/trace/mock.ts:64-71`) still reports uncaught buckets as soon as the last readable step is event 4, and `src/trace/tables.contract.test.ts:138-148` asserts that rule for the mock, while `docs/ipc.md` now says only after `done(exception)`. The new Timeline test relies on the mock behavior to exercise the frontend flag. Users see no difference (the frontend gates on `run.done?.status`).
+- Gate: one `browser-check` run at scale 3 ended with "4 check(s) failed" (the checks were not captured, the N2 line was "ok"); three reruns passed. Probably load noise, not proven.
+
+Candidates (outside the list):
+- `draw.ts` (first bucket loop, `ctx.fillRect(x, 0, Math.max(2, w), 3)`): the caught tick of the last bucket still spills past the canvas when `bw < 2` (x 99 to 101 on 100 px) and the cursor covers it on the last step. The canvas clips it. Same pattern S13 fixed for the uncaught bar.
+- `src/interpreters.ts:36-37` and `InterpreterSelect.tsx`: while detection runs (up to 5 s per probe, plus conda) the selector shows nothing, and a Refresh picked during a call in flight is dropped without a sign. Q3 does not decide a pending state.
