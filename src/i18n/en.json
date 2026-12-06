@@ -127,6 +127,7 @@
     "label": "Project files",
     "entry": "Entry file",
     "setEntry": "Set as entry: {{path}}",
+    "clearEntry": "Clear entry",
     "truncated": "Only the first {{n}} files are shown."
   },
   "callTree": {

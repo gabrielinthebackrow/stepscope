@@ -215,6 +215,11 @@ export async function setEntry(rel: string): Promise<void> {
   set((s) => (s.project?.root === root ? { project: { ...s.project, entry: path } } : {}));
 }
 
+/** Unpins the entry of the project: Run runs the active tab again. */
+export function clearEntry(): void {
+  set((s) => (s.project ? { project: { ...s.project, entry: null } } : {}));
+}
+
 /** A recent file. Outside $HOME the access granted by the picker ends with the session: ask again, at its location. */
 export async function openRecent(path: string): Promise<void> {
   try {

@@ -127,6 +127,7 @@
     "label": "File del progetto",
     "entry": "File di ingresso",
     "setEntry": "Imposta come ingresso: {{path}}",
+    "clearEntry": "Rimuovi ingresso",
     "truncated": "Sono mostrati solo i primi {{n}} file."
   },
   "callTree": {

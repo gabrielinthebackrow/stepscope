@@ -1217,6 +1217,23 @@ describe("file tree sidebar (M2)", () => {
     expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/proj/pkg/mod.py", root: "/proj", single_file: false });
   });
 
+  test("Clear entry unpins the file, and Run runs the active tab again (CA2)", async () => {
+    files();
+    open();
+    render(<App />);
+    await act(async () => fireEvent.click(await within(sidebar()).findByRole("button", { name: "main.py" })));
+    await vi.waitFor(() => expect(useApp.getState().tabs.map((t) => t.path)).toContain("/proj/main.py"));
+    await act(async () => fireEvent.click(within(sidebar()).getByRole("button", { name: "Set as entry: pkg/mod.py" })));
+    await vi.waitFor(() => expect(useApp.getState().project?.entry).toBe("/proj/pkg/mod.py"));
+    await act(async () => fireEvent.click(within(sidebar()).getByRole("button", { name: "main.py" })));
+    await act(async () => fireEvent.click(within(sidebar()).getByRole("button", { name: "Clear entry" })));
+    expect(useApp.getState().project).toEqual({ root: "/proj", entry: null });
+    expect(within(sidebar()).queryByRole("img", { name: "Entry file" })).toBeNull();
+    expect(within(sidebar()).getByRole("button", { name: "Set as entry: pkg/mod.py" })).toBeInTheDocument();
+    await act(async () => run());
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/proj/main.py", root: "/proj" });
+  });
+
   test("Run opens the pinned file again when its tab was closed, and runs it", async () => {
     files();
     open();
