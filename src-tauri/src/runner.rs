@@ -231,6 +231,11 @@ impl Run {
         !*self.exited.borrow()
     }
 
+    /// The run sent its `done` (its process may still be exiting).
+    fn is_done(&self) -> bool {
+        self.state.lock().unwrap().done
+    }
+
     /// Kills the process and everything it started. Safe after the process has exited.
     fn kill_tree(&self) {
         if let Some(tree) = &self.tree {
@@ -689,6 +694,15 @@ impl Runner {
         emit: impl Fn(PipEvent) + Send + Sync + 'static,
     ) -> Res<PipResult> {
         let items = packages::parse_spec(spec)?;
+        // The UI shows `done` before the process is reaped (exit handlers, finalization): wait for
+        // the exit of a finished run, bounded, before deciding whether a run is still active.
+        let finished = {
+            let life = self.life.lock().unwrap();
+            life.current.as_ref().map(|(_, run)| run.clone())
+        };
+        if let Some(run) = finished.filter(|run| run.is_done()) {
+            run.wait_exit().await;
+        }
         // The use lock is released last, after the cleanup below.
         let (_installing, _using) = {
             let mut life = self.life.lock().unwrap();

@@ -281,14 +281,11 @@ async fn installs_a_package_and_a_run_imports_it_and_a_missing_one_fails() {
     // A finished run does not block an install (once its process is gone); a package that does not
     // exist fails with pip's error.
     let lines = Arc::new(Mutex::new(vec![]));
-    let result = loop {
-        match h.runner.pip_install("not-there", lines_into(&lines)).await {
-            Err(e) if e.contains("a run is active") => {
-                tokio::time::sleep(Duration::from_millis(50)).await
-            }
-            other => break other.unwrap(),
-        }
-    };
+    let result = h
+        .runner
+        .pip_install("not-there", lines_into(&lines))
+        .await
+        .unwrap();
     assert_eq!(result.status, PipStatus::Failed);
     assert_eq!(result.code, Some(1));
     let message = result.message.unwrap();
@@ -584,4 +581,30 @@ async fn two_instances_never_install_and_run_on_one_environment_together() {
     // A finished install does not block a run in the other instance.
     let id = once_released("install_running", || b.start(endless(&h, true), |_| {})).await;
     b.close(id).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_install_right_after_done_waits_for_the_process_to_exit() {
+    let h = Harness::new();
+    *h.runner.pip_env.lock().unwrap() = vec![("PIP_NO_INDEX".into(), "1".into())];
+    // The tracer runs the exit handlers before it sends `done`, so an `atexit` sleep would come
+    // first. The interpreter finalizes after `done`: the `__del__` of an object kept in
+    // `sys.modules` (it keeps what it needs as defaults, the modules are torn down by then)
+    // holds the process for 1 s after `done`. (One kept as a global of the program is not freed
+    // while the control pipe is open.)
+    let marker = h.dir.path().join("exit-finished");
+    let source = format!(
+        "import sys, time\nclass Slow:\n    def __del__(self, sleep=time.sleep, open=open):\n        sleep(1)\n        open({:?}, 'w').write('x')\nsys.modules['slow'] = Slow()\n",
+        marker.to_string_lossy()
+    );
+    let mut cfg = h.config(&source);
+    cfg.interpreter = h.runner.app_python().to_string_lossy().into_owned();
+    let (_, mut events) = h.start(cfg).await;
+    assert_eq!(status_of(&events.done().await), "ok");
+    assert!(!marker.exists(), "done came after the finalization");
+
+    // Called at the `done` event: it waits for the process instead of refusing.
+    let result = h.runner.pip_install("not-there", |_| {}).await.unwrap();
+    assert_eq!(result.status, PipStatus::Failed, "{result:?}");
+    assert!(marker.exists(), "the install did not wait for the exit");
 }
