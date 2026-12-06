@@ -3446,3 +3446,27 @@ Minor findings:
 Candidates (outside the list):
 - Windows: a drive-relative `PATH` entry such as `C:foo` counts as relative and `launch.join("C:foo")` replaces the launch folder, so the result is not the absolute path the point guarantees. Very rare; the T16 test is in a `#![cfg(unix)]` file, so Windows is not tested.
 - `-I` exists from Python 3.4: a 3.0-3.3 interpreter now exits with `Unknown option: -I` and is reported as `interpreter_unusable` with the usage text instead of `interpreter_too_old`. Practically extinct.
+
+## Steps 6-7 lane 21 CI workflow: status and candidates
+
+Closed: CI1, CI3, CI4, BS6.
+
+Parked: CI2 on `wip/step67-lane21-CI2`, on a requirement conflict.
+- CONFLICT: the `python` matrix (3 OSes x Python 3.9-3.14, `fail-fast: false`) and `python-libs` are in `ci.yml`, but 9 of the 18 legs are red (run 47641175558) on tracer and test failures that CI2 may not fix. Question: how are the red legs handled? Proposed: fix them in a new follow-up point and leave the legs red until then, with no `continue-on-error`.
+- windows-2025, 3.9-3.14 (6 legs): `tracer/tests/harness.py:65` passes `preexec_fn`, which Windows rejects (1539 failures, 30 passed per leg). A test-harness portability problem; the fix is to port `harness.py` and skip the POSIX-only tests.
+- ubuntu-24.04, 3.12 (system CPython, local managed 3.12.16 passes): five `test_state.py` tests fail because the program output contains "RuntimeWarning: assigning None to unbound local 'i'" for `[Rec() for i in range(300)]` (`test_objects_nothing_references_any_more_are_released_at_the_next_step`, `test_objects_held_by_a_hidden_holder_are_released_by_the_periodic_check`, `test_a_holder_that_dies_soon_after_retention_frees_its_objects_at_once`, `test_a_holder_that_dies_after_the_young_window_is_found_by_the_periodic_sweep_later`, `test_objects_are_released_within_the_documented_delay_among_other_retained_data`); likely a real tracer bug in the inlined-comprehension locals handling. The sixth, `test_project.py::test_project_at_the_filesystem_root_traces_the_project_and_not_the_libraries`, traces Debian's `/usr/lib/python3/dist-packages/_distutils_hack/__init__.py`.
+- ubuntu-24.04, 3.11: `test_stdio.py::test_many_small_writes_of_one_step_still_coalesce` (`assert 4 == -(-38890 // 16384)`), possibly timing-dependent; not re-run.
+- macos-15, 3.9: `test_project.py::test_a_module_runs_from_its_current_source_not_from_a_stale_pyc` (FileNotFoundError on `proj/__pycache__`) and `test_recursion.py::test_lowering_the_limit_below_the_current_depth_is_refused_as_natively` (got `'6 14 24\nrefused\n5\n'`, expected `'8 20 None\nrefused\n5\n'`).
+
+Minor findings:
+- `check-bundle.mjs` `checkContent`, `finally`: a failed or timed-out `hdiutil detach -force` is only logged, then `rmSync(dir, {recursive: true})` runs on the still-mounted read-only volume and can throw EROFS/EBUSY, replacing the real verdict. The same happens when the `attach` is killed by the 30 s timeout after the image was mounted (`attached` stays false, no detach). Fix: wrap the `rmSync` in its own try with a warning, or skip it when the detach failed. Rare on CI runners.
+- BS6 tests do not prove the tracer runs for the dmg: a version-only implementation would still pass the 3.13 test.
+- `rust` job (`ci.yml`) has no `npm ci` ("same setup" as `frontend`). Fine today (the two scripts import only `node:` built-ins); it fails if either script later imports an npm package.
+- Third-party actions (`dtolnay/rust-toolchain@stable`, `Swatinem/rust-cache@v2`, `astral-sh/setup-uv@v7`) are pinned by tag, not by SHA. Low risk now (`contents: read`, no secrets); pin by SHA in the release and native workflows that hold secrets.
+- `browser-check` prints no pass summary: the script prints "N check(s) failed" only on failure, so a green log ends with the last `ok` line (134 `ok`, no `FAIL`). Adding a pass line to `scripts/browser-check.mjs` was out of the CI3 files.
+- `e2e` job: the tauri-driver cache key `tauri-driver-${{ runner.os }}-v1` is fixed (stays on 2.2.0 until `v1` is bumped by hand, no arch part), and the cache-hit path was never run (rust-cache also caches `~/.cargo/bin`, so the binary is cached twice, harmless). The job has no `timeout-minutes` (a normal run takes about 8 minutes; the other jobs have none either).
+- Not verified: the real `hdiutil` on macOS, and the release dry run's macOS legs showing the `bundled Python (3, 13), tracer ok` line from BS6. No workflow calls `check-bundle` yet (lane 22).
+- TDD text for Q17 (not applied, Q17 not approved): TDD 7 line 370 "e2e su Linux e Windows" becomes "e2e su Linux in CI (job `e2e` di `ci.yml`); su Windows a mano prima del rilascio, dalla lista scritta (DOC3)"; TDD 8 table E2E row (line 389) becomes "WebdriverIO + tauri-driver (Linux in CI; Windows a mano prima del rilascio)".
+
+Candidates (outside the list):
+- BS6: `find()` walks the whole mounted DMG with `readdirSync`; an unreadable folder (for example a root-owned `.Trashes`) would throw EACCES before `Stepscope.app` is reached. To confirm in the macOS legs of the post-merge dry run; if it happens, start the search at `<mount>/Stepscope.app`.
