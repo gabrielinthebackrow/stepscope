@@ -187,5 +187,25 @@
     "saveAll": "Salva tutto",
     "discard": "Non salvare",
     "cancel": "Annulla"
+  },
+  "codes": {
+    "interpreter_not_found": "L'interprete Python {{path}} non esiste.",
+    "interpreter_unusable": "{{path}} non è un Python utilizzabile: {{detail}}",
+    "interpreter_too_old": "{{path}} è Python {{version}}; Stepscope richiede Python {{min}} o successivo.",
+    "interpreter_timeout": "{{path}} non ha risposto entro 5 secondi, quindi non è un Python utilizzabile.",
+    "save_failed": "Impossibile salvare {{path}}: {{detail}}",
+    "project_unreadable": "Impossibile leggere la cartella {{path}}: {{detail}}",
+    "package_spec_invalid": {
+      "empty": "Scrivi il nome di un pacchetto da installare.",
+      "too_long": "Il nome del pacchetto è troppo lungo (al massimo 200 caratteri).",
+      "option": "\"{{spec}}\" è un'opzione: scrivi solo nomi di pacchetti.",
+      "url_or_path": "\"{{spec}}\" è un URL o un percorso: scrivi solo nomi di pacchetti.",
+      "marker": "\"{{spec}}\" contiene un marcatore d'ambiente, che non è accettato: scrivi solo nomi di pacchetti.",
+      "name": "\"{{spec}}\" non è un nome di pacchetto valido, con eventuali extra e versione."
+    },
+    "run_active": "Un'esecuzione è attiva. Fermala e riprova.",
+    "install_running": "Un'installazione di pacchetti è in corso. Attendi che finisca o annullala.",
+    "update_failed": "L'aggiornamento non è riuscito: {{detail}}",
+    "env_failed": "Impossibile preparare l'ambiente Python ({{step}}): {{detail}}"
   }
 }
