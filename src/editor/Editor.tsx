@@ -329,6 +329,21 @@ export function EditorPane() {
                 pressed = { line, onNumber: e.target.type === T.GUTTER_LINE_NUMBERS };
               }
             });
+            // A press that ends outside the editor never reaches onMouseUp: it must not jump on a later release.
+            // The window pointerup comes before the editor's mouseup, so it clears after the current task.
+            const abandon = (): void => {
+              pressed = null;
+            };
+            const release = (): void => {
+              setTimeout(abandon, 0);
+            };
+            editor.onMouseLeave(abandon);
+            window.addEventListener("pointerup", release);
+            window.addEventListener("blur", abandon);
+            editor.onDidDispose(() => {
+              window.removeEventListener("pointerup", release);
+              window.removeEventListener("blur", abandon);
+            });
             editor.onMouseUp((e) => {
               const down = pressed;
               pressed = null;

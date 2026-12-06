@@ -33,6 +33,8 @@ export const fake = {
   lineCount: 100,
   mouseDown: null as ((e: MouseEvent) => void) | null,
   mouseUp: null as ((e: MouseEvent) => void) | null,
+  mouseLeave: null as (() => void) | null,
+  disposed: null as (() => void) | null,
   /** Whether the editor selection is empty when the mouse is released (a drag that selects text leaves it false). */
   selectionEmpty: true,
   readOnlyEdit: null as (() => void) | null,
@@ -49,6 +51,8 @@ export const fake = {
     this.lineCount = 100;
     this.mouseDown = null;
     this.mouseUp = null;
+    this.mouseLeave = null;
+    this.disposed = null;
     this.selectionEmpty = true;
     this.readOnlyEdit = null;
     this.contentChanged = null;
@@ -65,6 +69,12 @@ export const fake = {
   },
   up(line: number, type: number, shiftKey = false): void {
     this.mouseUp?.({ target: { type, position: { lineNumber: line } }, event: { shiftKey } });
+  },
+  leave(): void {
+    this.mouseLeave?.();
+  },
+  dispose(): void {
+    this.disposed?.();
   },
   /** A plain click: press and release with no selection. */
   click(line: number, type: number, shiftKey = false): void {
@@ -124,6 +134,12 @@ const editor = {
   },
   onMouseUp: (cb: (e: MouseEvent) => void) => {
     fake.mouseUp = cb;
+  },
+  onMouseLeave: (cb: () => void) => {
+    fake.mouseLeave = cb;
+  },
+  onDidDispose: (cb: () => void) => {
+    fake.disposed = cb;
   },
   getSelection: () => ({ isEmpty: () => fake.selectionEmpty }),
   createDecorationsCollection: (list: Decoration[]) => {

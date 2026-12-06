@@ -239,6 +239,56 @@ describe("jump to a line (F21)", () => {
     expect(fake.options.selectOnLineNumbers).not.toBe(false);
   });
 
+  test("a press that left the editor does not jump on the next release inside it (H10)", async () => {
+    const b = await startFixtureRun("recursion");
+    await mount();
+    await act(() => goTo(8));
+    const before = b.log.filter((l) => l.cmd === "find_step").length;
+    await act(async () => fake.down(5, TARGET.CONTENT_TEXT));
+    await act(async () => fake.leave());
+    await act(async () => fake.up(9, TARGET.CONTENT_TEXT));
+    await act(async () => undefined);
+    expect(b.log.filter((l) => l.cmd === "find_step").length).toBe(before);
+  });
+
+  test.each(["pointerup", "blur"])("a press ended by a window %s does not jump on a later release (H10)", async (type) => {
+    const b = await startFixtureRun("recursion");
+    await mount();
+    await act(() => goTo(8));
+    const before = b.log.filter((l) => l.cmd === "find_step").length;
+    await act(async () => fake.down(5, TARGET.CONTENT_TEXT));
+    await act(async () => {
+      window.dispatchEvent(new Event(type));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await act(async () => fake.up(9, TARGET.CONTENT_TEXT));
+    await act(async () => undefined);
+    expect(b.log.filter((l) => l.cmd === "find_step").length).toBe(before);
+  });
+
+  test("a release inside the editor still jumps when the window pointerup comes first (H10)", async () => {
+    const b = await startFixtureRun("recursion");
+    await mount();
+    await act(() => goTo(8));
+    const before = b.log.filter((l) => l.cmd === "find_step").length;
+    await act(async () => fake.down(5, TARGET.CONTENT_TEXT));
+    await act(async () => {
+      window.dispatchEvent(new Event("pointerup")); // the browser fires pointerup before mouseup
+      fake.up(5, TARGET.CONTENT_TEXT);
+    });
+    await vi.waitFor(() => expect(b.log.filter((l) => l.cmd === "find_step").length).toBe(before + 1));
+  });
+
+  test("the window listeners are removed when the editor is disposed (H10)", async () => {
+    await startFixtureRun("recursion");
+    const removed = vi.spyOn(window, "removeEventListener");
+    await mount();
+    await act(async () => fake.dispose());
+    expect(removed).toHaveBeenCalledWith("pointerup", expect.any(Function));
+    expect(removed).toHaveBeenCalledWith("blur", expect.any(Function));
+    removed.mockRestore();
+  });
+
   test("a release without a press of its own (the press was a gutter click) does not jump", async () => {
     const b = await startFixtureRun("recursion");
     await mount();
