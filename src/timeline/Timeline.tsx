@@ -20,14 +20,16 @@ function timelineRefresher(): { ask: (width: number) => void; stop: () => void }
   let busy = false;
   let width = 0; // pixels of the strip as of the last `ask`
   let timer: number | undefined;
-  const wanted = (): { id: number; buckets: number; breakpoints: SourceLine[]; steps: number } | null => {
+  const wanted = (): { id: number; buckets: number; breakpoints: SourceLine[]; steps: number; done: boolean } | null => {
     const r = useApp.getState().run;
     const buckets = width;
-    return r && r.steps > 0 && buckets > 0 ? { id: r.id, buckets, breakpoints: breakpointLines(), steps: r.steps } : null;
+    return r && r.steps > 0 && buckets > 0
+      ? { id: r.id, buckets, breakpoints: breakpointLines(), steps: r.steps, done: r.status === "done" }
+      : null;
   };
   type Want = NonNullable<ReturnType<typeof wanted>>;
   const same = (a: Want, b: Want): boolean =>
-    a.id === b.id && a.buckets === b.buckets && JSON.stringify(a.breakpoints) === JSON.stringify(b.breakpoints);
+    a.id === b.id && a.buckets === b.buckets && a.done === b.done && JSON.stringify(a.breakpoints) === JSON.stringify(b.breakpoints);
   const ask = (w: number): void => {
     width = w;
     if (busy || timer !== undefined) return;
@@ -76,6 +78,7 @@ export function Timeline() {
   const runId = run?.id;
   const steps = run?.steps ?? 0;
   const done = run?.status === "done";
+  const exceptionDone = run?.done?.status === "exception";
   const fmt = (n: number): string => n.toLocaleString(i18n.language);
 
   useEffect(() => {
@@ -115,8 +118,9 @@ export function Timeline() {
       timeline: runId === undefined ? null : timeline,
       steps,
       cur,
+      exceptionDone,
     });
-  }, [width, timeline, cur, steps, runId, scheme]);
+  }, [width, timeline, cur, steps, runId, scheme, exceptionDone]);
 
   const scrub = (e: PointerEvent<HTMLCanvasElement>): void => {
     if (steps === 0) return;

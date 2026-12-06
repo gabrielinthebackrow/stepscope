@@ -1810,3 +1810,47 @@ async fn the_file_the_ui_verified_runs() {
     assert_eq!(status_of(&done), "ok");
     assert_eq!(output_text(&h.runner.get(id).unwrap()), "verified\n");
 }
+
+/// Whether any bucket of the timeline is uncaught, and whether any is an exception.
+async fn timeline_marks(run: &stepscope_lib::runner::Run) -> (bool, bool) {
+    let t = serde_json::to_value(run.timeline(100, None).await.unwrap()).unwrap();
+    let any = |key: &str| {
+        t["buckets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b[key] == true)
+    };
+    (any("uncaught"), any("exception"))
+}
+
+const RAISES_THEN_ATEXIT_INPUT: &str =
+    "import atexit\natexit.register(lambda: input('bye? '))\nraise ValueError('x')\n";
+
+#[tokio::test]
+async fn uncaught_buckets_appear_only_with_done_exception() {
+    let h = Harness::new();
+    let (id, mut events) = h.run_source(RAISES_THEN_ATEXIT_INPUT).await;
+    let run = h.runner.get(id).unwrap();
+    events
+        .until(|e| matches!(e, RunEvent::InputRequest { .. }))
+        .await;
+    // The exception is in the trace, but the run is not over: the handler still waits.
+    assert_eq!(timeline_marks(&run).await, (false, true));
+    run.send_input(Some("x".into())).await.unwrap();
+    assert_eq!(status_of(&events.done().await), "exception");
+    assert_eq!(timeline_marks(&run).await, (true, true));
+}
+
+#[tokio::test]
+async fn a_stop_in_the_exit_handler_leaves_no_uncaught_bucket() {
+    let h = Harness::new();
+    let (id, mut events) = h.run_source(RAISES_THEN_ATEXIT_INPUT).await;
+    let run = h.runner.get(id).unwrap();
+    events
+        .until(|e| matches!(e, RunEvent::InputRequest { .. }))
+        .await;
+    run.stop().await;
+    assert_eq!(status_of(&events.done().await), "stopped");
+    assert_eq!(timeline_marks(&run).await, (false, true));
+}

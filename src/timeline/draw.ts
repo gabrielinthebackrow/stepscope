@@ -36,9 +36,11 @@ export interface DrawArgs {
   steps: number;
   /** Current step, or null. */
   cur: number | null;
+  /** The run ended with an uncaught exception (`done(exception)`): only then is a bucket drawn as uncaught, before that it is a tick. */
+  exceptionDone: boolean;
 }
 
-export function draw({ ctx, width, colors, timeline, steps: readable, cur }: DrawArgs): void {
+export function draw({ ctx, width, colors, timeline, steps: readable, cur, exceptionDone }: DrawArgs): void {
   ctx.clearRect(0, 0, width, HEIGHT);
   ctx.fillStyle = colors.border;
   ctx.fillRect(0, STRIP_H - 1, width, 1);
@@ -61,7 +63,7 @@ export function draw({ ctx, width, colors, timeline, steps: readable, cur }: Dra
     ctx.fillStyle = colors.muted;
     if (b.call) ctx.fillRect(x, STRIP_H - 6, w, 3);
     if (b.output) ctx.fillRect(x, 3, w, 3);
-    if (b.exception && !b.uncaught) {
+    if (b.exception && !(exceptionDone && b.uncaught)) {
       // Caught: a short faint tick.
       ctx.globalAlpha = 0.55;
       ctx.fillStyle = colors.danger;
@@ -74,7 +76,7 @@ export function draw({ ctx, width, colors, timeline, steps: readable, cur }: Dra
   ctx.strokeStyle = colors.muted;
   ctx.lineWidth = 1;
   buckets.forEach((b, i) => {
-    if (!b.uncaught) return;
+    if (!exceptionDone || !b.uncaught) return;
     let w = Math.max(2, bw);
     // The last bucket stays inside the canvas.
     let x = Math.min(i * bw, width - w);

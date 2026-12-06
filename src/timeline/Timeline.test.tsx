@@ -244,6 +244,21 @@ describe("a reply that no longer answers what is asked is not used (review front
     expect(useApp.getState().timeline?.buckets).toHaveLength(120);
   });
 
+  test("done while a request is in flight: the reply made before done is dropped and the timeline is asked for again", async () => {
+    render(<Timeline />);
+    const b = await startFixtureRun("exception", { live: true });
+    const h = holdReplies((c) => c === "get_timeline");
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(h.held).toHaveLength(1);
+    await act(async () => b.emit({ t: "done", status: "exception", steps: b.trace.n }));
+    await act(async () => h.release());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(useApp.getState().timeline).toBeNull(); // the answer of the run that was not over
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(b.log.filter((l) => l.cmd === "get_timeline")).toHaveLength(2);
+    expect(useApp.getState().timeline?.steps).toBe(b.trace.n);
+  });
+
   test("a new run while a request of the old one is in flight: its reply is dropped, the new run is asked for", async () => {
     render(<Timeline />);
     const b = await startFixtureRun("recursion");
@@ -411,6 +426,28 @@ describe("what the canvas shows (F17, F18)", () => {
     expect(cursor).toEqual([(3.5 / 20) * WIDTH - 1, 0, 2, 52]);
     const arcs = last().filter((o) => o.op === "arc");
     expect(arcs[0]?.args[0]).toBe((3.5 / 20) * WIDTH);
+  });
+
+  test("the uncaught bucket is a tick until done(exception), then the full bar, with the same step count (review sol4 minor 1)", async () => {
+    render(<Timeline />);
+    const b = await startFixtureRun("exception", { live: true });
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    const steps = useApp.getState().run?.steps;
+    const tl = useApp.getState().timeline;
+    const bw = WIDTH / (tl?.buckets.length ?? 1);
+    const xs = (tl?.buckets ?? []).flatMap((x, i) => (x.uncaught ? [i * bw] : []));
+    expect(xs.length).toBeGreaterThan(0); // the fixture reports them as soon as the last step is readable
+    const bars = (): number[] => rects("DNG", (o) => o.args[3] === 17).map((r) => r[0] ?? NaN);
+    const ticks = (): number[] => rects("DNG", (o) => o.args[3] === 3).map((r) => r[0] ?? NaN);
+    expect(useApp.getState().run?.status).toBe("running");
+    expect(bars()).toEqual([]);
+    expect(xs.every((x) => ticks().includes(x))).toBe(true);
+    // done changes neither the buckets nor the step count, and it redraws at once
+    await act(async () => b.emit({ t: "done", status: "exception", steps: steps ?? 0 }));
+    expect(useApp.getState().run?.steps).toBe(steps);
+    expect(useApp.getState().timeline).toBe(tl);
+    expect(bars()).toEqual(xs);
+    expect(xs.some((x) => ticks().includes(x))).toBe(false);
   });
 
   test("the cursor follows the current step, and a discarded run leaves an empty strip", async () => {

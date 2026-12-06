@@ -15,10 +15,10 @@ const bucket = (b: Partial<TimelineBucket> = {}): TimelineBucket => ({
 });
 
 /** `readable` is the step count of now: more than `steps` when the timeline reply is older. */
-function render(buckets: TimelineBucket[], steps: number, cur: number | null, width = 100, readable = steps) {
+function render(buckets: TimelineBucket[], steps: number, cur: number | null, width = 100, readable = steps, exceptionDone = true) {
   const { ctx, ops } = recorder();
   const timeline: Timeline = { steps, buckets };
-  draw({ ctx, width, colors, timeline, steps: readable, cur });
+  draw({ ctx, width, colors, timeline, steps: readable, cur, exceptionDone });
   return ops;
 }
 const rects = (ops: Op[]): Op[] => ops.filter((o) => o.op === "fillRect");
@@ -47,9 +47,15 @@ describe("stepAt", () => {
 describe("draw", () => {
   test("draws nothing but the baseline without a timeline", () => {
     const { ctx, ops } = recorder();
-    draw({ ctx, width: 100, colors, timeline: null, steps: 0, cur: null });
+    draw({ ctx, width: 100, colors, timeline: null, steps: 0, cur: null, exceptionDone: false });
     expect(rects(ops)).toHaveLength(1);
     expect(rects(ops)[0]).toMatchObject({ args: [0, STRIP_H - 1, 100, 1], fill: "BORDER" });
+  });
+
+  test("before done(exception) an uncaught bucket is drawn as the caught tick", () => {
+    const buckets = [bucket(), bucket({ exception: true, uncaught: true }), bucket(), bucket()];
+    const red = rects(render(buckets, 4, null, 100, 4, false)).filter((o) => o.fill === "DANGER");
+    expect(red.map((o) => o.args)).toEqual([[25, 0, 25, 3]]);
   });
 
   test("an uncaught bucket gets a red bar over the marker strip, at its own pixels", () => {

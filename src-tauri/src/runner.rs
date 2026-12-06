@@ -96,6 +96,10 @@ impl RunEvent {
 struct State {
     /// Steps `idx < readable` can be read.
     readable: u64,
+    /// The run ended with `done(exception)`: only then are the exception rows of the timeline uncaught
+    /// (the tracer writes the final event before the exit handlers, which can still wait or be stopped).
+    /// Set under the same lock as `readable`.
+    exception_done: bool,
     /// Ids of the input requests not answered yet, oldest first (`None`: the tracer sent no id).
     inputs: VecDeque<Option<u64>>,
     /// Step count of a pause at the step limit.
@@ -141,6 +145,7 @@ impl Run {
             stdin: tokio::sync::Mutex::new(stdin),
             state: Mutex::new(State {
                 readable: 0,
+                exception_done: false,
                 inputs: VecDeque::new(),
                 limit: None,
                 stopping: false,
@@ -165,16 +170,28 @@ impl Run {
         &self,
         f: impl FnOnce(&Path, u64) -> Res<T> + Send + 'static,
     ) -> Res<T> {
+        self.query_with(move |db, n, _| f(db, n)).await
+    }
+
+    /// Like `query`, with whether the run ended with `done(exception)`, read with the readable count.
+    async fn query_with<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Path, u64, bool) -> Res<T> + Send + 'static,
+    ) -> Res<T> {
         let reading = self.reads.clone().read_owned().await;
         if self.retired.load(Ordering::SeqCst) {
             return Err("unknown run".into());
         }
-        let (db, n) = (self.db.clone(), self.readable());
+        let db = self.db.clone();
+        let (n, exception_done) = {
+            let st = self.state.lock().unwrap();
+            (st.readable, st.exception_done)
+        };
         // The guard lives as long as the SQLite work, not as long as the caller: a cancelled caller
         // must not let `retire` delete the trace under the closure.
         tokio::task::spawn_blocking(move || {
             let _reading = reading;
-            f(&db, n)
+            f(&db, n, exception_done)
         })
             .await
             .map_err(|e| e.to_string())?
@@ -189,9 +206,9 @@ impl Run {
         breakpoints: Option<Vec<SourceLine>>,
     ) -> Res<trace::Timeline> {
         let cache = self.timeline.clone();
-        self.query(move |db, n| {
+        self.query_with(move |db, n, exception_done| {
             let mut cache = cache.lock().unwrap();
-            trace::get_timeline(db, n, buckets, breakpoints.as_deref(), &mut cache)
+            trace::get_timeline(db, n, exception_done, buckets, breakpoints.as_deref(), &mut cache)
         })
         .await
     }
@@ -249,6 +266,7 @@ impl Run {
         if let RunEvent::Done { status, steps, .. } = &mut done {
             *steps = committed.unwrap_or(*steps);
             st.readable = *steps;
+            st.exception_done = status == "exception";
             if st.storage_error && (status == "crashed" || status == "ok") {
                 *status = "error".into();
             }

@@ -320,10 +320,13 @@ fn breakpoint_hits(
     Ok(hits)
 }
 
+/// `exception_done` is true once the run ended with `done(exception)`: only then are the exception
+/// rows reported as uncaught (the tracer writes the final event before the exit handlers run).
 /// `breakpoints` is `None` to leave the `breakpoint` flags out of the buckets.
 pub fn get_timeline(
     db: &Path,
     n: u64,
+    exception_done: bool,
     buckets: u64,
     breakpoints: Option<&[SourceLine]>,
     cache: &mut TimelineCache,
@@ -340,7 +343,7 @@ pub fn get_timeline(
     let nb = buckets.min(n);
     cache.extend(&conn, n)?;
     let mut uncaught_now = vec![];
-    if cache.uncaught.is_none() && cache.flags[n as usize - 1] & FINAL != 0 {
+    if exception_done && cache.uncaught.is_none() && cache.flags[n as usize - 1] & FINAL != 0 {
         let mut stmt = conn
             .prepare("SELECT step FROM exceptions WHERE caught = 0 AND step < ?1")
             .map_err(err)?;
@@ -358,8 +361,13 @@ pub fn get_timeline(
         }
     }
     let mut uncaught = vec![false; nb as usize];
-    for &step in cache.uncaught.iter().flatten().chain(&uncaught_now) {
-        uncaught[bucket_of(step, n, nb)] = true;
+    // A cache reused with a smaller `n` can hold steps the request does not cover.
+    if exception_done {
+        for &step in cache.uncaught.iter().flatten().chain(&uncaught_now) {
+            if step < n {
+                uncaught[bucket_of(step, n, nb)] = true;
+            }
+        }
     }
     let hits = breakpoints
         .map(|b| breakpoint_hits(&conn, n, nb, b))

@@ -32,7 +32,7 @@ async fn empty_results_before_the_first_progress() {
     );
     assert_eq!(
         serde_json::to_value(
-            trace::get_timeline(missing, 0, 10, None, &mut Default::default()).unwrap()
+            trace::get_timeline(missing, 0, true, 10, None, &mut Default::default()).unwrap()
         )
         .unwrap(),
         json!({"steps": 0, "buckets": []})
@@ -53,7 +53,7 @@ async fn empty_results_before_the_first_progress() {
         serde_json::to_value(trace::get_files(missing, 0).unwrap()).unwrap(),
         json!([])
     );
-    assert!(trace::get_timeline(missing, 0, 0, None, &mut Default::default()).is_err());
+    assert!(trace::get_timeline(missing, 0, true, 0, None, &mut Default::default()).is_err());
 }
 
 #[tokio::test]
@@ -174,7 +174,7 @@ async fn timeline_buckets() {
     let steps = all_steps(&run.db, n);
 
     let t = serde_json::to_value(
-        trace::get_timeline(&run.db, n, 1000, None, &mut Default::default()).unwrap(),
+        trace::get_timeline(&run.db, n, true, 1000, None, &mut Default::default()).unwrap(),
     )
     .unwrap();
     // One bucket per step when there are fewer steps than buckets.
@@ -204,7 +204,7 @@ async fn timeline_buckets() {
     ); // print and the traceback on stderr
 
     let t = serde_json::to_value(
-        trace::get_timeline(&run.db, n, 2, None, &mut Default::default()).unwrap(),
+        trace::get_timeline(&run.db, n, true, 2, None, &mut Default::default()).unwrap(),
     )
     .unwrap();
     let buckets = t["buckets"].as_array().unwrap();
@@ -224,7 +224,7 @@ async fn timeline_buckets() {
                 .any(|s| s["event"] == 3 || s["event"] == 4)
         );
     }
-    assert!(trace::get_timeline(&run.db, n, 0, None, &mut Default::default()).is_err());
+    assert!(trace::get_timeline(&run.db, n, true, 0, None, &mut Default::default()).is_err());
 }
 
 /// Timeline buckets as JSON, with the readable steps and the steps that have output.
@@ -232,7 +232,7 @@ async fn timeline_of(source: &str, nb: u64) -> (Vec<Value>, Vec<Value>, Vec<u64>
     let h = Harness::new();
     let (run, _) = h.finished(source).await;
     let n = run.readable();
-    let t = trace::get_timeline(&run.db, n, nb, None, &mut Default::default()).unwrap();
+    let t = trace::get_timeline(&run.db, n, true, nb, None, &mut Default::default()).unwrap();
     let buckets = serde_json::to_value(t).unwrap()["buckets"].as_array().unwrap().clone();
     let out = serde_json::to_value(trace::get_output(&run.db, n, n, 0, 100).unwrap()).unwrap();
     let output_steps = out["chunks"].as_array().unwrap().iter().map(|c| c["step"].as_u64().unwrap()).collect();
@@ -291,7 +291,7 @@ async fn timeline_is_not_uncaught_before_the_last_step_is_readable() {
     let h = Harness::new();
     let (run, _) = h.finished("def f():\n    return [][1]\nf()\n").await;
     let n = run.readable();
-    let t = trace::get_timeline(&run.db, n - 1, 1000, None, &mut Default::default()).unwrap();
+    let t = trace::get_timeline(&run.db, n - 1, true, 1000, None, &mut Default::default()).unwrap();
     let buckets = serde_json::to_value(t).unwrap()["buckets"].as_array().unwrap().clone();
     assert!(buckets.iter().any(|b| b["exception"] == true));
     assert!(buckets.iter().all(|b| b["uncaught"] == false), "{buckets:?}");
@@ -312,7 +312,7 @@ async fn timeline_keeps_no_uncaught_rows_until_the_row_of_the_final_step_is_in()
     conn.execute("DELETE FROM exceptions WHERE rowid = ?1", [last.0]).unwrap();
     let mut cache = trace::TimelineCache::default();
     let uncaught = |cache: &mut trace::TimelineCache| {
-        let t = trace::get_timeline(&run.db, n, n, None, cache).unwrap();
+        let t = trace::get_timeline(&run.db, n, true, n, None, cache).unwrap();
         serde_json::to_value(t).unwrap()["buckets"]
             .as_array()
             .unwrap()
@@ -892,7 +892,7 @@ async fn queries_only_see_the_readable_steps() {
 
     // timeline: only steps below n are counted.
     let t = serde_json::to_value(
-        trace::get_timeline(&run.db, half, 10_000, None, &mut Default::default()).unwrap(),
+        trace::get_timeline(&run.db, half, true, 10_000, None, &mut Default::default()).unwrap(),
     )
     .unwrap();
     assert_eq!(
@@ -1063,7 +1063,7 @@ async fn nothing_is_readable_at_n_0_even_when_the_file_has_rows() {
         json!({"calls": [], "total": 0})
     );
     assert_eq!(
-        serde_json::to_value(trace::get_timeline(db, 0, 4, None, &mut Default::default()).unwrap())
+        serde_json::to_value(trace::get_timeline(db, 0, true, 4, None, &mut Default::default()).unwrap())
             .unwrap(),
         json!({"steps": 0, "buckets": []})
     );
@@ -1128,7 +1128,7 @@ async fn timeline_flags_the_buckets_with_a_breakpoint_hit() {
     // Line 2 runs three times, line 7 once, line 99 never.
     let wanted: Vec<_> = [2, 7, 99].map(|line| SourceLine { file_id, line }).to_vec();
     let flags = |nb: u64, wanted: Option<&[SourceLine]>| -> Option<Vec<Value>> {
-        let t = trace::get_timeline(&run.db, n, nb, wanted, &mut Default::default()).unwrap();
+        let t = trace::get_timeline(&run.db, n, true, nb, wanted, &mut Default::default()).unwrap();
         let t = serde_json::to_value(t).unwrap();
         t["buckets"]
             .as_array()
@@ -1165,7 +1165,7 @@ async fn timeline_refresh_reads_only_what_is_new() {
     let n = run.readable();
     let half = n / 2;
     let timeline = |n, cache: &mut trace::TimelineCache| {
-        let t = trace::get_timeline(&run.db, n, n, None, cache).unwrap();
+        let t = trace::get_timeline(&run.db, n, true, n, None, cache).unwrap();
         serde_json::to_value(t).unwrap()["buckets"].take()
     };
     let mut cache = Default::default();
@@ -1188,4 +1188,34 @@ async fn timeline_refresh_reads_only_what_is_new() {
     );
     // A new output row at a step that is readable shows up in the next refresh.
     assert_eq!(grown[0]["output"], true);
+}
+
+#[tokio::test]
+async fn a_timeline_cache_reused_with_a_smaller_n_ignores_the_steps_at_or_above_it() {
+    let h = Harness::new();
+    let (run, _) = h.finished("def f():\n    return [][1]\nf()\n").await;
+    let n = run.readable();
+    let mut cache = trace::TimelineCache::default();
+    let uncaught = |n: u64, cache: &mut trace::TimelineCache| {
+        let t = trace::get_timeline(&run.db, n, true, n, None, cache).unwrap();
+        serde_json::to_value(t).unwrap()["buckets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["uncaught"].as_bool().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let full = uncaught(n, &mut cache);
+    assert!(full[n as usize - 1]);
+    // The cached uncaught step n - 1 is out of range with n - 1 steps (it used to panic): the
+    // other uncaught steps stay.
+    assert_eq!(uncaught(n - 1, &mut cache), full[..n as usize - 1]);
+    // The cache still serves the full range, and a run that is not over reports no uncaught bucket.
+    assert!(uncaught(n, &mut cache)[n as usize - 1]);
+    let t = trace::get_timeline(&run.db, n, false, n, None, &mut cache).unwrap();
+    assert!(serde_json::to_value(t).unwrap()["buckets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|b| b["uncaught"] == false));
 }
