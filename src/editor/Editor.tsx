@@ -127,6 +127,26 @@ export function EditorPane() {
     bpDecorations.current = m.editor.createDecorationsCollection(breakpointDecorations(m.monaco, breakpoints ?? []));
   }, [m, breakpoints, tab?.id]);
 
+  // The model of a tab outlives its switches and keeps its Undo: the wrapper is not given `value` (its effect would call
+  // setValue on a read-only editor). The text is replaced only when the tab text is not what the model holds (an external
+  // change: reload from disk, discard of the trace). That replacement is not an edit of the user: onChange ignores it.
+  const replacing = useRef(false);
+  const tabId = tab?.id;
+  const tabText = tab?.text;
+  useEffect(() => {
+    if (!m || tabId === undefined || tabText === undefined) return;
+    const model = m.monaco.editor.getModel(m.monaco.Uri.parse(tabId));
+    // The model keeps one line ending: the same text with the line endings of the model is not a difference.
+    if (!model || model.getValue() === tabText.replace(/\r\n|\r|\n/g, model.getEOL())) return;
+    replacing.current = true;
+    try {
+      model.pushEditOperations([], [{ range: model.getFullModelRange(), text: tabText }], () => null);
+      model.pushStackElement();
+    } finally {
+      replacing.current = false;
+    }
+  }, [m, tabId, tabText]);
+
   // The uncaught exception is marked where it was raised (the traceback's last frame), not on the last step,
   // which is the caller's line it unwound to. The final row of the run says which step that is (docs/ipc.md).
   const finalStep = run?.status === "done" && run.done?.status === "exception" ? run.steps - 1 : null;
@@ -236,7 +256,7 @@ export function EditorPane() {
         <MonacoEditor
           path={tab.id}
           language="python"
-          value={tab.text}
+          defaultValue={tab.text}
           options={{
             readOnly,
             renderValidationDecorations: "on",
@@ -261,7 +281,7 @@ export function EditorPane() {
             // the previous one. The text belongs to the tab of the model that holds it (the model path is the tab id).
             // Before onMount the emitting model is unknown: no tab may be guessed (undefined would match the first tab).
             const uri = m?.editor.getModel()?.uri.toString();
-            if (!m || uri === undefined) return;
+            if (!m || uri === undefined || replacing.current) return;
             const owner = useApp.getState().tabs.find((t) => m.monaco.Uri.parse(t.id).toString() === uri);
             if (owner) editTab(owner.id, value ?? "");
           }}
