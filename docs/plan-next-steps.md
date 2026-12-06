@@ -3253,3 +3253,24 @@ Minor findings:
 Candidates (outside the list):
 - `draw.ts` (first bucket loop, `ctx.fillRect(x, 0, Math.max(2, w), 3)`): the caught tick of the last bucket still spills past the canvas when `bw < 2` (x 99 to 101 on 100 px) and the cursor covers it on the last step. The canvas clips it. Same pattern S13 fixed for the uncaught bar.
 - `src/interpreters.ts:36-37` and `InterpreterSelect.tsx`: while detection runs (up to 5 s per probe, plus conda) the selector shows nothing, and a Refresh picked during a call in flight is dropped without a sign. Q3 does not decide a pending state.
+
+## Steps 6-7 lane 1 viz cards and small UI fixes: status and candidates
+
+Closed: W3, T1, LG3, H17, RN1. All points closed.
+
+Minor findings:
+- W3: acceptance test 2 (section 17 p95 under 16 ms at `STEPSCOPE_N2_SCALE=1`, idle server, 5 runs) was not run in the lane; at scale 6 on the loaded host the lane measured p50 9.0 ms and p95 14.2 ms with W3 against p50 14.5 ms and p95 23.8 ms on the baseline. Section 17 "Next moves no card and changes no card size" is ok.
+- W3: `rowText` (`src/viz/objects.tsx`) uses `padEnd` for every cell that is not a `number`, so `nan`, `inf` and integers beyond 2^53 (they arrive as strings) stick to the left in a numeric column, where they used to be right-aligned. Choose `padStart` from the dtype (int, uint, float, complex) as well as from `typeof c === "number"`.
+- W3: `None` in an ndarray cell lost its muted italic style (`viz-none`), because a row is one text node. A small look change the point does not cover; accept it or decide.
+- W3: the size test "one more character in each of 4 columns adds 4 monospace characters" (`src/viz/size.test.ts`) also passes on the old formula, so it is only a regression guard. A test of the width of a 20-column row would pin the recalibration. The two `Viz.test.tsx` W3 tests do fail before the fix.
+- T1: the text of a list cell is `JSON.stringify` (`[10,20]`, no space), as `cellText` already did for 2-d object cells; the point text writes `[10, 20]`. A Python-style text is a one-line change in `cellText` (`src/viz/size.ts`) and in the two T1 expectations.
+- T1: `ndarrayRows` (`src/viz/size.ts`) casts without checking the value. The tracer always sends nested lists for ndim >= 2 (checked with numpy for shapes [2] object, [3] structured, [0,3,4], [2,0], [2,2] object), but a malformed preview would throw in `table.map` or `rowText` and blank the UI again. An `Array.isArray` guard would close it.
+- T1: the "siblings stay mounted" check renders plain divs next to `<Viz/>`, not a real error boundary. It still fails without the fix, because the error escapes the render.
+- LG3: the `base()` normalisation in `src/i18n/i18n.test.ts` accepts a plural key that has only one form (`badge_other` without `badge_one`), and the placeholder test looks up each English key under the same name in Italian, which holds only while both languages use the same plural suffixes.
+- H17: the point asked for `added > 0`; that still passes the mutant, because `visited`, `roots` and `new Set([0, ...])` keep the `Set.add` count above 0. The tests assert `added >= cellsOf(...)` instead (`src/viz/layout.test.ts`). Mutant for the commit message: `const used: number[] = []` in `layout()` (`src/viz/layout.ts:115-124`) with `includes`, `push` and `indexOf`+`splice`; both D3.2 tests go red (`expected 6 to be greater than or equal to 204`, `expected 124 to be greater than or equal to 1230`), unmutated 52/52 pass.
+- H17: `cellsOf` takes `slots[0]` as the area of a card, correct only while each object keeps one slot, as in both tests.
+
+Candidates (outside the list):
+- Wide characters break column alignment in a `<U` array: padding counts UTF-16 code units, but CJK takes about 2 monospace cells and an emoji counts as 2 units. Rare in student code; the size estimate already counted `length`.
+- There is no React error boundary in `src/`: one render error in a visualizer card unmounted the editor and the timeline (the T1 symptom). A boundary around the visualizer panel would keep them alive for any future render bug.
+- DOC2 asks for a changelog "in Keep a Changelog style", whose usual heading is `## [1.0.0] - YYYY-MM-DD`. `scripts/release-notes.mjs` matches only when the first word of the heading equals the version, so a bracketed heading would make RL1 exit 1 (loudly). Write the heading without brackets, or let the script also accept `[x.y.z]`.
