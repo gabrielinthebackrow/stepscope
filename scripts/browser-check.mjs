@@ -24,7 +24,8 @@
 //       step within the N2 budget (W2).
 //   18. the install log of the Packages tab keeps its height beside a list of 7 packages in the default panel (U5).
 //   19. the current step exports as a standalone SVG that loads as an image, with every card and arrow, arrows unfilled, under
-//       600 KB (EX1); its PNG is the world size times the pixel ratio, at most 8,192 px on the longest side (EX2).
+//       600 KB (EX1); its PNG is the world size times the pixel ratio, at most 8,192 px on the longest side (EX2); at about 100% the
+//       export of 621 objects has all their cards although the DOM has only those near the viewport (EX3).
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -1529,6 +1530,42 @@ try {
     console.log(`     621 objects PNG at pixel ratio 2: ${png.w} x ${png.h} (uncapped longest side ${png.side} px)`);
     check(png.side > 8192, `the 621 grid at pixel ratio 2 is past the cap (${png.side} px)`);
     check(Math.max(png.w, png.h) === 8192 && Math.abs(png.ratio - png.worldRatio) < 0.01, "its PNG has a longest side of 8,192 px and the proportions of the world");
+    await page.close();
+  }
+  // 19d. Whatever the zoom (EX3): at 100% only the cards near the viewport are in the DOM, yet the export has all 621 and the view goes back.
+  {
+    const lib = join(dist, "export-lib");
+    const page = await openState(
+      browser,
+      served.url,
+      `const heap = { "1": { k: "list", items: Array.from({ length: 20 }, (_, i) => ({ r: 2 + i })), len: 20 } };
+       let oid = 22;
+       for (let i = 0; i < 20; i++) heap[String(2 + i)] = { k: "list", items: Array.from({ length: 30 }, () => ({ r: oid++ })), len: 30 };
+       for (let o = 22; o < oid; o++) heap[String(o)] = { k: "instance", cls: "Cell", attrs: { v: { v: o } } };
+       return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { grid: { r: 1 } } }], heap };`,
+    );
+    await page.addScriptTag({ path: join(lib, "export.js") });
+    const zoom = () => page.evaluate(() => Number.parseInt(document.querySelector(".font-mono.w-10")?.textContent ?? "0", 10));
+    const corner = await page.locator(".dot-grid").boundingBox(); // the wheel zooms around the pointer: the frames and the first cards stay in view
+    await page.mouse.move(corner.x + 32, corner.y + 32);
+    for (let i = 0; i < 30 && (await zoom()) < 90; i++) await page.mouse.wheel(0, -200);
+    await page.waitForTimeout(300);
+    const level = await zoom();
+    const domCards = () => page.evaluate(() => document.querySelectorAll("[data-oid]").length);
+    const before = await domCards();
+    const t0 = Date.now();
+    const exported = await page.evaluate(async () => {
+      const text = await window.__exportWorld(window.stepscopeExport.renderSvg);
+      return new DOMParser().parseFromString(text, "image/svg+xml").querySelectorAll("[data-oid]").length;
+    });
+    const ms = Date.now() - t0;
+    await page.waitForTimeout(300);
+    const after = await domCards();
+    console.log(`     621 objects at ${level}%: ${before} cards in the DOM, ${exported} in the export (${ms} ms), ${after} in the DOM after`);
+    check(level >= 90 && before < 621, `at ${level}% only part of the 621 cards is in the DOM (${before})`);
+    check(exported === 621, `the export at ${level}% holds all 621 cards (${exported})`);
+    check(ms < 10000, `the export of the 621 grid takes under 10 s (${ms} ms)`);
+    check(after === before, `the DOM goes back to ${before} cards after the export (${after})`);
     await page.close();
   }
 } finally {

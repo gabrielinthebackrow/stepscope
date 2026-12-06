@@ -150,3 +150,21 @@ export async function renderPng(world: HTMLElement): Promise<Blob> {
     throw new Error(EXPORT_FAILED, { cause });
   }
 }
+
+/** Runs `render` on the world of the mounted Viz with every card in the DOM, at scale 1 (see `Viz`). */
+export type WorldExport = <T>(render: (world: HTMLElement) => Promise<T>) => Promise<T>;
+
+let mounted: WorldExport | null = null;
+
+/** The Viz that is on screen registers how to put its world in export mode; the returned function unregisters it. */
+export function registerWorldExport(run: WorldExport): () => void {
+  mounted = run;
+  return () => {
+    if (mounted === run) mounted = null;
+  };
+}
+
+export const exportWorld: WorldExport = (render) => (mounted ? mounted(render) : Promise.reject(new Error("no visualization on screen")));
+
+// The browser checks (a bench build, scripts/browser-check.mjs) call it from the page; a release build has no such property.
+if (import.meta.env.DEV) (window as unknown as { __exportWorld?: WorldExport }).__exportWorld = exportWorld;

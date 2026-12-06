@@ -6,6 +6,7 @@ import { useApp } from "@/store";
 import type { HeapObject, State } from "@/trace/types";
 import { VizContext, type VizCtx } from "./context";
 import { diffStates } from "./diff";
+import { registerWorldExport, type WorldExport } from "./export";
 import { Frames } from "./Frames";
 import { childRefs, extent, GAP_X, GAP_Y, layout, rootRefs, slotXY, UNIT_H, UNIT_W, type Memory, type Slot } from "./layout";
 import { Inspector, ObjectBox } from "./objects";
@@ -132,6 +133,8 @@ export function Viz() {
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [view, setView] = useState<View>({ x: PAD, y: PAD, k: 1 });
   const [arrows, setArrows] = useState<Arrow[]>([]);
+  // Export mode (F39): every card is in the DOM and the world is at scale 1, whatever the zoom and pan.
+  const [exporting, setExporting] = useState(false);
   // The opaque object whose attributes the inspector shows, in the run it was opened in (one at a time: two open lists
   // would cover each other).
   const [inspected, setInspected] = useState<{ run: number | null; oid: number } | null>(null);
@@ -158,7 +161,7 @@ export function Viz() {
   // The cells in view, with a margin: only their objects are in the DOM. An unknown viewport size shows all of them.
   // The range is named by a key, so that panning inside one cell changes nothing.
   let rangeKey = "all";
-  if (size.w > 0 && size.h > 0) {
+  if (!exporting && size.w > 0 && size.h > 0) {
     const left = -view.x / view.k - HEAP_X - MARGIN;
     const right = (size.w - view.x) / view.k - HEAP_X + MARGIN;
     const top = -view.y / view.k - MARGIN;
@@ -187,6 +190,20 @@ export function Viz() {
     }
     return out;
   }, [range, slots, heap]);
+  // Two frames: the render of all the cards, then the measure of the arrows that follows it.
+  const exportWorld = useCallback<WorldExport>(async (render) => {
+    const frame = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => done()));
+    setExporting(true);
+    try {
+      await frame();
+      await frame();
+      if (!world.current) throw new Error("no world");
+      return await render(world.current);
+    } finally {
+      setExporting(false);
+    }
+  }, []);
+  useEffect(() => registerWorldExport(exportWorld), [exportWorld]);
   const geometry = useRef({ slots, heap: snap?.state.heap });
   useLayoutEffect(() => {
     geometry.current = { slots, heap: snap?.state.heap };
@@ -488,7 +505,7 @@ export function Viz() {
           <div
             ref={world}
             className="absolute top-0 left-0 flex items-start gap-24"
-            style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`, transformOrigin: "0 0" }}
+            style={{ transform: exporting ? "none" : `translate(${view.x}px, ${view.y}px) scale(${view.k})`, transformOrigin: "0 0" }}
           >
             {/* Only the frames read this context: the cards have their own (ObjectBox), so a step does not walk all of them. */}
             <VizContext.Provider value={ctx}>
