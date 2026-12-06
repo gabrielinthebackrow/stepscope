@@ -5,10 +5,10 @@
 //   2. dragging over the timeline asks the backend for no more steps than the pointer moved (frontend#8);
 //   3. the console of a 2,000,004-chunk output reaches its last line and stays far below the 33,554,432 px limit of
 //      the browser, with a bounded DOM (frontend#12);
-//   4. a heap of 621 objects fits the window with every card inside it (frontend#13);
+//   4. a heap of 621 objects fits the window with every card inside it, at 8% or more (frontend#13);
 //   5-6. an ordinary heap and a few small variables: whole cards, readable zoom, no overlap, no arrow over a card;
-//   7. linked lists and trees of instances: no overlap; no arrow over a card for lists (but `cur` into a chain, deferred),
-//      tree arrows may cross cards (D1);
+//   7. linked lists and trees of instances: no overlap; no arrow over a card for lists, `cur` into a chain included,
+//      tree arrows may cross cards (D1); Fit stays readable: 15-node list >= 30%, depth-4 tree >= 55%;
 //   8. the attributes of an opaque object open in an inspector panel, one at a time, and no card moves (D6);
 //   9. a card that moved to grow returns to its place at a step seen before;
 //   10. dict cards with descriptive keys and a long text value do not overlap the next card (D4), and Fit contains both;
@@ -808,6 +808,7 @@ try {
     console.log(`     621 objects: ${o.cards} cards drawn at ${o.zoom}, ${r.inside} of them inside the viewport, ${o.n} overlapping pairs`);
     check(o.cards === 621 && r.inside === o.cards, "all 621 cards lie inside the window after the first fit");
     check(o.n === 0, "no two of the 621 cards overlap");
+    check(Number.parseInt(o.zoom, 10) >= 8, `Fit shows the 621 cards at 8% or more (${o.zoom})`);
     await page.close();
   }
 
@@ -910,8 +911,8 @@ try {
 
   // 7. Linked lists and trees of instances: nothing overlaps; no arrow of a list runs over a card that is not its own
   // (tree arrows may cross cards, D1: only their count is checked).
-  // (Not covered, see docs/plan-next-steps.md step 8: an arrow from a variable into the middle of a chain still crosses
-  // the nodes before it, and Fit shows these structures whole but small.)
+  // An arrow from a variable into the middle of a chain (`cur`) crosses no card either (route.ts). Fit shows these structures
+  // whole but small: the minimum zooms below are what it measures today.
   const treeJs = (depth) =>
     `const heap = {};
      const total = 2 ** ${depth} - 1;
@@ -933,16 +934,16 @@ try {
   const studentsJs = `const heap = { "1": { k: "list", items: [{ r: 2 }, { r: 3 }, { r: 4 }], len: 3 } };
      for (let o = 2; o <= 4; o++) heap[String(o)] = { k: "instance", cls: "Student", attrs: { name: { v: "s" + o }, grade: { v: o } } };
      return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { students: { r: 1 } } }], heap };`;
-  for (const [what, js, arrows, allowed] of [
+  for (const [what, js, arrows, allowed, minZoom] of [
     ["a list of 3 instances (its item arrows stay Bezier curves, as before)", studentsJs, 4, 2],
-    ["a linked list of 15 nodes", listJs(""), 15, 0],
-    ["a linked list of 15 nodes with `cur` into the middle", listJs(", cur: { r: 8 }"), 16, 1],
+    ["a linked list of 15 nodes", listJs(""), 15, 0, 30],
+    ["a linked list of 15 nodes with `cur` into the middle", listJs(", cur: { r: 8 }"), 16, 0],
     ["a binary tree of depth 3 with a wide node", namedTreeJs(complete(7), wide(7, 3)), 7, null],
     ["a binary tree of depth 4 with a wide node", namedTreeJs(complete(15), wide(15, 3)), 15, null],
     ["a tree with a wide card under a node that has children", namedTreeJs([[2, 3, 6], [4, 7], [5], [], [], [], []], [1, 1, 1, 40, 1, 40, 40]), 7, null],
     ["a binary tree of depth 2", treeJs(2), 3, null],
     ["a binary tree of depth 3", treeJs(3), 7, null],
-    ["a binary tree of depth 4", treeJs(4), 15, null],
+    ["a binary tree of depth 4", treeJs(4), 15, null, 55],
   ]) {
     const page = await openState(browser, served.url, js);
     const o = await page.evaluate(overlaps);
@@ -955,7 +956,8 @@ try {
       check(d.every((x) => !/ H.* V/.test(x ?? "")), "no arrow of a list of instances is an orthogonal route");
     }
     check(crossings.arrows === arrows, `${what} has ${arrows} arrows`);
-    if (allowed !== null) check(crossings.n <= allowed, `at most ${allowed} arrow(s) of ${what} run over a card that is not their own`);
+    if (allowed !== null) check(crossings.n <= allowed, allowed === 0 ? `no arrow of ${what} runs over a card that is not its own` : `at most ${allowed} arrow(s) of ${what} run over a card that is not their own`);
+    if (minZoom) check(Number.parseInt(o.zoom, 10) >= minZoom, `Fit shows ${what} at ${minZoom}% or more (${o.zoom})`);
     await page.close();
   }
 
