@@ -1,0 +1,1068 @@
+{
+  "lanes": {
+    "lane1": {
+      "name": "Steps 6-7 lane 1 viz cards and small UI fixes",
+      "branch": "step67-lane1",
+      "stage": 1,
+      "gate": "G_UI",
+      "points": [
+        {
+          "id": "W3",
+          "title": "An ndarray grid row is one text node, so four 50 x 20 cards update a cached step under 16 ms",
+          "body": "- **Source:** coordinator's approved W2 N2 point; step 5 lane 9 minors (section 17 p95 17.4 ms); PRD N2; TDD 6.2. The requirement and the timing check stay unchanged.\n- **Current state:** `scripts/browser-check.mjs:1383-1440` (section 17) measures p95 16.8-17.8 ms at scale 1 on the idle server (scouts: 16.4-21.6 ms; `bc.log` of scout-step8: p50 11.0, p95 17.4). The fixture changes two cards per step (the new one and the one that reverts), about 2,000 `<td>` per step. `Grid` (`src/viz/objects.tsx:110-142`) renders one `<td>` plus a `CellView` per cell (1,000 per card); the time is the forced layout in `Viz.tsx` `measure` and the text commits. CSS changes and row memo do not help (measured); a prototype with one padded text node per row gave p95 4.6-5.9 ms.\n- **What to do:**\n  - In `Grid`, each row keeps its `<tr>` and `<th>` index and gets ONE `<td className=\"num whitespace-pre\">` whose text is the row's cells, each padded to its column width (`padStart` for numbers, `padEnd` for text cells), separated by two spaces, in the monospace font.\n  - Column widths come from the widths `estimate()` computes (`src/viz/size.ts:211-231`): the widest cell of each column over the preview and every stored section, so the drawn width equals the slot width and stays the same across sections (this also closes the W2 minor \"drawn width follows the section\"). Recalibrate the ndarray `table()` width in `size.ts` to the monospace character width and keep the section 10 estimate checks green.\n  - Any dtype works: a cell's text is what `CellView` shows today (`None`, `nan`, `<NA>`, dates, exact big integers as text). The card keeps its header chips, section control and look; only the per-cell borders inside a row go.\n  - DataFrame and Series tables are not changed (F28 needs per-column headers).\n- **Acceptance test:**\n  1. `src/viz/Viz.test.tsx`: a 50 x 20 ndarray card has at most 50 `td` in its table (now 1,000); the text of row 3 equals its cells padded and joined; Next shows the second section's cells; for an array whose sections have different cell widths, every row text has the same length in every section (now the widths follow the section). Fails now.\n  2. Orchestrator, outside the gate: section 17 at `STEPSCOPE_N2_SCALE=1`, idle server, `nice -n 10`: p95 under 16 ms in 5 runs in a row. Fails now (16.8-17.8).\n  3. Section 17 \"Next moves no card and changes no card size\" stays green (lane gate, scale 3).\n- **Area:** frontend-viz.\n- **Files:** `src/viz/objects.tsx`, `src/viz/size.ts`, `src/viz/Viz.test.tsx`, `src/viz/size.test.ts`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "T1",
+          "title": "A 1-D object array whose first cell is a list keeps the UI alive",
+          "body": "- **Source:** Sol verification of step 5, major 1 (`sol5-summary.md` section 3 item 1).\n- **Current state:** the rank of an ndarray preview is deduced from its first cell (`src/viz/objects.tsx:110-127`, `src/viz/size.ts:215-231`). `np.array([[10, 20], 30], dtype=object)` made the whole UI (editor and navigation too) disappear in two desktop sessions; three structured records gave a false \"cut\" note by the same cause.\n- **What to do:** one shared normalization from `shape` (1-D: one row; 2-D: rows of cells; a cell that is a list is shown as its text) used by `Grid` and by `estimate()`. Never infer the rank from a cell.\n- **Acceptance test:** `src/viz/Viz.test.tsx`: the snapshot of a 1-D object array `[[10, 20], 30]` renders one row with the cells `[10, 20]` and `30`, no cut note, and the timeline and editor siblings are still mounted (no thrown render error); a 1-D array of three structured records shows three cells and no cut note. `src/viz/size.test.ts`: the estimate of both equals one row. Fails now (render throws or shows the false note).\n- **Area:** frontend-viz.\n- **Files:** `src/viz/objects.tsx`, `src/viz/size.ts`, `src/viz/Viz.test.tsx`, `src/viz/size.test.ts`.\n- **Depends on:** W3.",
+          "deps": [
+            "W3"
+          ]
+        },
+        {
+          "id": "LG3",
+          "title": "The Problems badge uses plural forms",
+          "body": "- **Source:** step 4 recovery lane 5 candidate (Italian plural badge); \"Not in step 5\" (step 6).\n- **Current state:** `src/i18n/it.json:166` `\"badge\": \"{{count}} non catturate\"`, used as the `aria-label` in `src/panels/BottomTabs.tsx:56`; one problem reads \"1 non catturate\".\n- **What to do:** `problems.badge_one` and `problems.badge_other` in both files (i18next plurals); the key-parity test accepts the `_one`/`_other` pair as one key.\n- **Acceptance test:** `src/panels/BottomTabs.test.tsx` (or the existing panel test): in Italian the label is \"1 non catturata\" for 1 and \"2 non catturate\" for 2; in English \"1 uncaught\", \"2 uncaught\". Fails now.\n- **Area:** i18n.\n- **Files:** `src/i18n/en.json`, `src/i18n/it.json`, `src/panels/BottomTabs.tsx`, `src/i18n/i18n.test.ts`, the panel test.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "H17",
+          "title": "Two layout tests that cannot fail are made to fail on their mutant",
+          "body": "- **Source:** Step 8 \"timing-based tests and weak assertions\"; Phase D \"Tests: D3.2 `cellsTaken`\".\n- **Current state:** `src/viz/layout.test.ts:489` compares `cellsTaken(...)` of two runs (equal when both are 0) and `:499` accepts `added / cells < 1.5` with `added = 0` (the helper counts `Set.prototype.add`, `:465-480`); if the cells stop being kept in a `Set`, both pass.\n- **What to do:** assert `added > 0` in both tests. Nothing else from the weak-assertion lists without a mutation run first.\n- **Acceptance test:** the mutant (cells kept in an array instead of a `Set` in `src/viz/layout.ts`) turns both tests red; the unmutated code passes. The commit records the mutant.\n- **Area:** frontend tests.\n- **Files:** `src/viz/layout.test.ts`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "RN1",
+          "title": "A script cuts one version's section out of the changelog",
+          "body": "- **Source:** decision Q15 (release notes from the 1.0.0 section of `CHANGELOG.md`); RL1 uses it.\n- **Current state:** no script, no changelog (DOC2 adds it).\n- **What to do:** `scripts/release-notes.mjs <version> [file]`: prints the body of `## <version>` up to the next `## ` heading; exits 1 when the section is missing or empty.\n- **Acceptance test:** `scripts/release-notes.test.ts` (new) on a fixture text: `1.0.0` returns its bullets without the `0.9.0` section; `2.0.0` exits 1; an empty section exits 1. Fails now (no script).\n- **Area:** scripts.\n- **Files:** `scripts/release-notes.mjs` (new), `scripts/release-notes.test.ts` (new).\n- **Depends on:** none.",
+          "deps": []
+        }
+      ]
+    },
+    "lane2": {
+      "name": "Steps 6-7 lane 2 export and view checks",
+      "branch": "step67-lane2",
+      "stage": 1,
+      "gate": "G_UI_RUST",
+      "points": [
+        {
+          "id": "EX1",
+          "title": "The current step renders as a standalone SVG with the theme colors resolved",
+          "body": "- **Source:** PRD F39; TDD 3 (\"html-to-image, PNG e SVG\"); decision Q9.\n- **Current state:** no export code; `html-to-image` is not a dependency. Measured by the export scout: a naive `toSvg` draws every arrow as a black filled shape and makes a 15.6 MB SVG for 9 cards (about 14 MB of inherited custom properties); 90 MB for the 621-object grid.\n- **What to do:**\n  - Add `html-to-image` 1.11.x. New `src/viz/export.ts` with `renderSvg(world: HTMLElement): Promise<string>`.\n  - Before the capture, copy the computed `fill`, `stroke`, `stroke-width` and `opacity` of each `path.arrow` and marker path onto presentation attributes; remove them after.\n  - Pass a curated `includeStyleProperties` list (no `--*` custom properties); embed only the `@font-face` rules in use; background = computed `--background`; capture at scale 1 (`transform: none`) with a margin.\n- **Acceptance test:** browser-check, new section after section 17: open `class_instances`, call `renderSvg` on the world, parse the text as SVG, draw it in an `<img>` (it loads), count the cards and arrows in the SVG equal to the DOM, every `path.arrow` has `fill=\"none\"`, and the SVG is under 600 KB. Fails now (no module).\n- **Area:** frontend-viz.\n- **Files:** `src/viz/export.ts` (new), `package.json`, `package-lock.json`, `scripts/browser-check.mjs`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "EX2",
+          "title": "PNG from the same render, scaled down past 8,192 px",
+          "body": "- **Source:** PRD F39; decision Q9.\n- **Current state:** nothing.\n- **What to do:** `renderPng(world): Promise<Blob>` draws the EX1 SVG on a canvas at the screen's pixel ratio, scaled down so the longest side is at most 8,192 px (never cut). An empty result or a refused canvas rejects with the key `errors.exportFailed`.\n- **Acceptance test:** browser-check (same section): the PNG of `class_instances` decodes to the world size times the pixel ratio; a world taller than the cap (the 621 grid at pixel ratio 2) gives a PNG whose longest side is 8,192. Fails now.\n- **Area:** frontend-viz.\n- **Files:** `src/viz/export.ts`, `scripts/browser-check.mjs`, `src/i18n/*.json` (`errors.exportFailed`).\n- **Depends on:** EX1.",
+          "deps": [
+            "EX1"
+          ]
+        },
+        {
+          "id": "EX3",
+          "title": "The export contains every card, whatever the zoom and pan",
+          "body": "- **Source:** PRD F39; culling in `src/viz/Viz.tsx` (`shown`, cards in the viewport plus 300 px).\n- **Current state:** at 100% zoom on a big heap only the cards near the viewport are in the DOM, so an export of the world would miss cards and their arrows would end at empty slots.\n- **What to do:** an `exporting` state in `Viz`: while on, the range is all cards and the world transform is the identity; after two animation frames (render and arrow measure) call the renderer, then restore. A normal step does not touch this path (no change to `shown`, `cardsShape` or the layout memo when not exporting).\n- **Acceptance test:** `src/viz/export.test.tsx` (new, vitest): with a small viewport and a heap whose slots are far outside it, export mode mounts all cards (`[data-oid]` count equals the heap size) and the count goes back after. browser-check: the 621 grid exported at 100% zoom contains 621 cards in under 10 s. Fails now (only the visible cards).\n- **Area:** frontend-viz.\n- **Files:** `src/viz/Viz.tsx`, `src/viz/export.test.tsx` (new), `scripts/browser-check.mjs`.\n- **Depends on:** EX1.",
+          "deps": [
+            "EX1"
+          ]
+        },
+        {
+          "id": "EX4",
+          "title": "PNG and SVG buttons save the file",
+          "body": "- **Source:** PRD F39; decision Q9.\n- **Current state:** the viz control box (`src/viz/Viz.tsx`, zoom and Fit) has no export; the capability file grants only `fs:allow-read-file`.\n- **What to do:** two buttons \"PNG\" and \"SVG\" in the control box, disabled without a snapshot and busy during a capture. Each asks for a path with the dialog plugin's `save` (filter by extension, default name `<tab name>-step-<n>.<ext>`) and writes with `writeFile` (PNG bytes) or `writeTextFile` (SVG) of `@tauri-apps/plugin-fs`; the path picked in the dialog is in the fs scope. Add `fs:allow-write-file` and `fs:allow-write-text-file` to `src-tauri/capabilities/default.json`. A cancelled dialog does nothing; a failure goes to the error banner. Outside Tauri (dev mock, browser-check) the file downloads through an anchor. Keys `viz.exportPng`, `viz.exportSvg`, `viz.exporting`.\n- **Acceptance test:** vitest: with `save` mocked to `/h/a.svg`, a click on SVG calls `writeTextFile` once with that path and a text starting `<svg`; PNG calls `writeFile` with bytes starting with the PNG signature; `save` returning null calls nothing; both buttons are disabled with no snapshot. RUST (lane gate): the app builds with the new permissions. WebKitGTK: `e2e/export.spec.mjs` (new) wraps `window.__TAURI_INTERNALS__.invoke` from the spec so `plugin:dialog|save` returns a path in the scratch `$HOME`, runs a program, clicks PNG, then SVG: the PNG file starts with the PNG signature and its IHDR size is not 0, the SVG starts with `<svg` (html-to-image draws through `<foreignObject>`, which WebKit has tainted before). The lane gate has no E2E: the developer runs `npm run e2e -- --spec e2e/export.spec.mjs` and records the result; the full gate after the lane 2 merge runs it. Fails now.\n- **Area:** frontend-viz.\n- **Files:** `src/viz/Viz.tsx`, `src/viz/export.ts`, `src/viz/export.test.tsx`, `e2e/export.spec.mjs` (new), `src-tauri/capabilities/default.json`, `src/i18n/*.json`.\n- **Depends on:** EX2, EX3.",
+          "deps": [
+            "EX2",
+            "EX3"
+          ]
+        },
+        {
+          "id": "H15",
+          "title": "The stale \"arrows from variables\" allowance and texts are corrected, with minimum-zoom lines",
+          "body": "- **Source:** Step 8 \"Fit readability and arrows from variables\" (arrow part done by D8).\n- **Current state:** on main browser-check reports the 15-node list with `cur`: 15 cards at 30%, 16 arrows, 0 crossings, yet it allows 1 (`scripts/browser-check.mjs:932-945`); the header says \"cur into a chain, deferred\" (`:10`, `:910`); `docs/known-issues.md:61` says \"Still crossing: ... `cur`\" and \"depth-4 tree 21%\" while main measures 59% (scout-step8).\n- **What to do:** allow 0 crossings for the `cur` case; correct the three texts and the numbers; add explicit minimum-zoom lines for the 15-node list (>= 30%), the depth-4 tree (>= 55%) and the 621 grid (>= 8%).\n- **Acceptance test:** browser-check passes with 0 allowed and the three zoom lines; mutation: with `crossingRow` disabled in `src/viz/route.ts` the `cur` check fails (now it passes with 1 allowed). The commit records the mutant.\n- **Area:** frontend-viz (check), docs.\n- **Files:** `scripts/browser-check.mjs`, `docs/known-issues.md`, `docs/TDD.md` 6.2 (numbers only).\n- **Depends on:** none.",
+          "deps": []
+        }
+      ]
+    },
+    "lane3": {
+      "name": "Steps 6-7 lane 3 run and tabs in the controller",
+      "branch": "step67-lane3",
+      "stage": 1,
+      "gate": "G_UI",
+      "points": [
+        {
+          "id": "T3",
+          "title": "A pinned file renamed outside the app is neither recreated nor run",
+          "body": "- **Source:** Sol verification of step 5, major 3 (F2/Q16).\n- **Current state:** `src/controller.ts:462-475` saves dirty tabs before Run and `:499-523` reopens the pinned entry. With `util.py` pinned and open, after an external rename Run rewrote the old path and ran it; with the tab closed the pin was removed (`isMissing`, `:522-523`).\n- **What to do:** before the autosave of a pinned tab, check that its file still exists (`readSourceFile`/`isMissing`, `:215`). If it is gone: keep the buffer, unpin, do not write, stop Run with the banner `errors.entryRenamed` (the path). The next Run prepares only the files that exist and runs the active tab.\n- **Acceptance test:** `src/controller.test.tsx`: pin `/p/util.py` with a clean buffer, make the mock report it missing, `run()`: no `write_text_file_atomic`, no `start_run`, `project.entry === null`, the banner names the path, the tab text is unchanged. Same with a dirty buffer. A second `run()` starts the active tab and still writes nothing to `/p/util.py`. Fails now (it writes and starts).\n- **Area:** frontend-controller.\n- **Files:** `src/controller.ts`, `src/controller.test.tsx`, `src/i18n/*.json` (`errors.entryRenamed`).\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "H13",
+          "title": "A file that reaches `run.files` after its step gets its tab",
+          "body": "- **Source:** Step 4 fix lane minor (M4); \"Not in step 5\" (step 8).\n- **Current state:** `tabShowing` returns `undefined` when `run.files` lacks the file (`src/controller.ts:688`); `refreshMeta` only patches `files` (`:415`); during a live run the editor keeps another file's text under the current line.\n- **What to do:** after `patchRun(id, { files })`, when a snapshot is current and `tabShowing(snap.meta.file_id)` now returns a tab other than the active one, activate it (the rule of `show`, `:677-681`).\n- **Acceptance test:** `src/controller.test.tsx`: the live-run mock answers `get_files` first with file 0 only; step to a step in file 1; release a reply with both files: the active tab becomes the tab of file 1. Fails now.\n- **Area:** frontend-controller.\n- **Files:** `src/controller.ts`, `src/controller.test.tsx`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "H12",
+          "title": "Opening the real file closes its trace tab when the text is the same",
+          "body": "- **Source:** Step 4 fix lane minor (M4, two tabs for one file); \"Not in step 5\" (step 8); decision Q20.\n- **Current state:** `load` finds only `t.path === path` (`src/controller.ts:122-129`); a trace tab has `path: null` (`:699-707`), so opening `util.py` after the run stepped into it gives two tabs and `breakpointLines()` counts both.\n- **What to do:** after a tab with a path is opened or its text changes, close the trace tab of the same file when `sameText(tab.text, file.source)`, moving its breakpoints to the real tab (same lines). Different text keeps both.\n- **Acceptance test:** `src/controller.test.tsx`: run a project fixture, step into the second file (trace tab), set a breakpoint on its line 3, `openPath` that file with the traced text: one tab with that name, breakpoint on line 3 once; with a different text: two tabs. Fails now.\n- **Area:** frontend-controller.\n- **Files:** `src/controller.ts`, `src/controller.test.tsx`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "CA2",
+          "title": "\"Clear entry\" on the pinned file",
+          "body": "- **Source:** step 4 recovery lane 6 candidate; \"Not in step 5\" (step 6).\n- **Current state:** the pinned flag replaces the \"Set as entry\" button (`src/components/FileTree.tsx:88-101`); only opening a folder clears `project.entry`.\n- **What to do:** a \"Clear entry\" button on the pinned row calls a new `clearEntry()` in the controller (`entry: null`). Key `files.clearEntry`.\n- **Acceptance test:** `src/App.test.tsx`: pin `a.py`, click \"Clear entry\": `project.entry === null`, and Run runs the active tab. Fails now.\n- **Area:** frontend-sidebar.\n- **Files:** `src/components/FileTree.tsx`, `src/controller.ts`, `src/App.test.tsx`, `src/i18n/*.json`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "CA4b",
+          "title": "Opening a folder closes the untouched untitled sample",
+          "body": "- **Source:** step 4 Q12 (decided, not built), lane 4 minor.\n- **Current state:** `openFolder` (`src/controller.ts:157-170`) only sets `project`; the clean `untitled.py` sample tab stays.\n- **What to do:** after a folder opens, close the untitled tab when it is the sample and is not dirty. A dirty or edited untitled tab stays.\n- **Acceptance test:** `src/controller.test.tsx`: with only the clean sample open, `openFolder` (dialog mocked): no untitled tab remains; with the sample edited: it stays. Fails now.\n- **Area:** frontend-controller.\n- **Files:** `src/controller.ts`, `src/controller.test.tsx`.\n- **Depends on:** none.",
+          "deps": []
+        }
+      ]
+    },
+    "lane4": {
+      "name": "Steps 6-7 lane 4 settings core",
+      "branch": "step67-lane4",
+      "stage": 1,
+      "gate": "G_UI",
+      "points": [
+        {
+          "id": "ST1",
+          "title": "Settings module: schema, validation and persistence",
+          "body": "- **Source:** PRD F42; TDD 6.1 (`settings/`, `tauri-plugin-store`); step 5 Q2; plan \"Limit not validated (C5)\"; decision Q2.\n- **Current state:** no `src/settings/`; nothing imports the store plugin; `limit` is checked nowhere (`src/store.ts:105` comment only).\n- **What to do:**\n  - `src/settings/settings.ts`: a `Settings` type with every setting of this run (limit, preview, primitives, showStdlib, interpreter, customInterpreter, args per path, language, theme, editorFontSize), `DEFAULTS`, a pure `sanitize(raw)` (Q2 bounds; a bad field falls back to its default), `loadSettings()` and `saveSettings(patch)`, plus a small `storage(name)` helper reused by the session (SR1).\n  - Inside Tauri it uses `@tauri-apps/plugin-store` (`settings.json` in the app data folder); outside Tauri `localStorage` (`stepscope.settings`) so browser-check and the dev build work.\n  - `src/main.tsx` awaits `loadSettings()` before the first render and puts the values in the store (new fields with their defaults in `src/store.ts`).\n  - Check that `store:default` allows load, get, set and save; if not, CONFLICT (the capability file belongs to lane 2 in this stage).\n- **Acceptance test:** `src/settings/settings.test.ts` (plugin mocked in `src/test-setup.ts`): `sanitize({limit:-5, preview:1.5, primitives:\"x\", editorFontSize:99})` gives the defaults; `sanitize({limit:\"7\"})` gives 10,000; `saveSettings({limit:500})` calls `set(\"limit\",500)` and `save()`; a load of `{limit:500}` sets `useApp.limit` to 500. Fails now (no module).\n- **Area:** frontend-settings.\n- **Files:** `src/settings/settings.ts` (new), `src/settings/settings.test.ts` (new), `src/store.ts`, `src/main.tsx`, `src/test-setup.ts`, `src/test-support.ts`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "ST2",
+          "title": "The gear button opens the settings dialog",
+          "body": "- **Source:** PRD F42 and 8.1; integration#11 (\"Settings was an inert placeholder\"); decision Q1.\n- **Current state:** `src/components/TopBar.tsx:144` has no `onClick` and the title `top.settingsSoon`.\n- **What to do:** `settingsOpen` in the store, included in the `dialog` condition of `App.tsx` (workspace `inert`); `src/components/SettingsDialog.tsx` on `Modal` with sections Run, Visualization and Shortcuts (filled by ST3 and ST7), Save and Cancel; Esc cancels. The button gets `top.settings` as title; `top.settingsSoon` is removed from both files.\n- **Acceptance test:** `src/components/SettingsDialog.test.tsx` (renders `App`; `App.test.tsx` belongs to lane 3 in this stage): click \"Settings\": a dialog named \"Settings\" opens, the workspace wrapper is `inert`, Esc closes it. Fails now.\n- **Area:** frontend-settings.\n- **Files:** `src/components/SettingsDialog.tsx` (new), `src/components/SettingsDialog.test.tsx` (new), `src/components/TopBar.tsx`, `src/App.tsx`, `src/store.ts`, `src/i18n/*.json` (`settings.*`).\n- **Depends on:** ST1.",
+          "deps": [
+            "ST1"
+          ]
+        },
+        {
+          "id": "ST3",
+          "title": "Edit and keep the step limit, items shown, simple values and imports",
+          "body": "- **Source:** PRD F11, F30, F32, F35, F42; decisions Q1, Q2.\n- **Current state:** no UI edits these values (`src/controller.ts:30`, `:576-579` use constants or the session `limit`).\n- **What to do:** in the dialog: the limit (number, 0 = none, with a \"No limit\" checkbox), the number of items shown (F30), \"Simple values inside frames\" (checked = inline) and \"Show imported modules and builtins\". Save sanitizes, writes the store and calls `saveSettings`; an invalid value disables Save with an inline message. The dialog says the change applies from the next Run.\n- **Acceptance test:** `SettingsDialog.test.tsx`: type `-3` in the limit: Save disabled; `250` and Save: `useApp.limit === 250` and `set(\"limit\",250)` ran; untick simple values and Save: `useApp.primitives === \"heap\"`; a live run is untouched (`run.id` unchanged, no command sent). Fails now.\n- **Area:** frontend-settings.\n- **Files:** `src/components/SettingsDialog.tsx`, `src/components/SettingsDialog.test.tsx`, `src/settings/settings.ts`, `src/i18n/*.json`.\n- **Depends on:** ST2.",
+          "deps": [
+            "ST2"
+          ]
+        },
+        {
+          "id": "ST4",
+          "title": "Arguments of the file that Run would run (F10)",
+          "body": "- **Source:** PRD F10; step 4 Q14 (step 6); decision Q5.\n- **Current state:** `src/controller.ts:575` sends `args: []`; no place to type them.\n- **What to do:** a Run-section field \"Arguments for <file name>\" for the pinned entry, else the active tab; hidden for a tab without a path. Saved per absolute path in `settings.args`. A pure `splitArgs(line)` splits on spaces with double quotes grouping (`a \"b c\"` -> `[\"a\",\"b c\"]`); an unclosed quote disables Save.\n- **Acceptance test:** `src/settings/settings.test.ts`: `splitArgs('a \"b c\" d')` is `[\"a\",\"b c\",\"d\"]`, `splitArgs('\"x')` is an error. `SettingsDialog.test.tsx`: with `/p/main.py` active, typing `1 2` and Save stores `args[\"/p/main.py\"] === \"1 2\"`; an untitled tab shows no field. Fails now.\n- **Area:** frontend-settings.\n- **Files:** `src/settings/settings.ts`, `src/settings/settings.test.ts`, `src/components/SettingsDialog.tsx`, `src/components/SettingsDialog.test.tsx`, `src/i18n/*.json`.\n- **Depends on:** ST2.",
+          "deps": [
+            "ST2"
+          ]
+        },
+        {
+          "id": "SR1",
+          "title": "The session is recorded when tabs, the active tab or the project change",
+          "body": "- **Source:** PRD F45; TDD 6.1; decision Q10.\n- **Current state:** nothing records tabs or the project; `initTabs` (`src/controller.ts:55-65`) always builds the sample tab.\n- **What to do:** `src/session.ts`: a `Session` shape (version, project `{root, entry}` or null, active path, tab paths in order), `saveSession()` through `storage(\"session\")` of ST1, called from a debounced `useApp.subscribe` started in `main.tsx`. Tabs without a path and trace tabs are not recorded; with only the clean sample nothing is stored. `resetApp` in `src/test-support.ts` clears it.\n- **Acceptance test:** `src/session.test.ts` (new): open two saved files, pin one, advance the debounce: the record lists both paths in order, the active one and the pin; with only the sample tab the key is absent; a trace tab is never recorded; two tests in a row do not see each other's record. Fails now.\n- **Area:** frontend-session.\n- **Files:** `src/session.ts` (new), `src/session.test.ts` (new), `src/main.tsx`, `src/test-support.ts`.\n- **Depends on:** ST1.",
+          "deps": [
+            "ST1"
+          ]
+        }
+      ]
+    },
+    "lane5": {
+      "name": "Steps 6-7 lane 5 theme, language and editor font",
+      "branch": "step67-lane5",
+      "stage": 1,
+      "gate": "G_UI",
+      "points": [
+        {
+          "id": "TH1",
+          "title": "Light, dark and system themes drive the CSS tokens",
+          "body": "- **Source:** PRD F41, N9; TDD 6.3; decision Q7.\n- **Current state:** dark tokens exist only inside `@media (prefers-color-scheme: dark)` (`src/index.css:40`); no `data-theme`.\n- **What to do:** token sets under `:root[data-theme=\"light\"]` and `:root[data-theme=\"dark\"]`; with no attribute (\"system\") the media query applies as today. `src/theme.ts`: `applyTheme(\"system\"|\"light\"|\"dark\")` sets or removes the attribute and `color-scheme`.\n- **Acceptance test:** `src/theme.test.ts` (new): `applyTheme(\"dark\")` sets `<html data-theme=\"dark\">` while `matchMedia` says light; `\"system\"` removes it. A contrast test reads the light and dark token values from `src/index.css` and checks ratio >= 4.5 for `--foreground`/`--background`, `--muted`/`--surface` and `--accent-fg`/`--accent` (N9); if a pair fails today the point fixes the token value. Fails now (no attribute rules, no `theme.ts`).\n- **Area:** frontend-theme.\n- **Files:** `src/index.css`, `src/theme.ts` (new), `src/theme.test.ts` (new).\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "TH2",
+          "title": "Monaco and the timeline follow the chosen theme, not only the system",
+          "body": "- **Source:** TDD 6.3; PRD F41.\n- **Current state:** three places read `matchMedia` directly: `src/editor/theme.ts:17`, `src/editor/Editor.tsx:91`, `src/timeline/Timeline.tsx:93`.\n- **What to do:** `isDark()` and `onThemeChange(cb)` in `src/theme.ts` (attribute first, then the media query; fires on `applyTheme` and on media changes); the three places use them.\n- **Acceptance test:** `src/editor/theme.test.ts`: after `applyTheme(\"dark\")` with `matchMedia` light, `applyMonacoTheme` selects `stepscope-dark`; `Timeline.test.tsx`: `applyTheme` triggers one redraw. Fails now.\n- **Area:** frontend-theme.\n- **Files:** `src/theme.ts`, `src/editor/theme.ts`, `src/editor/Editor.tsx`, `src/timeline/Timeline.tsx`, tests.\n- **Depends on:** TH1.",
+          "deps": [
+            "TH1"
+          ]
+        },
+        {
+          "id": "TH3",
+          "title": "The editor font size can change at run time",
+          "body": "- **Source:** PRD F41; decision Q2.\n- **Current state:** `src/editor/Editor.tsx:268` fixes `fontSize: 13` with `lineHeight: 20`.\n- **What to do:** `src/editor/font.ts` with `editorFontSize` state (default 13) and `setEditorFontSize(n)`; the editor mounts with it, `lineHeight = round(n * 1.54)`, and applies a change through `updateOptions`; the glyph-margin decorations (`src/index.css:92-110`) scale with the line height.\n- **Acceptance test:** `src/editor/Editor.test.tsx` (fake editor): after `setEditorFontSize(16)` the mount options have `fontSize: 16, lineHeight: 25`; a later `setEditorFontSize(18)` calls `updateOptions({fontSize: 18, lineHeight: 28})`. Fails now.\n- **Area:** frontend-editor.\n- **Files:** `src/editor/font.ts` (new), `src/editor/Editor.tsx`, `src/editor/Editor.test.tsx`, `src/index.css`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "LG1",
+          "title": "The UI language can change at run time",
+          "body": "- **Source:** PRD F40, criterion 8; integration#11; decision Q6.\n- **Current state:** `src/i18n/index.ts:6-13` fixes the language from `navigator.language` at load; `index.html:2` has `lang=\"en\"`.\n- **What to do:** `setLanguage(\"system\"|\"en\"|\"it\")` in `src/i18n/index.ts`: resolves \"system\" as today, calls `i18n.changeLanguage`, sets `document.documentElement.lang`. The initial language comes from an optional argument (lane 14 passes the saved value).\n- **Acceptance test:** `src/i18n/language.test.ts` (new; `i18n.test.ts` belongs to LG3 in this stage): on an it-IT system `setLanguage(\"en\")` makes `TopBar` show \"Run\" and `<html lang>` `en`; `setLanguage(\"system\")` goes back to \"Esegui\" and `it`. Fails now.\n- **Area:** frontend-i18n.\n- **Files:** `src/i18n/index.ts`, `src/i18n/language.test.ts` (new), `index.html`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "LG2",
+          "title": "Counts use the UI language everywhere",
+          "body": "- **Source:** step 4 recovery lane 2 candidate (locale of counts); \"Not in step 5\" (step 6).\n- **Current state:** `src/components/LimitBanner.tsx:12` and `src/components/GoToDialog.tsx:29` call `toLocaleString()` (host locale); `src/timeline/Timeline.tsx:82` uses `i18n.language`.\n- **What to do:** one `formatCount(n)` in `src/i18n/` using `i18n.language`, used by the three places.\n- **Acceptance test:** with the UI in Italian and the host locale en-US, `LimitBanner` for 1000 steps shows \"1.000\" and the GoTo label \"1.000\"; in English \"1,000\". Fails now.\n- **Area:** frontend-i18n.\n- **Files:** `src/i18n/format.ts` (new), `src/components/LimitBanner.tsx`, `src/components/GoToDialog.tsx`, `src/timeline/Timeline.tsx`, tests.\n- **Depends on:** none.",
+          "deps": []
+        }
+      ]
+    },
+    "lane6": {
+      "name": "Steps 6-7 lane 6 tracer storage",
+      "branch": "step67-lane6",
+      "stage": 1,
+      "gate": "G_RUST_PY",
+      "points": [
+        {
+          "id": "H1",
+          "title": "A stored console row has at most 16,384 characters",
+          "body": "- **Source:** tracer#13 (Step 8); Phase C note \"Console paging bounds rows, not their size\".\n- **Current state:** reproduced: three `print(\"x\" * 11 MiB)` store 3 rows, the largest 11,534,337 characters. `Store.add_output` appends to the last row of the same step and stream with `+=` (`tracer/stepscope_tracer/store.py:79-87`), so a row has any size and same-step writes recopy a growing string; `get_output` returns rows whole (`src-tauri/src/trace.rs:150-180`), 200 rows per Console page.\n- **What to do:** `ROW_CHARS = 16_384`: coalesce into the last row only while it stays within the bound; split a longer write into rows of the bound, in order, same step and stream. No schema or Rust change. Note in TDD 4.7 and `docs/ipc.md` that one step can have many rows of at most `ROW_CHARS`.\n- **Acceptance test:** `tracer/tests/test_stdio.py`: `print(\"x\" * (1 << 20))` and `print(\"é\" * 40000, end=\"\")`: every row has `len(text) <= 16384`, the concatenation per step equals the output, order kept; 10,000 `print(i, end=\"\")` in one step (through `map`) still coalesce: the step has about `total / 16384` rows, not 10,000. Fails now (one row of 1,048,577).\n- **Area:** tracer.\n- **Files:** `tracer/stepscope_tracer/store.py`, `tracer/tests/test_stdio.py`, `docs/TDD.md` 4.7, `docs/ipc.md`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "H2",
+          "title": "Rust assembles a traceback from stored segments",
+          "body": "- **Source:** tracer#14 (Step 8), reader side.\n- **Current state:** row k of an exception group stores the whole traceback text from frame k to the raise (`tracer/stepscope_tracer/tracer.py:625-626`); `get_traceback` returns the text of the last readable row of the group (`src-tauri/src/trace.rs:787-805`; this rule has no test); `get_exceptions` returns every traceback (`trace.rs:624-649`).\n- **What to do:** a row whose traceback starts with a segment marker (format chosen here and written in TDD 4.7) holds only the part new at that row; `get_traceback` (and `get_exceptions`) return the join of the group's segments up to that row; a row without the marker is read as today, so old traces still read. Keep the `[Previous line repeated N more times]` collapse and the chained-exception text identical.\n- **Acceptance test:** `src-tauri/tests/trace.rs`: a hand-built database with segment rows gives the joined text; a 40-level unwind traced by the current tracer gives byte-for-byte the text committed as a golden fixture (made from main), also for a caught-and-reraised group and an `ExceptionGroup`; `get_traceback` at a step between the origin and the last row returns the text up to that row. Fails now (segments are returned raw).\n- **Area:** rust.\n- **Files:** `src-tauri/src/trace.rs`, `src-tauri/tests/trace.rs`, `src-tauri/tests/fixtures/` (golden texts), `docs/TDD.md` 4.7.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "H3",
+          "title": "The tracer stores each traceback segment once",
+          "body": "- **Source:** tracer#14 (Step 8), writer side.\n- **Current state:** an 800-level mutual recursion ending in `ValueError` stores 803 rows with 23,612,963 characters of traceback (longest 67,439), a 26.1 MB database: quadratic in depth.\n- **What to do:** the first row of a group stores the full text as today; each later row stores only its new part with the H2 marker. Total stored text becomes linear in depth.\n- **Acceptance test:** `tracer/tests/test_exceptions.py`: the 800-level mutual recursion: `sum(length(traceback)) <= 3 * longest assembled length` (now about 350x); the assembled text of the last row (joined in the test as H2 does) equals the full text of the current tracer for the same program. The H2 golden tests stay green. Fails now.\n- **Area:** tracer.\n- **Files:** `tracer/stepscope_tracer/tracer.py`, `tracer/stepscope_tracer/store.py`, `tracer/tests/test_exceptions.py`.\n- **Depends on:** H2.",
+          "deps": [
+            "H2"
+          ]
+        },
+        {
+          "id": "H4",
+          "title": "A hidden object freed by a displayed container is released at once",
+          "body": "- **Source:** tracer#12 (Step 8); `docs/known-issues.md:7`; TDD 4.5.\n- **Current state:** reproduced: a `TemporaryDirectory` placed as item 151 of a displayed list (past the preview of 100), its name dropped, then `big.clear()`: native Python prints `exists: False`, the traced run `True`; the finalizer waits for the periodic sweep (`tracer/stepscope_tracer/encoder.py:605-632`). Only entries that left the display (`_forget_undisplayed`, `:600-621`) and the youngest 64 (`_recheck_young`, `:578-590`) are rechecked early.\n- **What to do:** when a displayed container re-encodes with a different length or cut part, put the retained entries it held beyond its preview (found with the bounded `_retained_below`, `:556-576`, within `DROP_WORK`) into `self.pending` for that step's `_free_unheld`. Per-step work stays bounded. known-issues: cleanup that matters must be explicit (`with`, `.close()`).\n- **Acceptance test:** `tracer/tests/test_encoder.py`: the program with a class whose `__del__` prints `gone`: `gone` is printed no later than one step after the line after `big.clear()`; the `TemporaryDirectory` variant prints `False`; the existing per-step work test (`test_encoder.py:98-134`) passes with 1,000 retained lists. Fails now (`gone` at the sweep or the end).\n- **Area:** tracer.\n- **Files:** `tracer/stepscope_tracer/encoder.py`, `tracer/tests/test_encoder.py`, `docs/known-issues.md`, `docs/TDD.md` 4.5.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "LT1",
+          "title": "Python lint passes on tracer, scripts and e2e",
+          "body": "- **Source:** `ruff.toml:1` (\"Lint rule set used by CI (TDD 7)\"); TDD 7.\n- **Current state:** `uvx --no-config ruff@0.13.3 check --config ruff.toml tracer scripts e2e` exits 1 with 15 E501 errors (`store.py:32`, `tracer.py:94,204,308,330,840`, tests and `scripts/gen_fixtures.py:9`; line numbers move after H1-H4).\n- **What to do:** wrap the long lines; no behavior or expectation change.\n- **Acceptance test:** the command above exits 0 (ruff pinned at 0.13.3, the version CI1 uses). Fails now (15 errors).\n- **Area:** tracer, scripts.\n- **Files:** the files ruff lists.\n- **Depends on:** none (last in the lane).",
+          "deps": []
+        }
+      ]
+    },
+    "lane7": {
+      "name": "Steps 6-7 lane 7 Rust pip and run end",
+      "branch": "step67-lane7",
+      "stage": 1,
+      "gate": "G_RUST_PY",
+      "points": [
+        {
+          "id": "T8",
+          "title": "pip, venv and ensurepip never import modules from the launch folder",
+          "body": "- **Source:** Sol verification of step 5, minor 2 (I1/K2/K3).\n- **Current state:** `src-tauri/src/packages.rs:98-103,143-155` and `src-tauri/src/pyenv.rs:252-258` run pip, venv and ensurepip with the app's working directory; a `pip.py` there corrupted the list, faked a successful install and let a venv without pip be marked ready.\n- **What to do:** run these processes with the isolated flag (`-I`) where it keeps them working, and a neutral working directory (the app data folder) in every case.\n- **Acceptance test:** `src-tauri/tests/packages.rs` and `tests/pyenv.rs`: with a `pip.py` that writes a marker file in the test process's working directory: repairing a venv without pip installs real pip (marker absent, `-m pip --version` works); `pip_list` returns JSON; an offline install of a missing package fails; the marker file is never created. Fails now (the local `pip.py` runs).\n- **Area:** rust.\n- **Files:** `src-tauri/src/packages.rs`, `src-tauri/src/pyenv.rs`, `src-tauri/tests/packages.rs`, `src-tauri/tests/pyenv.rs`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "T9",
+          "title": "pip cannot be redirected outside the Stepscope venv",
+          "body": "- **Source:** Sol verification of step 5, minor 3 (K3).\n- **Current state:** `src-tauri/src/packages.rs:143-151`: both `PIP_TARGET` and `[install] target` in `pip.conf` gave a successful install that did not land in the venv.\n- **What to do:** remove the inherited install-destination settings: unset `PIP_TARGET`, `PIP_PREFIX`, `PIP_ROOT`, `PIP_USER` and pass `--no-user`; set `PIP_CONFIG_FILE` to an empty file of the app so no `pip.conf` applies, then pass index and offline settings (`PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`, `PIP_NO_INDEX`, `PIP_FIND_LINKS`) through the environment as today.\n- **Acceptance test:** `src-tauri/tests/packages.rs`: install a hand-built wheel offline with `PIP_TARGET=<dir>` set, then with a `pip.conf` (`PIP_CONFIG_FILE`) holding `[install] target=<dir>`: `<dir>` stays empty and the Stepscope Python imports the package; `PIP_NO_INDEX` and `PIP_FIND_LINKS` still work. Fails now.\n- **Area:** rust.\n- **Files:** `src-tauri/src/packages.rs`, `src-tauri/tests/packages.rs`.\n- **Depends on:** T8.",
+          "deps": [
+            "T8"
+          ]
+        },
+        {
+          "id": "T18",
+          "title": "pip's temporary folders are removed after Cancel and on close",
+          "body": "- **Source:** Sol verification of step 5, minor 12.\n- **Current state:** `src-tauri/src/packages.rs:143-155`, `src-tauri/src/runner.rs:680-713`: cancelling an offline build left pip's install and build folders in the temp folder.\n- **What to do:** each install gets its own folder under the app data folder as `TMPDIR`/`TEMP`/`TMP`; it is removed after pip's process tree has exited, also on Cancel and at app close.\n- **Acceptance test:** `src-tauri/tests/packages.rs`: a slow offline build (a source package whose `setup.py` sleeps) cancelled: result `Cancelled` and the install folder is gone; the same with `Runner::shutdown` during the build. Fails now (folders stay).\n- **Area:** rust.\n- **Files:** `src-tauri/src/packages.rs`, `src-tauri/src/runner.rs`, `src-tauri/tests/packages.rs`.\n- **Depends on:** T8.",
+          "deps": [
+            "T8"
+          ]
+        },
+        {
+          "id": "H5",
+          "title": "The final count read in `Run::end` takes the read guard",
+          "body": "- **Source:** Phase C candidate \"Final count read ignores the read guard\" (Step 8 leftover).\n- **Current state:** `src-tauri/src/runner.rs:230-234` runs `trace::committed_steps` in `spawn_blocking` without `self.reads` (`query_with`, `:176-197`, and `retire`, `:308`, take it), so `retire` can delete the files while `end` still reads. Not reproduced (race).\n- **What to do:** take `self.reads.clone().read_owned().await` before the `spawn_blocking` and move the guard into it, as `query_with` does.\n- **Acceptance test:** `src-tauri/tests/runner.rs` with a test-only seam that holds `reads.write()`: start a short fake run, hold the write lock while the process ends: `done` is not emitted while the lock is held and is emitted after release. Fails now (`done` arrives under the lock).\n- **Area:** rust.\n- **Files:** `src-tauri/src/runner.rs`, `src-tauri/tests/runner.rs`.\n- **Depends on:** none.",
+          "deps": []
+        }
+      ]
+    },
+    "lane8": {
+      "name": "Steps 6-7 lane 8 updater core",
+      "branch": "step67-lane8",
+      "stage": 1,
+      "gate": "G_RUST_PY",
+      "points": [
+        {
+          "id": "UP1",
+          "title": "Rust finds a newer version in a manifest",
+          "body": "- **Source:** PRD F43, criterion 10; TDD 7 (`tauri-plugin-updater`); decision Q11.\n- **Current state:** no updater crate (`src-tauri/Cargo.toml:15-25`), not registered (`src-tauri/src/lib.rs:369-372`).\n- **What to do:**\n  - Add `tauri-plugin-updater = \"2.14\"` (resolves 2.14.1 with tauri 2.13.0) for desktop targets; register it in `run()`.\n  - New `src-tauri/src/update.rs`: `find_update(updater) -> Res<Option<UpdateInfo>>`, `UpdateInfo { version, notes, date, installable }`; `installable` is false when `tauri::utils::platform::bundle_type()` is Deb or Rpm (Q14). Production builds the updater with `app.updater()`, tests with `updater_builder().endpoints(..).pubkey(..)`.\n  - Add `plugins.updater` to `tauri.conf.json` with the endpoint `https://github.com/gabrielinthebackrow/stepscope/releases/latest/download/latest.json` and `pubkey`: the user's public key if A1 has arrived, else `\"\"`. The section is required: Tauri passes a missing plugin section as null (`tauri-2.13.0/src/plugin.rs:1011`) and the plugin's config requires `pubkey` (`tauri-plugin-updater-2.14.1/src/config.rs:169`), so without it the app, debug and E2E builds included, does not start. An empty key only fails signature checks; UP6 puts the real key.\n- **Acceptance test:** `src-tauri/tests/updater.rs` (new): a `TcpListener` thread serves `/latest.json` with version 1.0.1, the Linux keys and a signature made with a test-only key: `find_update` returns `Some(\"1.0.1\")`; a 204 reply returns `None`; a manifest with the current version returns `None`. Fails now (module missing).\n- **Area:** rust-updater.\n- **Files:** `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/src/lib.rs`, `src-tauri/src/update.rs` (new), `src-tauri/tests/updater.rs` (new), `src-tauri/tests/fixtures/updater/` (new, test-only key).\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "UP2",
+          "title": "A downloaded update is verified before it replaces the AppImage",
+          "body": "- **Source:** PRD criterion 10 (\"installato\"); TDD 7 (signed artifacts).\n- **Current state:** nothing.\n- **What to do:** commit a test-only minisign key pair (empty password, named `test-only`, never referenced by `tauri.conf.json`) and a signed plain `.AppImage` fixture with its `.sig` (the files `createUpdaterArtifacts: true` makes; `.AppImage.tar.gz` exists only with `\"v1Compatible\"`); `update.rs` downloads, verifies and installs to the executable path given by the caller (Linux path of the plugin).\n- **Acceptance test:** `src-tauri/tests/updater.rs` (Linux): `installs_a_signed_appimage_over_the_executable_path`: a scratch file holding `old` holds the payload after the install; `refuses_a_tampered_package`: served bytes differ from the signed ones: an error, and the file still holds `old`. Fails now.\n- **Area:** rust-updater.\n- **Files:** `src-tauri/src/update.rs`, `src-tauri/tests/updater.rs`, `src-tauri/tests/fixtures/updater/*`.\n- **Depends on:** UP1.",
+          "deps": [
+            "UP1"
+          ]
+        },
+        {
+          "id": "UP3",
+          "title": "An installed build checks once at start; `get_update_status` returns the result",
+          "body": "- **Source:** PRD F43, N10, N3; decisions Q11, Q12.\n- **Current state:** `src-tauri/src/lib.rs:252-266` (setup) only starts the env task.\n- **What to do:** in `setup`, when `should_check_at_start(cfg!(debug_assertions))` (false for debug builds, so dev and E2E never connect), spawn `find_update` and keep the result in managed state; errors are logged, never shown. New command `get_update_status` returns the cached `UpdateInfo` or null. IPC checklist (count 24 -> 25).\n- **Acceptance test:** `src-tauri/tests/updater.rs`: `should_check_at_start(true)` is false and `(false)` true; `get_update_status` through `call(&w, ...)` returns null before any check. `commands.contract.test.ts` lists the command. The count test fails until it is registered. Fails now.\n- **Area:** rust-updater, IPC.\n- **Files:** `src-tauri/src/lib.rs`, `src-tauri/src/update.rs`, `src-tauri/tests/updater.rs`, `src/trace/types.ts`, `docs/ipc.md`, `src/trace/mock.ts`, `src/test-support.ts`, `src/trace/commands.contract.test.ts`.\n- **Depends on:** UP1.",
+          "deps": [
+            "UP1"
+          ]
+        },
+        {
+          "id": "UP4",
+          "title": "`install_update` is refused while a run or an install is active",
+          "body": "- **Source:** step 5 Q9 (one thing at a time); TDD 5.3.\n- **Current state:** no install command; `Runner` has no public \"busy\" query (the check is inside `pip_install`, `src-tauri/src/runner.rs:661-676`).\n- **What to do:** add `Runner::busy()` (a run starting or live, or pip running) right after `cancel_start`; new command `install_update` checks it and rejects with the coded text (format of EC1: `{\"code\":..,\"params\":{..},\"message\":..}`, written inline here with a `//NOTE:` because EC1's helper is in a parallel lane) `run_active` or `install_running` before downloading; a failed download or signature check rejects with `update_failed {detail}`; otherwise UP2's download and install. IPC checklist (count 25 -> 26).\n- **Acceptance test:** `src-tauri/tests/updater.rs`: with a live run of `while True: time.sleep(0.05)` from the `Harness`, `install_update` rejects with code `run_active` and makes no request to the local server; with no run it reaches the server. Fails now.\n- **Area:** rust-updater, IPC.\n- **Files:** `src-tauri/src/update.rs`, `src-tauri/src/runner.rs` (one method), `src-tauri/src/lib.rs`, `src-tauri/tests/updater.rs`, `src/trace/types.ts`, `docs/ipc.md`, `src/trace/mock.ts`, `src/test-support.ts`, `src/trace/commands.contract.test.ts`.\n- **Depends on:** UP2.",
+          "deps": [
+            "UP2"
+          ]
+        },
+        {
+          "id": "UP6",
+          "title": "Release builds make signed update files and know the real public key",
+          "body": "- **Source:** PRD F43, criterion 10; TDD 7 (minisign key, `latest.json`); decision Q14 (TDD 7 sentence on deb and rpm).\n- **Current state:** no `createUpdaterArtifacts` (`src-tauri/tauri.conf.json:26-30`); `plugins.updater.pubkey` may be the `\"\"` placeholder of UP1.\n- **What to do:** `bundle.createUpdaterArtifacts: true`; `plugins.updater.endpoints` the GitHub `releases/latest/download/latest.json` address and `pubkey` the content the user sends (A1). Correct TDD 7's sentence: the plugin could install deb and rpm; the app shows the notice by choice (Q14). From this point a bundling `tauri build` needs `TAURI_SIGNING_PRIVATE_KEY` (Tauri CLI; the developer confirms with one local build); the gates do not bundle (`e2e/run.mjs:97` uses `--no-bundle`); the handoff's gate notes say how to bundle locally without the key (`--config '{\"bundle\":{\"createUpdaterArtifacts\":false}}'`).\n- **Acceptance test:** `scripts/config.test.ts`: `createUpdaterArtifacts === true`, one HTTPS endpoint, `pubkey` decodes from base64 to text starting `untrusted comment: minisign public key` and is not the test-only key of UP2. Fails now. GitHub evidence: RL7 (`.sig` next to the `-setup.exe`, the `.AppImage` and the `.app.tar.gz`, and the signatures in `latest.json`). Without A1, CONFLICT for this point only.\n- **Area:** release, updater.\n- **Files:** `src-tauri/tauri.conf.json`, `scripts/config.test.ts` (new), `docs/TDD.md` 7, `docs/handoff-regia.md` (gate notes).\n- **Depends on:** UP1; user action A1 (public key).",
+          "deps": [
+            "UP1"
+          ]
+        }
+      ]
+    },
+    "lane9": {
+      "name": "Steps 6-7 lane 9 frontend memory and panels",
+      "branch": "step67-lane9",
+      "stage": 1,
+      "gate": "G_UI",
+      "points": [
+        {
+          "id": "H8",
+          "title": "The state cache is bounded by an estimate of its bytes",
+          "body": "- **Source:** frontend#17 (Step 8), part 1.\n- **Current state:** `CACHE_SIZE = 2000` entries (`src/trace/states.ts:6-8`); `LruCache` (`src/trace/cache.ts`) has no weight. Reproduced in Node: 1,400 live objects, 2,000 steps with one change each: +31.8 MB retained with tiny objects (the review measured 99 MB with real ones).\n- **What to do:** `LruCache` takes an optional weight function and a maximum weight; `StateStore` weighs a snapshot by heap-index keys times a constant plus the size of the objects its batch brought; budget 64 MB of estimate; `CACHE_SIZE` stays the count cap. Steps within `PREFETCH` of the focus are never evicted (N2 for cached steps).\n- **Acceptance test:** `src/trace/states.test.ts`: a fake `fetchSteps` with 1,400 objects and 2,000 steps: after loading all, `stats().weight <= budget` and `size < 2000` (now size 2000, no weight); the steps around the cursor are still `peek`-able; an evicted step fetched again shows the same state. Fails now.\n- **Area:** frontend-trace.\n- **Files:** `src/trace/cache.ts`, `src/trace/states.ts`, `src/trace/states.test.ts`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "H9",
+          "title": "A step shares the heap index of the previous step",
+          "body": "- **Source:** frontend#17 (Step 8), part 2.\n- **Current state:** `src/trace/reconstruct.ts:37-44` copies the whole heap index per delta (`{ ...heap, ...d.hset }`, and again for `hdel`): O(objects) per step.\n- **What to do:** keep the `Heap` type for readers (`Viz.tsx`, `diff.ts`, `layout.ts`); store a step as a patch over a shared base with a full copy only every keyframe interval, materialized on read. A cached step still renders under 16 ms and `diff.ts` still receives two plain heaps.\n- **Acceptance test:** `scripts/heap-memory.test.ts` (vitest, runs in FE): the 1,400 x 2,000 case built through `reconstruct` keeps fewer than 12 MB measured with `process.memoryUsage().heapUsed` after `global.gc` (vitest run with `--expose-gc` for this file), and every step equals the full-copy result. Now 31.8 MB. Fails now.\n- **Area:** frontend-trace.\n- **Files:** `src/trace/reconstruct.ts`, `src/trace/reconstruct.test.ts`, `scripts/heap-memory.test.ts` (new), `vite.config.ts` (only if the gc flag needs a pool option).\n- **Depends on:** H8.",
+          "deps": [
+            "H8"
+          ]
+        },
+        {
+          "id": "T13",
+          "title": "A new prompt does not inherit the scroll of the previous one",
+          "body": "- **Source:** Sol verification of step 5, minor 7.\n- **Current state:** `src/panels/InputField.tsx:35-41,58-63,83-85`: in Chromium and WebKit the second queued menu opened already scrolled to the end.\n- **What to do:** reset the prompt area's `scrollTop` to 0 when the request identity changes, without remounting the field or moving the focus.\n- **Acceptance test:** `src/panels/InputField.test.tsx`: two identical prompts queued, the first scrolled down, the reply confirmed late: when the second shows, the prompt area has `scrollTop === 0` and the focused element is still the reply field. Fails now.\n- **Area:** frontend-console.\n- **Files:** `src/panels/InputField.tsx`, `src/panels/InputField.test.tsx`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "T17",
+          "title": "The call tree keeps unloaded calls as ranges, not one object each",
+          "body": "- **Source:** Sol verification of step 5, minor 11.\n- **Current state:** `src/panels/CallTree.tsx:24-42,57,67` creates a JS entry per child of a parent; with 500,000 sibling calls only 11 rows mount but the main thread works 56-105 ms per update.\n- **What to do:** keep the unloaded parts of a child list as ranges, resolve a row by its virtual index, and keep the key of a row (parent, position) stable when its page loads.\n- **Acceptance test:** `src/panels/CallTree.test.tsx`: a parent with 500,000 children (mocked `get_calls` pages): the number of JS child entries is the loaded pages times the page size plus the ranges (now 500,000); End then Enter reaches the exact last call (`call_id` of index 499,999) and jumps to its step. Fails now.\n- **Area:** frontend-panels.\n- **Files:** `src/panels/CallTree.tsx`, `src/panels/CallTree.test.tsx`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "H14",
+          "title": "A Problems refresh asks for the loaded rows in one request",
+          "body": "- **Source:** Step 4 recovery lane 5 minor (`get_problems` paging); \"Not in step 5\" (step 8).\n- **Current state:** `src/panels/Problems.tsx:48` sends one `get_problems` per loaded page of 200 (`PAGE`, `:13`) on every 500 ms refresh, each with its own `COUNT(*)`. Keyset paging is not needed (offset 199,900 took 84 ms on 200,000 groups).\n- **What to do:** one request `{offset: 0, limit: min(pages * PAGE, 10000)}` per refresh; the page grid for scrolling stays.\n- **Acceptance test:** `src/panels/Problems.test.tsx`: after loading 3 pages, a refresh sends exactly one `get_problems` (now 3) and the rows are the same. Fails now.\n- **Area:** frontend-panels.\n- **Files:** `src/panels/Problems.tsx`, `src/panels/Problems.test.tsx`.\n- **Depends on:** none.",
+          "deps": []
+        }
+      ]
+    },
+    "lane10": {
+      "name": "Steps 6-7 lane 10 bundle checks",
+      "branch": "step67-lane10",
+      "stage": 1,
+      "gate": "FE only",
+      "points": [
+        {
+          "id": "BS1",
+          "title": "check-bundle never waits forever on a subprocess",
+          "body": "- **Source:** integration#12 (\"bound subprocess waits\").\n- **Current state:** a fake `.AppImage` that runs `sleep 100` made `node scripts/check-bundle.mjs <dir>` hang past 20 s: no timeout at `scripts/check-bundle.mjs:38` (extract), `:96` (tracer run), `:123-127` (mount).\n- **What to do:** timeouts: 120 s for extraction, 30 s for the Python and tracer runs, 30 s for the mount (then kill the child); a timeout is a FAIL line naming the step.\n- **Acceptance test:** `scripts/check-bundle.test.ts`: a fake `.AppImage` script that sleeps 100 s (POSIX only, skipped on Windows), with the timeouts lowered through an option: `main()` settles to failure within the test timeout. Fails now (never settles).\n- **Area:** scripts.\n- **Files:** `scripts/check-bundle.mjs`, `scripts/check-bundle.test.ts`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "BS2",
+          "title": "The macOS update archive is not checked as an installer",
+          "body": "- **Source:** TDD 7 (check-bundle opens every installer); updater artifacts with `createUpdaterArtifacts: true` (UP6): `X.AppImage.sig`, `X-setup.exe.sig`, `Stepscope.app.tar.gz` and its `.sig`.\n- **Current state:** `main` keeps files whose suffix is in the budget table (`scripts/check-bundle.mjs:19`, `:148`), so `.sig` files are already skipped but `macos/Stepscope.app.tar.gz` matches `.tar.gz`; demonstrated (scout): such a bundle prints `FAIL ... missing the bundled Python`.\n- **What to do:** skip `.app.tar.gz` (the macOS update archive) as an installer.\n- **Acceptance test:** `scripts/check-bundle.test.ts`: a bundle with `macos/Stepscope.app.tar.gz` and its `.sig` only makes `main` report \"no installer found\"; adding `deb/x.deb` with `deb/x.deb.sig` checks only the deb. Fails now (FAIL on the archive).\n- **Area:** scripts.\n- **Files:** `scripts/check-bundle.mjs`, `scripts/check-bundle.test.ts`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "BS3",
+          "title": "check-bundle fails when an expected installer kind is missing",
+          "body": "- **Source:** integration#12 (\"feed the bundle checker the actual artifact paths\").\n- **Current state:** `main()` (`scripts/check-bundle.mjs:147`) checks whatever installers it finds; one `.deb` in a Linux bundle passes.\n- **What to do:** `main(bundle, repoDir, { expect })` and CLI `--expect appimage,deb,rpm`; a missing kind fails with its name.\n- **Acceptance test:** `scripts/check-bundle.test.ts`: a bundle with only `deb/` and `expect = [\"deb\",\"rpm\"]` fails naming rpm; with both present it passes. Fails now (no option; passes).\n- **Area:** scripts.\n- **Files:** `scripts/check-bundle.mjs`, `scripts/check-bundle.test.ts`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "BS4",
+          "title": "A script reports the highest glibc version an ELF tree needs",
+          "body": "- **Source:** integration#0 (AppImage needs GLIBC_2.44; loader check against the oldest supported glibc); PRD criterion 9.\n- **Current state:** no ELF check; check-bundle runs only the bundled Python (`scripts/check-bundle.mjs:101-116`).\n- **What to do:** `scripts/check-glibc.mjs <dir> [--max 2.35]`: `objdump -T` on each ELF file, highest `GLIBC_x.y` (skip `GLIBC_PRIVATE`); exit 1 printing file and version when above max. Export a `checkGlibc(dir, max)` function.\n- **Acceptance test:** `scripts/check-glibc.test.ts` (new): a copy of `/bin/sh` in a temp tree: with `max` one minor below its own highest version (read in the test) it fails; with that version it passes. Fails now (no script).\n- **Area:** scripts.\n- **Files:** `scripts/check-glibc.mjs` (new), `scripts/check-glibc.test.ts` (new).\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "BS5",
+          "title": "The AppImage check runs the glibc check",
+          "body": "- **Source:** integration#0 fix (\"loader check ... in addition to the size and Python checks\").\n- **Current state:** the AppImage branch of `checkContent` (`scripts/check-bundle.mjs:101`) extracts and runs Python only.\n- **What to do:** in that branch call `checkGlibc(squashfs-root, glibcMax)`; `main` takes `glibcMax` (default 2.35, the glibc of Ubuntu 22.04) and the CLI `--glibc-max`.\n- **Acceptance test:** `scripts/check-bundle.test.ts`: a fake AppImage tree holding a copy of `/bin/sh` and `glibcMax` one minor below its need: `main` fails with a glibc line. Fails now (passes).\n- **Area:** scripts.\n- **Files:** `scripts/check-bundle.mjs`, `scripts/check-bundle.test.ts`.\n- **Depends on:** BS4.",
+          "deps": [
+            "BS4"
+          ]
+        }
+      ]
+    },
+    "lane11": {
+      "name": "Steps 6-7 lane 11 E2E harness and release scripts",
+      "branch": "step67-lane11",
+      "stage": 1,
+      "gate": "G_E2E",
+      "points": [
+        {
+          "id": "EH1",
+          "title": "Each E2E spec starts with empty settings and session",
+          "body": "- **Source:** step 6 settings and session persistence (ST1, SR1-SR3, ST8) make specs depend on what the previous spec left; TDD 8.\n- **Current state:** `e2e/wdio.conf.mjs:43-55` gives the whole run one data folder (`XDG_DATA_HOME`, `XDG_CONFIG_HOME` under the scratch folder); every spec reuses its WebKit storage and app data, so a recorded session or a remembered interpreter of one spec would reach the next.\n- **What to do:** in a `beforeSession` hook, remove everything in the app's folders under the scratch data and config folders (WebKit storage and every store file, whatever names ST1 and SR1 choose) except `runtime/` and `env/` (the 110 MB Python copy is paid once per run). Note it in TDD 8.\n- **Acceptance test:** two new specs that run in order, `e2e/isolation-a.spec.mjs` sets `localStorage[\"stepscope.probe\"]` and writes a file `probe.json` (from the spec's Node side) into the app's config folder next to the store files; `e2e/isolation-b.spec.mjs` asserts both are gone and `env/` is still there. Fails now (both survive).\n- **Area:** e2e.\n- **Files:** `e2e/wdio.conf.mjs`, `e2e/isolation-a.spec.mjs` (new), `e2e/isolation-b.spec.mjs` (new), `docs/TDD.md` 8.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "EH2",
+          "title": "E2E runs in English whatever the host language",
+          "body": "- **Source:** step 4 lane 7 minor; LG1 adds a language setting.\n- **Current state:** the tauri-driver environment (`e2e/wdio.conf.mjs:46-54`) sets no `LANG`; the specs look for \"Run\" and \"Finished\".\n- **What to do:** an exported `driverEnv(base)` (in `e2e/env.mjs`, used by `wdio.conf.mjs`) that returns `base` with `LANG=C.UTF-8`, `LC_ALL=C.UTF-8`, `LANGUAGE=en`; TDD 8 note.\n- **Acceptance test:** `scripts/e2e-env.test.ts` (new): `driverEnv({LANG:\"it_IT.UTF-8\", LC_ALL:\"it_IT.UTF-8\", LANGUAGE:\"it\"})` returns the three English values and keeps the other keys; `wdio.conf.mjs` passes its result to tauri-driver (asserted by reading the config's exported `driverEnv` use). Fails now (no function; the host values reach the driver). A run with an Italian host locale is not possible here (no `it_IT` locale installed).\n- **Area:** e2e.\n- **Files:** `e2e/wdio.conf.mjs`, `e2e/env.mjs` (new), `scripts/e2e-env.test.ts` (new), `docs/TDD.md` 8.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "EH3",
+          "title": "The E2E launcher cleans its scratch folder on Ctrl+C",
+          "body": "- **Source:** plan X1 (SIGINT) and the step 7 leftover \"e2e scratch left on SIGINT\".\n- **Current state:** `e2e/run.mjs:87-88` removes the scratch folder (binary and resources, 100 MB or more) and `:68` releases the lock on `exit` only; Node runs no `exit` handler on SIGINT (verified).\n- **What to do:** `process.once(\"SIGINT\", () => process.exit(130))` and SIGTERM (143) near the top, so the `exit` handlers run.\n- **Acceptance test:** `scripts/e2e-run.test.ts` (new, POSIX only): with stub `npx` (sleeps) and `cargo` (prints a `target_directory`) on PATH and `TMPDIR` under a temp folder, start `node e2e/run.mjs`, wait for the `stepscope-e2e-*` folder, send SIGINT: no scratch folder and no `node_modules/.e2e-build.lock` remain. Fails now.\n- **Area:** e2e.\n- **Files:** `e2e/run.mjs`, `scripts/e2e-run.test.ts` (new).\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "RS1",
+          "title": "A release tag must match the app version",
+          "body": "- **Source:** TDD 7 (tags `v*`).\n- **Current state:** no check.\n- **What to do:** `scripts/check-version.mjs <tag> [root]`: reads the version of `package.json`, `package-lock.json` (root entries), `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` (the `stepscope` entry) and `src-tauri/tauri.conf.json`; exits 1 when they differ from each other or from the tag without `v`.\n- **Acceptance test:** `scripts/check-version.test.ts` (new) on temp fixture trees: all 1.0.0 with `v1.0.0` exits 0; `v1.0.1` exits 1; one file at 0.1.0 exits 1 naming it. Fails now (no script).\n- **Area:** scripts.\n- **Files:** `scripts/check-version.mjs` (new), `scripts/check-version.test.ts` (new).\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "RS2",
+          "title": "The bundled Python comes from one pinned release",
+          "body": "- **Source:** TDD 3 and 5.2 (python-build-standalone 3.13 `install_only_stripped`).\n- **Current state:** `scripts/fetch-python.mjs:91` reads `latest-release.json`, so every build may bundle a different Python; the checksum (`:92`) only guards the download.\n- **What to do:** a `PBS_RELEASE` constant (the release that main fetches today, read from the marker written at `:84`) used to build the URLs; bumped by hand per release (known-issues line).\n- **Acceptance test:** `scripts/fetch-python.test.ts`: the URL built for the pinned release contains the tag and not `latest-release`. Fails now.\n- **Area:** scripts.\n- **Files:** `scripts/fetch-python.mjs`, `scripts/fetch-python.test.ts`, `docs/known-issues.md`.\n- **Depends on:** none.",
+          "deps": []
+        }
+      ]
+    },
+    "lane12": {
+      "name": "Steps 6-7 lane 12 error codes and discovery",
+      "branch": "step67-lane12",
+      "stage": 1,
+      "gate": "G_RUST_PY",
+      "points": [
+        {
+          "id": "EC1",
+          "title": "Interpreter errors carry a code and parameters",
+          "body": "- **Source:** integration#11 (stable error codes); \"Not in step 5\" (translated interpreter errors); decision Q8.\n- **Current state:** `src-tauri/src/interpreters.rs:40-72` returns free English text (not found, not usable with the probe reason, unexpected output, too old, timed out), shown verbatim.\n- **What to do:** a helper `pub(crate) fn coded(code, params, message) -> String` in `src-tauri/src/interpreters.rs` (a new module would need `lib.rs`, which lane 8 owns in this stage; EC2 and EC3 import it from there; `//NOTE:` says so). It returns the JSON text `{\"code\":..,\"params\":{..},\"message\":\"..\"}`. Codes: `interpreter_not_found {path}`, `interpreter_unusable {path, detail}`, `interpreter_too_old {path, version, min}`, `interpreter_timeout {path}`. Rust tests that matched the text match `message`.\n- **Acceptance test:** `src-tauri/tests/interpreters.rs` (or the module tests): a missing path rejects with a JSON text whose `code` is `interpreter_not_found` and `params.path` the path; a fake `python` printing 3.8 gives `interpreter_too_old` with `version` \"3.8\" and `min` \"3.9\". Fails now (plain text).\n- **Area:** rust.\n- **Files:** `src-tauri/src/interpreters.rs`, `src-tauri/tests/interpreters.rs`, `docs/ipc.md`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "T16",
+          "title": "Relative PATH entries are searched for interpreters",
+          "body": "- **Source:** Sol verification of step 5, minor 10 (I6/Q4).\n- **Current state:** `src-tauri/src/interpreters.rs:147-154` skips a relative `PATH` entry that holds a working Python.\n- **What to do:** resolve a relative entry against the app's launch folder; return the absolute executable path without canonicalizing it (Q4 of step 5).\n- **Acceptance test:** Rust test: `PATH` contains a relative entry pointing at a real venv's `bin`: discovery returns that venv's executable as an absolute, non-canonicalized path. Fails now (not listed).\n- **Area:** rust.\n- **Files:** `src-tauri/src/interpreters.rs`, `src-tauri/tests/interpreters.rs`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "EC3",
+          "title": "Save and project-folder errors carry a code",
+          "body": "- **Source:** integration#11; decision Q8.\n- **Current state:** `src-tauri/src/atomic_write.rs:41,46` and `src-tauri/src/project.rs:28-36` return English text with the OS reason.\n- **What to do:** with the EC1 helper: `save_failed {path, detail}` (every user-facing failure of the atomic write) and `project_unreadable {path, detail}`; the OS text stays in `detail`.\n- **Acceptance test:** `src-tauri/tests/atomic_write.rs`: a write into a missing folder rejects with code `save_failed` and the path; a project listing of a missing folder rejects with `project_unreadable`. Fails now.\n- **Area:** rust.\n- **Files:** `src-tauri/src/atomic_write.rs`, `src-tauri/src/project.rs`, `src-tauri/tests/atomic_write.rs`, `src-tauri/tests/` (project test).\n- **Depends on:** EC1.",
+          "deps": [
+            "EC1"
+          ]
+        },
+        {
+          "id": "T5",
+          "title": "Interpreter probes run from the project root",
+          "body": "- **Source:** Sol verification of step 5, major 5 (I5/I6).\n- **Current state:** `src-tauri/src/interpreters.rs:46-50`, `src-tauri/src/runner.rs:829-833,959` (the probe call sites only; lane 7 edits `Run::end`, `pip_install`, `pip_cancel`): a pyenv-style shim with `.python-version` and a real CPython 3.12 works when the app starts in the project and is refused (or reported with a wrong version) when it starts elsewhere.\n- **What to do:** run the probes of Run and of discovery with the project root as working directory (else the active file's folder), without changing the executable path and with `-I` so no student module is imported.\n- **Acceptance test:** Rust test: a fake shim script that runs the Python named in `./.python-version` of its working directory; the app's working directory elsewhere: discovery reports 3.12, `start_run` with the shim finishes, and a `sitecustomize.py`/`encodings` trap in the project root is not imported. Fails now.\n- **Area:** rust.\n- **Files:** `src-tauri/src/interpreters.rs`, `src-tauri/src/runner.rs`, `src-tauri/tests/interpreters.rs`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "EC5",
+          "title": "The frontend turns a coded error into a sentence in the UI language",
+          "body": "- **Source:** integration#11; PRD criterion 8; decision Q8.\n- **Current state:** no frontend code reads coded errors; EC1 and EC3 start sending them.\n- **What to do:** `src/errors.ts` with `translateError(e)`: a JSON text with a known `code` gives `t(\"codes.<code>\", params)`; an unknown code gives its `message`; any other value is returned as text. Keys `codes.*` in both files for every code named in this plan: `interpreter_not_found`, `interpreter_unusable`, `interpreter_too_old`, `interpreter_timeout`, `save_failed`, `project_unreadable` (EC1, EC3), `package_spec_invalid` with its reasons (EC2), `run_active`, `install_running` (T2, UP4), `update_failed` (UP4), `env_failed` (EC4). LG4 wires it into the UI and adds the contract test.\n- **Acceptance test:** `src/errors.test.ts` (new): `interpreter_too_old` with `version` 3.8 and `min` 3.9 gives the Italian sentence containing 3.9 in Italian and the English one in English; an unknown code gives its message; a plain string and an `Error` give their text. Fails now (no module).\n- **Area:** frontend-i18n.\n- **Files:** `src/errors.ts` (new), `src/errors.test.ts` (new), `src/i18n/*.json` (`codes.*`).\n- **Depends on:** EC1.",
+          "deps": [
+            "EC1"
+          ]
+        }
+      ]
+    },
+    "lane13": {
+      "name": "Steps 6-7 lane 13 session restore, run options and notices",
+      "branch": "step67-lane13",
+      "stage": 2,
+      "gate": "G_UI",
+      "points": [
+        {
+          "id": "ST6",
+          "title": "Run sends the saved options and the file's arguments",
+          "body": "- **Source:** PRD F10, F11, F30, F32, F35; plan \"Limit not validated (C5)\".\n- **Current state:** `src/controller.ts:30` `PREVIEW = 100`; `:575-579` send `args: []`, the session `limit`, `primitives: \"inline\"`, `show_stdlib: false`.\n- **What to do:** `run()` sends `preview`, `primitives`, `show_stdlib` from the store, `args` = `splitArgs(settings.args[path])` of the file it runs, and a limit that is not a whole number >= 0 replaced by 10,000 (defence behind ST1). `PREVIEW` goes.\n- **Acceptance test:** `src/controller.test.tsx`: with `preview:5, primitives:\"heap\", showStdlib:true` and `args[\"/p/main.py\"] = 'a \"b c\"'`, running `/p/main.py` makes `start_run` receive `preview:5, primitives:\"heap\", show_stdlib:true, args:[\"a\",\"b c\"]`; another file gets `args: []`; `limit:-1`, `1.5` or `NaN` send 10,000. Fails now.\n- **Area:** frontend-controller.\n- **Files:** `src/controller.ts`, `src/controller.test.tsx`.\n- **Depends on:** ST3, ST4.",
+          "deps": [
+            "ST3",
+            "ST4"
+          ]
+        },
+        {
+          "id": "SR2",
+          "title": "Saved tabs reopen at start",
+          "body": "- **Source:** PRD F45; decision Q10.\n- **Current state:** `initTabs` (`src/controller.ts:55-65`) builds the sample tab; `load` (`:122-133`) calls `remember`, which reorders the recent files.\n- **What to do:** in `initTabs`, under Tauri and with a session record: open the recorded paths in order with the same read as `load` but without `remember`; activate the recorded active tab; skip a missing or unreadable file and show one banner with the count (`errors.sessionSkipped`); if no tab opens, the sample tab. No run starts. SR1's recording starts only after the restore finished, so the sample state at start never overwrites the record. A file outside `$HOME` reopens only if the fs scope allows it (`src-tauri/capabilities/default.json` reads `$HOME/**` plus dialog picks of the same launch): such tabs are skipped at every start; a known-issues line says so.\n- **Acceptance test:** `src/controller.test.tsx`: a record with 3 paths, one missing: 2 tabs in order, the recorded active tab selected, `recent` unchanged, one banner naming 1 skipped file, `start_run` not called, `run` null; restart round trip: start with a record, let the restore and the debounce finish, start again: the same tabs come back and the stored record is unchanged (before the restore it is never replaced by the sample state). Fails now (one sample tab, and the record is removed).\n- **Area:** frontend-session.\n- **Files:** `src/controller.ts`, `src/session.ts`, `src/controller.test.tsx`, `src/i18n/*.json`, `docs/known-issues.md`.\n- **Depends on:** SR1, EH1.",
+          "deps": [
+            "SR1",
+            "EH1"
+          ]
+        },
+        {
+          "id": "SR3",
+          "title": "The project folder and the pinned entry come back at start",
+          "body": "- **Source:** PRD F45; step 5 Q16; decision Q10.\n- **Current state:** `project` is set only by `openFolder` (`src/controller.ts:157-170`).\n- **What to do:** at restore, call `list_project_files` for the recorded root; on success set `project` (no dialog) and the entry when its file still exists, else entry null; on failure no project, counted in the SR2 banner.\n- **Acceptance test:** `src/controller.test.tsx`: a record with root `/p` and entry `/p/main.py`: the store has both and `list_project_files` was called once; root rejected: no project and the banner counts it; entry missing: project kept, `entry === null`. Fails now.\n- **Area:** frontend-session.\n- **Files:** `src/controller.ts`, `src/session.ts`, `src/controller.test.tsx`.\n- **Depends on:** SR1, EH1.",
+          "deps": [
+            "SR1",
+            "EH1"
+          ]
+        },
+        {
+          "id": "LG4",
+          "title": "Coded errors are shown in the UI language",
+          "body": "- **Source:** integration#11; PRD criterion 8; decision Q8.\n- **Current state:** `report()` (`src/controller.ts:32-34`) and the `error` event (`:455-456`) store the raw text; `src/panels/Packages.tsx:39,56,58` shows rejections raw. EC5 gives `translateError` and the `codes.*` keys.\n- **What to do:** `report()`, the `error` event and the Packages rejections go through `translateError`. A contract test reads every code passed to the Rust helper and to the inline coded texts (`coded(\"<code>\"` and `\"code\":\"<code>\"` in `src-tauri/src/*.rs`) and requires `codes.<code>` in both languages. `docs/ipc.md` documents the coded rejection format.\n- **Acceptance test:** `src/controller.test.tsx`: a rejected `start_run` with `{\"code\":\"interpreter_too_old\",\"params\":{\"path\":\"/x\",\"version\":\"3.8\",\"min\":\"3.9\"},..}` shows the Italian sentence in Italian and the English one in English; a rejected `pip_install` with `install_running` in Packages likewise; a plain string still shows verbatim. `src/errors.contract.test.ts` (new): removing `codes.run_active` from `it.json` fails it. Fails now (the JSON text is shown; no contract test).\n- **Area:** frontend-i18n.\n- **Files:** `src/controller.ts`, `src/panels/Packages.tsx`, `src/controller.test.tsx`, `src/errors.contract.test.ts` (new), `docs/ipc.md`.\n- **Depends on:** EC5.",
+          "deps": [
+            "EC5"
+          ]
+        },
+        {
+          "id": "LG5",
+          "title": "Timeline notices: F8 with no breakpoints, true texts during a live run",
+          "body": "- **Source:** step 4 lane 4 minors and Q16 (E4 notice); \"Not in step 5\" (step 6).\n- **Current state:** `jumpBreakpoint` returns silently without breakpoints (`src/controller.ts:799-801`); \"No caller to step out to\" and \"No next breakpoint hit\" show during a live run where the target is only not traced yet; `notice` is a plain string (`src/store.ts:102`) rendered with `t(notice)`, and the `role=\"status\"` node mounts already holding its text (`src/timeline/Timeline.tsx:135-142`); the comment at `Timeline.tsx:133` (\"at least the old 7 rem\") is stale.\n- **What to do:** type `notice` as a union of its keys; keep the status node mounted and empty; `timeline.notice.noBreakpoints` for F8/Shift+F8 with none set; during a live run use `timeline.notice.notYet` instead of the two false texts; fix the comment.\n- **Acceptance test:** `src/controller.test.tsx`: F8 with no breakpoints sets `noBreakpoints`; step out in a live run with no traced caller sets `notYet`, not `stepOut`; `Timeline.test.tsx`: the status node exists before any notice. A mistyped key fails `tsc`. Fails now.\n- **Area:** frontend-timeline.\n- **Files:** `src/store.ts`, `src/controller.ts`, `src/timeline/Timeline.tsx`, tests, `src/i18n/*.json` (`timeline.notice.*`).\n- **Depends on:** none.",
+          "deps": []
+        }
+      ]
+    },
+    "lane14": {
+      "name": "Steps 6-7 lane 14 settings: appearance, shortcuts, interpreter",
+      "branch": "step67-lane14",
+      "stage": 2,
+      "gate": "G_UI",
+      "points": [
+        {
+          "id": "AP1",
+          "title": "Language setting",
+          "body": "- **Source:** PRD F40; decision Q6.\n- **Current state:** LG1 gives `setLanguage`; nothing lets the user pick or keeps the choice.\n- **What to do:** an Appearance section with Language (System, English, Italiano); Save applies it at once with `setLanguage` and stores it; `main.tsx` applies the saved language before the first render.\n- **Acceptance test:** `SettingsDialog.test.tsx`: choose Italiano and Save: the Run button reads \"Esegui\" without reload and `set(\"language\",\"it\")` ran; a load with `language:\"en\"` on an it-IT system renders \"Run\". Fails now.\n- **Area:** frontend-settings.\n- **Files:** `src/components/SettingsDialog.tsx`, `src/components/SettingsDialog.test.tsx`, `src/main.tsx`, `src/i18n/*.json`.\n- **Depends on:** LG1, ST2.",
+          "deps": [
+            "LG1",
+            "ST2"
+          ]
+        },
+        {
+          "id": "AP2",
+          "title": "Theme and editor font size settings",
+          "body": "- **Source:** PRD F41; decisions Q2, Q7.\n- **Current state:** TH1 and TH3 give `applyTheme` and `setEditorFontSize`; no controls.\n- **What to do:** Theme (System, Light, Dark) and Editor font size (10-24) in Appearance; Save applies and stores them; `main.tsx` applies the saved theme before the first render (no flash).\n- **Acceptance test:** `SettingsDialog.test.tsx`: choose Dark and Save: `<html data-theme=\"dark\">`; font 16 and Save: `setEditorFontSize(16)` ran; 30 disables Save. A load with `theme:\"dark\"` sets the attribute before `createRoot` renders. Fails now.\n- **Area:** frontend-settings.\n- **Files:** `src/components/SettingsDialog.tsx`, `src/components/SettingsDialog.test.tsx`, `src/main.tsx`, `src/i18n/*.json`.\n- **Depends on:** TH1, TH3, ST2.",
+          "deps": [
+            "TH1",
+            "TH3",
+            "ST2"
+          ]
+        },
+        {
+          "id": "ST7",
+          "title": "The shortcuts list in the settings dialog",
+          "body": "- **Source:** PRD F44; TDD 6.4; decision Q4.\n- **Current state:** `src/shortcuts.ts` has the actions (`ShortcutAction`, `:4`) but no labels or key text; the list is shown nowhere.\n- **What to do:** a `SHORTCUTS` table in `shortcuts.ts` (action, label key, key text) with one row for every `ShortcutAction`; the Shortcuts section renders it read-only.\n- **Acceptance test:** `src/shortcuts.test.ts`: every `ShortcutAction` (exported list) has a row; `SettingsDialog.test.tsx`: the list shows every row, including \"Alt+→\" for step over and \"F8\". Fails now.\n- **Area:** frontend-settings.\n- **Files:** `src/shortcuts.ts`, `src/shortcuts.test.ts`, `src/components/SettingsDialog.tsx`, `src/components/SettingsDialog.test.tsx`, `src/i18n/*.json`.\n- **Depends on:** ST2.",
+          "deps": [
+            "ST2"
+          ]
+        },
+        {
+          "id": "ST8",
+          "title": "The interpreter choice is remembered across restarts",
+          "body": "- **Source:** step 5 Q2 (\"session only until F42\"); PRD F14, F42; decision Q3.\n- **Current state:** `store.interpreter` (`src/store.ts:107`) is set by `InterpreterSelect` and `InterpreterDialog` and lost at exit.\n- **What to do:** save `interpreter` when it changes, load it at start (ST1); no detection at start (step 5 Q3). The selector shows a loaded custom path as the custom entry; the dialog shows the current interpreter read-only in the Run section.\n- **Acceptance test:** choosing a custom path calls `set(\"interpreter\", path)`; a start with `{interpreter:\"/x/python\"}` has `useApp.interpreter === \"/x/python\"`, the select shows it, and `list_interpreters` is not called; choosing Stepscope stores null. Fails now.\n- **Area:** frontend-settings.\n- **Files:** `src/components/InterpreterSelect.tsx`, `src/components/InterpreterDialog.tsx`, `src/settings/settings.ts`, `src/components/SettingsDialog.tsx`, tests.\n- **Depends on:** ST1, EH1.",
+          "deps": [
+            "ST1",
+            "EH1"
+          ]
+        },
+        {
+          "id": "T12",
+          "title": "The last custom interpreter path is kept when another one is chosen",
+          "body": "- **Source:** Sol verification of step 5, minor 6 (U2/Q3).\n- **Current state:** `src/components/InterpreterSelect.tsx:19-23,40`, `InterpreterDialog.tsx:13-21`: switching to Stepscope lost a custom path not found by detection.\n- **What to do:** keep the custom path apart from the active choice (`customInterpreter`, saved with ST1's settings), listed once (not twice when detection also finds it); cancelling a replacement leaves it.\n- **Acceptance test:** `InterpreterSelect.test.tsx`: choose custom `/x/python`, switch to Stepscope, then to a detected one, then back to the custom entry: Run receives `/x/python`; cancelling the custom dialog keeps it; a detected path equal to it is listed once. Fails now.\n- **Area:** frontend-settings.\n- **Files:** `src/components/InterpreterSelect.tsx`, `src/components/InterpreterDialog.tsx`, `src/interpreters.ts`, tests.\n- **Depends on:** ST8.",
+          "deps": [
+            "ST8"
+          ]
+        }
+      ]
+    },
+    "lane15": {
+      "name": "Steps 6-7 lane 15 top bar and update dialog",
+      "branch": "step67-lane15",
+      "stage": 2,
+      "gate": "G_E2E",
+      "points": [
+        {
+          "id": "T10",
+          "title": "Save and Recent stay visible at 1000x640",
+          "body": "- **Source:** Sol verification of step 5, minor 4.\n- **Current state:** `src/components/TopBar.tsx:70-121,135`: at 1000x640 with three tabs and an exception badge, Save was cut and Recent hidden.\n- **What to do:** only the tab strip scrolls (min-width 0, overflow-x auto); the file commands keep their size.\n- **Acceptance test:** `e2e/topbar.spec.mjs` (new): window 1000x640, three tabs open, a run with an uncaught exception: the Save and Recent buttons are displayed and clickable (WebDriver `isClickable`) without scrolling the bar. Fails now.\n- **Area:** frontend-shell.\n- **Files:** `src/components/TopBar.tsx`, `e2e/topbar.spec.mjs` (new), `docs/manual-checks.md` (its section, see DOC3).\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "CA1",
+          "title": "\"Preparing environment\" while Run waits for the venv",
+          "body": "- **Source:** \"Not in step 5\" (step 6).\n- **Current state:** while `starting` is set and no run exists the badge shows nothing (`src/components/TopBar.tsx:59`, `:123-133`); the first Run copies about 110 MB.\n- **What to do:** badge `status.preparing` in that state.\n- **Acceptance test:** `src/App.test.tsx`: with `start_run` held on a deferred promise, the badge reads \"Preparing environment\" (and the Italian text in Italian); after it resolves the badge is gone. Fails now.\n- **Area:** frontend-shell.\n- **Files:** `src/components/TopBar.tsx`, `src/App.test.tsx`, `src/i18n/*.json`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "CA4a",
+          "title": "The Run tooltip names the file that will run",
+          "body": "- **Source:** step 4 Q12 (decided, not built).\n- **Current state:** `src/components/TopBar.tsx:136`: `${t(\"top.run\")} (Ctrl+Enter)`.\n- **What to do:** the title names the pinned entry, else the active tab (`top.runFile`).\n- **Acceptance test:** `src/App.test.tsx`: with `a.py` active the Run title contains \"a.py\"; after pinning `main.py` it contains \"main.py\". Fails now.\n- **Area:** frontend-shell.\n- **Files:** `src/components/TopBar.tsx`, `src/App.test.tsx`, `src/i18n/*.json`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "UP7",
+          "title": "Update badge and dialog: version, notes, install and restart, Later",
+          "body": "- **Source:** PRD F43, criterion 10; TDD 7; decisions Q11, Q12.\n- **Current state:** no update UI; the top bar has the settings button only (`src/components/TopBar.tsx:144`).\n- **What to do:** `src/update.ts` calls `get_update_status` once; when an update is known the top bar shows a badge; the badge renders `UpdateDialog` (on `Modal`, mounted from the top bar, so `App.tsx` is not touched): version, notes, \"Install and restart\" (calls `install_update`, shows progress, then the error through `translateError` of EC5) and \"Later\". Keys `update.*`.\n- **Acceptance test:** `src/components/UpdateDialog.test.tsx` (new): status 1.0.1 shows the badge; the dialog shows \"1.0.1\" and the notes; Later closes it without a call; Install calls `install_update` once; a rejected install with `update_failed` shows the translated text; a rejected status call shows no badge and no error. Fails now.\n- **Area:** frontend-updater.\n- **Files:** `src/update.ts` (new), `src/components/UpdateDialog.tsx` (new), `src/components/UpdateDialog.test.tsx` (new), `src/components/TopBar.tsx`, `src/i18n/*.json` (`update.*`).\n- **Depends on:** UP3, UP4, EC5.",
+          "deps": [
+            "UP3",
+            "UP4",
+            "EC5"
+          ]
+        },
+        {
+          "id": "UP8",
+          "title": "Install waits for saved files; deb and rpm get the release address",
+          "body": "- **Source:** decisions Q13, Q14; TDD 7 (deb and rpm: notice with the link).\n- **Current state:** UP7's dialog always offers Install.\n- **What to do:** while a tab is dirty, Install is disabled with `update.saveFirst`; when `installable` is false, the dialog shows the release page address with a Copy button instead of Install.\n- **Acceptance test:** `src/components/UpdateDialog.test.tsx`: a dirty tab disables Install and shows the hint, saving enables it; `installable:false` shows the address, Copy writes it to the clipboard (mocked), and there is no Install button. Fails now.\n- **Area:** frontend-updater.\n- **Files:** `src/components/UpdateDialog.tsx`, `src/components/UpdateDialog.test.tsx`, `src/i18n/*.json` (`update.*`).\n- **Depends on:** UP7.",
+          "deps": [
+            "UP7"
+          ]
+        }
+      ]
+    },
+    "lane16": {
+      "name": "Steps 6-7 lane 16 console, Problems, sidebar and banner layout",
+      "branch": "step67-lane16",
+      "stage": 2,
+      "gate": "G_E2E",
+      "points": [
+        {
+          "id": "T6",
+          "title": "A long prompt can be read with the keyboard in WebKit",
+          "body": "- **Source:** Sol verification of step 5, major 6 (S7).\n- **Current state:** `src/panels/InputField.tsx:58-63` (prompt area `max-h-28`, no `tabIndex`): in WebKit at 1000x640 with the panel at its minimum, Shift+Tab skipped the prompt and PageDown left its scroll at 0.\n- **What to do:** when the prompt overflows, the prompt area gets `tabIndex=0`, `role=\"region\"` and an accessible name (`console.prompt`); the reply field keeps the initial focus.\n- **Acceptance test:** `e2e/prompt-keyboard.spec.mjs` (new, real WebKitGTK): window 1000x640, divider dragged to its minimum, a program asks `input()` with a 30-line menu: from the reply field Shift+Tab focuses the prompt, PageDown until the last option is in view (its rect inside the prompt's rect), Tab back to the field, type and Enter: the program receives the value. Fails now (Shift+Tab skips the prompt).\n- **Area:** frontend-console.\n- **Files:** `src/panels/InputField.tsx`, `e2e/prompt-keyboard.spec.mjs` (new), `src/i18n/*.json` (`console.prompt`), `docs/manual-checks.md` (its section, see DOC3).\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "CA7",
+          "title": "A multi-line prompt leaves room for the console",
+          "body": "- **Source:** step 5 lane 4 minor (S7): the console shrinks to about 16 px at the default panel height.\n- **Current state:** the prompt area is capped at `max-h-28` (`src/panels/InputField.tsx:60`) whatever the panel height.\n- **What to do:** cap it at 40% of the bottom panel instead of a fixed height.\n- **Acceptance test:** `e2e/prompt-keyboard.spec.mjs`: at 1000x640 with the default panel height and a 6-line prompt, the console output area is at least 3 lines tall (60 px). Fails now (about 16 px).\n- **Area:** frontend-console.\n- **Files:** `src/panels/InputField.tsx`, `e2e/prompt-keyboard.spec.mjs`.\n- **Depends on:** T6.",
+          "deps": [
+            "T6"
+          ]
+        },
+        {
+          "id": "T14",
+          "title": "The first traceback line of the selected problem is readable at the minimum height",
+          "body": "- **Source:** Sol verification of step 5, minor 8 (S9).\n- **Current state:** `src/panels/Problems.tsx:148-163`: at the minimum height with 1,200 groups, 6.2 px of a 20 px traceback line showed.\n- **What to do:** put Copy beside the traceback (not above it) and reserve at least one full line for the traceback text.\n- **Acceptance test:** `e2e/problems-layout.spec.mjs` (new): a program with 1,200 distinct uncaught-in-thread problems (or caught groups), divider at its minimum, select one: the first traceback line's rect is fully inside the detail area and Copy is visible, with the list not scrolled and no extra `get_problems` page requested. Fails now.\n- **Area:** frontend-panels.\n- **Files:** `src/panels/Problems.tsx`, `e2e/problems-layout.spec.mjs` (new), `docs/manual-checks.md` (its section, see DOC3).\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "CA3",
+          "title": "The sidebar lists a file saved into the project",
+          "body": "- **Source:** \"Not in step 5\" (step 6), F3 candidate.\n- **Current state:** `src/components/FileTree.tsx:38-40` reloads the listing only when `root` changes; `saveTab` (`src/controller.ts:241`) does not refresh it.\n- **What to do:** `FileTree` reloads the listing (`loadProjectFiles(root)`) when an open tab's path is inside the root and not in the listing.\n- **Acceptance test:** `src/components/FileTree.test.tsx` (new; `App.test.tsx` belongs to lane 15 in this stage): with project `/p` open, Save As of a new tab to `/p/new.py`: `list_project_files` is called again and the sidebar shows `new.py`; a save outside `/p` causes no call. Fails now.\n- **Area:** frontend-sidebar.\n- **Files:** `src/components/FileTree.tsx`, `src/components/FileTree.test.tsx` (new).\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "T11",
+          "title": "The reason a Python is refused is readable",
+          "body": "- **Source:** Sol verification of step 5, minor 5 (Q5).\n- **Current state:** `src/App.tsx:102-104`: at 1000x640 the banner for Python 3.8 showed only the start of the path, not the 3.9 minimum.\n- **What to do:** the banner wraps long paths (`break-words`/`overflow-wrap:anywhere`) and scrolls vertically past a few lines.\n- **Acceptance test:** `e2e/banner.spec.mjs` (new): choose a custom interpreter with a 200-character path that does not exist, Run: the whole banner text is displayed (its `scrollWidth <= clientWidth`, the path's last segment visible). Fails now.\n- **Area:** frontend-shell.\n- **Files:** `src/App.tsx`, `e2e/banner.spec.mjs` (new), `docs/manual-checks.md` (its section, see DOC3).\n- **Depends on:** none.",
+          "deps": []
+        }
+      ]
+    },
+    "lane17": {
+      "name": "Steps 6-7 lane 17 editor clicks, first view, README and changelog",
+      "branch": "step67-lane17",
+      "stage": 2,
+      "gate": "G_UI",
+      "points": [
+        {
+          "id": "H10",
+          "title": "A press released outside the editor does not jump later",
+          "body": "- **Source:** Step 4 fix lane minor (E5, stale `pressed`); \"Not in step 5\" (step 8).\n- **Current state:** `pressed` is set at `src/editor/Editor.tsx:322` and cleared only by the next mouse-down or mouse-up inside the editor (`:310-313`, `:326-328`); a press released outside Monaco leaves it set, and the next mouse-up Monaco sees jumps to the old line.\n- **What to do:** clear `pressed` on the editor's mouse-leave and on a window `pointerup` and `blur` (listeners removed on dispose).\n- **Acceptance test:** `src/editor/Editor.test.tsx` (fake editor): mouse-down on line 5 during a run, mouse-leave, then a mouse-up on line 9 with an empty selection: `find_step` is not called. Fails now (asks for line 5).\n- **Area:** frontend-editor.\n- **Files:** `src/editor/Editor.tsx`, `src/editor/Editor.test.tsx`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "H11",
+          "title": "Right and middle clicks do not jump",
+          "body": "- **Source:** Step 4 fix lane candidate (E5).\n- **Current state:** `onMouseDown`/`onMouseUp` (`src/editor/Editor.tsx:310-330`) ignore the button.\n- **What to do:** set `pressed` only for `e.event.leftButton`; ignore the mouse-up of another button.\n- **Acceptance test:** `src/editor/Editor.test.tsx`: right and middle clicks (`rightButton`/`middleButton` true) call no `find_step`; a left click still jumps. Fails now.\n- **Area:** frontend-editor.\n- **Files:** `src/editor/Editor.tsx`, `src/editor/Editor.test.tsx`.\n- **Depends on:** H10.",
+          "deps": [
+            "H10"
+          ]
+        },
+        {
+          "id": "H16",
+          "title": "The first view of a run is readable",
+          "body": "- **Source:** Step 8 \"Fit readability\"; decision Q19.\n- **Current state:** the automatic fit on the first state of a run (`src/viz/Viz.tsx:220-225`) uses the whole-heap rule of the button (`clampZoom(min(1, vw/w, vh/h))`, `:212-218`): the 621 grid opens at 8%.\n- **What to do:** the first state of a run opens at `max(fit, 30%)` anchored top left; the Fit button is unchanged; positions do not change (F34).\n- **Acceptance test:** browser-check, new section: the 621 grid opens at 30% with the first frame in view, and Fit then gives about 8%; a small heap opens at its fit. Fails now (opens at 8%).\n- **Area:** frontend-viz.\n- **Files:** `src/viz/Viz.tsx`, `scripts/browser-check.mjs`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "DOC1",
+          "title": "README explains download, install and updates for unsigned builds",
+          "body": "- **Source:** PRD section 9 (SmartScreen, macOS), N10; TDD 10 step 7; integration#12; decisions Q11, Q14, Q15.\n- **Current state:** `README.md:1-7`: name, status, license.\n- **What to do:** English sections: Download (file per platform: NSIS `.exe`, DMG for Apple Silicon and Intel, AppImage, deb, rpm); Windows (SmartScreen: \"More info\", then \"Run anyway\"); macOS (first open blocked: System Settings > Privacy & Security > \"Open Anyway\"; ad hoc signed, not notarized); Linux AppImage (FUSE 2: `libfuse2t64` on Ubuntu 24.04, or `--appimage-extract-and-run`), deb (`sudo apt install ./file.deb`) and rpm (`sudo dnf install ./file.rpm`), which are not updated by the app; Updates (checked once per start, the only automatic connection, no telemetry); Python not needed.\n- **Acceptance test:** `scripts/readme.test.ts` (new): README contains \"Run anyway\", \"Open Anyway\", \"libfuse2t64\", \"--appimage-extract-and-run\", \"apt install\", \"dnf install\", \"telemetry\". Fails now.\n- **Area:** docs.\n- **Files:** `README.md`, `scripts/readme.test.ts` (new).\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "DOC2",
+          "title": "CHANGELOG.md has the 1.0.0 section",
+          "body": "- **Source:** decision Q15 (release notes from the changelog); the update dialog shows these notes (UP7).\n- **Current state:** no changelog.\n- **What to do:** `CHANGELOG.md` (Keep a Changelog style) with `## 1.0.0` listing the PRD features in English.\n- **Acceptance test:** `scripts/readme.test.ts`: `CHANGELOG.md` has a `## 1.0.0` heading followed by at least one bullet. Fails now.\n- **Area:** docs.\n- **Files:** `CHANGELOG.md` (new), `scripts/readme.test.ts`.\n- **Depends on:** none.",
+          "deps": []
+        }
+      ]
+    },
+    "lane18": {
+      "name": "Steps 6-7 lane 18 Rust env, pip gating and env errors",
+      "branch": "step67-lane18",
+      "stage": 2,
+      "gate": "G_RUST_PY",
+      "points": [
+        {
+          "id": "T7",
+          "title": "Closing during the venv bootstrap ends it before the lock is released",
+          "body": "- **Source:** Sol verification of step 5, minor 1 (I3).\n- **Current state:** `src-tauri/src/pyenv.rs:96-106,223-256`, `src-tauri/src/runner.rs:767-781`: reopening at once after closing during the bootstrap showed two venv/ensurepip trees on the same env.\n- **What to do:** at shutdown, block new preparations, then wait for (or kill and reap) the bootstrap processes before `env.lock` is released.\n- **Acceptance test:** `src-tauri/tests/pyenv.rs`: a held bootstrap (a fake Python whose `-m venv` waits on a file) in Runner A, `shutdown` A while it waits, then Runner B's `ensure_env`: B does not start writing until A's process has exited (B's first write is after A's process exit time). Fails now.\n- **Area:** rust.\n- **Files:** `src-tauri/src/pyenv.rs`, `src-tauri/src/runner.rs`, `src-tauri/tests/pyenv.rs`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "T2",
+          "title": "Two app instances cannot run pip and a Stepscope run on one venv at once",
+          "body": "- **Source:** Sol verification of step 5, major 2 (K3/Q9).\n- **Current state:** `src-tauri/src/runner.rs:661-676,800-806`, `src-tauri/src/pyenv.rs:207-211`: two real instances on one data folder allowed Run during pip and pip during Run; two Runner processes allowed two installs at once.\n- **What to do:** a per-env use lock file, separate from `env.lock`: shared from the start to the exit of a run that uses the Stepscope Python, exclusive from the start of pip to its exit and cleanup. A conflict is refused at once (no waiting) with the coded errors `run_active` and `install_running` (EC1 helper). A run with a user interpreter takes no lock.\n- **Acceptance test:** `src-tauri/tests/packages.rs` with two `Runner`s on one data folder: install in A refuses Run (Stepscope) in B; a Stepscope run in A refuses install in B; install in A refuses install in B; a run with a user venv in B is allowed; after Stop or Cancel each refused action works. Fails now.\n- **Area:** rust.\n- **Files:** `src-tauri/src/runner.rs`, `src-tauri/src/pyenv.rs`, `src-tauri/tests/packages.rs`.\n- **Depends on:** T7, EC1.",
+          "deps": [
+            "T7",
+            "EC1"
+          ]
+        },
+        {
+          "id": "CA6",
+          "title": "Installing right after a run finished is not refused",
+          "body": "- **Source:** step 5 lane 1 candidate.\n- **Current state:** `pip_install` refuses while `Run::is_live` (`src-tauri/src/runner.rs:670`), which stays true until the process exit is reaped although the UI already shows `done`; the K3 test uses a retry loop as a workaround.\n- **What to do:** when the current run is `done`, wait for its exit with the existing bounded wait (`EXIT_WAIT`) before deciding.\n- **Acceptance test:** `src-tauri/tests/packages.rs` (new test at the end): a program whose process outlives the `done` event by 1 s (an `atexit` sleep if the tracer emits `done` before the `atexit` handlers, else a child the process waits for; the developer shows the event order in the commit), install called at the `done` event: refused in 10 of 10 runs before the change, accepted in 10 of 10 after; the K3 test drops its retry loop.\n- **Area:** rust.\n- **Files:** `src-tauri/src/runner.rs`, `src-tauri/tests/packages.rs`.\n- **Depends on:** T2.",
+          "deps": [
+            "T2"
+          ]
+        },
+        {
+          "id": "CA8",
+          "title": "A half-copied runtime folder is removed",
+          "body": "- **Source:** step 5 lane 1 minor (interrupted first copy leaves up to about 110 MB).\n- **Current state:** `src-tauri/src/pyenv.rs:150` copies into `python.tmp-<pid>` and never cleans one left by a killed process.\n- **What to do:** under `env.lock`, before copying, remove `python.tmp-*` folders whose pid is not alive.\n- **Acceptance test:** `src-tauri/tests/pyenv.rs`: a `runtime/<v>/python.tmp-999999` folder (dead pid) is gone after `ensure`; one with the test's own pid stays. Fails now.\n- **Area:** rust.\n- **Files:** `src-tauri/src/pyenv.rs`, `src-tauri/tests/pyenv.rs`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "EC4",
+          "title": "A failed environment preparation carries a code",
+          "body": "- **Source:** integration#11; PRD criterion 8; decision Q8 (a student meets it on the first Run).\n- **Current state:** `src-tauri/src/pyenv.rs` returns English text for venv, ensurepip and copy failures; `start_run` passes it to the banner.\n- **What to do:** with the EC1 helper: `env_failed {step, detail}` (`step` one of `copy`, `venv`, `ensurepip`, `lock`), the OS or Python text in `detail`.\n- **Acceptance test:** `src-tauri/tests/pyenv.rs`: a fake bundled Python whose `-m venv` exits 1 makes `ensure` reject with code `env_failed` and step `venv`. Fails now (plain text).\n- **Area:** rust.\n- **Files:** `src-tauri/src/pyenv.rs`, `src-tauri/tests/pyenv.rs`.\n- **Depends on:** EC1.",
+          "deps": [
+            "EC1"
+          ]
+        }
+      ]
+    },
+    "lane19": {
+      "name": "Steps 6-7 lane 19 Rust tests, package codes, strings and doc pass",
+      "branch": "step67-lane19",
+      "stage": 2,
+      "gate": "G_RUST_PY",
+      "points": [
+        {
+          "id": "H7",
+          "title": "Rust timing tests wait for the condition, not a fixed sleep",
+          "body": "- **Source:** Phase C \"Timing-based tests\"; \"Not in step 5\" (step 8).\n- **Current state:** fixed sleeps stand in for ordering in `src-tauri/tests/runner.rs` (`:1079`, `:1116`, `:1150`, `:1169`, `:1206`, `:1539`, `:1650`, `:1700`, `:1755`, `:1767-1770`; lines move after stage 1).\n- **What to do:** replace each by a bounded poll of the condition it guesses (a file, `is_live()` false, `stopping` set, an event seen), as `wait_for_file` does.\n- **Acceptance test:** for each converted test, its mutant (the `st.stopping` check in `end`, the `reads` guard in `query_with`, and the others named in the commit) fails 5 of 5 runs under `taskset -c 0 nice -n 19`; unmutated, the tests pass 20 of 20. The commit lists the mutants.\n- **Area:** rust tests.\n- **Files:** `src-tauri/tests/runner.rs`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "EC2",
+          "title": "Package-name errors carry a code",
+          "body": "- **Source:** integration#11; \"Not in step 5\" (translated pip errors); decision Q8.\n- **Current state:** `src-tauri/src/packages.rs:33-56` returns English text for refused specs (K1).\n- **What to do:** with the EC1 helper: `package_spec_invalid {spec, reason}` with a fixed set of reasons (`empty`, `too_long`, `option`, `url_or_path`, `marker`, `name`). pip's own output stays verbatim.\n- **Acceptance test:** unit tests in `src-tauri/src/packages.rs` (`tests/packages.rs` gets new tests from lane 18 in this stage): the spec check of `\"-r x\"` rejects with code `package_spec_invalid` and reason `option`; a 201-character spec gives `too_long`. Fails now.\n- **Area:** rust.\n- **Files:** `src-tauri/src/packages.rs`.\n- **Depends on:** EC1.",
+          "deps": [
+            "EC1"
+          ]
+        },
+        {
+          "id": "T19",
+          "title": "The cancel tests do not depend on the caller's pip settings",
+          "body": "- **Source:** Sol verification of step 5, minor 13.\n- **Current state:** `src-tauri/tests/packages.rs:165-176` (`hang_pip`): with `PIP_NO_INDEX=1` in the parent, 2 of 8 tests failed because pip exited before the cancel.\n- **What to do:** `hang_pip` clears the inherited `PIP_*` settings of the child and points it only at the loopback test index.\n- **Acceptance test:** `PIP_NO_INDEX=1 cargo test --test packages` passes all tests with no external network. Fails now (2 failures).\n- **Area:** rust tests.\n- **Files:** `src-tauri/tests/packages.rs`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "LG6",
+          "title": "No missing strings in either language, dynamic keys included",
+          "body": "- **Source:** PRD criterion 8; `docs/known-issues.md:51` (dynamic keys untested).\n- **Current state:** `src/i18n/i18n.test.ts` checks parity and literal `t(\"...\")` keys only; dynamic families are unchecked: `status.done.${status}` (`TopBar.tsx:132`), `problems.${kind}` (`Problems.tsx:139`), `viz.genState.${state}` (`objects.tsx:310`), the notice keys.\n- **What to do:** test each dynamic family against its type union; render `App` (with a run, Problems and the settings dialog open) in Italian and in English with `fallbackLng: false` and fail on any text equal to a key. Remove the known-issues line.\n- **Acceptance test:** deleting `status.done.crashed` from `it.json` fails the test; deleting any key used by the rendered App fails it. Fails now (deleting the dynamic key passes).\n- **Area:** frontend-i18n tests.\n- **Files:** `src/i18n/i18n.test.ts`, `docs/known-issues.md`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "H18",
+          "title": "The stale doc entries and the command tables are corrected",
+          "body": "- **Source:** \"Not in step 5\" doc pass (step 8); Phase C and Step 4 notes; decision Q23.\n- **Current state:** `docs/known-issues.md:115` \"No UI code reads `exceptions.traceback`\" is false (`src/panels/Problems.tsx:77` uses `get_traceback`); `:52` F8/Shift+F8 and `:39` 8 KB decoding gaps are covered; \"The tests skip when run as root\" is true only for the real-permission tests; the TDD 5.1 table (`docs/TDD.md:235-252`) lacks `get_problems`, `get_traceback`, `locate_call`, `list_project_files` (and now the two update commands); `docs/ipc.md:15` lists the `N = 0` commands without three of them; the Step 8 text still calls layout retention a problem.\n- **What to do:** fix those lines; add the conda known-issues entry (Q23); remove from the \"Step 8\" section what this run closed.\n- **Acceptance test:** `src/trace/tables.contract.test.ts` extended: each command of `lib.rs` `invoke_handler` appears in the TDD 5.1 table and in `docs/ipc.md`. Fails now (four commands missing).\n- **Area:** docs.\n- **Files:** `docs/known-issues.md`, `docs/TDD.md`, `docs/ipc.md`, `docs/plan-next-steps.md`, `src/trace/tables.contract.test.ts`.\n- **Depends on:** none (last in the lane).",
+          "deps": []
+        }
+      ]
+    },
+    "lane20": {
+      "name": "Steps 6-7 lane 20 tracer viewers, iteration end, manual checks, update test",
+      "branch": "step67-lane20",
+      "stage": 2,
+      "gate": "G_PY",
+      "points": [
+        {
+          "id": "T4",
+          "title": "Section enumeration of an array does work bounded by the stored sections",
+          "body": "- **Source:** Sol verification of step 5, major 4 (V2).\n- **Current state:** `tracer/stepscope_tracer/viewers.py:245-251`: `itertools.product` over the leading axes builds the indices before the 2,048-cell limit; a broadcast view with 32 bytes of data allocated about 40 MB to store 512 sections.\n- **What to do:** generate only the admitted indices, in C order, stopping at the limit.\n- **Acceptance test:** `tracer/tests/test_libs.py` (numpy): broadcast views with a leading axis of 10,000 and of 1,000,000: the indices and values of all stored sections are correct and equal for both, and the peak allocation (`tracemalloc`) differs by less than 1 MB between them. Fails now (the second allocates tens of MB more).\n- **Area:** tracer.\n- **Files:** `tracer/stepscope_tracer/viewers.py`, `tracer/tests/test_libs.py`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "T15",
+          "title": "NumPy integers inside object cells keep all their digits",
+          "body": "- **Source:** Sol verification of step 5, minor 9 (V3).\n- **Current state:** `tracer/stepscope_tracer/viewers.py:145-160`: an `object` ndarray, DataFrame or Series cell holding `np.uint64(9223372036854775809)` shows `<uint64>`.\n- **What to do:** convert NumPy integer scalars to `int` before the existing exact-decimal rule; a lone numpy scalar keeps its own card (F29 rule).\n- **Acceptance test:** `tracer/tests/test_libs.py` with real numpy and pandas: mixed `object` ndarray, DataFrame column and Series, and an `object` index, holding that value: the payload has the string \"9223372036854775809\" in each. Fails now.\n- **Area:** tracer.\n- **Files:** `tracer/stepscope_tracer/viewers.py`, `tracer/tests/test_libs.py`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "CA5",
+          "title": "The end of an iteration is not a problem",
+          "body": "- **Source:** step 5 lane 6 candidates; reproduced by the candidates scout on 3.14.\n- **Current state:** `async for` over an async generator leaves a caught `StopAsyncIteration` row; `for x in g()` where `g` returns 5 leaves a caught `StopIteration('5')` row: fake Problems entries and caught marks in ordinary programs.\n- **What to do:** record no row for the exception that ends a `for` over a generator (FOR_ITER) or an `async for` (END_ASYNC_FOR), as S8 did for `yield from` and `await`.\n- **Acceptance test:** `tracer/tests/test_exceptions.py`: the two programs leave no `exceptions` rows, on every supported version (PY_FULL); an explicit `next(g)` past the end that is caught still records its row. Fails now.\n- **Area:** tracer.\n- **Files:** `tracer/stepscope_tracer/tracer.py`, `tracer/tests/test_exceptions.py`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "DOC3",
+          "title": "A written list of the checks done by hand on Windows and macOS",
+          "body": "- **Source:** decision Q17 (Windows E2E by hand); TDD 8 (macOS checklist before each release); user action A7 (testers).\n- **Current state:** the E2E specs are WebdriverIO code (`e2e/*.spec.mjs`); no document a tester can follow.\n- **What to do:** `docs/manual-checks.md`: one section per spec with its steps and expected result in plain English, grouped under fixed headings (\"Run and editor\", \"Top bar and updates\", \"Console and panels\"), plus the macOS list of TDD 8 (Cmd+Q and Dock Quit with an unsaved tab, detached child and Stop) and the update check of A6. Lanes 15 and 16 add their specs' sections when they merge (the test below fails the full gate otherwise).\n- **Acceptance test:** `scripts/manual-checks.test.ts` (new): every `e2e/*.spec.mjs` file name appears in the document and the macOS section names Cmd+Q. Fails now (no document).\n- **Area:** docs.\n- **Files:** `docs/manual-checks.md` (new), `scripts/manual-checks.test.ts` (new).\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "UT1",
+          "title": "A script prepares the throwaway update-test repository",
+          "body": "- **Source:** decision Q16; PRD criterion 10; user action A6.\n- **Current state:** proving an update on GitHub needs two versions with another endpoint and key; by hand that means editing five version sources, the endpoint and the key for each tag, and RS1's version check refuses a mismatch.\n- **What to do:** `scripts/prepare-update-test.mjs <checkout> <version> <owner/repo> <pubkey file>`: sets the version in the five sources RS1 reads (the locks through `npm install --package-lock-only` and `cargo update -p stepscope --offline`), the updater endpoint to `https://github.com/<owner/repo>/releases/latest/download/latest.json` and the public key. The orchestrator runs it on a scratch clone and pushes `v0.0.1`, then `v0.0.2`, to the test repository; the user only makes the key, sets its secrets and publishes the drafts.\n- **Acceptance test:** `scripts/prepare-update-test.test.ts` (new) on a temp copy of the manifests: after running with `0.0.2`, `check-version.mjs v0.0.2 <copy>` exits 0, the endpoint contains the test repository and the key equals the file. Fails now (no script).\n- **Area:** scripts, release.\n- **Files:** `scripts/prepare-update-test.mjs` (new), `scripts/prepare-update-test.test.ts` (new).\n- **Depends on:** RS1.",
+          "deps": [
+            "RS1"
+          ]
+        }
+      ]
+    },
+    "lane21": {
+      "name": "Steps 6-7 lane 21 CI workflow",
+      "branch": "step67-lane21",
+      "stage": 2,
+      "gate": "FE only",
+      "points": [
+        {
+          "id": "CI1",
+          "title": "ci.yml runs the frontend, Rust and Python lint gates",
+          "body": "- **Source:** TDD 7 CI (lint ruff, eslint, clippy; vitest; cargo test); TDD 2 (`.github/workflows/ci.yml`); integration#12.\n- **Current state:** no `.github/` folder; `docs/handoff-regia.md` \"There are no CI runners yet\".\n- **What to do:** `ci.yml` on `push` to every branch (tags excluded), `pull_request` and `workflow_dispatch` (a dispatch needs the file on the default branch, so lane runs come from pushes); `permissions: contents: read`; `concurrency` with cancel-in-progress. Job `frontend` (ubuntu-24.04): Node 22, Rust stable, the Tauri apt packages (`libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf`), `npm ci`, `node scripts/fetch-python.mjs && node scripts/prepare-resources.mjs` (`npm test` runs `cargo test` for `src/trace/e2e.test.ts`), then the FE gate. Job `rust`: same setup, `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`. Job `lint-python`: `uvx --no-config ruff@0.13.3 check --config ruff.toml tracer scripts e2e`.\n- **Acceptance test:** GitHub Actions push run of the lane branch: `frontend`, `rust` and `lint-python` green; the `rust` log shows the fmt and clippy steps. Negative check: a scratch branch with one failing vitest assertion turns `frontend` red (branch deleted after). Before: no run appears for the push.\n- **Area:** CI.\n- **Files:** `.github/workflows/ci.yml` (new).\n- **Depends on:** LT1.",
+          "deps": [
+            "LT1"
+          ]
+        },
+        {
+          "id": "CI2",
+          "title": "Tracer tests on Python 3.9-3.14 on the three OSes, plus numpy and pandas",
+          "body": "- **Source:** TDD 7 (\"pytest su Python 3.9-3.14 x tre sistemi operativi\"); PRD 11.\n- **Current state:** the full matrix runs on Linux only, in the local gate (`docs/handoff-regia.md` \"Gate commands\").\n- **What to do:** job `python`: matrix `os: [ubuntu-24.04, windows-2025, macos-15]` x `python: [\"3.9\" ... \"3.14\"]`, `fail-fast: false`, step `uv run --no-project --python ${{ matrix.python }} --with pytest python -m pytest -q tracer/tests`. Job `python-libs` (ubuntu-24.04, 3.13, `--with numpy --with pandas`). A Windows or macOS leg that fails on a real tracer bug is not fixed in the lane: CONFLICT with the failing test named, and the leg is marked `continue-on-error` only with that CONFLICT approved.\n- **Acceptance test:** GitHub Actions push run of the lane branch: all 18 `python` legs and `python-libs` green. Before: no job.\n- **Area:** CI.\n- **Files:** `.github/workflows/ci.yml`.\n- **Depends on:** CI1.",
+          "deps": [
+            "CI1"
+          ]
+        },
+        {
+          "id": "CI3",
+          "title": "browser-check runs in CI at scale 3",
+          "body": "- **Source:** TDD 8 (performance row); plan Step 8 (scale 3 on slow machines; scale 1 on reference hardware stays in Step 8).\n- **Current state:** `scripts/browser-check.mjs:45-51` looks only for `chromium_headless_shell-*`; `:103-105` reads `STEPSCOPE_N2_SCALE`.\n- **What to do:** job `browser-check` (ubuntu-24.04): `npm ci`, `npx playwright-core install --with-deps --only-shell chromium` (the repository's `playwright-core` ^1.65.1, not the unpinned `playwright` package), `STEPSCOPE_N2_SCALE=3 npm run browser-check`.\n- **Acceptance test:** GitHub Actions push run of the lane branch: `browser-check` green and its log ends with the check summary. Before: no job.\n- **Area:** CI.\n- **Files:** `.github/workflows/ci.yml`.\n- **Depends on:** CI1.",
+          "deps": [
+            "CI1"
+          ]
+        },
+        {
+          "id": "CI4",
+          "title": "E2E runs on Linux in CI",
+          "body": "- **Source:** TDD 7 and 8 (E2E); decision Q17 (Windows by hand).\n- **Current state:** `e2e/run.mjs:115-116` uses `xvfb-run` without a display; needs `tauri-driver`, `webkit2gtk-driver`, `xvfb` and uv (`numpy-venv.spec`).\n- **What to do:** job `e2e` (ubuntu-24.04): the Tauri apt packages plus `xvfb webkit2gtk-driver`; `cargo install tauri-driver --locked` with a cache; `astral-sh/setup-uv`; `npm ci`; fetch and prepare; `npm run e2e`. Amend TDD 7 and 8 (\"e2e su Linux e Windows\": Linux in CI, Windows by hand before the release, Q17).\n- **Acceptance test:** GitHub Actions push run of the lane branch: `e2e` green; the log lists every spec as passed. Before: no job.\n- **Area:** CI, e2e.\n- **Files:** `.github/workflows/ci.yml`, `docs/TDD.md` 7 and 8.\n- **Depends on:** CI1.",
+          "deps": [
+            "CI1"
+          ]
+        },
+        {
+          "id": "BS6",
+          "title": "The DMG check runs the bundled Python and tracer",
+          "body": "- **Source:** TDD 7 (the checker opens every installer); PRD N7.\n- **Current state:** `scripts/check-bundle.mjs:111` returns after the hash check for `.dmg` and Windows files; the bundled Python never runs for them.\n- **What to do:** on macOS (an option `platform`, default `process.platform`, lets the test choose the branch), mount the DMG read-only (`hdiutil attach -nobrowse -readonly -mountpoint <tmp>`, detach in `finally`, 30 s timeout as BS1), then run the bundled Python version check and the tracer on a one-line program, as `checkTracer` does on Linux.\n- **Acceptance test:** `scripts/check-bundle.test.ts`: with `platform: \"darwin\"` and an `hdiutil` stub on PATH that \"mounts\" a fake app tree whose Python prints 3.12, `main` fails with the version line; with a Python printing 3.13 and a tracer stub it passes (POSIX only). Fails now (DMG not run). GitHub evidence: the post-merge release dry run shows the Python line on both macOS legs.\n- **Area:** scripts, release.\n- **Files:** `scripts/check-bundle.mjs`, `scripts/check-bundle.test.ts`.\n- **Depends on:** none (BS1's timeouts are in stage 1).",
+          "deps": [
+            "BS1"
+          ]
+        }
+      ]
+    },
+    "lane22": {
+      "name": "Steps 6-7 lane 22 release workflow",
+      "branch": "step67-lane22",
+      "stage": 2,
+      "gate": "FE only",
+      "points": [
+        {
+          "id": "RL1",
+          "title": "release.yml builds the Windows installer into a draft release",
+          "body": "- **Source:** TDD 7 (release on `v*` tags, draft release with `latest.json`); PRD 9; decision Q15.\n- **Current state:** no workflow.\n- **What to do:** `release.yml` on `push: tags: [\"v*\"]`, `workflow_dispatch`, and `push: branches: [\"release-dry-run/**\"]` (the dry run; a dispatch needs the file on the default branch). Job `version` runs `node scripts/check-version.mjs \"$GITHUB_REF_NAME\"` on tags (RS1). Leg `windows-2025`: `npm ci`, `node scripts/fetch-python.mjs`, tauri-action with `releaseDraft: true`, `tagName` = the tag, or `dry-run-${{ github.run_id }}` on a dry run, `releaseBody` from `node scripts/release-notes.mjs <version>` (RN1), env `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` from secrets (UP6 makes them necessary); then `node scripts/check-bundle.mjs <target bundle dir> --expect nsis` (BS3). `permissions: contents: write` on the build jobs only. TDD 7 is amended for the runner labels and the Linux container (technical choices: `windows-2025`, `macos-15`, `macos-15-intel`, `ubuntu:22.04` container, because the 22.04 runner retires in April 2027).\n- **Acceptance test:** GitHub Actions push of the lane branch to `release-dry-run/step67-lane22`: `version` skipped, the Windows leg green, check-bundle prints `ok` for the NSIS `.exe`, and the dry-run draft lists it (`gh release view dry-run-<id>`); the orchestrator deletes that draft (RL7 automates it). Before: no workflow, no run.\n- **Area:** release.\n- **Files:** `.github/workflows/release.yml` (new), `docs/TDD.md` 7.\n- **Depends on:** RS1, BS1, BS2, BS3, RN1, UP6.",
+          "deps": [
+            "RS1",
+            "BS1",
+            "BS2",
+            "BS3",
+            "RN1",
+            "UP6"
+          ]
+        },
+        {
+          "id": "RL6",
+          "title": "release.yml builds both Mac DMGs on their own architectures",
+          "body": "- **Source:** TDD 7 (DMG for Intel and Apple Silicon); PRD N8.\n- **Current state:** RL1 builds Windows only.\n- **What to do:** legs `macos-15` (`--target aarch64-apple-darwin`) and `macos-15-intel` (x86_64, built and started on Intel rather than cross-built), same steps as RL1 into the same draft; `check-bundle.mjs <target bundle dir> --expect dmg`; the log prints `LSMinimumSystemVersion` from the app's `Info.plist` and `codesign -dv` (evidence for RC3, RC4).\n- **Acceptance test:** GitHub Actions dry run: both macOS legs green, the draft lists two `.dmg` files and the logs show the two printed values. Before: no macOS leg.\n- **Area:** release.\n- **Files:** `.github/workflows/release.yml`.\n- **Depends on:** RL1.",
+          "deps": [
+            "RL1"
+          ]
+        },
+        {
+          "id": "RL2",
+          "title": "The Linux installers are built in an Ubuntu 22.04 container and pass the glibc check",
+          "body": "- **Source:** integration#0 (critical, blocks the release): build on the oldest supported baseline, loader check; PRD criterion 9.\n- **Current state:** no Linux release leg; the supplied AppImage needs GLIBC_2.44 (plan Step 7).\n- **What to do:** leg `linux` with `container: ubuntu:22.04` on an ubuntu-24.04 host (the 22.04 runner retires in April 2027): install the Tauri packages, Node 22 and Rust inside; `APPIMAGE_EXTRACT_AND_RUN=1` for the AppImage tools; build appimage, deb, rpm with tauri-action into the same draft as RL1 (so `latest.json` gets the `linux-x86_64` entries); `node scripts/check-bundle.mjs <bundle dir> --expect appimage,deb,rpm --glibc-max 2.35` (BS5).\n- **Acceptance test:** GitHub Actions dry run: the `linux` leg green, its log shows the glibc line with a version <= 2.35 for the AppImage tree, the draft lists the AppImage, deb and rpm. Before: no leg.\n- **Area:** release.\n- **Files:** `.github/workflows/release.yml`.\n- **Depends on:** RL1, BS5.",
+          "deps": [
+            "RL1",
+            "BS5"
+          ]
+        },
+        {
+          "id": "RL7",
+          "title": "The draft's latest.json has every platform with a signed URL",
+          "body": "- **Source:** PRD criterion 10; TDD 7 (`latest.json`); the updater reads `<os>-<arch>` keys.\n- **Current state:** nothing checks `latest.json`; a wrong or missing entry would show only at A6 or A8.\n- **What to do:** `scripts/check-latest-json.mjs <file>` (new): requires `version` and the keys `windows-x86_64`, `darwin-aarch64`, `darwin-x86_64`, `linux-x86_64`, each with an `https` URL and a non-empty `signature`. A final job (needs every build leg) runs `gh release download <tag> -p latest.json` and the script; on a dry run it then deletes the draft (`gh release delete --yes --cleanup-tag`).\n- **Acceptance test:** local: `scripts/check-latest-json.test.ts` (new): a complete fixture passes; one without `linux-x86_64` or with an empty signature fails naming it. Fails now (no script). GitHub Actions dry run: the job is green and the dry-run draft is gone afterwards.\n- **Area:** release.\n- **Files:** `.github/workflows/release.yml`, `scripts/check-latest-json.mjs` (new), `scripts/check-latest-json.test.ts` (new).\n- **Depends on:** RL6, RL2.",
+          "deps": [
+            "RL6",
+            "RL2"
+          ]
+        },
+        {
+          "id": "RL4",
+          "title": "Each installer starts on a stock runner and prepares its environment",
+          "body": "- **Source:** integration#0 (\"gate the release on a loader and installed-app smoke test on stock Ubuntu 24.04\"); plan Step 7 (each installer started on its own platform); PRD criterion 9; TDD 5.2 (ready marker).\n- **Current state:** none. A failed environment preparation only logs (`src-tauri/src/lib.rs:260-264`) and the window stays up, so \"alive after 20 s\" alone would pass a broken bundled Python.\n- **What to do:** smoke jobs after the build legs, each passing when the app is alive and `<app data>/env/.stepscope-ready` (`src-tauri/src/pyenv.rs:80`; app data folder of `io.github.gabrielinthebackrow.stepscope`) appears within 180 s, and failing on `GLIBC_` or `error while loading shared libraries` in stderr: `smoke-linux` (ubuntu-24.04: `sudo apt-get install -y ./<deb>`, `xvfb-run -a stepscope`; then the AppImage with `--appimage-extract-and-run` after removing the env folder), `smoke-windows` (windows-2025: `setup.exe /S`, start, then uninstall with `/S`), `smoke-macos` (both Mac runners: the `.app` copied from the DMG to a temporary folder). The runners have a system Python, so \"without Python\" stays with the testers.\n- **Acceptance test:** GitHub Actions dry run: the four smoke legs green, each log showing the marker path. Before: no jobs.\n- **Area:** release.\n- **Files:** `.github/workflows/release.yml`.\n- **Depends on:** RL2, RL6.",
+          "deps": [
+            "RL2",
+            "RL6"
+          ]
+        }
+      ]
+    },
+    "lane23": {
+      "name": "Steps 6-7 lane 23 release configuration and restart",
+      "branch": "step67-lane23",
+      "stage": 2,
+      "gate": "G_RUST_PY",
+      "points": [
+        {
+          "id": "RC1",
+          "title": "The app version is 1.0.0 everywhere",
+          "body": "- **Source:** TDD 10 (one release, 1.0.0); TDD 7 (`v*` tags).\n- **Current state:** 0.1.0 in `package.json:4`, `package-lock.json:3,9`, `src-tauri/Cargo.toml:3`, `src-tauri/Cargo.lock` (the `stepscope` entry), `src-tauri/tauri.conf.json:4`.\n- **What to do:** set 1.0.0 in the three manifests; regenerate the two locks with npm and cargo (no hand edit).\n- **Acceptance test:** `scripts/config.test.ts`: `node scripts/check-version.mjs v1.0.0 .` exits 0 on the repository. Fails now (0.1.0).\n- **Area:** release.\n- **Files:** `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json`, `scripts/config.test.ts`.\n- **Depends on:** RS1.",
+          "deps": [
+            "RS1"
+          ]
+        },
+        {
+          "id": "RC2",
+          "title": "Each OS builds only its installers",
+          "body": "- **Source:** PRD 9 (NSIS, DMG, AppImage, deb, rpm); TDD 7; `docs/known-issues.md:80` (`targets: all` also builds an MSI).\n- **Current state:** `src-tauri/tauri.conf.json:28` `\"targets\": \"all\"`.\n- **What to do:** remove `targets` from the shared file; platform files that Tauri merges: `tauri.windows.conf.json` `[\"nsis\"]`, `tauri.linux.conf.json` `[\"appimage\",\"deb\",\"rpm\"]`, `tauri.macos.conf.json` `[\"app\",\"dmg\"]`. Remove the known-issues line.\n- **Acceptance test:** `scripts/config.test.ts`: the shared file has no `bundle.targets` and each platform file has exactly its list. Fails now. GitHub evidence: the post-merge release dry run (no `msi` on Windows).\n- **Area:** release.\n- **Files:** `src-tauri/tauri.conf.json`, `src-tauri/tauri.windows.conf.json` (new), `src-tauri/tauri.linux.conf.json` (new), `src-tauri/tauri.macos.conf.json` (new), `scripts/config.test.ts`, `docs/known-issues.md`.\n- **Depends on:** RC1.",
+          "deps": [
+            "RC1"
+          ]
+        },
+        {
+          "id": "RC3",
+          "title": "The Mac app requires macOS 12 or later",
+          "body": "- **Source:** PRD N8 (macOS 12+).\n- **Current state:** no `bundle.macOS`; Tauri's default `minimumSystemVersion` is 10.13.\n- **What to do:** `bundle.macOS.minimumSystemVersion: \"12.0\"` in `tauri.macos.conf.json`.\n- **Acceptance test:** `scripts/config.test.ts` reads `12.0`. Fails now. GitHub evidence: the post-merge release dry run prints `12.0` from `Info.plist` (RL6 log line).\n- **Area:** release.\n- **Files:** `src-tauri/tauri.macos.conf.json`, `scripts/config.test.ts`.\n- **Depends on:** RC2.",
+          "deps": [
+            "RC2"
+          ]
+        },
+        {
+          "id": "RC4",
+          "title": "The Mac app is signed ad hoc",
+          "body": "- **Source:** TDD 7 (`signingIdentity: \"-\"`); Tauri GitHub pipeline guide (otherwise Apple Silicon reports a downloaded app as damaged).\n- **Current state:** no `signingIdentity`.\n- **What to do:** `bundle.macOS.signingIdentity: \"-\"` in `tauri.macos.conf.json`.\n- **Acceptance test:** `scripts/config.test.ts` reads `\"-\"`. Fails now. GitHub evidence: the post-merge release dry run shows `Signature=adhoc` and `codesign --verify --deep --strict` exits 0 (RL6 log lines).\n- **Area:** release.\n- **Files:** `src-tauri/tauri.macos.conf.json`, `scripts/config.test.ts`.\n- **Depends on:** RC2.",
+          "deps": [
+            "RC2"
+          ]
+        },
+        {
+          "id": "UP5",
+          "title": "Installing an update ends the run, then restarts the app",
+          "body": "- **Source:** PRD criterion 10 (\"installato\"); tauri `app.rs` (`restart()` on the main thread skips the exit events, `request_restart()` emits them); exit cleanup in `on_run_event` (`src-tauri/src/lib.rs:269-273`).\n- **Current state:** `install_update` (UP4) installs and returns; nothing ends the run or restarts.\n- **What to do:** `finish_install(runner, restart: impl FnOnce())` in `update.rs`: after a successful install, `Runner::shutdown()` then `restart()`; production passes `app.request_restart()`. On Windows, where the plugin exits the process after starting the installer, set the plugin's `on_before_exit` hook to run the shutdown and then `app_handle.cleanup_before_exit()`: a custom hook replaces the default one, which calls only the latter (`tauri-plugin-updater-2.14.1/src/lib.rs:121-123`).\n- **Acceptance test:** `src-tauri/tests/updater.rs` `install_ends_the_run_before_restart`: a live run from the `Harness`, a successful install of the UP2 fixture, then `finish_install`: the tracer process is gone, its run folder removed, and the closure ran once, after both; the hook built by the new `before_exit_hook(runner, cleanup)` calls the shutdown and then `cleanup` once (closure counters). Fails now (no function). The Windows path is checked by the testers (Step 8).\n- **Area:** rust-updater.\n- **Files:** `src-tauri/src/update.rs`, `src-tauri/src/lib.rs`, `src-tauri/tests/updater.rs`.\n- **Depends on:** UP2, UP4.",
+          "deps": [
+            "UP2",
+            "UP4"
+          ]
+        }
+      ]
+    },
+    "lane24": {
+      "name": "Steps 6-7 lane 24 native runners and process lifecycle",
+      "branch": "step67-lane24",
+      "stage": 2,
+      "gate": "G_RUST_PY",
+      "points": [
+        {
+          "id": "CI5",
+          "title": "native.yml runs cargo test and clippy on Windows and macOS",
+          "body": "- **Source:** plan Step 7 (native runners: Job Object, SQLite file sharing, Quit routing); TDD 7.\n- **Current state:** Windows tests exist (`src-tauri/tests/runner.rs:1522-1560`) and have never been compiled; `route_quit` mock-runtime tests run on every OS (`src-tauri/src/lib.rs:1058`, `:1096`).\n- **What to do:** `.github/workflows/native.yml` (a separate file so lane 24 can run it without lane 21's `ci.yml`), same triggers as `ci.yml` (every branch push, pull requests, dispatch), `permissions: contents: read`. Job `native`: matrix `[windows-2025, macos-15]`, `fail-fast: false`, fetch and prepare, `cargo clippy --all-targets -- -D warnings` and `cargo test` in `src-tauri`. A native failure that is a real product bug: CONFLICT with the test named.\n- **Acceptance test:** GitHub Actions push run of the lane branch: the Windows leg green; the macOS leg green except clippy's `dead_code` on `Running` (the \"before\" of CG1, recorded). Before: no run appears for the push.\n- **Area:** CI, rust tests.\n- **Files:** `.github/workflows/native.yml` (new).\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "CG1",
+          "title": "The Linux-only `Running` test helper is compiled only on Linux",
+          "body": "- **Source:** plan Phase D status (cfg-gated `Running` dead code); step 7 leftover.\n- **Current state:** `src-tauri/tests/atomic_write.rs:230` (struct and `Drop`) is inside `#[cfg(unix)] mod unix_access` (`:153`) while its only user (`:241`) is `#[cfg(target_os = \"linux\")]`; on macOS `cargo clippy --all-targets -- -D warnings` should fail with dead code (read, not built; CI5's macOS leg shows it first).\n- **What to do:** `#[cfg(target_os = \"linux\")]` on the struct and its `Drop`.\n- **Acceptance test:** GitHub Actions, `native.yml` macOS leg: before the change (CI5's run) clippy fails with `dead_code` on `Running`; after it, clippy is green. Locally the lane gate shows no regression.\n- **Area:** rust tests.\n- **Files:** `src-tauri/tests/atomic_write.rs`.\n- **Depends on:** CI5.",
+          "deps": [
+            "CI5"
+          ]
+        },
+        {
+          "id": "MC1",
+          "title": "A test shows a detached child surviving Stop on macOS",
+          "body": "- **Source:** plan Step 8 \"Detached children on macOS\" and Sol3 minor 10 (`src-tauri/src/tree.rs:49-56`); decision Q18.\n- **Current state:** the macOS branch signals only the process group (`src-tauri/src/tree.rs:49-56`); the detached-child test is Linux-only (`src-tauri/tests/runner.rs:1243`).\n- **What to do:** a `#[cfg(target_os = \"macos\")]` test: a program starts a child with `start_new_session=True` that writes a marker and sleeps; after Stop, and in a second test after Close, the child must be gone within 1 s (N6).\n- **Acceptance test:** GitHub Actions `native.yml` push run of the lane branch: the `native` macOS leg fails on exactly these two tests (expected red; the point closes with that log). Locally the tests are compiled out and the Linux suite is unchanged.\n- **Area:** rust tests.\n- **Files:** `src-tauri/tests/runner.rs`.\n- **Depends on:** CG1.",
+          "deps": [
+            "CG1"
+          ]
+        },
+        {
+          "id": "MC2",
+          "title": "Stop and Close end detached children on macOS",
+          "body": "- **Source:** same as MC1; decision Q18.\n- **Current state:** MC1 fails.\n- **What to do:** while the tracer is alive, collect its descendants by parent pid (`proc_listchildpids` through `libc`); before killing the group, recheck each pid with its start time and kill the verified ones outside the group. An orphan that existed before Stop stays a documented limit (known-issues updated). If no macOS run can be made, Q18's fallback: the known-issues entry only, and the point is reported.\n- **Acceptance test:** the MC1 tests pass on the `native.yml` macOS leg; the Linux leg and the local gate are unchanged.\n- **Area:** rust.\n- **Files:** `src-tauri/src/tree.rs`, `docs/known-issues.md`.\n- **Depends on:** MC1.",
+          "deps": [
+            "MC1"
+          ]
+        },
+        {
+          "id": "H6",
+          "title": "Saving over another user's writable file in a sticky folder writes in place",
+          "body": "- **Source:** Phase A/Step 4 fix lane candidate (EPERM at the rename); \"Not in step 5\" (step 8); decision Q21.\n- **Current state:** reproduced at OS level: in a `1777` folder, a root-owned 0666 file can be opened for writing but `rename` over it fails with EPERM; `src-tauri/src/atomic_write.rs:55-85` returns that error (the in-place fallback runs only when the temp file cannot be created, `:60-70`).\n- **What to do:** when the rename fails with `PermissionDenied` and the target existed and was writable, remove the temp file and write in place; other failures keep the error. known-issues entry updated.\n- **Acceptance test:** `src-tauri/tests/atomic_write.rs`: an injected rename seam (like `write_atomic_with_create`) returning `PermissionDenied` for an existing writable file: the file has the new bytes and no `.stepscope-save.*.tmp` remains; a root-only test (skipped otherwise) drops to uid 65534 and saves over a root-owned 0666 file in a 1777 folder. Fails now.\n- **Area:** rust.\n- **Files:** `src-tauri/src/atomic_write.rs`, `src-tauri/tests/atomic_write.rs`, `docs/known-issues.md`.\n- **Depends on:** none.",
+          "deps": []
+        }
+      ]
+    }
+  },
+  "mergeOrder": [
+    "lane1",
+    "lane10",
+    "lane11",
+    "lane12",
+    "lane6",
+    "lane7",
+    "lane8",
+    "lane9",
+    "lane5",
+    "lane3",
+    "lane4",
+    "lane2",
+    "lane20",
+    "lane19",
+    "lane18",
+    "lane21",
+    "lane24",
+    "lane23",
+    "lane22",
+    "lane13",
+    "lane14",
+    "lane17",
+    "lane16",
+    "lane15"
+  ]
+}
