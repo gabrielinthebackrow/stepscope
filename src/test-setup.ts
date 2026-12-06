@@ -20,6 +20,7 @@ vi.mock("@tauri-apps/plugin-store", () => {
   const store = {
     get: vi.fn(async (k: string) => stored.get(k)),
     set: vi.fn(async (k: string, v: unknown) => void stored.set(k, v)),
+    delete: vi.fn(async (k: string) => stored.delete(k)),
     save: vi.fn(async () => undefined),
   };
   return { load: vi.fn(async () => store) };

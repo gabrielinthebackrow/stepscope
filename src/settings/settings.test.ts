@@ -87,6 +87,15 @@ describe("storage outside Tauri", () => {
     expect(await s.get("none")).toBeUndefined();
   });
 
+  it("remove deletes one key and keeps the others", async () => {
+    const s = await browserStorage();
+    await s.set("a", 1);
+    await s.set("b", 2);
+    await s.remove("a");
+    expect(await s.get("a")).toBeUndefined();
+    expect(await s.get("b")).toBe(2);
+  });
+
   it("a corrupt localStorage entry reads as empty", async () => {
     localStorage.setItem("stepscope.settings", "{oops");
     expect(await (await browserStorage()).get("limit")).toBeUndefined();

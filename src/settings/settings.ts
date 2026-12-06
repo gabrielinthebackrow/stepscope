@@ -91,6 +91,7 @@ export function splitArgs(line: string): string[] {
 export interface Storage {
   get(key: string): Promise<unknown>;
   set(key: string, value: unknown): Promise<void>;
+  remove(key: string): Promise<void>;
   save(): Promise<void>;
 }
 
@@ -102,6 +103,7 @@ export function storage(name: string): Storage {
     return {
       get: async (key) => (await open()).get(key),
       set: async (key, value) => (await open()).set(key, value),
+      remove: async (key) => void (await open()).delete(key),
       save: async () => (await open()).save(),
     };
   }
@@ -117,6 +119,7 @@ export function storage(name: string): Storage {
   return {
     get: async (key) => read()[key],
     set: async (key, value) => localStorage.setItem(id, JSON.stringify({ ...read(), [key]: value })),
+    remove: async (key) => localStorage.setItem(id, JSON.stringify(Object.fromEntries(Object.entries(read()).filter(([k]) => k !== key)))),
     save: async () => undefined,
   };
 }
