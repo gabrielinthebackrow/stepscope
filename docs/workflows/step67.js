@@ -19,10 +19,15 @@ const N2_SCALE = "6";
 const ENV_LINE = `export PATH=$HOME/.cargo/bin:$HOME/.local/bin:$PATH STEPSCOPE_N2_SCALE=${N2_SCALE} CARGO_BUILD_JOBS=4`;
 const PATHS = ENV_LINE;
 const INT = "step67";
+// Relaunch support (coordinator, 6/12): lanes to leave out (their points run elsewhere), lane branches whose closed points
+// are kept (the lane starts from that branch and skips them), and parked points whose diff is applied before they start.
+const SKIP_LANES = (args && args.skipLanes) || [];
+const RESUME = (args && args.resume) || {};
+const WIPS = (args && args.wips) || {};
 
 const contextFor = (dir) => `Project: Stepscope, a desktop step-by-step Python execution visualizer (like Python Tutor, without limits). Tauri 2 (Rust) + React/TypeScript frontend + Python tracer.
 Working copy: ${dir} (a git worktree of ${REPO} on its own branch; it is your current directory). Work only inside ${dir}. Never edit ${REPO} or other worktrees. Do not commit: the orchestrator commits after verification.
-Spec: ${dir}/docs/PRD.md and ${dir}/docs/TDD.md (Italian; F*/N* are PRD requirement IDs). Write code, comments, test names and new docs in English; UI strings go through src/i18n (en and it). docs/plan-next-steps.md starts with the development Method and the user's Decisions: follow them. Its section "Steps 6 and 7" has the product decisions (Q1-Q23) and the closed list of points: follow the decisions exactly (they are marked "proposed": the run follows the recommended options while the user answers). Q8, Q14 and Q17 are not approved yet: the code follows them, but do not change the PRD or TDD text they touch (criterion 8, TDD 7 on deb/rpm, TDD 7 and 8 on Windows E2E); write the needed text change in your report instead. The updater public key of user action A1 is not available. Only point UP6 needs it: for UP6 alone, begin your report with "CONFLICT: A1 (updater public key) not available". A missing user action that does not block the point you are doing is not a CONFLICT: mention it in the body of the report, never at its start (a report that starts with CONFLICT parks the point). The Step 4 and Step 5 decisions still hold for the behavior those steps built. Line numbers in src-tauri/ quoted by the points were read before the rustfmt commit ae2ca59: find the code by name.
+Spec: ${dir}/docs/PRD.md and ${dir}/docs/TDD.md (Italian; F*/N* are PRD requirement IDs). Write code, comments, test names and new docs in English; UI strings go through src/i18n (en and it). docs/plan-next-steps.md starts with the development Method and the user's Decisions: follow them. Its section "Steps 6 and 7" has the product decisions (Q1-Q23) and the closed list of points: follow the decisions exactly (they are marked "proposed": the run follows the recommended options while the user answers). Q8, Q14 and Q17 are not approved yet: the code follows them, but do not change the PRD or TDD text they touch (criterion 8, TDD 7 on deb/rpm, TDD 7 and 8 on Windows E2E); write the needed text change in your report instead. The user actions (A1 updater key, A2 GitHub secrets and the others) are not done yet; the updater points UP1-UP4 and UP6 run in a separate run. A missing user action is never a CONFLICT and never opens a report: if it limits what you can check, say so in the body of the report (a report that starts with CONFLICT parks the point, so start with CONFLICT only for a real requirement conflict). The Step 4 and Step 5 decisions still hold for the behavior those steps built. Line numbers in src-tauri/ quoted by the points were read before the rustfmt commit ae2ca59: find the code by name.
 Hard rules: do not change PRD requirements or TDD requirements without the user's approval (implementation details in the TDD may change; a point that says to amend a TDD section has that approval). If a point can only be done by changing a requirement, two requirements conflict, or a product choice (look or behavior) is decided neither by PRD/TDD nor by the Step 4, 5 or 6-7 decisions, stop and begin your report with "CONFLICT:" followed by the question and one proposed option. Never add product behavior or edit PRD/TDD requirements to make a gate or a test pass: report CONFLICT instead.
 N2 timing checks: your shell has STEPSCOPE_N2_SCALE=${N2_SCALE} (budget 16 ms x ${N2_SCALE} in scripts/browser-check.mjs) because the server is shared and loaded; 16 ms stays the requirement. The N2 "cached step updates in under ... ms" checks of browser-check are not yours to investigate or fix (except point W3, which is about them): never change N2 budgets, thresholds or timing code to pass them, and do not wait for the host to become idle. If those are the only failures, begin your report with "N2-NOISE:" and quote the failing lines; the orchestrator re-gates.
 Git: never use git stash (refs/stash is shared by every worktree of this repository, so another lane can pop your changes). For a baseline without your change use "git worktree add" under ${WORK}/<your-agent-name>/, or "git diff > file", "git checkout -- <files>", then "git apply file".
@@ -143,7 +148,13 @@ async function runPhase(ph, dev) {
   for (const point of ph.points) {
     const blockedBy = point.deps.filter((d) => parked.some((p) => p.point === d) || skippedHere.some((s) => s.point === d));
     if (blockedBy.length) { skippedHere.push({ point: point.id, needs: blockedBy }); continue; }
-    let r = await closePoint(ph, dev, point, first ? `${ph.ctx}\n\n${SRC}\n\n` : "");
+    let wipNote = "";
+    if (WIPS[point.id]) {
+      const w = WIPS[point.id];
+      const a = await shell(`${env(ph.dir)}; git diff ${w}^ ${w} > ${WORK}/s67-${point.id}.patch && git diff --stat ${w}^ ${w} && (git apply -3 ${WORK}/s67-${point.id}.patch 2>&1 && echo APPLIED-CLEAN || echo APPLIED-WITH-CONFLICTS); git status --short; rm -f ${WORK}/s67-${point.id}.patch`);
+      wipNote = `This point was implemented in run 105b90f1 and parked by mistake (the report began with "CONFLICT:" only to mention a missing user action; the gate passed). Its change from ${w} has been applied to the working copy with git apply -3:\n${a.stdout}\nResolve any conflict markers, check the change against the point text and the current code, complete or correct it where needed, and show that the acceptance test fails without the change (in a scratch worktree under the work folder, never with git stash) and passes with it.\n\n`;
+    }
+    let r = await closePoint(ph, dev, point, (first ? `${ph.ctx}\n\n${SRC}\n\n` : "") + wipNote);
     first = false;
     if (r.status === "open") {
       // Split: each open blocking finding becomes a sub-point with its own test, max 2 rounds each.
@@ -287,21 +298,28 @@ const SETTINGS = JSON.stringify({ shellCommandPrefix: ENV_LINE });
 // Worktree setup: reset to base, agent shell prefix in .pi/settings.json (git-excluded), npm ci.
 const prepare = (base, branchCmd) => shell(`${PATHS}; git reset -q --hard ${base} && ${branchCmd} mkdir -p .pi && printf '%s\\n' "$SETTINGS" > .pi/settings.json && test -z "$(git status --porcelain)" && npm ci --silent --no-audit --no-fund >/dev/null && git log --oneline -1 && git rev-parse HEAD`, { timeoutMs: 1800000, env: { SETTINGS } });
 async function runLane(l, path, base) {
-  const setup = await prepare(base, `git branch -f ${l.branch} HEAD &&`);
-  if (setup.exitCode !== 0) return { done: [], parked: [{ point: "setup", status: (setup.stdout + setup.stderr).slice(-1500) }], skipped: [], gateOk: false };
+  // A resumed lane starts from its branch; the points committed there (subject "<id>: ...") are closed already.
+  const from = RESUME[l.key] || base;
+  let kept = [];
+  if (RESUME[l.key]) {
+    const k = await shell(`git log --format=%s ${base}..${from}`);
+    kept = k.stdout.split("\n").map((s) => s.split(":")[0]).filter((id) => l.points.some((p) => p.id === id));
+  }
+  const setup = await prepare(from, `git branch -f ${l.branch} HEAD &&`);
+  if (setup.exitCode !== 0) return { done: kept, parked: [{ point: "setup", status: (setup.stdout + setup.stderr).slice(-1500) }], skipped: [], gateOk: false };
   const [head, sha] = setup.stdout.trim().split("\n");
   const ready = [];
   const skipped = [];
-  for (const p of l.points) {
+  for (const p of l.points.filter((q) => !kept.includes(q.id))) {
     const missing = p.deps.filter((d) => !closed.has(d) && !l.points.some((q) => q.id === d));
     if (missing.length) skipped.push(`${p.id} (needs ${missing.join(", ")})`); else ready.push(p);
   }
-  log(`${l.name}: worktree ${path} at ${head}`);
+  log(`${l.name}: worktree ${path} at ${head}${kept.length ? `, kept ${kept.join(", ")}` : ""}`);
   const dev = DEVS[l.key]();
   const r = await runPhase({ ...l, dir: path, ctx: contextFor(path), gate: `${changedChecks(sha)} && ${GATES_BY_NAME[l.gateName]}`, points: ready }, dev);
-  return { ...r, skipped: [...skipped, ...r.skipped] };
+  return { ...r, done: [...kept, ...r.done], skipped: [...skipped, ...r.skipped] };
 }
-const keysOf = (stage) => R.mergeOrder.filter((k) => R.lanes[k].stage === stage);
+const keysOf = (stage) => R.mergeOrder.filter((k) => R.lanes[k].stage === stage && !SKIP_LANES.includes(k));
 let mdev = null;
 const inMerge = (fn) => withWorktree("s67m", async ({ path }) => {
   if (!mdev) {
