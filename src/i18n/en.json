@@ -9,7 +9,6 @@
     "run": "Run",
     "stop": "Stop",
     "settings": "Settings",
-    "settingsSoon": "Settings (coming soon)",
     "open": "Open file",
     "openFolder": "Open folder",
     "traceTab": "{{name}} (trace)",
@@ -186,6 +185,14 @@
     "message": "Unsaved changes in: {{names}}. Save them before closing the window?",
     "saveAll": "Save all",
     "discard": "Don't save",
+    "cancel": "Cancel"
+  },
+  "settings": {
+    "title": "Settings",
+    "run": "Run",
+    "visualization": "Visualization",
+    "shortcuts": "Shortcuts",
+    "save": "Save",
     "cancel": "Cancel"
   }
 }

@@ -9,7 +9,6 @@
     "run": "Esegui",
     "stop": "Stop",
     "settings": "Impostazioni",
-    "settingsSoon": "Impostazioni (in arrivo)",
     "open": "Apri file",
     "openFolder": "Apri cartella",
     "traceTab": "{{name}} (traccia)",
@@ -186,6 +185,14 @@
     "message": "Modifiche non salvate in: {{names}}. Salvarle prima di chiudere la finestra?",
     "saveAll": "Salva tutto",
     "discard": "Non salvare",
+    "cancel": "Annulla"
+  },
+  "settings": {
+    "title": "Impostazioni",
+    "run": "Esecuzione",
+    "visualization": "Visualizzazione",
+    "shortcuts": "Scorciatoie",
+    "save": "Salva",
     "cancel": "Annulla"
   }
 }

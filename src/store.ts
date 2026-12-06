@@ -105,6 +105,8 @@ export interface AppState extends Settings {
   error: string | null;
   /** The dialog of the custom interpreter path is open (F14). */
   interpreterOpen: boolean;
+  /** The settings dialog is open (F42). */
+  settingsOpen: boolean;
 }
 
 export const useApp = create<AppState>(() => ({
@@ -138,6 +140,7 @@ export const useApp = create<AppState>(() => ({
   limit: 10_000,
   interpreter: null,
   interpreterOpen: false,
+  settingsOpen: false,
   preview: 100,
   primitives: "inline",
   showStdlib: false,

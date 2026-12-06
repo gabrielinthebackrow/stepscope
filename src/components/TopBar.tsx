@@ -141,7 +141,7 @@ export function TopBar() {
         <Square size={12} fill="currentColor" />
         {t("top.stop")}
       </button>
-      <button className="btn-icon" title={t("top.settingsSoon")} aria-label={t("top.settings")}>
+      <button className="btn-icon" title={t("top.settings")} aria-label={t("top.settings")} onClick={() => useApp.setState({ settingsOpen: true })}>
         <Settings size={16} />
       </button>
     </header>

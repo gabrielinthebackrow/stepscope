@@ -11,6 +11,7 @@ import { GoToDialog } from "@/components/GoToDialog";
 import { InterpreterDialog } from "@/components/InterpreterDialog";
 import { LimitBanner } from "@/components/LimitBanner";
 import { QuitDialog } from "@/components/QuitDialog";
+import { SettingsDialog } from "@/components/SettingsDialog";
 import { TopBar } from "@/components/TopBar";
 import * as ctl from "@/controller";
 import { EditorPane } from "@/editor/Editor";
@@ -60,7 +61,7 @@ export default function App() {
   const hasProject = useApp((s) => s.project !== null);
   const root = useApp((s) => s.project?.root); // a new project starts the sidebar over (its folders are open again)
   // A conflict counts only if its tab exists: the dialog renders nothing otherwise, and the workspace would stay inert.
-  const dialog = useApp((s) => s.closing !== null || s.goToOpen || s.interpreterOpen || s.tabs.some((t) => t.id === s.conflict) || s.quitting);
+  const dialog = useApp((s) => s.closing !== null || s.goToOpen || s.interpreterOpen || s.settingsOpen || s.tabs.some((t) => t.id === s.conflict) || s.quitting);
 
   // Closing the window with unsaved tabs asks first.
   useEffect(() => {
@@ -137,6 +138,7 @@ export default function App() {
       </div>
       <GoToDialog />
       <InterpreterDialog />
+      <SettingsDialog />
       <CloseDialog />
       <ConflictDialog />
       <QuitDialog />
