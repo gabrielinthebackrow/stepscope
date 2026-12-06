@@ -273,3 +273,44 @@ describe("the choice is remembered across restarts (F42)", () => {
     expect(useApp.getState().interpreter).toBeNull();
   });
 });
+
+describe("the last custom path stays in the list (T12)", () => {
+  const CUSTOM = "/x/python";
+
+  test("choose custom, Stepscope, a detected one, then the custom entry again: Run receives the custom path", async () => {
+    const b = backendFor("recursion");
+    listing(b, () => [APP, VENV]);
+    useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: "x" }], activeId: "t1" });
+    mount();
+    chooseCustom();
+    type(CUSTOM);
+    fireEvent.click(okButton());
+    choose("Stepscope (Python 3.13)");
+    expect(labels()).toContain(CUSTOM);
+    await focus();
+    choose("project: /p/.venv/bin/python (Python 3.12.4)");
+    expect(labels().filter((l) => l === CUSTOM)).toHaveLength(1);
+    choose(CUSTOM);
+    expect(useApp.getState().interpreter).toBe(CUSTOM);
+    await act(() => run());
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ interpreter: CUSTOM });
+  });
+
+  test("cancelling the custom dialog keeps the path in the list", () => {
+    useApp.setState({ customInterpreter: CUSTOM });
+    mount();
+    chooseCustom();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(useApp.getState().customInterpreter).toBe(CUSTOM);
+    expect(labels()).toContain(CUSTOM);
+  });
+
+  test("a detected path equal to the custom one is listed once", async () => {
+    const b = backendFor("recursion");
+    listing(b, () => [APP, { ...VENV, path: CUSTOM }]);
+    useApp.setState({ customInterpreter: CUSTOM });
+    mount();
+    await focus();
+    expect(labels().filter((l) => l.includes(CUSTOM))).toEqual([`project: ${CUSTOM} (Python 3.12.4)`]);
+  });
+});

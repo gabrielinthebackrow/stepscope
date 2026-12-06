@@ -12,9 +12,12 @@ const APP_VERSION = "3.13";
 export function InterpreterSelect() {
   const { t } = useTranslation();
   const interpreter = useApp((s) => s.interpreter);
+  const custom = useApp((s) => s.customInterpreter);
   const list = useInterpreters((s) => s.list);
   const app = list.find((i) => i.source === "app");
   const others = list.filter((i) => i.source !== "app");
+  // The paths that are not detected: the last custom one stays listed after another choice, and the active one always is.
+  const typed = [...new Set([custom, interpreter])].filter((p): p is string => p !== null && !others.some((i) => i.path === p));
 
   const onChange = (value: string): void => {
     if (value === CUSTOM) useApp.setState({ interpreterOpen: true });
@@ -37,7 +40,11 @@ export function InterpreterSelect() {
           {`${i.source}: ${i.path} (Python ${i.version.join(".")})`}
         </option>
       ))}
-      {interpreter !== null && !others.some((i) => i.path === interpreter) && <option value={interpreter}>{interpreter}</option>}
+      {typed.map((p) => (
+        <option key={p} value={p}>
+          {p}
+        </option>
+      ))}
       <option value={CUSTOM}>{t("interp.custom")}</option>
       <option value={REFRESH}>{t("interp.refresh")}</option>
     </select>
