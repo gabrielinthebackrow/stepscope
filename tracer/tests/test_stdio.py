@@ -274,7 +274,8 @@ def test_eof_is_remembered_by_the_text_and_binary_views(start):
     r.send({"t": "input", "id": request["id"], "value": None})
     assert r.until("done")["status"] == "ok"
     assert len(input_requests(r)) == 2
-    assert [o[2] for o in r.trace().output()] == ["abc\n", "'abc\\n'\n", "''\n", "b''\n", "b''\n", "''\n", "b''\n", "0\n", "eof\n"]
+    assert [o[2] for o in r.trace().output()] == [
+        "abc\n", "'abc\\n'\n", "''\n", "b''\n", "b''\n", "''\n", "b''\n", "0\n", "eof\n"]
 
 
 def test_eof_leaves_the_buffered_data_readable_by_the_other_view(start):
@@ -423,3 +424,41 @@ def test_zero_size_reads_return_empty_when_the_buffer_holds_text(trace_run):
     assert r.done["status"] == "ok", r.stderr
     assert len(input_requests(r)) == 1  # the zero-size reads did not ask, and the buffer had the rest
     assert printed(r) == "abc\na\n'' ''\nb'' b'' b'' 0\n'bc\\n'\n"
+
+
+ROW_CHARS = 16384
+
+
+def rows_by_step(r):
+    steps = {}
+    for step, stream, text in r.trace().output():
+        steps.setdefault((step, stream), []).append(text)
+    return steps
+
+
+def test_a_long_write_is_split_into_rows_of_at_most_row_chars(trace_run):
+    r = trace_run("""
+        print("x" * (1 << 20))
+        print("\u00e9" * 40000, end="")
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    out = r.trace().output()
+    assert all(len(text) <= ROW_CHARS for _, _, text in out)
+    assert "".join(text for _, _, text in out) == "x" * (1 << 20) + "\n" + "\u00e9" * 40000
+    # Rows of one step and stream stay in order and fill the bound before a new row starts.
+    for texts in rows_by_step(r).values():
+        assert all(len(t) == ROW_CHARS for t in texts[:-1])
+
+
+def test_many_small_writes_of_one_step_still_coalesce(trace_run):
+    r = trace_run("""
+        from functools import partial
+        list(map(partial(print, end=""), range(10000)))
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    expected = "".join(str(i) for i in range(10000))
+    steps = rows_by_step(r)
+    assert len(steps) == 1
+    (texts,) = steps.values()
+    assert "".join(texts) == expected
+    assert len(texts) == -(-len(expected) // ROW_CHARS)

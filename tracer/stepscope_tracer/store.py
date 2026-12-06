@@ -22,6 +22,9 @@ CREATE INDEX exceptions_step ON exceptions(step);
 CREATE INDEX exceptions_origin ON exceptions(origin);
 """
 
+# Longest text of one stored output row: a step can have many rows (TDD 4.7).
+ROW_CHARS = 16_384
+
 # Buffer name -> statement. Order matters: calls are inserted before they are ended.
 WRITES = (
     ("files", "INSERT INTO files VALUES (?,?,?)"),
@@ -29,7 +32,8 @@ WRITES = (
     ("output", "INSERT INTO output VALUES (?,?,?)"),
     ("calls", "INSERT INTO calls VALUES (?,?,?,?,?,?,NULL,NULL)"),
     ("call_ends", "UPDATE calls SET end_step=?, ret=? WHERE id=?"),
-    ("exceptions", "INSERT INTO exceptions(rowid, step, type, message, traceback, caught, origin) VALUES (?,?,?,?,?,0,?)"),
+    ("exceptions",
+     "INSERT INTO exceptions(rowid, step, type, message, traceback, caught, origin) VALUES (?,?,?,?,?,0,?)"),
     ("caught_updates", "UPDATE exceptions SET caught=? WHERE rowid=?"),
 )
 
@@ -77,14 +81,17 @@ class Store:
             self.step_count += 1
 
     def add_output(self, step, stream, text):
-        # Coalesce consecutive writes of the same step and stream (print writes twice).
+        # Coalesce consecutive writes of the same step and stream (print writes twice), keeping
+        # every row within ROW_CHARS: the last row is filled first, the rest is split in order.
         text = clean(text)
         with self.lock:
             last = self.output[-1] if self.output else None
             if last is not None and last[0] == step and last[1] == stream:
-                last[2] += text
-            else:
-                self.output.append([step, stream, text])
+                room = ROW_CHARS - len(last[2])
+                last[2] += text[:room]
+                text = text[room:]
+            for i in range(0, len(text), ROW_CHARS):
+                self.output.append([step, stream, text[i:i + ROW_CHARS]])
 
     def add_call(self, call_id, parent, func, file_id, line, start_step):
         with self.lock:

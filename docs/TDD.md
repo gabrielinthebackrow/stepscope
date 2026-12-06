@@ -205,6 +205,8 @@ CREATE INDEX exceptions_step ON exceptions(step);
 CREATE INDEX exceptions_origin ON exceptions(origin);
 ```
 
+Un passo puo' avere molte righe di `output`, ciascuna di al massimo `ROW_CHARS` (16 384) caratteri: il tracer accoda al testo dell'ultima riga dello stesso passo e flusso solo fino a quel limite e divide il resto in righe successive, nell'ordine di scrittura.
+
 Formato di `steps.data` (JSON compresso con zlib):
 - **Keyframe** ogni 200 passi, e sempre al passo 0: `{"frames": [...], "heap": {...}}` completi.
 - **Delta** negli altri passi: `{"frames": <stack se cambiato>, "fset": {fid: frame cambiato}, "hset": {oid: obj cambiato}, "hdel": [oid]}`.
