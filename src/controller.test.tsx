@@ -2643,6 +2643,50 @@ describe("saved tabs reopen at start (F45, SR2)", () => {
     expect(await stored()).toEqual(rec);
   });
 
+  describe("the project folder and the pinned entry (SR3)", () => {
+    const withProject = { version: 1, project: { root: "/p", entry: "/p/main.py" }, active: "/p/main.py", tabs: ["/p/main.py"] };
+    const listing = (answer: () => Promise<unknown>): void => {
+      vi.mocked(command).mockImplementation(((cmd: string) => (cmd === "list_project_files" ? answer() : Promise.resolve(null))) as never);
+    };
+    const listed = (): number => vi.mocked(command).mock.calls.filter(([cmd]) => cmd === "list_project_files").length;
+
+    test("the recorded folder and entry are in the store, the folder was listed once", async () => {
+      await seed(withProject);
+      disk({ "/p/main.py": "x = 1" });
+      listing(async () => ({ files: ["main.py", "util.py"], truncated: false }));
+      await ctl.initTabs();
+      expect(useApp.getState().project).toEqual({ root: "/p", entry: "/p/main.py" });
+      expect(listed()).toBe(1);
+      expect(useApp.getState().error).toBeNull();
+    });
+
+    test("a folder that cannot be listed is no project, and the banner counts it", async () => {
+      await seed(withProject);
+      disk({ "/p/main.py": "x = 1" });
+      listing(() => Promise.reject("failed to read folder"));
+      await ctl.initTabs();
+      expect(useApp.getState().project).toBeNull();
+      expect(useApp.getState().error).toMatch(/^1 saved file /);
+      expect(useApp.getState().tabs.map((t) => t.path)).toEqual(["/p/main.py"]);
+    });
+
+    test("a folder and a file that are both gone count as two", async () => {
+      await seed(withProject);
+      listing(() => Promise.reject("failed to read folder"));
+      await ctl.initTabs();
+      expect(useApp.getState().error).toMatch(/^2 saved files /);
+    });
+
+    test("an entry that is no longer in the folder is unpinned, the project stays", async () => {
+      await seed(withProject);
+      disk({ "/p/main.py": "x = 1" });
+      listing(async () => ({ files: ["util.py"], truncated: false }));
+      await ctl.initTabs();
+      expect(useApp.getState().project).toEqual({ root: "/p", entry: null });
+      expect(useApp.getState().error).toBeNull();
+    });
+  });
+
   test("without a record the sample tab shows and the record stays absent", async () => {
     vi.useFakeTimers();
     await ctl.initTabs();

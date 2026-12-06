@@ -72,6 +72,16 @@ async function restoreTabs(): Promise<void> {
     // The same read as an open, but the recent files stay as they are.
     await load(path, undefined, false).catch(() => void skipped++);
   }
+  // The folder is only listed here (no dialog): a folder that cannot be read is no project, and the pinned entry stays only if it is still in it.
+  if (session?.project) {
+    const { root, entry } = session.project;
+    try {
+      const { files } = await command("list_project_files", { root });
+      set({ project: { root, entry: entry !== null && files.some((f) => projectPath(root, f) === entry) ? entry : null } });
+    } catch {
+      skipped++;
+    }
+  }
   const active = get().tabs.find((t) => t.path === session?.active) ?? get().tabs[0];
   if (active) set({ activeId: active.id });
   else {

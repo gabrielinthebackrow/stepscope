@@ -33,10 +33,15 @@ function sessionOf(s: AppState): Session | null {
 export async function readSession(): Promise<Session | null> {
   const r = await file.get(KEY);
   if (typeof r !== "object" || r === null) return null;
-  const { version, tabs, active } = r as Record<string, unknown>;
+  const { version, tabs, active, project } = r as Record<string, unknown>;
   if (version !== 1 || !Array.isArray(tabs) || !tabs.every((p) => typeof p === "string")) return null;
-  // NOTE: the project is not read here until SR3 restores it.
-  return { version: 1, project: null, active: typeof active === "string" ? active : null, tabs: tabs as string[] };
+  const p = typeof project === "object" && project !== null ? (project as Record<string, unknown>) : null;
+  return {
+    version: 1,
+    project: typeof p?.root === "string" ? { root: p.root, entry: typeof p.entry === "string" ? p.entry : null } : null,
+    active: typeof active === "string" ? active : null,
+    tabs: tabs as string[],
+  };
 }
 
 /** Writes the current session; with nothing to restore the record is removed, so an old one does not come back. */
