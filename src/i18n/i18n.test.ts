@@ -17,8 +17,12 @@ const E = flatten(en);
 const I = flatten(it);
 const placeholders = (s: string): string[] => [...s.matchAll(/{{\s*(\w+)\s*}}/g)].map((m) => m[1] ?? "").sort();
 
+// i18next plural forms (`badge_one`, `badge_other`) count as one key: each language has the forms its own rules need.
+const base = (key: string): string => key.replace(/_(zero|one|two|few|many|other)$/, "");
+const baseKeys = (flat: Record<string, string>): string[] => [...new Set(Object.keys(flat).map(base))].sort();
+
 test("en and it have the same keys", () => {
-  expect(Object.keys(I).sort()).toEqual(Object.keys(E).sort());
+  expect(baseKeys(I)).toEqual(baseKeys(E));
 });
 
 test("no translation is empty and placeholders match", () => {
@@ -43,7 +47,7 @@ test("every literal t() key used in src exists", () => {
     for (const m of readFileSync(file, "utf8").matchAll(/\bt\(\s*"([\w.]+)"/g)) used.add(m[1] ?? "");
   }
   expect(used.size).toBeGreaterThan(30);
-  for (const key of used) expect(E, key).toHaveProperty([key]);
+  for (const key of used) expect(baseKeys(E), key).toContain(key);
 });
 
 describe("default language (F40)", () => {

@@ -163,7 +163,8 @@
     "caught": "catturata",
     "uncaught": "non catturata",
     "propagating": "in propagazione",
-    "badge": "{{count}} non catturate",
+    "badge_one": "{{count}} non catturata",
+    "badge_other": "{{count}} non catturate",
     "copy": "Copia il traceback",
     "noTraceback": "Nessun traceback per questa eccezione."
   },

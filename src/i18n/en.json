@@ -163,7 +163,8 @@
     "caught": "caught",
     "uncaught": "uncaught",
     "propagating": "propagating",
-    "badge": "{{count}} uncaught",
+    "badge_one": "{{count}} uncaught",
+    "badge_other": "{{count}} uncaught",
     "copy": "Copy traceback",
     "noTraceback": "No traceback for this exception."
   },

@@ -2,7 +2,7 @@
 // drawn, so nothing is measured in the DOM: the same object always asks for the same room. The numbers follow the
 // styles of `.viz-*` in index.css (12px mono text, 11px sans heads), and were checked in Chromium against the rendered
 // size of every object of the fixtures. An estimate errs on the large side: a card too big for its room covers its neighbours.
-import type { Cell, HeapObject, Value } from "@/trace/types";
+import type { Cell, HeapObject, NdarrayObject, Value } from "@/trace/types";
 import { isFloat, pyFloat } from "./format";
 
 export interface Px {
@@ -153,11 +153,40 @@ function oneLine(label: string, chips: string[], body: string): Px {
 }
 
 /** Text of a cell of an ndarray, dataframe or series preview. */
-function cellText(c: Cell, float: boolean): string {
+export function cellText(c: Cell, float: boolean): string {
   if (typeof c === "number" && float) return pyFloat(c);
   if (c === null) return "None";
   if (typeof c === "boolean") return c ? "True" : "False";
   return typeof c === "object" ? JSON.stringify(c) : String(c);
+}
+
+/**
+ * The rows of a stored section of an ndarray, from the shape alone: a 1-d array is one row of cells, an array of 2 or more
+ * dimensions has a list of rows, and a scalar has none. A cell that is a list (object or structured dtype) stays a cell.
+ */
+export function ndarrayRows(shape: number[], section: Cell): Cell[][] {
+  if (shape.length === 0) return [];
+  return (shape.length === 1 ? [section] : section) as Cell[][];
+}
+
+/** The rows of every stored section of an ndarray (the preview, then `sections`). */
+function ndarrayGrids(obj: NdarrayObject): Cell[][][] {
+  return [obj.preview, ...(obj.sections ?? [])].map((c) => ndarrayRows(obj.shape, c));
+}
+
+/** Width in characters of each column of an ndarray: its widest cell over every stored section, so no section changes it (F34). */
+export function ndarrayWidths(obj: NdarrayObject): number[] {
+  return columnWidths(ndarrayGrids(obj), obj.dtype.startsWith("float"));
+}
+
+function columnWidths(grids: Cell[][][], float: boolean): number[] {
+  const widths: number[] = [];
+  for (const g of grids) {
+    (g[0] ?? []).forEach((_, j) => {
+      widths[j] = Math.max(widths[j] ?? 0, ...g.map((r) => cellText(r[j] ?? null, float).length));
+    });
+  }
+  return widths;
 }
 
 /** A table of text cells: one width per column, `head` rows of 38 px (name and dtype) and one line per row. */
@@ -212,21 +241,14 @@ export function estimate(obj: HeapObject): Px {
       return { w: Math.min(BOX_MAX_W, Math.max(headWidth(obj.k, []), b.w + 20) + 2), h: BODY_PAD_Y + HEAD_H + b.h };
     }
     case "ndarray": {
-      const float = obj.dtype.startsWith("float");
-      // Every stored section counts, so that changing the section never changes the slot (F34): the widest column of each.
-      const grids = [obj.preview, ...(obj.sections ?? [])].map((c) => {
-        const body = Array.isArray(c) ? c : [c];
-        return (Array.isArray(body[0]) ? body : [body]) as Cell[][];
-      });
+      // Every stored section counts, so that changing the section never changes the slot (F34).
+      const grids = ndarrayGrids(obj);
       const rows = grids[0] ?? [];
-      const is2d = Array.isArray(obj.preview) && Array.isArray(obj.preview[0]);
-      const widths: number[] = [];
-      for (const g of grids) {
-        (g[0] ?? []).forEach((_, j) => {
-          widths[j] = Math.max(widths[j] ?? 0, ...g.map((r) => cellText(r[j] ?? null, float).length));
-        });
-      }
+      const is2d = obj.shape.length > 1;
+      const cols = columnWidths(grids, obj.dtype.startsWith("float"));
       const tall = Math.max(...grids.map((g) => g.length));
+      // A row is one text of padded cells with two spaces between them (`Grid` in objects.tsx), after the index column.
+      const widths = [Math.max(0, cols.reduce((n, c) => n + c, 0) + 2 * (cols.length - 1))];
       if (is2d) widths.unshift(String(tall).length);
       const cut = ndarrayCut(obj.shape, rows.length, rows[0]?.length ?? 0);
       const head = headWidth("ndarray", [`(${obj.shape.join(", ")})`, obj.dtype]);

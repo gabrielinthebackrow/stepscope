@@ -477,6 +477,9 @@ describe("layout", () => {
     }
   };
 
+  /** Area of the first slot of every object of `memory`. */
+  const cellsOf = (memory: Memory): number => [...memory.values()].reduce((n, slots) => n + (slots[0] as Slot).w * (slots[0] as Slot).h, 0);
+
   test("D3.2: a step where every object already has its place does not reserve the other slots of the objects (it takes each cell once, however many slots they remember)", () => {
     const dict = (len: number) => ({ k: "dict" as const, entries: Array.from({ length: len }, (_, i) => [{ v: `key${i}` }, { v: i }] as [Value, Value]), len });
     const state = (len: number): State => ({ frames: [{ ...roots("a", "b"), vars: { a: { r: 1 }, b: { r: 2 }, c: { r: 3 } } }], heap: { "1": dict(len), "2": dict(len), "3": list(1) } });
@@ -486,7 +489,10 @@ describe("layout", () => {
     const once: Memory = new Map();
     layout(state(30), once); // the same objects with one slot each
     // the same number of cells taken, whatever else the objects remember
-    expect(cellsTaken(state(30), memory)).toBe(cellsTaken(state(30), once));
+    const taken = cellsTaken(state(30), once);
+    // every cell of every card is one `add` of the set of cells in use (the walk adds only a few entries per object besides)
+    expect(taken).toBeGreaterThanOrEqual(cellsOf(once));
+    expect(cellsTaken(state(30), memory)).toBe(taken);
   });
 
   test("D3.2: with a new object in the step, an object that remembers one slot takes its cells once (the reservation skips it)", () => {
@@ -495,7 +501,8 @@ describe("layout", () => {
     const memory: Memory = new Map();
     layout(state(40), memory);
     const added = cellsTaken(state(41), memory); // one more object
-    const cells = [...memory.values()].reduce((n, slots) => n + (slots[0] as Slot).w * (slots[0] as Slot).h, 0);
+    const cells = cellsOf(memory);
+    expect(added).toBeGreaterThanOrEqual(cells); // every cell is an `add` to the set of cells in use, so a layout that does not keep them in a Set fails here
     expect(added / cells).toBeLessThan(1.5); // once each, and a few entries in the sets of the roots and the walk (not 3 times)
   });
 
