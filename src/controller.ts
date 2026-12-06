@@ -224,6 +224,16 @@ async function readDisk(path: string): Promise<string | null> {
   }
 }
 
+/** The file is missing on disk. Any other read failure is not "gone": the save or the comparison that follows reports it. */
+async function isGone(path: string): Promise<boolean> {
+  try {
+    await readSourceFile(path);
+    return false;
+  } catch (e) {
+    return isMissing(e);
+  }
+}
+
 /** The file cannot be compared with the buffer (changed, or unreadable): nothing is written until the user decides. */
 function holdForConflict(id: string): null {
   // Only a tab that is still open can show the dialog: a late reply for a closed tab would leave a dead id that locks the UI.
@@ -488,6 +498,9 @@ async function prepareProject(entryId: string, entry: string, live: () => boolea
     // The tab as it is now: an earlier file took time, and the tab may have been closed meanwhile.
     const tab = get().tabs.find((t) => t.id === id);
     if (!tab) continue;
+    // A file that is gone (renamed or deleted outside the app) is not recreated for a module: its buffer stays as it is.
+    if (tab.path !== null && (await isGone(tab.path))) continue;
+    if (!live()) return false;
     if ((await prepareEntry(tab, live)) === null || !live()) return false;
   }
   return true;
@@ -542,6 +555,16 @@ export async function run(): Promise<void> {
     let source = tab.text;
     let entrySha256: string | undefined;
     if (!isMock) {
+      // A pinned file that was renamed or deleted outside the app is not recreated by the save below: Run stops, the buffer stays (Q16).
+      const pinned = get().project?.entry;
+      if (tab.path !== null && tab.path === pinned && (await isGone(tab.path))) {
+        if (live()) {
+          set((st) => (st.project?.entry === pinned ? { project: { ...st.project, entry: null } } : st));
+          report(i18n.t("errors.entryRenamed", { path: pinned }));
+        }
+        return;
+      }
+      if (!live()) return;
       const saved = await prepareEntry(tab, live);
       if (!saved || !live()) return;
       if (!(await prepareProject(tab.id, saved, live))) return;

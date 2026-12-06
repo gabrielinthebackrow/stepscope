@@ -1313,8 +1313,9 @@ describe("a folder opened as a project (F3)", () => {
 
   test("the pinned entry is the file that runs, when it has a tab in the project", async () => {
     backendFor("recursion");
+    vi.mocked(readSourceFile).mockResolvedValue("x = 1"); // both files exist
     useApp.setState({
-      tabs: [tab("/proj/util.py", "t1"), tab("/proj/main.py", "t2")],
+      tabs: [{ ...tab("/proj/util.py", "t1"), disk: "x = 1" }, { ...tab("/proj/main.py", "t2"), disk: "x = 1" }],
       activeId: "t1",
       project: { root: "/proj", entry: "/proj/main.py" },
     });
@@ -2446,5 +2447,29 @@ describe("Run while it reopens the pinned file (S15)", () => {
     expect(useApp.getState().error).toBe("forbidden path");
     expect(startRun).not.toHaveBeenCalled();
     expect(useApp.getState().starting).toBeNull();
+  });
+});
+
+describe("a pinned file renamed outside the app is neither recreated nor run (T3)", () => {
+  const gone = "failed to open file at path: /p/util.py with error: No such file or directory (os error 2)";
+  const util = (dirty: boolean) => ({ id: "t1", path: "/p/util.py", name: "util.py", text: dirty ? "edited\n" : "u = 1\n", dirty, rev: 0, disk: "u = 1\n" });
+  const main = { id: "t2", path: "/p/main.py", name: "main.py", text: "x = 1\n", dirty: false, rev: 0, disk: "x = 1\n" };
+
+  test.each([false, true])("Run stops with the path in the banner, unpins, keeps the buffer and writes nothing (dirty: %s)", async (dirty) => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [util(dirty), main], activeId: "t2", project: { root: "/p", entry: "/p/util.py" } });
+    vi.mocked(readSourceFile).mockReset().mockImplementation(async (p) => (p === "/p/main.py" ? main.text : Promise.reject(gone)));
+    vi.mocked(startRun).mockClear();
+    await ctl.run();
+    expect(writeTextFileAtomic).not.toHaveBeenCalled();
+    expect(startRun).not.toHaveBeenCalled();
+    expect(useApp.getState().project?.entry).toBeNull();
+    expect(useApp.getState().error).toContain("/p/util.py");
+    expect(useApp.getState().tabs.find((t) => t.id === "t1")).toMatchObject({ text: util(dirty).text, dirty });
+    expect(useApp.getState().starting).toBeNull();
+    // The next Run prepares only the files that exist and runs the active tab.
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/p/main.py" });
+    expect(vi.mocked(writeTextFileAtomic).mock.calls.filter(([p]) => p === "/p/util.py")).toEqual([]);
   });
 });
