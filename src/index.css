@@ -281,7 +281,7 @@ button {
 .glyph-prev::before {
   content: "";
   border-style: solid;
-  border-width: 5px 0 5px 8px;
+  border-width: calc(var(--editor-line-height, 20px) / 4) 0 calc(var(--editor-line-height, 20px) / 4) calc(var(--editor-line-height, 20px) / 2.5);
   border-color: transparent transparent transparent var(--accent);
 }
 .glyph-prev::before {
@@ -294,8 +294,8 @@ button {
 }
 .glyph-breakpoint::before {
   content: "";
-  width: 9px;
-  height: 9px;
+  width: calc(var(--editor-line-height, 20px) * 0.45);
+  height: calc(var(--editor-line-height, 20px) * 0.45);
   border-radius: 50%;
   background: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);

@@ -11,6 +11,7 @@ import { command } from "@/trace/client";
 import type { ExceptionSummary } from "@/trace/types";
 import { cn } from "@/lib/utils";
 import { breakpointDecorations, replacedAll } from "./breakpoints";
+import { lineHeightFor, useEditorFont } from "./font";
 import { applyMonacoTheme } from "./theme";
 
 interface Mounted {
@@ -85,6 +86,14 @@ export function EditorPane() {
   const fileId = useMemo(() => tabFileId(run, tab), [run, tab]);
   // A pending launch owns its entry tab: an edit now would not be the text that the run attaches with.
   const readOnly = locksEditor(run) || (starting !== null && starting === tab?.id) || tab?.trace !== undefined;
+
+  // The font size is changeable at run time (F41); the glyph decorations scale with the line height (index.css).
+  const fontSize = useEditorFont((s) => s.editorFontSize);
+  const lineHeight = lineHeightFor(fontSize);
+  useEffect(() => {
+    m?.editor.updateOptions({ fontSize, lineHeight });
+    document.documentElement.style.setProperty("--editor-line-height", `${lineHeight}px`);
+  }, [m, fontSize, lineHeight]);
 
   // Follow the chosen theme and the system theme.
   useEffect(() => {
@@ -263,8 +272,8 @@ export function EditorPane() {
             glyphMargin: true,
             minimap: { enabled: false },
             fontFamily: '"JetBrains Mono", monospace',
-            fontSize: 13,
-            lineHeight: 20,
+            fontSize,
+            lineHeight,
             scrollBeyondLastLine: false,
             lineNumbersMinChars: 3,
             renderLineHighlight: "none",
