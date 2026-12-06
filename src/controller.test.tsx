@@ -1253,6 +1253,30 @@ describe("a folder opened as a project (F3)", () => {
     expect(useApp.getState().project).toEqual({ root: "/proj", entry: null });
   });
 
+  test("opening a folder closes the untouched untitled sample, and keeps an edited one or a saved file (CA4b, Q12)", async () => {
+    const folder = async (): Promise<void> => {
+      vi.mocked(open).mockResolvedValueOnce("/proj");
+      await ctl.openFolder();
+    };
+    await ctl.initTabs();
+    const sample = useApp.getState().tabs[0];
+    expect(sample).toMatchObject({ name: "untitled.py", path: null, dirty: false });
+    await folder();
+    expect(useApp.getState().tabs).toEqual([]);
+    expect(useApp.getState().project?.root).toBe("/proj");
+    // the sample next to a file: it goes, the file becomes the active tab
+    useApp.setState({ tabs: [tab("/proj/main.py", "t9"), { ...sample, id: "t10" }] as never, activeId: "t10", project: null });
+    await folder();
+    expect(useApp.getState().tabs.map((t) => t.id)).toEqual(["t9"]);
+    expect(useApp.getState().activeId).toBe("t9");
+    // the sample was edited: it stays
+    useApp.setState({ tabs: [{ ...sample, id: "t11" }] as never, activeId: "t11", project: null });
+    ctl.editTab("t11", "x = 1\n");
+    await folder();
+    expect(useApp.getState().tabs.map((t) => t.id)).toEqual(["t11"]);
+    expect(useApp.getState().activeId).toBe("t11");
+  });
+
   test("a project path takes the separator of the root", () => {
     expect(ctl.projectPath("/proj", "pkg/mod.py")).toBe("/proj/pkg/mod.py");
     expect(ctl.projectPath("/proj/", "main.py")).toBe("/proj/main.py");

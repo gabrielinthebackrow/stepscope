@@ -76,6 +76,10 @@ export function activateTab(id: string): void {
 export function closeTab(id: string): void {
   // The last tab of its own (not a view of the trace) stays.
   if (get().tabs.every((t) => t.id === id || t.trace)) return;
+  removeTab(id);
+}
+
+function removeTab(id: string): void {
   // The trace belongs to the tab that was run: closing the tab kills the run and deletes the trace (TDD 5.3), and its trace tabs with it.
   dropLaunchOf(id);
   const { tabs, activeId } = get();
@@ -183,6 +187,9 @@ export async function openFolder(): Promise<void> {
     // The sidebar loads the list when the root changes: the same folder again is listed here, as files may have appeared outside the app.
     const same = get().project?.root === dir;
     set({ project: { root: dir, entry: null }, projectFiles: null });
+    // The untouched sample is no program of the project (Q12): it goes, even if it is the last tab. A tab that was edited or saved stays.
+    const sample = get().tabs.find((t) => t.path === null && !t.trace && !t.dirty && t.text === SAMPLE);
+    if (sample) removeTab(sample.id);
     if (same) await loadProjectFiles(dir);
   } catch (e) {
     report(e);
