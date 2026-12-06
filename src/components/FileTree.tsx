@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { clearEntry, loadProjectFiles, openPath, projectPath, setEntry } from "@/controller";
 import { cn } from "@/lib/utils";
-import { useApp } from "@/store";
+import { useApp, type ProjectListing, type Tab } from "@/store";
 
 interface Dir {
   dirs: Map<string, Dir>;
@@ -28,16 +28,38 @@ function build(files: string[]): Dir {
   return root;
 }
 
+/** The open tabs whose file is inside `root` but not in the listing (a file saved into the project), as one key. */
+function unlisted(root: string | undefined, listing: ProjectListing | null, tabs: readonly Tab[]): string {
+  if (root === undefined || listing?.root !== root) return "";
+  const base = projectPath(root, "");
+  const known = new Set(listing.files);
+  const missing: string[] = [];
+  for (const { path, trace } of tabs) {
+    if (path === null || trace || !path.startsWith(base)) continue;
+    const rel = path.slice(base.length).split(base.at(-1) === "\\" ? "\\" : "/").join("/");
+    if (!known.has(rel)) missing.push(rel);
+  }
+  return missing.join("\n");
+}
+
 export function FileTree() {
   const { t } = useTranslation();
   const project = useApp((s) => s.project);
   const listing = useApp((s) => s.projectFiles);
+  const tabs = useApp((s) => s.tabs);
   const root = project?.root;
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
     if (root !== undefined) void loadProjectFiles(root);
   }, [root]);
+
+  // A file saved or opened inside the project is not listed yet: list again. The key changes only with the set of such files, so a
+  // file that the listing never has (skipped by the backend, or past the cut) is asked for once, not in a loop.
+  const missing = unlisted(root, listing, tabs);
+  useEffect(() => {
+    if (root !== undefined && missing !== "") void loadProjectFiles(root);
+  }, [root, missing]);
 
   const tree = useMemo(() => build(listing?.files ?? []), [listing]);
   if (root === undefined) return null;
