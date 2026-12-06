@@ -3,7 +3,8 @@ import { LruCache } from "./cache";
 import { fixtures } from "./fixtures";
 import { FixtureTrace } from "./mock";
 import { reconstruct } from "./reconstruct";
-import { PREFETCH, StateStore, type FetchSteps } from "./states";
+import { CACHE_BYTES, PREFETCH, StateStore, type FetchSteps } from "./states";
+import type { Heap, StepBatch, StepRecord } from "./types";
 
 const recursion = fixtures.find((f) => f.name === "recursion");
 if (!recursion) throw new Error("fixture recursion is missing");
@@ -63,6 +64,16 @@ describe("LruCache", () => {
     expect(c.has(2)).toBe(false);
     expect(c.size).toBe(2);
   });
+
+  test("evicts the oldest entries over the maximum weight, except the kept ones", () => {
+    const c = new LruCache<number, number>(10, { weight: (v) => v, max: 10, keep: (k) => k === 1 });
+    c.set(1, 4);
+    c.set(2, 4);
+    c.set(3, 4);
+    expect([c.has(1), c.has(2), c.has(3), c.weight]).toEqual([true, false, true, 8]);
+    c.set(1, 1);
+    expect(c.weight).toBe(5);
+  });
 });
 
 /** A trace of `n` keyframe-only steps: any range can be answered without a fixture. */
@@ -91,6 +102,50 @@ async function snapAt(store: StateStore, n: number, dir: 1 | -1 = 1) {
   if (!pair) throw new Error("superseded");
   return pair[0];
 }
+
+/** `steps` steps over `objects` heap objects: a keyframe every 200 steps, each other step changes one object. */
+function bigHeapTrace(steps: number, objects: number) {
+  const meta = { event: 1 as const, file_id: 0, line: 1, depth: 1, call_id: 0 };
+  const repr = (oid: number, at: number) => `r${at >= oid ? at - ((at - oid) % objects) : 0}`;
+  const record = (idx: number): StepRecord => {
+    if (idx % 200 !== 0) {
+      const hset: Heap = { [String(idx % objects)]: { k: "range", repr: `r${idx}` } };
+      return { idx, keyframe: false, ...meta, data: { hset } };
+    }
+    const heap: Heap = {};
+    for (let oid = 0; oid < objects; oid++) heap[String(oid)] = { k: "range", repr: repr(oid, idx) };
+    return { idx, keyframe: true, ...meta, data: { frames: [], heap } };
+  };
+  const fetch: FetchSteps = async (from, to): Promise<StepBatch> => {
+    const first = from - (from % 200);
+    return { keyframe_idx: first, steps: Array.from({ length: Math.min(to, steps) - first }, (_, i) => record(first + i)) };
+  };
+  return fetch;
+}
+
+describe("StateStore memory bound", () => {
+  test("1,400 objects over 2,000 steps stay within the byte budget and keep the steps around the cursor", async () => {
+    const fetch = bigHeapTrace(2000, 1400);
+    const store = new StateStore(fetch);
+    store.steps = 2000;
+    for (let n = 0; n < 2000; n += 100) {
+      await store.pair(n, 1);
+      await store.idle();
+    }
+    const { size, weight } = store.stats();
+    expect(weight).toBeLessThanOrEqual(CACHE_BYTES);
+    expect(size).toBeLessThan(2000);
+    expect(size).toBeGreaterThan(PREFETCH); // the cache still works: a window around the cursor stays
+    for (let n = 1900 - PREFETCH; n <= 1999; n++) expect(store.peek(n, 1)).not.toBeNull();
+
+    // an evicted step, fetched again, shows the same state
+    expect(store.peek(5, 1)).toBeNull();
+    const again = (await store.pair(5, 1))?.[0];
+    const expected = reconstruct(await fetch(0, 6), 5)[0];
+    expect(again?.state).toEqual(expected?.state);
+    expect(Object.keys(again?.state.heap ?? {})).toHaveLength(1400);
+  });
+});
 
 describe("StateStore", () => {
   test("a cached step does not fetch again", async () => {
