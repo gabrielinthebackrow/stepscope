@@ -29,6 +29,10 @@ describe("release configuration of the repository", () => {
     ["linux", ["appimage", "deb", "rpm"]],
     ["macos", ["app", "dmg"]],
   ])("the %s file lists exactly its installers", (platform, targets) => {
-    expect(readJson(`src-tauri/tauri.${platform}.conf.json`)).toEqual({ bundle: { targets } });
+    expect(readJson(`src-tauri/tauri.${platform}.conf.json`).bundle.targets).toEqual(targets);
+  });
+
+  test("the Mac app requires macOS 12.0 or later (PRD N8)", () => {
+    expect(readJson("src-tauri/tauri.macos.conf.json").bundle.macOS?.minimumSystemVersion).toBe("12.0");
   });
 });
