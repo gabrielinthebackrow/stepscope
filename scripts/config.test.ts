@@ -35,4 +35,8 @@ describe("release configuration of the repository", () => {
   test("the Mac app requires macOS 12.0 or later (PRD N8)", () => {
     expect(readJson("src-tauri/tauri.macos.conf.json").bundle.macOS?.minimumSystemVersion).toBe("12.0");
   });
+
+  test("the Mac app is signed ad hoc (TDD 7)", () => {
+    expect(readJson("src-tauri/tauri.macos.conf.json").bundle.macOS?.signingIdentity).toBe("-");
+  });
 });
