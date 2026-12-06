@@ -2,11 +2,26 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Modal } from "@/components/Modal";
-import { DEFAULTS, LIMIT_MAX, PREVIEW_MAX, isInt, saveSettings, type Settings } from "@/settings/settings";
-import { useApp } from "@/store";
+import { DEFAULTS, LIMIT_MAX, PREVIEW_MAX, isInt, saveSettings, splitArgs, type Settings } from "@/settings/settings";
+import { activeTab, useApp, type AppState } from "@/store";
 
 /** A count typed as digits only: "-3", "1.5" and "" are NaN. */
 const count = (text: string): number => (/^\d+$/.test(text.trim()) ? Number(text) : NaN);
+/** The path of the file that Run would run: the pinned entry, else the active tab (a trace tab stands for the tab its trace came from). */
+function entryPath(s: AppState): string | null {
+  const tab = activeTab(s);
+  return s.project?.entry ?? (tab?.trace ? s.tabs.find((t) => t.id === s.run?.entryTab) : tab)?.path ?? null;
+}
+
+const closed = (line: string): boolean => {
+  try {
+    splitArgs(line);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const baseName = (path: string): string => path.split(/[\\/]/).at(-1) ?? path;
 const field = "h-8 w-28 rounded-md border border-border bg-background px-2 font-mono text-[12px] disabled:opacity-50";
 
 function Form() {
@@ -17,20 +32,27 @@ function Form() {
   const [preview, setPreview] = useState(String(start.preview));
   const [simple, setSimple] = useState(start.primitives === "inline");
   const [stdlib, setStdlib] = useState(start.showStdlib);
+  const path = entryPath(start);
+  const [argLine, setArgLine] = useState(path === null ? "" : (start.args[path] ?? ""));
   const [failed, setFailed] = useState(false);
 
   const limitOk = noLimit || isInt(count(limit), 0, LIMIT_MAX);
   const previewOk = isInt(count(preview), 1, PREVIEW_MAX);
+  const argsOk = closed(argLine);
   const close = (): void => useApp.setState({ settingsOpen: false });
   const submit = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
-    if (!limitOk || !previewOk) return;
+    if (!limitOk || !previewOk || !argsOk) return;
     const patch: Partial<Settings> = {
       limit: noLimit ? 0 : count(limit),
       preview: count(preview),
       primitives: simple ? "inline" : "heap",
       showStdlib: stdlib,
     };
+    if (path !== null) {
+      const others = Object.fromEntries(Object.entries(start.args).filter(([p]) => p !== path));
+      patch.args = argLine.trim() === "" ? others : { ...others, [path]: argLine.trim() };
+    }
     try {
       await saveSettings(patch);
     } catch {
@@ -55,6 +77,13 @@ function Form() {
           </div>
           <p className="mb-2 text-[11px] text-muted">{t("settings.limitHint")}</p>
           {!limitOk && <p className="mb-2 text-[11px] text-danger" role="alert">{t("settings.limitInvalid")}</p>}
+          {path !== null && (
+            <div className="mb-2 flex items-center gap-2 text-[12px]">
+              <label htmlFor="settings-args" className="shrink-0">{t("settings.args", { name: baseName(path) })}</label>
+              <input id="settings-args" spellCheck={false} className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 font-mono text-[12px]" value={argLine} onChange={(e) => setArgLine(e.target.value)} />
+            </div>
+          )}
+          {!argsOk && <p className="mb-2 text-[11px] text-danger" role="alert">{t("settings.argsInvalid")}</p>}
           <label className="flex items-center gap-1.5 text-[12px]">
             <input type="checkbox" checked={stdlib} onChange={(e) => setStdlib(e.target.checked)} />
             {t("settings.stdlib")}
@@ -80,7 +109,7 @@ function Form() {
         {failed && <p className="mb-2 text-[11px] text-danger" role="alert">{t("settings.saveFailed")}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={close}>{t("settings.cancel")}</button>
-          <button type="submit" className="btn btn-primary" disabled={!limitOk || !previewOk}>{t("settings.save")}</button>
+          <button type="submit" className="btn btn-primary" disabled={!limitOk || !previewOk || !argsOk}>{t("settings.save")}</button>
         </div>
       </form>
     </Modal>

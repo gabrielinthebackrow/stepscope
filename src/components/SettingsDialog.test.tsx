@@ -5,7 +5,7 @@ import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "@/i18n";
 import App from "@/App";
 import { stopPlay } from "@/controller";
-import { useApp } from "@/store";
+import { useApp, type Tab } from "@/store";
 import { resetApp, startFixtureRun } from "@/test-support";
 
 vi.mock("@monaco-editor/react", async () => (await import("@/test-monaco")).monacoReactMock);
@@ -156,5 +156,68 @@ describe("the values of the dialog", () => {
     expect(useApp.getState().primitives).toBe("heap");
     expect(useApp.getState().run?.id).toBe(id);
     expect(b.log.length).toBe(sent);
+  });
+});
+
+describe("the arguments of the file that Run would run (F10)", () => {
+  const tab = (id: string, path: string | null): Tab => ({ id, path, name: path?.split("/").at(-1) ?? "untitled.py", text: "", dirty: false, rev: 0, disk: path === null ? null : "" });
+
+  async function open() {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    return { user, dialog: screen.getByRole("dialog", { name: "Settings" }) };
+  }
+
+  test("the active file's arguments are typed and saved under its path", async () => {
+    useApp.setState({ tabs: [tab("t1", "/p/main.py")], activeId: "t1" });
+    const { user, dialog } = await open();
+    await user.type(within(dialog).getByRole("textbox", { name: "Arguments for main.py" }), "1 2");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(useApp.getState().args).toEqual({ "/p/main.py": "1 2" });
+    expect((await load("settings.json")).set).toHaveBeenCalledWith("args", { "/p/main.py": "1 2" });
+  });
+
+  test("the saved arguments come back, and other files keep theirs", async () => {
+    useApp.setState({ tabs: [tab("t1", "/p/main.py")], activeId: "t1", args: { "/p/main.py": "x", "/p/other.py": "y" } });
+    const { user, dialog } = await open();
+    const field = within(dialog).getByRole("textbox", { name: "Arguments for main.py" });
+    expect(field).toHaveValue("x");
+    await user.clear(field);
+    await user.type(field, "z");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(useApp.getState().args).toEqual({ "/p/main.py": "z", "/p/other.py": "y" });
+  });
+
+  test("an empty line removes the entry", async () => {
+    useApp.setState({ tabs: [tab("t1", "/p/main.py")], activeId: "t1", args: { "/p/main.py": "x" } });
+    const { user, dialog } = await open();
+    await user.clear(within(dialog).getByRole("textbox", { name: "Arguments for main.py" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(useApp.getState().args).toEqual({});
+  });
+
+  test("the pinned entry wins over the active tab", async () => {
+    useApp.setState({
+      tabs: [tab("t1", "/p/main.py"), tab("t2", "/p/util.py")],
+      activeId: "t2",
+      project: { root: "/p", entry: "/p/main.py" },
+    });
+    const { dialog } = await open();
+    expect(within(dialog).getByRole("textbox", { name: "Arguments for main.py" })).toBeInTheDocument();
+  });
+
+  test("an unclosed quote disables Save with a message", async () => {
+    useApp.setState({ tabs: [tab("t1", "/p/main.py")], activeId: "t1" });
+    const { user, dialog } = await open();
+    await user.type(within(dialog).getByRole("textbox", { name: "Arguments for main.py" }), '"x');
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(within(dialog).getByText("A double quote is not closed.")).toBeInTheDocument();
+  });
+
+  test("a tab without a path has no field", async () => {
+    useApp.setState({ tabs: [tab("t1", null)], activeId: "t1" });
+    const { dialog } = await open();
+    expect(within(dialog).queryByRole("textbox")).toBeNull();
   });
 });

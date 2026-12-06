@@ -203,6 +203,8 @@
     "simple": "Valori semplici dentro i frame",
     "stdlib": "Mostra moduli importati e builtin",
     "applies": "Le modifiche valgono dalla prossima esecuzione.",
-    "saveFailed": "Non è stato possibile salvare le impostazioni."
+    "saveFailed": "Non è stato possibile salvare le impostazioni.",
+    "args": "Argomenti per {{name}}",
+    "argsInvalid": "Un doppio apice non è chiuso."
   }
 }

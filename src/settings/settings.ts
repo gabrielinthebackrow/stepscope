@@ -63,6 +63,30 @@ export function sanitize(raw: unknown): Settings {
   };
 }
 
+/** A command line as words: spaces (or tabs) separate them, double quotes group (`a "b c"` is `["a", "b c"]`), nothing else is special. Throws on an unclosed quote. */
+export function splitArgs(line: string): string[] {
+  const words: string[] = [];
+  let word = "";
+  let started = false; // a quoted "" is a word even though it is empty
+  let quoted = false;
+  for (const c of line) {
+    if (c === '"') {
+      quoted = !quoted;
+      started = true;
+    } else if (!quoted && (c === " " || c === "\t")) {
+      if (started) words.push(word);
+      word = "";
+      started = false;
+    } else {
+      word += c;
+      started = true;
+    }
+  }
+  if (quoted) throw new Error("unclosed double quote");
+  if (started) words.push(word);
+  return words;
+}
+
 /** A named key-value file: `<name>.json` in the app data folder in Tauri, `stepscope.<name>` in localStorage elsewhere. `set` is kept once `save` resolves. */
 export interface Storage {
   get(key: string): Promise<unknown>;

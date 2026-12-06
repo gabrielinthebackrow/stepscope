@@ -1,6 +1,6 @@
 import { load } from "@tauri-apps/plugin-store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULTS, loadSettings, sanitize, saveSettings } from "@/settings/settings";
+import { DEFAULTS, loadSettings, sanitize, saveSettings, splitArgs } from "@/settings/settings";
 import { resetApp } from "@/test-support";
 import { useApp } from "@/store";
 
@@ -90,5 +90,28 @@ describe("storage outside Tauri", () => {
   it("a corrupt localStorage entry reads as empty", async () => {
     localStorage.setItem("stepscope.settings", "{oops");
     expect(await (await browserStorage()).get("limit")).toBeUndefined();
+  });
+});
+
+describe("splitArgs", () => {
+  it("splits on spaces and groups with double quotes", () => {
+    expect(splitArgs('a "b c" d')).toEqual(["a", "b c", "d"]);
+    expect(splitArgs("  a \t b  ")).toEqual(["a", "b"]);
+    expect(splitArgs("")).toEqual([]);
+    expect(splitArgs("   ")).toEqual([]);
+  });
+
+  it("keeps an empty quoted argument and joins quotes inside a word", () => {
+    expect(splitArgs('a "" b')).toEqual(["a", "", "b"]);
+    expect(splitArgs('x"y z"w')).toEqual(["xy zw"]);
+  });
+
+  it("keeps backslashes as they are (Windows paths)", () => {
+    expect(splitArgs('C:\\data\\in.txt "C:\\my dir\\x"')).toEqual(["C:\\data\\in.txt", "C:\\my dir\\x"]);
+  });
+
+  it("an unclosed quote is an error", () => {
+    expect(() => splitArgs('"x')).toThrow(/quote/);
+    expect(() => splitArgs('a "b c')).toThrow(/quote/);
   });
 });

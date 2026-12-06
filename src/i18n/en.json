@@ -203,6 +203,8 @@
     "simple": "Simple values inside frames",
     "stdlib": "Show imported modules and builtins",
     "applies": "Changes apply from the next Run.",
-    "saveFailed": "The settings could not be saved."
+    "saveFailed": "The settings could not be saved.",
+    "args": "Arguments for {{name}}",
+    "argsInvalid": "A double quote is not closed."
   }
 }
