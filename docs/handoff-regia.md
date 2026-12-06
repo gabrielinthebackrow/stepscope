@@ -75,6 +75,8 @@ Prefix: `export PATH=$HOME/.cargo/bin:$HOME/.local/bin:$PATH`. On OVH every gate
 | PY_FULL | `for v in 3.9 3.10 3.11 3.12 3.13 3.14; do uv run --no-project --python $v --with pytest python -m pytest -q tracer/tests \|\| exit 1; done && uv run --no-project --python 3.13 --with pytest --with numpy --with pandas python -m pytest -q tracer/tests` |
 | Full gate (after every merge) | `FE && npm run browser-check && RUST && PY_FULL`, plus `npm run e2e` once a lane with an E2E gate has merged |
 
+Bundling: `bundle.createUpdaterArtifacts` is `true`, so a bundling `tauri build` needs `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). The gates do not bundle (`e2e/run.mjs` uses `--no-bundle`). To bundle locally without the key: `tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'`.
+
 Lane gates of step 5: G_UI, G_UI_RUST, G_RUST_PY, G_PY, G_UI_PY, G_ALL_FAST, G_E2E. Their definitions are in the "Execution plan" of "## Step 5" and in `GATES_BY_NAME` in `step5.js`.
 
 On OVH (coordinator, 4/12, on 8bd2594 in `/root/git/personale/stepscope`), the full gate took about 13 min: FE 41 s, browser-check 110 s at 16 ms, RUST 35 s, PY_FULL 604 s. `CARGO_TARGET_DIR` is not set, so the target is `src-tauri/target`.

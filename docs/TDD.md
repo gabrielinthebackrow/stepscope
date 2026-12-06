@@ -372,7 +372,7 @@ Le frecce controllano la timeline solo quando il focus non e' nell'editor.
 - **Updater**:
   - `tauri-plugin-updater` con endpoint `https://github.com/<owner>/stepscope/releases/latest/download/latest.json`;
   - gli artefatti sono firmati con una chiave minisign gratuita (`tauri signer generate`), con la chiave privata nei secret di GitHub. Questa firma e' separata dalla firma del codice e non costa nulla;
-  - con deb e rpm l'app mostra solo un avviso con il link alla release, perche' il plugin aggiorna solo AppImage, NSIS e app macOS.
+  - con deb e rpm l'app mostra solo un avviso con il link alla release: il plugin potrebbe installarli, ma la scelta di mostrare l'avviso e' del prodotto.
 
 ## 8. Test
 
