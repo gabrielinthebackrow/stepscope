@@ -57,7 +57,8 @@ export function TopBar() {
   const tab = useApp(activeTab);
   const run_ = useApp((s) => s.run);
   const starting = useApp((s) => s.starting !== null);
-  const status = run_?.status;
+  // Between Run and the answer of start_run there is no run yet: the first Run builds the environment (about 110 MB).
+  const status = run_?.status ?? (starting ? "preparing" : undefined);
   const done = run_?.done;
 
   return (

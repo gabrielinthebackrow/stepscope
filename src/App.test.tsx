@@ -1332,3 +1332,42 @@ describe("two modules that import each other (PRD criterion 4, M6)", () => {
     expect(fake.options.readOnly).toBe(true); // the run still locks the editor
   });
 });
+
+describe("the badge while Run waits for the environment (CA1)", () => {
+  const main: Tab = { id: "t1", path: "/p/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: "x" };
+
+  /** Holds the answer of start_run until `release` is called. */
+  function holdStart(): { release: () => void } {
+    backendFor("recursion");
+    const impl = vi.mocked(startRun).getMockImplementation() as typeof startRun;
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    vi.mocked(startRun).mockImplementation(async (cfg, onEvent) => {
+      await gate;
+      return impl(cfg, onEvent);
+    });
+    return { release };
+  }
+
+  test.each([
+    ["en", "Preparing environment"],
+    ["it", "Preparazione dell'ambiente"],
+  ] as const)("start_run held: the badge reads the %s text, and it is gone once start_run answers", async (lang, text) => {
+    const { setLanguage } = await import("./i18n");
+    const held = holdStart();
+    vi.mocked(readSourceFile).mockResolvedValue("x");
+    useApp.setState({ tabs: [main], activeId: "t1" });
+    render(<TopBar />);
+    act(() => setLanguage(lang));
+    try {
+      expect(screen.queryByText(text)).toBeNull();
+      void run();
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      await act(async () => held.release());
+      await vi.waitFor(() => expect(useApp.getState().run).not.toBeNull());
+      expect(screen.queryByText(text)).toBeNull();
+    } finally {
+      act(() => setLanguage("en"));
+    }
+  });
+});

@@ -46,6 +46,7 @@
     "unlimited": "Continue without a limit"
   },
   "status": {
+    "preparing": "Preparing environment",
     "running": "Running",
     "input": "Waiting for input",
     "paused": "Paused at step limit",

@@ -46,6 +46,7 @@
     "unlimited": "Continua senza soglia"
   },
   "status": {
+    "preparing": "Preparazione dell'ambiente",
     "running": "In esecuzione",
     "input": "In attesa di input",
     "paused": "In pausa alla soglia di passi",
