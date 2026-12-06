@@ -18,7 +18,7 @@ import type {
 } from "@/trace/types";
 import { VizContext, type VizCtx } from "./context";
 import { attrChanged, entryChanged, itemChanged, same } from "./diff";
-import { BOX_FRAME, BOX_MAX_W, cellText, gridExtent, ndarrayCut, ndarrayWidths, pairColumns, sectionLabel, sectionTotal } from "./size";
+import { BOX_FRAME, BOX_MAX_W, cellText, gridExtent, ndarrayCut, ndarrayRows, ndarrayWidths, pairColumns, sectionLabel, sectionTotal } from "./size";
 import { CellView, ValueView } from "./values";
 
 function Head({ label, chips = [] }: { label: ReactNode; chips?: (string | number)[] }) {
@@ -121,11 +121,10 @@ function rowText(row: Cell[], widths: number[], float: boolean): string {
 /** `widths` are the column widths of every stored section (`ndarrayWidths`), the ones the size estimate assumes. */
 function Grid({ rows, shape, float, widths }: { rows: NdarrayObject["preview"]; shape: number[]; float: boolean; widths: number[] }) {
   const { t } = useTranslation();
-  const body = Array.isArray(rows) ? rows : [rows];
-  const is2d = Array.isArray(body[0]);
-  const table = (is2d ? body : [body]) as NdarrayObject["preview"][][];
+  const is2d = shape.length > 1;
+  const table = ndarrayRows(shape, rows);
   const cols = table[0]?.length ?? 0;
-  const shownRows = is2d ? table.length : 1;
+  const shownRows = table.length;
   const [fullRows, fullCols] = gridExtent(shape);
   const cut = ndarrayCut(shape, shownRows, cols);
   return (

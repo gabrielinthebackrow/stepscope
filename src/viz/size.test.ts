@@ -55,6 +55,19 @@ describe("D4: the columns of a table of pairs (a dict, the attributes of an inst
   });
 });
 
+describe("T1: the rank of an ndarray preview comes from its shape, never from its first cell", () => {
+  const nd = (shape: number[], preview: unknown): HeapObject => ({ k: "ndarray", shape, dtype: "object", preview }) as HeapObject;
+
+  test("a 1-d object array whose first cell is a list is one row", () => {
+    expect(estimate(nd([2], [[10, 20], 30])).h).toBe(estimate(nd([2], [1, 2])).h);
+  });
+
+  test("a 1-d array of three structured records is one row with no cut note", () => {
+    const records = [[1, 2.5], [2, 3.5], [3, 4.5]];
+    expect(estimate(nd([3], records)).h).toBe(estimate(nd([3], [1, 2, 3])).h);
+  });
+});
+
 describe("W1: the estimate of an array of 3 or more dimensions compares its preview with the last two axes", () => {
   const grid = (rows: number, cols: number, v: unknown = 1) => Array.from({ length: rows }, () => Array.from({ length: cols }, () => v));
   const nd = (shape: number[], rows: number, cols: number, sections: unknown[] = []): HeapObject =>

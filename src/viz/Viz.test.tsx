@@ -335,6 +335,37 @@ describe("numpy and pandas (F27, F28, F29)", () => {
     });
   });
 
+  describe("a 1-d array never takes its rank from its first cell (T1)", () => {
+    const nd1 = (preview: unknown, n: number): State => ({
+      frames: [frame({})],
+      heap: { "1": { k: "ndarray", shape: [n], dtype: "object", preview } as HeapObject },
+    });
+    const rows = (c: HTMLElement) => [...box(c, 1).querySelectorAll("tbody tr")].map((tr) => tr.querySelector("td")?.textContent ?? "");
+
+    test("[[10, 20], 30] is one row of two cells, with no cut note, and its siblings stay mounted", () => {
+      useApp.setState({ snap: snap(nd1([[10, 20], 30], 2), 1), prev: null, run: { id: 1, files: [] } as never, cur: 1 });
+      const { container } = render(
+        <>
+          <div data-testid="editor" />
+          <Viz />
+          <div data-testid="timeline" />
+        </>,
+      );
+      expect(screen.getByTestId("editor")).toBeTruthy();
+      expect(screen.getByTestId("timeline")).toBeTruthy();
+      expect(rows(container)).toHaveLength(1);
+      expect(rows(container)[0]?.trim().split(/\s{2,}/)).toEqual(["[10,20]", "30"]);
+      expect(box(container, 1).textContent).not.toContain("Showing");
+    });
+
+    test("three structured records are three cells in one row, with no cut note", () => {
+      const { container } = showState(nd1([[1, 2.5], [2, 3.5], [3, 4.5]], 3));
+      expect(rows(container)).toHaveLength(1);
+      expect(rows(container)[0]?.trim().split(/\s{2,}/)).toEqual(["[1,2.5]", "[2,3.5]", "[3,4.5]"]);
+      expect(box(container, 1).textContent).not.toContain("Showing");
+    });
+  });
+
   describe("a grid row is one text node (W3)", () => {
     const next = (c: HTMLElement) => fireEvent.click(within(box(c, 1)).getByRole("button", { name: "Next section" }));
     const rowsOf = (c: HTMLElement) => [...box(c, 1).querySelectorAll("tbody tr")].map((tr) => tr.querySelector("td")?.textContent ?? "");

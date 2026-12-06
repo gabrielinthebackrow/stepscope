@@ -160,12 +160,18 @@ export function cellText(c: Cell, float: boolean): string {
   return typeof c === "object" ? JSON.stringify(c) : String(c);
 }
 
-/** The rows of every stored section of an ndarray (the preview, then `sections`), each as a 2-d grid. */
+/**
+ * The rows of a stored section of an ndarray, from the shape alone: a 1-d array is one row of cells, an array of 2 or more
+ * dimensions has a list of rows, and a scalar has none. A cell that is a list (object or structured dtype) stays a cell.
+ */
+export function ndarrayRows(shape: number[], section: Cell): Cell[][] {
+  if (shape.length === 0) return [];
+  return (shape.length === 1 ? [section] : section) as Cell[][];
+}
+
+/** The rows of every stored section of an ndarray (the preview, then `sections`). */
 function ndarrayGrids(obj: NdarrayObject): Cell[][][] {
-  return [obj.preview, ...(obj.sections ?? [])].map((c) => {
-    const body = Array.isArray(c) ? c : [c];
-    return (Array.isArray(body[0]) ? body : [body]) as Cell[][];
-  });
+  return [obj.preview, ...(obj.sections ?? [])].map((c) => ndarrayRows(obj.shape, c));
 }
 
 /** Width in characters of each column of an ndarray: its widest cell over every stored section, so no section changes it (F34). */
@@ -238,7 +244,7 @@ export function estimate(obj: HeapObject): Px {
       // Every stored section counts, so that changing the section never changes the slot (F34).
       const grids = ndarrayGrids(obj);
       const rows = grids[0] ?? [];
-      const is2d = Array.isArray(obj.preview) && Array.isArray(obj.preview[0]);
+      const is2d = obj.shape.length > 1;
       const cols = columnWidths(grids, obj.dtype.startsWith("float"));
       const tall = Math.max(...grids.map((g) => g.length));
       // A row is one text of padded cells with two spaces between them (`Grid` in objects.tsx), after the index column.
