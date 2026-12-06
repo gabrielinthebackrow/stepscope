@@ -1488,7 +1488,7 @@ Shared files that are not on the hot list are edited in separate places:
 
 **IPC checklist.** Two new commands, both in UP3 and UP4 (lane 8): `get_update_status` and `install_update`. Each updates `src/trace/types.ts` (`Commands`), `docs/ipc.md`, `src/trace/mock.ts`, `src/test-support.ts`, `src/trace/commands.contract.test.ts` and the count of `every_frontend_command_is_registered` (`src-tauri/src/lib.rs:606`, 24 today, 26 after UP4). The coded errors (EC1-EC5, UP4, T2, LG4) add no command and keep `Result<_, String>`: a coded rejection is the JSON text `{"code":..,"params":{..},"message":".."}` (the Rust helper is added by EC1; UP4 writes the same format inline; LG4 documents it in `docs/ipc.md` and adds the contract test from the codes to the `codes.*` keys). Export writes files through the fs plugin (`fs:allow-write-file`, EX4), not a new command.
 
-**Dependencies:** W3 before T1; EX1 before EX2 and EX3, EX2 and EX3 before EX4; ST1 before ST2, ST2 before ST3 and ST4, ST1 before SR1; TH1 before TH2; H2 before H3; T8 before T9 and T18; UP1 before UP2, UP3 and UP6, UP2 before UP4; H8 before H9; BS4 before BS5; EC1 before EC3 and EC5; stage 1 before stage 2 for: ST3 and ST4 before ST6; SR1 and EH1 before SR2 and SR3; EC5 before LG4 and UP7; LG1 and ST2 before AP1; TH1, TH3 and ST2 before AP2; ST2 before ST7; ST1 and EH1 before ST8, ST8 before T12; UP3 and UP4 before UP7, UP7 before UP8; T6 before CA7; H10 before H11; T7 and EC1 before T2, T2 before CA6; EC1 before EC2 and EC4; LT1 before CI1, CI1 before CI2, CI3 and CI4; CI5 before CG1, CG1 before MC1, MC1 before MC2; RS1, RN1, UP6 and BS1-BS3 before RL1, RL1 before RL6 and RL2, BS5 before RL2, RL6 and RL2 before RL7 and RL4; RS1 before RC1 and UT1, RC1 before RC2, RC2 before RC3 and RC4; UP2 and UP4 before UP5; H18 last in its lane. User actions: A1 before UP6; A2 before lane 22's runs.
+**Dependencies:** W3 before T1; EX1 before EX2 and EX3, EX2 and EX3 before EX4; ST1 before ST2, ST2 before ST3 and ST4, ST1 before SR1; TH1 before TH2; H2 before H3; T8 before T9 and T18; UP1 before UP2, UP3 and UP6, UP2 before UP4; H8 before H9; BS4 before BS5; EC1 before EC3 and EC5; stage 1 before stage 2 for: ST3 and ST4 before ST6; SR1 and EH1 before SR2 and SR3; EC5 before LG4 and UP7; LG1 and ST2 before AP1; TH1, TH3 and ST2 before AP2; ST2 before ST7; ST1 and EH1 before ST8, ST8 before T12; UP3 and UP4 before UP7, UP7 before UP8; T6 before CA7; H10 before H11; T7 and EC1 before T2, T2 before CA6; EC1 before EC2 and EC4; LT1 before CI1, CI1 before CI2, CI3 and CI4; CI5 before CG1, CG1 before MC1, MC1 before MC2; RS1, RN1 and BS1-BS3 before RL1, RL1 before RL6 and RL2, BS5 before RL2, RL6, RL2 and UP6 before RL7, RL6 and RL2 before RL4; RS1 before RC1 and UT1, RC1 before RC2, RC2 before RC3 and RC4; UP2 and UP4 before UP5; H18 last in its lane. User actions: A1 before UP6; A2 before lane 22's runs.
 
 Common to the E2E points (EH1, EX4, T6, CA7, T10, T11, T14): the step 4 harness (`npm run e2e`); a spec opens its program from a file written under a scratch folder in `$HOME` and opened from the Recent menu (`stepscope.recent`), and sets the window size with WebDriver. No product behavior is added for the tests. If a spec cannot run on the server, CONFLICT with one proposed option.
 
@@ -2544,7 +2544,7 @@ Common to the lane: `actionlint .github/workflows/release.yml` locally, then a s
 - **Acceptance test:** GitHub Actions push of the lane branch to `release-dry-run/step67-lane22`: `version` skipped, the Windows leg green, check-bundle prints `ok` for the NSIS `.exe`, and the dry-run draft lists it (`gh release view dry-run-<id>`); the orchestrator deletes that draft (RL7 automates it). Before: no workflow, no run.
 - **Area:** release.
 - **Files:** `.github/workflows/release.yml` (new), `docs/TDD.md` 7.
-- **Depends on:** RS1, BS1, BS2, BS3, RN1, UP6.
+- **Depends on:** RS1, BS1, BS2, BS3, RN1 (UP6 only adds the .sig files: without it the legs build unsigned installers).
 
 #### RL6: release.yml builds both Mac DMGs on their own architectures
 - **Source:** TDD 7 (DMG for Intel and Apple Silicon); PRD N8.
@@ -2571,7 +2571,7 @@ Common to the lane: `actionlint .github/workflows/release.yml` locally, then a s
 - **Acceptance test:** local: `scripts/check-latest-json.test.ts` (new): a complete fixture passes; one without `linux-x86_64` or with an empty signature fails naming it. Fails now (no script). GitHub Actions dry run: the job is green and the dry-run draft is gone afterwards.
 - **Area:** release.
 - **Files:** `.github/workflows/release.yml`, `scripts/check-latest-json.mjs` (new), `scripts/check-latest-json.test.ts` (new).
-- **Depends on:** RL6, RL2.
+- **Depends on:** RL6, RL2, UP6.
 
 #### RL4: Each installer starts on a stock runner and prepares its environment
 - **Source:** integration#0 ("gate the release on a loader and installed-app smoke test on stock Ubuntu 24.04"); plan Step 7 (each installer started on its own platform); PRD criterion 9; TDD 5.2 (ready marker).

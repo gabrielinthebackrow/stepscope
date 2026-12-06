@@ -898,14 +898,13 @@
         {
           "id": "RL1",
           "title": "release.yml builds the Windows installer into a draft release",
-          "body": "- **Source:** TDD 7 (release on `v*` tags, draft release with `latest.json`); PRD 9; decision Q15.\n- **Current state:** no workflow.\n- **What to do:** `release.yml` on `push: tags: [\"v*\"]`, `workflow_dispatch`, and `push: branches: [\"release-dry-run/**\"]` (the dry run; a dispatch needs the file on the default branch). Job `version` runs `node scripts/check-version.mjs \"$GITHUB_REF_NAME\"` on tags (RS1). Leg `windows-2025`: `npm ci`, `node scripts/fetch-python.mjs`, tauri-action with `releaseDraft: true`, `tagName` = the tag, or `dry-run-${{ github.run_id }}` on a dry run, `releaseBody` from `node scripts/release-notes.mjs <version>` (RN1), env `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` from secrets (UP6 makes them necessary); then `node scripts/check-bundle.mjs <target bundle dir> --expect nsis` (BS3). `permissions: contents: write` on the build jobs only. TDD 7 is amended for the runner labels and the Linux container (technical choices: `windows-2025`, `macos-15`, `macos-15-intel`, `ubuntu:22.04` container, because the 22.04 runner retires in April 2027).\n- **Acceptance test:** GitHub Actions push of the lane branch to `release-dry-run/step67-lane22`: `version` skipped, the Windows leg green, check-bundle prints `ok` for the NSIS `.exe`, and the dry-run draft lists it (`gh release view dry-run-<id>`); the orchestrator deletes that draft (RL7 automates it). Before: no workflow, no run.\n- **Area:** release.\n- **Files:** `.github/workflows/release.yml` (new), `docs/TDD.md` 7.\n- **Depends on:** RS1, BS1, BS2, BS3, RN1, UP6.",
+          "body": "- **Source:** TDD 7 (release on `v*` tags, draft release with `latest.json`); PRD 9; decision Q15.\n- **Current state:** no workflow.\n- **What to do:** `release.yml` on `push: tags: [\"v*\"]`, `workflow_dispatch`, and `push: branches: [\"release-dry-run/**\"]` (the dry run; a dispatch needs the file on the default branch). Job `version` runs `node scripts/check-version.mjs \"$GITHUB_REF_NAME\"` on tags (RS1). Leg `windows-2025`: `npm ci`, `node scripts/fetch-python.mjs`, tauri-action with `releaseDraft: true`, `tagName` = the tag, or `dry-run-${{ github.run_id }}` on a dry run, `releaseBody` from `node scripts/release-notes.mjs <version>` (RN1), env `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` from secrets (UP6 makes them necessary); then `node scripts/check-bundle.mjs <target bundle dir> --expect nsis` (BS3). `permissions: contents: write` on the build jobs only. TDD 7 is amended for the runner labels and the Linux container (technical choices: `windows-2025`, `macos-15`, `macos-15-intel`, `ubuntu:22.04` container, because the 22.04 runner retires in April 2027).\n- **Acceptance test:** GitHub Actions push of the lane branch to `release-dry-run/step67-lane22`: `version` skipped, the Windows leg green, check-bundle prints `ok` for the NSIS `.exe`, and the dry-run draft lists it (`gh release view dry-run-<id>`); the orchestrator deletes that draft (RL7 automates it). Before: no workflow, no run.\n- **Area:** release.\n- **Files:** `.github/workflows/release.yml` (new), `docs/TDD.md` 7.\n- **Depends on:** RS1, BS1, BS2, BS3, RN1 (UP6 only adds the .sig files: without it the legs build unsigned installers).",
           "deps": [
             "RS1",
             "BS1",
             "BS2",
             "BS3",
-            "RN1",
-            "UP6"
+            "RN1"
           ]
         },
         {
@@ -928,10 +927,11 @@
         {
           "id": "RL7",
           "title": "The draft's latest.json has every platform with a signed URL",
-          "body": "- **Source:** PRD criterion 10; TDD 7 (`latest.json`); the updater reads `<os>-<arch>` keys.\n- **Current state:** nothing checks `latest.json`; a wrong or missing entry would show only at A6 or A8.\n- **What to do:** `scripts/check-latest-json.mjs <file>` (new): requires `version` and the keys `windows-x86_64`, `darwin-aarch64`, `darwin-x86_64`, `linux-x86_64`, each with an `https` URL and a non-empty `signature`. A final job (needs every build leg) runs `gh release download <tag> -p latest.json` and the script; on a dry run it then deletes the draft (`gh release delete --yes --cleanup-tag`).\n- **Acceptance test:** local: `scripts/check-latest-json.test.ts` (new): a complete fixture passes; one without `linux-x86_64` or with an empty signature fails naming it. Fails now (no script). GitHub Actions dry run: the job is green and the dry-run draft is gone afterwards.\n- **Area:** release.\n- **Files:** `.github/workflows/release.yml`, `scripts/check-latest-json.mjs` (new), `scripts/check-latest-json.test.ts` (new).\n- **Depends on:** RL6, RL2.",
+          "body": "- **Source:** PRD criterion 10; TDD 7 (`latest.json`); the updater reads `<os>-<arch>` keys.\n- **Current state:** nothing checks `latest.json`; a wrong or missing entry would show only at A6 or A8.\n- **What to do:** `scripts/check-latest-json.mjs <file>` (new): requires `version` and the keys `windows-x86_64`, `darwin-aarch64`, `darwin-x86_64`, `linux-x86_64`, each with an `https` URL and a non-empty `signature`. A final job (needs every build leg) runs `gh release download <tag> -p latest.json` and the script; on a dry run it then deletes the draft (`gh release delete --yes --cleanup-tag`).\n- **Acceptance test:** local: `scripts/check-latest-json.test.ts` (new): a complete fixture passes; one without `linux-x86_64` or with an empty signature fails naming it. Fails now (no script). GitHub Actions dry run: the job is green and the dry-run draft is gone afterwards.\n- **Area:** release.\n- **Files:** `.github/workflows/release.yml`, `scripts/check-latest-json.mjs` (new), `scripts/check-latest-json.test.ts` (new).\n- **Depends on:** RL6, RL2, UP6.",
           "deps": [
             "RL6",
-            "RL2"
+            "RL2",
+            "UP6"
           ]
         },
         {
