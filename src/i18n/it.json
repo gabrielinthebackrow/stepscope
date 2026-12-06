@@ -193,6 +193,16 @@
     "visualization": "Visualizzazione",
     "shortcuts": "Scorciatoie",
     "save": "Salva",
-    "cancel": "Annulla"
+    "cancel": "Annulla",
+    "limit": "Limite di passi",
+    "noLimit": "Nessun limite",
+    "limitHint": "L'esecuzione si ferma quando raggiunge questo numero di passi.",
+    "limitInvalid": "Usa un numero intero, 0 o più.",
+    "preview": "Elementi mostrati in un contenitore",
+    "previewInvalid": "Usa un numero intero da 1 a 10.000.",
+    "simple": "Valori semplici dentro i frame",
+    "stdlib": "Mostra moduli importati e builtin",
+    "applies": "Le modifiche valgono dalla prossima esecuzione.",
+    "saveFailed": "Non è stato possibile salvare le impostazioni."
   }
 }

@@ -193,6 +193,16 @@
     "visualization": "Visualization",
     "shortcuts": "Shortcuts",
     "save": "Save",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "limit": "Step limit",
+    "noLimit": "No limit",
+    "limitHint": "The run pauses when it reaches this many steps.",
+    "limitInvalid": "Use a whole number, 0 or more.",
+    "preview": "Items shown in a container",
+    "previewInvalid": "Use a whole number from 1 to 10,000.",
+    "simple": "Simple values inside frames",
+    "stdlib": "Show imported modules and builtins",
+    "applies": "Changes apply from the next Run.",
+    "saveFailed": "The settings could not be saved."
   }
 }

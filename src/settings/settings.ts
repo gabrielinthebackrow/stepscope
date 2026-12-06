@@ -38,7 +38,10 @@ export const DEFAULTS: Settings = {
 
 export const KEYS = Object.keys(DEFAULTS) as (keyof Settings)[];
 
-const isInt = (v: unknown, min: number, max: number): v is number => typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
+export const LIMIT_MAX = Number.MAX_SAFE_INTEGER;
+export const PREVIEW_MAX = 10_000;
+
+export const isInt = (v: unknown, min: number, max: number): v is number => typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
 const isStr = (v: unknown): v is string => typeof v === "string";
 const oneOf = <T extends string>(v: unknown, options: readonly T[]): v is T => options.includes(v as T);
 
@@ -47,8 +50,8 @@ export function sanitize(raw: unknown): Settings {
   const r = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   const D = DEFAULTS;
   return {
-    limit: isInt(r.limit, 0, Number.MAX_SAFE_INTEGER) ? r.limit : D.limit,
-    preview: isInt(r.preview, 1, 10_000) ? r.preview : D.preview,
+    limit: isInt(r.limit, 0, LIMIT_MAX) ? r.limit : D.limit,
+    preview: isInt(r.preview, 1, PREVIEW_MAX) ? r.preview : D.preview,
     primitives: oneOf(r.primitives, ["inline", "heap"]) ? r.primitives : D.primitives,
     showStdlib: typeof r.showStdlib === "boolean" ? r.showStdlib : D.showStdlib,
     interpreter: isStr(r.interpreter) ? r.interpreter : D.interpreter,
