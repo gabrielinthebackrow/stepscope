@@ -1,7 +1,7 @@
 // Steps 6-7 updater side run (coordinator proposal of 6/12): in run 105b90f1 the lane 8 developer began a finished UP1
 // report with "CONFLICT:" only to mention the missing A1 key, so UP1 was parked and the updater chain was skipped. This run
 // takes UP1's change from wip/step67-lane8-UP1, has it reviewed, then does UP2, UP3, UP4 and UP6 (UP6 parks until A1) on
-// branch step67u from main, with the step67.js rules and the lane 8 gate. It is not merged here: the end-of-run fix lane
+// branch step67u from the commit UP1 started from (f51ca50, the base of run 105b90f1), with the step67.js rules and the lane 8 gate. It is not merged here: the end-of-run fix lane
 // merges it with UP5, UP7, UP8. Launch with pi's cwd = REPO, concurrency 3, args { repo, work, coordinator, gates: 1 }.
 const REPO = (args && args.repo) || "/root/git/personale/stepscope";
 const WORK = (args && args.work) || "/root/.cache/stepscope-work";
@@ -224,7 +224,7 @@ const points = L8.points.map((p) => p.id !== "UP1" ? p : { ...p, body: `This poi
 
 return await withWorktree("s67u", async ({ path }) => {
   phase("Setup");
-  const s = await prepare("main", `git branch -f ${BRANCH} HEAD &&`);
+  const s = await prepare(`${WIP}^`, `git branch -f ${BRANCH} HEAD &&`);
   if (s.exitCode !== 0) return { setupFailed: s.stdout + s.stderr };
   const [head, sha] = s.stdout.trim().split("\n");
   const a = await shell(`${PATHS}; git fetch -q origin && test "$(git rev-parse ${WIP}^)" = "${sha}" && git diff ${WIP}^ ${WIP} | git apply --index && git status --short`);
