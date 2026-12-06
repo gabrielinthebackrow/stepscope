@@ -29,6 +29,16 @@ function sessionOf(s: AppState): Session | null {
   };
 }
 
+/** The recorded session, or null when there is none or it is not a version 1 record (a record of a newer app is left alone). */
+export async function readSession(): Promise<Session | null> {
+  const r = await file.get(KEY);
+  if (typeof r !== "object" || r === null) return null;
+  const { version, tabs, active } = r as Record<string, unknown>;
+  if (version !== 1 || !Array.isArray(tabs) || !tabs.every((p) => typeof p === "string")) return null;
+  // NOTE: the project is not read here until SR3 restores it.
+  return { version: 1, project: null, active: typeof active === "string" ? active : null, tabs: tabs as string[] };
+}
+
 /** Writes the current session; with nothing to restore the record is removed, so an old one does not come back. */
 export async function saveSession(): Promise<void> {
   const session = sessionOf(useApp.getState());
@@ -37,8 +47,16 @@ export async function saveSession(): Promise<void> {
   await file.save();
 }
 
-/** Records the session 300 ms after a change of the saved tabs, the active tab or the project (edits and runs change nothing here). Returns the stop function. */
+let stopCurrent: (() => void) | null = null;
+
+/** Stops the record that `startSession` started, if any. */
+export function stopSession(): void {
+  stopCurrent?.();
+}
+
+/** Records the session 300 ms after a change of the saved tabs, the active tab or the project (edits and runs change nothing here). Replaces a record already running. Returns the stop function. */
 export function startSession(): () => void {
+  stopSession();
   let last = JSON.stringify(sessionOf(useApp.getState()));
   let timer: ReturnType<typeof setTimeout> | undefined;
   const off = useApp.subscribe((s) => {
@@ -49,8 +67,11 @@ export function startSession(): () => void {
     // NOTE: a change in the last 300 ms before the window closes is lost: the session is a convenience, not data.
     timer = setTimeout(() => void saveSession().catch((e: unknown) => console.error("session not saved", e)), DEBOUNCE_MS);
   });
-  return () => {
+  const stop = (): void => {
     off();
     clearTimeout(timer);
+    if (stopCurrent === stop) stopCurrent = null;
   };
+  stopCurrent = stop;
+  return stop;
 }

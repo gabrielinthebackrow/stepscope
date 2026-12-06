@@ -6,6 +6,7 @@ import { activeTab, isLive, plain, sameText, tabFileId, useApp, type AppState, t
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { sha256Hex } from "@/lib/sha256";
 import { DEFAULTS, LIMIT_MAX, isInt, splitArgs } from "@/settings/settings";
+import { readSession, startSession } from "@/session";
 import { withInputRequest, withProgress } from "@/runIo";
 import { command, inTauri, isMock, startRun } from "@/trace/client";
 import type { Snapshot } from "@/trace/reconstruct";
@@ -51,16 +52,40 @@ const isInside = (root: string, path: string): boolean => {
 // Tabs and files (F2, F4)
 // ---------------------------------------------------------------------------
 
-export async function initTabs(): Promise<void> {
+let starting: Promise<void> | null = null;
+
+/** The tabs at start: the saved ones of the last session under Tauri (F45), else the sample. Starts the session record when it is done. */
+export function initTabs(): Promise<void> {
+  // StrictMode runs the effect twice: both calls share one restore.
+  return (starting ??= restoreTabs().finally(() => {
+    starting = null;
+  }));
+}
+
+async function restoreTabs(): Promise<void> {
   if (get().tabs.length > 0) return;
-  let tab: Tab = { id: newId(), path: null, name: "untitled.py", text: SAMPLE, dirty: false, rev: 0, disk: null };
-  if (import.meta.env.DEV && isMock) {
-    const { loadDevFixture } = await import("@/trace/mock");
-    const file = (await loadDevFixture()).files[0];
-    if (file) tab = { ...tab, path: file.path, name: baseName(file.path), text: file.source, disk: file.source };
-  }
   const recent = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]") as string[];
-  set({ tabs: [tab], activeId: tab.id, recent });
+  set({ recent });
+  const session = inTauri ? await readSession().catch(() => null) : null;
+  let skipped = 0;
+  for (const path of session?.tabs ?? []) {
+    // The same read as an open, but the recent files stay as they are.
+    await load(path, undefined, false).catch(() => void skipped++);
+  }
+  const active = get().tabs.find((t) => t.path === session?.active) ?? get().tabs[0];
+  if (active) set({ activeId: active.id });
+  else {
+    let tab: Tab = { id: newId(), path: null, name: "untitled.py", text: SAMPLE, dirty: false, rev: 0, disk: null };
+    if (import.meta.env.DEV && isMock) {
+      const { loadDevFixture } = await import("@/trace/mock");
+      const file = (await loadDevFixture()).files[0];
+      if (file) tab = { ...tab, path: file.path, name: baseName(file.path), text: file.source, disk: file.source };
+    }
+    set({ tabs: [tab], activeId: tab.id });
+  }
+  if (skipped > 0) report(i18n.t("errors.sessionSkipped", { count: skipped }));
+  // The record starts only now: the empty state before the restore never replaces it.
+  startSession();
 }
 
 export function newTab(): void {
@@ -141,7 +166,7 @@ function remember(path: string): void {
   set({ recent });
 }
 
-async function load(path: string, live: () => boolean = () => true): Promise<void> {
+async function load(path: string, live: () => boolean = () => true, track = true): Promise<void> {
   const known = get().tabs.find((t) => t.path === path);
   if (known) return activateTab(known.id);
   const text = await readSourceFile(path);
@@ -152,7 +177,7 @@ async function load(path: string, live: () => boolean = () => true): Promise<voi
   const tab: Tab = { id: newId(), path, name: baseName(path), text, dirty: false, rev: 0, disk: text };
   set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
   closeTraceTwin(tab.id);
-  remember(path);
+  if (track) remember(path);
 }
 
 export async function openPath(path: string): Promise<void> {

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { load } from "@tauri-apps/plugin-store";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { act, render, screen } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
@@ -15,6 +16,7 @@ import { fixtures } from "./trace/fixtures";
 import { backendFor, holdReplies, resetApp, startFixtureRun, type Backend } from "./test-support";
 import { sha256Hex } from "@/lib/sha256";
 import { resumeRun, sendEof, submitInput } from "./runIo";
+import { stopSession } from "./session";
 
 // Real hashing unless a test holds it.
 vi.mock("@/lib/sha256", async (orig) => ({ sha256Hex: vi.fn((await orig<typeof import("@/lib/sha256")>()).sha256Hex) }));
@@ -2564,5 +2566,88 @@ describe("a pinned file renamed outside the app is neither recreated nor run (T3
     await ctl.run();
     expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/p/main.py" });
     expect(vi.mocked(writeTextFileAtomic).mock.calls.filter(([p]) => p === "/p/util.py")).toEqual([]);
+  });
+});
+
+describe("saved tabs reopen at start (F45, SR2)", () => {
+  const record = { version: 1, project: null, active: "/p/b.py", tabs: ["/p/a.py", "/p/gone.py", "/p/b.py"] };
+  const seed = async (value: unknown): Promise<void> => void (await load("session.json")).set("session", value);
+  const stored = async (): Promise<unknown> => (await load("session.json")).get("session");
+  const disk = (files: Record<string, string>): void => {
+    vi.mocked(readSourceFile).mockImplementation(async (p: string) => {
+      const text = files[p];
+      if (text === undefined) throw new Error(`failed to open file at path: ${p} with error: No such file or directory (os error 2)`);
+      return text;
+    });
+  };
+
+  afterEach(() => stopSession());
+
+  test("the recorded files reopen in order, the active one is selected, a missing one is counted once", async () => {
+    await seed(record);
+    disk({ "/p/a.py": "a = 1", "/p/b.py": "b = 2" });
+    useApp.setState({ recent: ["/p/old.py"] });
+    localStorage.setItem("stepscope.recent", JSON.stringify(["/p/old.py"]));
+    await ctl.initTabs();
+    const s = useApp.getState();
+    expect(s.tabs.map((t) => [t.path, t.text, t.dirty])).toEqual([
+      ["/p/a.py", "a = 1", false],
+      ["/p/b.py", "b = 2", false],
+    ]);
+    expect(s.tabs.find((t) => t.id === s.activeId)?.path).toBe("/p/b.py");
+    expect(s.recent).toEqual(["/p/old.py"]);
+    expect(localStorage.getItem("stepscope.recent")).toBe(JSON.stringify(["/p/old.py"]));
+    expect(s.error).toMatch(/^1 saved file /);
+    expect(startRun).not.toHaveBeenCalled();
+    expect(s.run).toBeNull();
+  });
+
+  test("when no recorded file opens the sample tab shows, and the banner counts them all", async () => {
+    await seed(record);
+    await ctl.initTabs();
+    const s = useApp.getState();
+    expect(s.tabs).toHaveLength(1);
+    expect(s.tabs[0]).toMatchObject({ path: null, name: "untitled.py" });
+    expect(s.error).toMatch(/^3 saved files /);
+  });
+
+  test("a file that opens shows no banner, and an unusable record is ignored", async () => {
+    disk({ "/p/a.py": "a = 1" });
+    await seed({ version: 1, project: null, active: "/p/a.py", tabs: ["/p/a.py"] });
+    await ctl.initTabs();
+    expect(useApp.getState().error).toBeNull();
+    expect(useApp.getState().tabs.map((t) => t.path)).toEqual(["/p/a.py"]);
+    resetApp();
+    await seed({ version: 2, tabs: "x" });
+    await ctl.initTabs();
+    expect(useApp.getState().tabs.map((t) => t.path)).toEqual([null]);
+    expect(useApp.getState().error).toBeNull();
+  });
+
+  test("restart round trip: the stored record is never replaced by the sample state", async () => {
+    vi.useFakeTimers();
+    disk({ "/p/a.py": "a = 1", "/p/b.py": "b = 2" });
+    const rec = { version: 1, project: null, active: "/p/a.py", tabs: ["/p/a.py", "/p/b.py"] };
+    await seed(rec);
+    await ctl.initTabs();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await stored()).toEqual(rec);
+    const first = useApp.getState().tabs.map((t) => t.path);
+    expect(first).toEqual(["/p/a.py", "/p/b.py"]);
+    stopSession();
+    resetApp(); // a new start
+    disk({ "/p/a.py": "a = 1", "/p/b.py": "b = 2" });
+    await ctl.initTabs();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(useApp.getState().tabs.map((t) => t.path)).toEqual(first);
+    expect(await stored()).toEqual(rec);
+  });
+
+  test("without a record the sample tab shows and the record stays absent", async () => {
+    vi.useFakeTimers();
+    await ctl.initTabs();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(useApp.getState().tabs).toHaveLength(1);
+    expect(await stored()).toBeUndefined();
   });
 });
