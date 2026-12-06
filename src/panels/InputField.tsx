@@ -14,6 +14,7 @@ function Field({ prompt }: { prompt: string }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const box = useRef<HTMLInputElement>(null);
+  const area = useRef<HTMLLabelElement>(null);
   const id = useId();
   const refocus = useRef(false);
 
@@ -37,7 +38,11 @@ function Field({ prompt }: { prompt: string }) {
     refocus.current = document.activeElement === box.current;
     setSending(true);
     const ok = await (eof ? sendEof() : submitInput(text));
-    if (ok) setText("");
+    if (ok) {
+      setText("");
+      // The field stays mounted for the next request: its prompt starts at the top, not where the last one was left.
+      if (area.current) area.current.scrollTop = 0;
+    }
     setSending(false);
   };
 
@@ -56,6 +61,7 @@ function Field({ prompt }: { prompt: string }) {
       {/* The console shows output up to the step before the current one: the pending prompt is not in it yet, so it is shown whole here
           (a menu has many lines): wrapped, with its line breaks, in an area of bounded height that scrolls. */}
       <label
+        ref={area}
         htmlFor={id}
         className="block max-h-28 min-h-0 shrink overflow-y-auto px-3 pt-1.5 font-mono text-[12px] leading-4 break-words whitespace-pre-wrap"
       >
