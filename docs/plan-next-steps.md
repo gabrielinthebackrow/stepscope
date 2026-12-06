@@ -3446,3 +3446,14 @@ Minor findings:
 Candidates (outside the list):
 - Windows: a drive-relative `PATH` entry such as `C:foo` counts as relative and `launch.join("C:foo")` replaces the launch folder, so the result is not the absolute path the point guarantees. Very rare; the T16 test is in a `#![cfg(unix)]` file, so Windows is not tested.
 - `-I` exists from Python 3.4: a 3.0-3.3 interpreter now exits with `Unknown option: -I` and is reported as `interpreter_unusable` with the usage text instead of `interpreter_too_old`. Practically extinct.
+
+## Steps 6-7 lane 13 session restore, run options and notices: status and candidates
+
+Closed: LG5 (timeline notices: `noBreakpoints`, `notYet`, typed `Notice`, status node always mounted). All points closed.
+
+Minor findings:
+- `src/controller.ts:912` (`jumpBreakpoint`): "is any breakpoint set" is read from `Object.values(get().breakpoints)`, which still holds the lines of a closed regular tab, because `removeTab` (`controller.ts:117-128`) does not drop its breakpoints. Set one in a.py, close a.py, run main.py: F8 shows "No later breakpoint hit" instead of "No breakpoints set", and in a live run "Not traced yet", although that breakpoint can never be hit. Counting only the tabs in `get().tabs` would fix it.
+- `src/store.ts:44` (`Notice`): nothing ties the union to the `timeline.notice.*` keys of `en.json` and `it.json`. A key added to the union without a JSON entry passes `tsc` and shows the raw key. The point's rule (a mistyped key fails `tsc`) is met.
+
+Candidates (outside the list):
+- `src/controller.ts:920-923` (`jumpToLine`, `timeline.notice.nextLine`): an editor line click during a live run still shows "No later run of this line", which is false for the same reason as the two texts LG5 fixed (the next run may only be not traced yet). Fix: pass `ahead = direction === "next"` to `findAndGo`.
