@@ -267,6 +267,50 @@ async fn lock_env(data: &Path) -> Res<std::fs::File> {
         .map_err(|e| format!("cannot lock the app environment: {e}"))
 }
 
+/// `run_active` and `install_running` (coded errors): a run and an install on the Stepscope
+/// Python refuse each other, also across app instances (see `use_env`).
+pub(crate) fn run_active() -> String {
+    crate::interpreters::coded(
+        "run_active",
+        serde_json::json!({}),
+        "a run is active: stop it before installing packages",
+    )
+}
+
+pub(crate) fn install_running() -> String {
+    crate::interpreters::coded(
+        "install_running",
+        serde_json::json!({}),
+        "a package installation is running",
+    )
+}
+
+/// Takes the use lock `<data>/env.use` of the app environment, without waiting, and holds it
+/// until the returned file is dropped. Separate from `env.lock`, which only covers the making of
+/// the env. Shared for a run with the Stepscope Python (from its start to the exit of its
+/// process), exclusive for pip (from its start to its exit and cleanup): so many runs may share
+/// the env, and an install excludes runs and other installs, also in another app instance. A
+/// conflict is the coded error `install_running` (an install holds it) or `run_active`.
+pub fn use_env(data: &Path, exclusive: bool) -> Res<std::fs::File> {
+    let failed = |e: std::io::Error| format!("cannot lock the app environment: {e}");
+    std::fs::create_dir_all(data).map_err(failed)?;
+    let file = std::fs::File::create(data.join("env.use")).map_err(failed)?;
+    match if exclusive {
+        file.try_lock()
+    } else {
+        file.try_lock_shared()
+    } {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::Error(e)) => Err(failed(e)),
+        // A shared lock is refused only by an install. An exclusive one by an install or by
+        // runs: runs let a shared lock through.
+        Err(std::fs::TryLockError::WouldBlock) if exclusive && file.try_lock_shared().is_ok() => {
+            Err(run_active())
+        }
+        Err(std::fs::TryLockError::WouldBlock) => Err(install_running()),
+    }
+}
+
 /// Python of the app environment `<data>/env`. A missing venv is created from the stable copy
 /// of the bundled Python. A venv made from another Python (an older version of the app based it
 /// on the bundle itself, which an AppImage mounts at a new path on every launch) is re-pointed

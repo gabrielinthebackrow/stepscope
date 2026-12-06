@@ -689,19 +689,22 @@ impl Runner {
         emit: impl Fn(PipEvent) + Send + Sync + 'static,
     ) -> Res<PipResult> {
         let items = packages::parse_spec(spec)?;
-        let _installing = {
+        // The use lock is released last, after the cleanup below.
+        let (_installing, _using) = {
             let mut life = self.life.lock().unwrap();
             if life.shutdown {
                 return Err(Self::closing_error());
             }
             if life.installing {
-                return Err("a package installation is already running".into());
+                return Err(pyenv::install_running());
             }
             if life.starting > 0 || life.current.as_ref().is_some_and(|(_, run)| run.is_live()) {
-                return Err("a run is active: stop it before installing packages".into());
+                return Err(pyenv::run_active());
             }
+            // Refused at once when a run or an install of another app instance holds it.
+            let using = pyenv::use_env(&self.data_dir, true)?;
             life.installing = true;
-            Installing(&self.life)
+            (Installing(&self.life), using)
         };
         self.ensure_env().await?;
         let Some((child, tree, tmp)) = self.spawn_pip(&items)? else {
@@ -867,12 +870,18 @@ impl Runner {
         cfg: RunConfig,
         emit: impl Fn(RunEvent) + Send + Sync + 'static,
     ) -> Res<u64> {
+        // Held until the process has exited (`launch` hands it to the task that reaps it).
+        let mut using = None;
         let ticket = {
             let mut life = self.life.lock().unwrap();
             // An install writes into the app environment: a run with that interpreter could import a
-            // half-written package. Refused before it counts as a newer start.
-            if life.installing && Path::new(&cfg.interpreter) == self.app_python {
-                return Err("a package installation is running".into());
+            // half-written package. Refused before it counts as a newer start. The use lock does
+            // the same across app instances.
+            if Path::new(&cfg.interpreter) == self.app_python {
+                if life.installing {
+                    return Err(pyenv::install_running());
+                }
+                using = Some(pyenv::use_env(&self.data_dir, false)?);
             }
             life.issued += 1;
             life.starting += 1;
@@ -912,13 +921,9 @@ impl Runner {
             previous.retire().await;
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let db = self
-            .runs_dir
-            .join(std::process::id().to_string())
-            .join(format!("{id}.sqlite"));
         drop(self.launch_gate.lock().await);
 
-        if let Some(mut child) = self.launch(ticket, id, &cfg, db, env, emit)? {
+        if let Some(mut child) = self.launch(ticket, id, &cfg, env, &mut using, emit)? {
             let _ = child.wait().await;
         }
         Ok(id)
@@ -932,10 +937,14 @@ impl Runner {
         ticket: u64,
         id: u64,
         cfg: &RunConfig,
-        db: PathBuf,
         env: Res<()>,
+        using: &mut Option<std::fs::File>,
         emit: impl Fn(RunEvent) + Send + Sync + 'static,
     ) -> Res<Option<tokio::process::Child>> {
+        let db = self
+            .runs_dir
+            .join(std::process::id().to_string())
+            .join(format!("{id}.sqlite"));
         // Unique among runs: the trace path holds the app pid, the run id and the cache folder.
         let tag = db.to_string_lossy().into_owned();
         let tag = tag.as_str();
@@ -976,9 +985,11 @@ impl Runner {
                         .lock()
                         .unwrap()
                         .extend([control.abort_handle(), stderr.abort_handle()]);
-                    // Reaps the process and tells whoever waits for it.
+                    // Reaps the process, releases the use lock and tells whoever waits for it.
+                    let using = using.take();
                     tokio::spawn(async move {
                         let _ = child.wait().await;
+                        drop(using);
                         let _ = exit.send(true);
                     });
                     run
