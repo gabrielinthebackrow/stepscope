@@ -239,6 +239,25 @@ describe("jump to a line (F21)", () => {
     expect(fake.options.selectOnLineNumbers).not.toBe(false);
   });
 
+  test.each(["right", "middle"] as const)("a %s click does not jump, a left click still does (H11)", async (button) => {
+    const b = await startFixtureRun("recursion");
+    await mount();
+    await act(() => goTo(8));
+    const finds = (): number => b.log.filter((l) => l.cmd === "find_step").length;
+    const before = finds();
+    await act(async () => fake.click(5, TARGET.CONTENT_TEXT, false, button));
+    await act(async () => undefined);
+    expect(finds()).toBe(before);
+    // a left press is not cancelled by the release of another button
+    await act(async () => fake.down(5, TARGET.CONTENT_TEXT));
+    await act(async () => fake.up(9, TARGET.CONTENT_TEXT, false, button));
+    await act(async () => undefined);
+    expect(finds()).toBe(before);
+    await act(async () => fake.up(5, TARGET.CONTENT_TEXT));
+    await vi.waitFor(() => expect(finds()).toBe(before + 1));
+    expect(b.log.findLast((l) => l.cmd === "find_step")?.args.query).toMatchObject({ line: 5 });
+  });
+
   test("a press that left the editor does not jump on the next release inside it (H10)", async () => {
     const b = await startFixtureRun("recursion");
     await mount();

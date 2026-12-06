@@ -324,6 +324,7 @@ export function EditorPane() {
                 toggleBreakpoint(state.activeId, line);
               } else if (
                 state.run &&
+                e.event.leftButton &&
                 (e.target.type === T.GUTTER_LINE_NUMBERS || e.target.type === T.CONTENT_TEXT || e.target.type === T.CONTENT_EMPTY)
               ) {
                 pressed = { line, onNumber: e.target.type === T.GUTTER_LINE_NUMBERS };
@@ -345,6 +346,8 @@ export function EditorPane() {
               window.removeEventListener("blur", abandon);
             });
             editor.onMouseUp((e) => {
+              // The release of another button neither jumps nor ends the left press.
+              if (!e.event.leftButton) return;
               const down = pressed;
               pressed = null;
               if (down === null || !useApp.getState().run) return;

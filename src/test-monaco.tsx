@@ -15,7 +15,9 @@ export interface Marker {
   endLineNumber: number;
   startColumn: number;
 }
-type MouseEvent = { target: { type: number; position?: { lineNumber: number } }; event: { shiftKey: boolean } };
+type MouseEvent = { target: { type: number; position?: { lineNumber: number } }; event: { shiftKey: boolean; leftButton: boolean; middleButton: boolean; rightButton: boolean } };
+type Button = "left" | "middle" | "right";
+const buttons = (b: Button) => ({ leftButton: b === "left", middleButton: b === "middle", rightButton: b === "right" });
 
 export const TARGET = { GUTTER_GLYPH_MARGIN: 2, GUTTER_LINE_NUMBERS: 3, CONTENT_TEXT: 6, CONTENT_EMPTY: 7 };
 const LANE = { Left: 1, Center: 2, Right: 3 };
@@ -62,13 +64,13 @@ export const fake = {
   get decorations(): Decoration[] {
     return this.collections.flat();
   },
-  down(line: number, type: number, shiftKey = false): void {
+  down(line: number, type: number, shiftKey = false, button: Button = "left"): void {
     // Monaco selects the whole line on a line-number press, unless selectOnLineNumbers is off.
     if (type === TARGET.GUTTER_LINE_NUMBERS && this.options.selectOnLineNumbers !== false) this.selectionEmpty = false;
-    this.mouseDown?.({ target: { type, position: { lineNumber: line } }, event: { shiftKey } });
+    this.mouseDown?.({ target: { type, position: { lineNumber: line } }, event: { shiftKey, ...buttons(button) } });
   },
-  up(line: number, type: number, shiftKey = false): void {
-    this.mouseUp?.({ target: { type, position: { lineNumber: line } }, event: { shiftKey } });
+  up(line: number, type: number, shiftKey = false, button: Button = "left"): void {
+    this.mouseUp?.({ target: { type, position: { lineNumber: line } }, event: { shiftKey, ...buttons(button) } });
   },
   leave(): void {
     this.mouseLeave?.();
@@ -77,9 +79,9 @@ export const fake = {
     this.disposed?.();
   },
   /** A plain click: press and release with no selection. */
-  click(line: number, type: number, shiftKey = false): void {
-    this.down(line, type, shiftKey);
-    this.up(line, type, shiftKey);
+  click(line: number, type: number, shiftKey = false, button: Button = "left"): void {
+    this.down(line, type, shiftKey, button);
+    this.up(line, type, shiftKey, button);
   },
 };
 
