@@ -1914,3 +1914,45 @@ async fn a_stop_in_the_exit_handler_leaves_no_uncaught_bucket() {
     assert_eq!(status_of(&events.done().await), "stopped");
     assert_eq!(timeline_marks(&run).await, (false, true));
 }
+
+/// N6: a child the program started in its own session is gone within 1 s of Stop or Close.
+#[cfg(target_os = "macos")]
+async fn detached_child_is_gone_within_a_second(via_close: bool) {
+    let h = Harness::new();
+    let source = format!(
+        "import subprocess, sys, time\n\
+         sleeper = 'import os, time; open({0:?}, \"w\").write(str(os.getpid())); time.sleep(300)'\n\
+         subprocess.Popen([sys.executable, '-c', sleeper], start_new_session=True)\n\
+         while True:\n    time.sleep(0.01)\n",
+        h.root().join("pid").to_string_lossy()
+    );
+    let (id, mut events) = h.run_source(&source).await;
+    let pid: u32 = wait_for_file(&h.root().join("pid")).await.parse().unwrap();
+    events.until(is_progress).await;
+    if via_close {
+        h.runner.close(id).await.unwrap();
+    } else {
+        h.runner.get(id).unwrap().stop().await;
+        assert_eq!(status_of(&events.done().await), "stopped");
+    }
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while !gone(pid) {
+        assert!(
+            Instant::now() < deadline,
+            "the detached child {pid} is still alive 1 s after the run ended"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn stop_kills_a_detached_child_within_a_second() {
+    detached_child_is_gone_within_a_second(false).await;
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn close_kills_a_detached_child_within_a_second() {
+    detached_child_is_gone_within_a_second(true).await;
+}
