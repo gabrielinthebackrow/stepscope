@@ -1,8 +1,10 @@
-import { render, screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { load } from "@tauri-apps/plugin-store";
-import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "@/i18n";
+import { setLanguage } from "@/i18n";
 import App from "@/App";
 import { stopPlay } from "@/controller";
 import { useApp, type Tab } from "@/store";
@@ -219,5 +221,53 @@ describe("the arguments of the file that Run would run (F10)", () => {
     useApp.setState({ tabs: [tab("t1", null)], activeId: "t1" });
     const { dialog } = await open();
     expect(within(dialog).queryByRole("textbox")).toBeNull();
+  });
+});
+
+describe("the language (F40)", () => {
+  afterEach(() => act(() => setLanguage("en")));
+
+  test("choosing Italiano and Save switches the top bar at once and stores the choice", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    expect(screen.getByRole("button", { name: /Run/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    expect(within(dialog).getByRole("heading", { name: "Appearance" })).toBeInTheDocument();
+    const language = within(dialog).getByRole("combobox", { name: "Language" });
+    expect(within(language).getAllByRole("option").map((o) => o.textContent)).toEqual(["System", "English", "Italiano"]);
+    expect(language).toHaveValue("system");
+    await user.selectOptions(language, "Italiano");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("button", { name: /Esegui/ })).toBeInTheDocument();
+    expect(document.documentElement.lang).toBe("it");
+    expect(useApp.getState().language).toBe("it");
+    expect((await load("settings.json")).set).toHaveBeenCalledWith("language", "it");
+  });
+
+  test("Cancel keeps the language", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Language" }), "Italiano");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: /Run/ })).toBeInTheDocument();
+    expect(useApp.getState().language).toBe("system");
+  });
+
+  test("a saved language wins over the system language before the first render", async () => {
+    vi.spyOn(navigator, "language", "get").mockReturnValue("it-IT");
+    act(() => setLanguage("system"));
+    await (await load("settings.json")).set("language", "en");
+    document.body.innerHTML = '<div id="root"></div>';
+    vi.doMock("@/monaco", () => ({}));
+    vi.doMock("@/session", () => ({ startSession: vi.fn() }));
+    vi.doMock("react-dom/client", () => ({ createRoot: () => ({ render: (el: ReactNode) => void render(el) }) }));
+    await import("@/main");
+    expect(await screen.findByRole("button", { name: /Run/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Esegui/ })).toBeNull();
+    vi.doUnmock("react-dom/client");
+    vi.restoreAllMocks();
   });
 });

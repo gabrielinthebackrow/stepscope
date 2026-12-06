@@ -2,6 +2,7 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Modal } from "@/components/Modal";
+import { setLanguage } from "@/i18n";
 import { DEFAULTS, LIMIT_MAX, PREVIEW_MAX, isInt, saveSettings, splitArgs, type Settings } from "@/settings/settings";
 import { activeTab, useApp, type AppState } from "@/store";
 
@@ -34,6 +35,7 @@ function Form() {
   const [stdlib, setStdlib] = useState(start.showStdlib);
   const path = entryPath(start);
   const [argLine, setArgLine] = useState(path === null ? "" : (start.args[path] ?? ""));
+  const [language, setLanguageChoice] = useState(start.language);
   const [failed, setFailed] = useState(false);
 
   const limitOk = noLimit || isInt(count(limit), 0, LIMIT_MAX);
@@ -48,6 +50,7 @@ function Form() {
       preview: count(preview),
       primitives: simple ? "inline" : "heap",
       showStdlib: stdlib,
+      language,
     };
     if (path !== null) {
       const others = Object.fromEntries(Object.entries(start.args).filter(([p]) => p !== path));
@@ -59,6 +62,7 @@ function Form() {
       return setFailed(true); // the file was not written: the state and the dialog stay as they were
     }
     useApp.setState({ ...patch, settingsOpen: false });
+    setLanguage(language);
   };
 
   return (
@@ -100,6 +104,17 @@ function Form() {
             <input type="checkbox" checked={simple} onChange={(e) => setSimple(e.target.checked)} />
             {t("settings.simple")}
           </label>
+        </section>
+        <section className="mb-3">
+          <h3 className="mb-1.5 text-[12px] font-medium text-muted">{t("settings.appearance")}</h3>
+          <div className="flex items-center gap-2 text-[12px]">
+            <label htmlFor="settings-language">{t("settings.language")}</label>
+            <select id="settings-language" className={field} value={language} onChange={(e) => setLanguageChoice(e.target.value as Settings["language"])}>
+              <option value="system">{t("settings.languageSystem")}</option>
+              <option value="en">English</option>
+              <option value="it">Italiano</option>
+            </select>
+          </div>
         </section>
         {/* The Shortcuts section is filled by ST7. */}
         <section className="mb-3">
