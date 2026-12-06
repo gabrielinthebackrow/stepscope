@@ -5,6 +5,7 @@ import i18n from "@/i18n";
 import { activeTab, isLive, plain, sameText, tabFileId, useApp, type AppState, type RunInfo, type Tab } from "@/store";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { sha256Hex } from "@/lib/sha256";
+import { translateError } from "@/errors";
 import { DEFAULTS, LIMIT_MAX, isInt, splitArgs } from "@/settings/settings";
 import { readSession, startSession } from "@/session";
 import { withInputRequest, withProgress } from "@/runIo";
@@ -30,7 +31,7 @@ print(fact(5))
 export const BASE_RATE = 5;
 
 export function report(e: unknown): void {
-  set({ error: e instanceof Error ? e.message : String(e) });
+  set({ error: translateError(e) });
 }
 
 /** Reports the failure of a query of a run, unless that run is gone (discarded or replaced): Rust rejects its id. */
@@ -534,7 +535,7 @@ function onEvent(id: RunId, e: RunEvent): void {
       set((s) => (s.run?.id === id ? { run: { ...s.run, raw: s.run.raw + e.text } } : s));
       break;
     case "error":
-      set({ error: e.message });
+      set({ error: translateError(e.message) });
       break;
   }
 }

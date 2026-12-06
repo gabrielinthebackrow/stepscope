@@ -4,14 +4,15 @@ import { join } from "node:path";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { load } from "@tauri-apps/plugin-store";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import * as ctl from "./controller";
-import "./i18n";
+import i18n from "./i18n";
+import { Packages } from "./panels/Packages";
 import { LimitBanner } from "./components/LimitBanner";
 import { TopBar } from "./components/TopBar";
 import { fileIdOf, locksEditor, useApp } from "./store";
-import { command, startRun } from "./trace/client";
+import { command, pipInstall, startRun } from "./trace/client";
 import { fixtures } from "./trace/fixtures";
 import { backendFor, holdReplies, resetApp, startFixtureRun, type Backend } from "./test-support";
 import { sha256Hex } from "@/lib/sha256";
@@ -239,6 +240,59 @@ describe("running", () => {
     expect(run?.done).toMatchObject({ status: "error", steps: 0 });
     expect(cur()).toBeNull();
     expect(await screen.findByText("Internal error")).toBeInTheDocument();
+  });
+
+  test("a coded rejection of start_run is shown in the UI language, a plain string as it is (LG4)", async () => {
+    backendFor("recursion");
+    const coded = JSON.stringify({ code: "interpreter_too_old", params: { path: "/x", version: "3.8", min: "3.9" }, message: "english text from Rust" });
+    vi.mocked(startRun).mockRejectedValue(coded);
+    useApp.setState({ tabs: [{ id: "t1", path: "/project/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: null }], activeId: "t1" });
+    try {
+      await i18n.changeLanguage("en");
+      await ctl.run();
+      expect(useApp.getState().error).toBe("/x is Python 3.8; Stepscope needs Python 3.9 or newer.");
+      await i18n.changeLanguage("it");
+      await ctl.run();
+      expect(useApp.getState().error).toBe("/x è Python 3.8; Stepscope richiede Python 3.9 o successivo.");
+      vi.mocked(startRun).mockRejectedValue("cfg.root must be absolute");
+      await ctl.run();
+      expect(useApp.getState().error).toBe("cfg.root must be absolute");
+    } finally {
+      await i18n.changeLanguage("en");
+    }
+  });
+
+  test("the error event of a run is translated too (LG4)", async () => {
+    const b = await startFixtureRun("recursion", { live: true });
+    try {
+      await i18n.changeLanguage("it");
+      b.emit({ t: "error", message: JSON.stringify({ code: "run_active", params: {}, message: "A run is active." }) });
+      expect(useApp.getState().error).toBe("Un'esecuzione è attiva. Fermala e riprova.");
+    } finally {
+      await i18n.changeLanguage("en");
+    }
+  });
+
+  test("a rejected pip_install shows its coded error in the UI language in Packages (LG4)", async () => {
+    backendFor("recursion");
+    const coded = JSON.stringify({ code: "install_running", params: {}, message: "A package installation is running." });
+    vi.mocked(pipInstall).mockRejectedValue(coded);
+    try {
+      for (const [lang, text] of [
+        ["en", "A package installation is running. Wait for it to finish or cancel it."],
+        ["it", "Un'installazione di pacchetti è in corso. Attendi che finisca o annullala."],
+      ] as const) {
+        await i18n.changeLanguage(lang);
+        const { unmount } = render(<Packages />);
+        act(() => useApp.setState({ bottomTab: "packages" }));
+        fireEvent.change(screen.getByRole("textbox"), { target: { value: "numpy" } });
+        fireEvent.click(screen.getByRole("button", { name: i18n.t("packages.install") }));
+        expect(await screen.findByRole("alert")).toHaveTextContent(text);
+        unmount();
+      }
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 
   test("a rejected start_run reports the message and leaves no run behind", async () => {

@@ -2,6 +2,7 @@
 // and a field to install more (`pip_install`, its output streamed to a log).
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { translateError } from "@/errors";
 import { isLive, useApp } from "@/store";
 import { command, pipInstall } from "@/trace/client";
 import type { PipPackage } from "@/trace/types";
@@ -36,7 +37,7 @@ export function Packages() {
       })
       .catch((e: unknown) => {
         if (mine !== newest.current) return;
-        setError(e instanceof Error ? e.message : String(e));
+        setError(translateError(e));
       });
   };
 
@@ -55,7 +56,7 @@ export function Packages() {
         } else if (r.status === "cancelled") setOutcome({ kind: "cancelled", text: t("packages.cancelled") });
         else setOutcome({ kind: "error", text: r.message ?? t("packages.failed", { code: r.code ?? "?" }) });
       })
-      .catch((err: unknown) => setOutcome({ kind: "error", text: err instanceof Error ? err.message : String(err) }))
+      .catch((err: unknown) => setOutcome({ kind: "error", text: translateError(err) }))
       .finally(() => setInstalling(false));
   };
 
