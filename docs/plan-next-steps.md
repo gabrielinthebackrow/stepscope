@@ -3275,3 +3275,15 @@ Minor findings:
 Candidates (outside the list):
 - `install_update` (`src-tauri/src/update.rs`) does not check `installable()`: on a deb or rpm install the plugin would run its deb/rpm installer (pkexec dpkg/rpm), while Q14 says those installs only show the release page. No UI caller exists yet; the guard (reject when `!installable()`) should go into UP7/UP8 or UP5.
 - Nothing stops two `install_update` calls at once (a double-click on Install in the later dialog would start two downloads writing over the AppImage), and `busy()` does not report an update in progress, so `pip_install` and `start_run` can start while it downloads (the `//NOTE:` in `update.rs` acknowledges the second gap). Handle it in UP5 or the dialog point with an in-flight flag or a disabled button.
+
+## Steps 6-7 UP6 side run: status and candidates
+
+Closed: UP6.
+
+All points closed.
+
+Minor findings:
+- UP6 bundling claim confirmed by the review in a throwaway worktree (`tauri build --bundles appimage`): without the signing env the AppImage is built, then the command exits 1 ("A public key has been found, but no private key"); with the key and password env it exits 0 and writes `Stepscope_0.1.0_amd64.AppImage.sig` (key id matches `plugins.updater.pubkey`, Ed25519 check passes); without the key and with `--config '{"bundle":{"createUpdaterArtifacts":false}}'` it exits 0 with no `.sig`. The handoff note in `docs/handoff-regia.md` is correct. The developer's report did not include this evidence.
+- `scripts/config.test.ts` compares the pubkey to the UP2 test-only key by raw string only; enough here (the config key matches `/root/.tauri/stepscope.key.pub` and differs from `test-only.key.pub`).
+
+Out-of-list candidates: none.
