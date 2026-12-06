@@ -2,8 +2,8 @@
 // src-tauri/resources/python (TDD 5.2).
 // Usage: node scripts/fetch-python.mjs [target-triple]
 // Without an argument the triple is TAURI_ENV_TARGET_TRIPLE (set by `tauri build --target`), then the one of the
-// current machine. The latest release is found through
-// the astral-sh "latest-release" metadata, the archive is checked against the release SHA256SUMS.
+// current machine. Every build bundles the python-build-standalone release PBS_RELEASE, bumped by hand
+// (docs/known-issues.md); the archive is checked against the SHA256SUMS of that release.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -21,7 +21,9 @@ import {
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const REPO = "https://raw.githubusercontent.com/astral-sh/python-build-standalone";
+/** The python-build-standalone release every build bundles. Bump it by hand, then check the Python it brings. */
+export const PBS_RELEASE = "20261201";
+const DOWNLOADS = "https://github.com/astral-sh/python-build-standalone/releases/download";
 const OUT = join(dirname(fileURLToPath(import.meta.url)), "..", "src-tauri", "resources", "python");
 const MARKER = join(OUT, ".stepscope-asset");
 
@@ -58,6 +60,11 @@ async function get(url) {
   return res;
 }
 
+/** The URL folder of the assets and of SHA256SUMS of a release. */
+export function assetUrlPrefix(release) {
+  return `${DOWNLOADS}/${release}`;
+}
+
 /** The target triple: the argument, else TAURI_ENV_TARGET_TRIPLE, else the current machine. */
 export function selectTriple(arg, env = process.env, platform = process.platform, arch = process.arch) {
   const triple = arg ?? env.TAURI_ENV_TARGET_TRIPLE ?? TRIPLES[`${platform}-${arch}`];
@@ -88,9 +95,9 @@ export function isInstalled(asset, marker = MARKER) {
 async function main() {
   const triple = selectTriple(process.argv[2]);
 
-  const latest = await (await get(`${REPO}/latest-release/latest-release.json`)).json();
-  const sums = await (await get(`${latest.asset_url_prefix}/SHA256SUMS`)).text();
-  const [sha, asset] = selectAsset(sums, latest.tag, triple);
+  const prefix = assetUrlPrefix(PBS_RELEASE);
+  const sums = await (await get(`${prefix}/SHA256SUMS`)).text();
+  const [sha, asset] = selectAsset(sums, PBS_RELEASE, triple);
 
   if (isInstalled(asset)) {
     dropBigAliases(OUT);
@@ -103,7 +110,7 @@ async function main() {
   const tmp = mkdtempSync(join(dirname(OUT), ".fetch-python-"));
   try {
     console.log(`downloading ${asset}`);
-    const data = Buffer.from(await (await get(`${latest.asset_url_prefix}/${encodeURIComponent(asset)}`)).arrayBuffer());
+    const data = Buffer.from(await (await get(`${prefix}/${encodeURIComponent(asset)}`)).arrayBuffer());
     verifyChecksum(data, sha, asset);
     const archive = join(tmp, "python.tar.gz");
     writeFileSync(archive, data);
