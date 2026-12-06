@@ -422,7 +422,11 @@ async function refreshMeta(id: RunId): Promise<void> {
       meta.dirty = false;
       const files = await command("get_files", { runId: id });
       if (meta.id !== id) return;
+      const { run, snap } = get();
+      const fileId = run?.id === id && snap && !run.files.some((f) => f.id === snap.meta.file_id) ? snap.meta.file_id : null;
       patchRun(id, { files });
+      // The step shown is in a file that was not listed when it was shown: its tab opens now (the rule of `show`). A tab the user chose later is left alone.
+      if (fileId !== null) activateTabShowing(fileId);
     } while (meta.dirty);
   } catch (e) {
     reportFor(id, e);
@@ -698,7 +702,11 @@ let drained: Promise<void> = Promise.resolve();
 
 function show(target: number, snap: Snapshot, prev: Snapshot | null): void {
   set((s) => ({ cur: target, snap, prev, seq: s.seq + 1 }));
-  const id = tabShowing(snap.meta.file_id);
+  activateTabShowing(snap.meta.file_id);
+}
+
+function activateTabShowing(fileId: number): void {
+  const id = tabShowing(fileId);
   if (id && id !== get().activeId) set({ activeId: id });
 }
 

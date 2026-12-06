@@ -1415,6 +1415,24 @@ describe("the traced source of a file that has no tab (F3, M4)", () => {
     expect(useApp.getState().activeId).toBe(tab?.id);
   });
 
+  test("a file that reaches run.files after its step gets its tab then (H13)", async () => {
+    const b = await startFixtureRun("project", { live: true });
+    useApp.setState({ tabs: [main], activeId: "t1" });
+    // the first get_files reply listed file 0 only
+    useApp.setState((s) => (s.run ? { run: { ...s.run, files: s.run.files.filter((f) => f.id === 0) } } : s));
+    await act(() => ctl.goTo(7)); // util.py: not listed yet, so no tab shows it
+    expect(useApp.getState().activeId).toBe("t1");
+    expect(traceTabs()).toHaveLength(0);
+    const files = holdReplies((cmd) => cmd === "get_files");
+    b.emit({ t: "progress", steps: b.trace.n });
+    await vi.waitFor(() => expect(files.held).toHaveLength(1));
+    files.release();
+    await vi.waitFor(() => expect(useApp.getState().run?.files).toHaveLength(2));
+    const [tab] = traceTabs();
+    expect(tab).toMatchObject({ trace: { file_id: 1 }, text: UTIL });
+    expect(useApp.getState().activeId).toBe(tab?.id);
+  });
+
   test("a tab of the file with the traced text is used, a tab whose text differs is not", async () => {
     await started([{ id: "t2", path: "/project/util.py", name: "util.py", text: UTIL, dirty: false, rev: 0, disk: UTIL }]);
     await act(() => ctl.goTo(7));
