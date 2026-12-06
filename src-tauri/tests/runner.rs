@@ -515,7 +515,10 @@ async fn an_interpreter_below_3_9_is_rejected() {
     let fake = fake_interpreter(&h, "echo '(3, 8, 20) /usr'");
     cfg.interpreter = fake.clone();
     let err = h.runner.start(cfg, |_| {}).await.unwrap_err();
-    assert_eq!(err, format!("{fake} is Python 3.8.20; Stepscope needs Python 3.9 or newer"));
+    assert_eq!(
+        err,
+        format!("{fake} is Python 3.8.20; Stepscope needs Python 3.9 or newer")
+    );
 }
 
 #[cfg(unix)]
@@ -523,10 +526,16 @@ async fn an_interpreter_below_3_9_is_rejected() {
 async fn an_interpreter_that_fails_the_probe_is_not_a_usable_python() {
     let h = Harness::new();
     let mut cfg = h.config("x = 1\n");
-    let fake = fake_interpreter(&h, "echo 'ModuleNotFoundError: No module named sqlite3' >&2; exit 1");
+    let fake = fake_interpreter(
+        &h,
+        "echo 'ModuleNotFoundError: No module named sqlite3' >&2; exit 1",
+    );
     cfg.interpreter = fake.clone();
     let err = h.runner.start(cfg, |_| {}).await.unwrap_err();
-    assert_eq!(err, format!("{fake} is not a usable Python: ModuleNotFoundError: No module named sqlite3"));
+    assert_eq!(
+        err,
+        format!("{fake} is not a usable Python: ModuleNotFoundError: No module named sqlite3")
+    );
 }
 
 #[cfg(unix)]
@@ -555,7 +564,9 @@ async fn a_user_venv_runs_a_program() {
         .unwrap();
     assert!(made.success());
     let mut cfg = h.config("print('hi')\n");
-    cfg.interpreter = stepscope_lib::pyenv::venv_python(&venv).to_string_lossy().into_owned();
+    cfg.interpreter = stepscope_lib::pyenv::venv_python(&venv)
+        .to_string_lossy()
+        .into_owned();
     assert_ne!(Path::new(&cfg.interpreter), h.runner.app_python());
     let (id, mut events) = h.start(cfg).await;
     assert_eq!(status_of(&events.done().await), "ok");
@@ -1135,7 +1146,8 @@ fn stop_emits_no_done_once_close_retired_the_run() {
         .build()
         .unwrap();
     rt.block_on(async {
-        let body = "hello()\nc = make_db(3)\nsend(t='progress', steps=3)\nready()\ntime.sleep(300)\n";
+        let body =
+            "hello()\nc = make_db(3)\nsend(t='progress', steps=3)\nready()\ntime.sleep(300)\n";
         let (h, id, mut events) = run_fake(body).await;
         events.until(is_progress).await;
         wait_for_file(&h.root().join("ready")).await;
@@ -1153,7 +1165,12 @@ fn stop_emits_no_done_once_close_retired_the_run() {
         barrier.await.unwrap().unwrap();
         stop.await.unwrap();
         events.settle(300).await;
-        assert_eq!(events.done_count(), 0, "done after close: {:?}", events.seen);
+        assert_eq!(
+            events.done_count(),
+            0,
+            "done after close: {:?}",
+            events.seen
+        );
     });
 }
 
@@ -1210,7 +1227,11 @@ async fn a_start_rejected_by_shutdown_does_not_recreate_the_cache_folder() {
     let (second, ()) = tokio::join!(h.runner.start(h.config("x = 1\n"), |_| {}), steps);
     assert!(second.is_err(), "{second:?}");
     reader.await.unwrap().unwrap();
-    let folder = h.dir.path().join("runs").join(std::process::id().to_string());
+    let folder = h
+        .dir
+        .path()
+        .join("runs")
+        .join(std::process::id().to_string());
     assert!(!folder.exists(), "the rejected start recreated {folder:?}");
 }
 
@@ -1794,7 +1815,11 @@ async fn a_file_replaced_after_the_ui_verified_it_is_refused_before_it_runs() {
     let (id, mut events) = h.start(cfg).await;
     let done = events.done().await;
     assert_eq!((status_of(&done), steps_of(&done)), ("source_changed", 0));
-    assert!(!format!("{:?}", events.seen).contains("replacement"), "{:?}", events.seen);
+    assert!(
+        !format!("{:?}", events.seen).contains("replacement"),
+        "{:?}",
+        events.seen
+    );
     let run = h.runner.get(id).unwrap();
     assert_eq!(run.readable(), 0);
     assert!(trace::get_steps(&run.db, 0, 0, 1).is_err());

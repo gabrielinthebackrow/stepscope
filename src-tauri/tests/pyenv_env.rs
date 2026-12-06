@@ -65,7 +65,8 @@ fn output_text(run: &Run) -> String {
         .collect()
 }
 
-const PRINT: &str = "import os\nprint(os.environ.get('PYTHONPATH'), os.environ.get('PYTHONHOME'))\n";
+const PRINT: &str =
+    "import os\nprint(os.environ.get('PYTHONPATH'), os.environ.get('PYTHONHOME'))\n";
 
 async fn printed(h: &Harness, interpreter: &std::path::Path) -> String {
     let mut cfg = h.config(PRINT);

@@ -39,7 +39,12 @@ fn lists_the_py_files_sorted_and_skips_what_the_tracer_skips() {
     }
     assert_eq!(
         listed(&root),
-        (["a.py", "main.py", "pkg/mod.py", "pkg/sub/deep.py"].map(String::from).to_vec(), false)
+        (
+            ["a.py", "main.py", "pkg/mod.py", "pkg/sub/deep.py"]
+                .map(String::from)
+                .to_vec(),
+            false
+        )
     );
 }
 
@@ -59,7 +64,12 @@ fn does_not_follow_symlinks_out_of_the_root() {
     std::os::unix::fs::symlink(&root, root.join("real/loop")).unwrap();
     assert_eq!(
         listed(&root),
-        (["link_in.py", "main.py", "real/inner.py"].map(String::from).to_vec(), false)
+        (
+            ["link_in.py", "main.py", "real/inner.py"]
+                .map(String::from)
+                .to_vec(),
+            false
+        )
     );
 }
 

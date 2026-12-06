@@ -85,10 +85,12 @@ async fn list_interpreters(
 #[tauri::command]
 async fn write_text_file_atomic(path: String, text: String) -> Res<()> {
     let target = path.clone();
-    tauri::async_runtime::spawn_blocking(move || atomic_write::write_atomic(Path::new(&target), &text))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| format!("cannot write {path}: {e}"))
+    tauri::async_runtime::spawn_blocking(move || {
+        atomic_write::write_atomic(Path::new(&target), &text)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("cannot write {path}: {e}"))
 }
 
 #[tauri::command]
@@ -218,11 +220,7 @@ async fn get_problems(
 }
 
 #[tauri::command]
-async fn get_traceback(
-    runner: State<'_, Runner>,
-    run_id: u64,
-    origin: u64,
-) -> Res<Option<String>> {
+async fn get_traceback(runner: State<'_, Runner>, run_id: u64, origin: u64) -> Res<Option<String>> {
     runner
         .get(run_id)?
         .query(move |db, n| trace::get_traceback(db, n, origin))
@@ -797,7 +795,10 @@ mod tests {
         let path = dir.path().join("main.py");
         std::fs::write(&path, "old").unwrap();
         let args = |p: &Path| json!({"path": p, "text": "new"});
-        assert_eq!(call(&w, "write_text_file_atomic", args(&path)), Ok(Value::Null));
+        assert_eq!(
+            call(&w, "write_text_file_atomic", args(&path)),
+            Ok(Value::Null)
+        );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
         // a folder where the file should be: an error string, and the folder is untouched
         let folder = dir.path().join("folder.py");
@@ -855,9 +856,15 @@ mod tests {
         let (_app, w, _rx) = build_app(None);
         let path = dir.path().join("main.py");
         std::fs::write(&path, "old").unwrap();
-        let chmod = |mode| std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+        let chmod = |mode| {
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap()
+        };
         chmod(0o555);
-        let saved = call(&w, "write_text_file_atomic", json!({"path": &path, "text": "new"}));
+        let saved = call(
+            &w,
+            "write_text_file_atomic",
+            json!({"path": &path, "text": "new"}),
+        );
         chmod(0o755);
         assert_eq!(saved, Ok(Value::Null));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
@@ -986,7 +993,12 @@ mod tests {
         }
 
         let app = mock_builder().build(mock_context(noop_assets())).unwrap();
-        setup(app.handle(), runs.clone(), resources(), dir.path().to_path_buf());
+        setup(
+            app.handle(),
+            runs.clone(),
+            resources(),
+            dir.path().to_path_buf(),
+        );
         // TDD 5.3: leftovers of dead sessions go, live ones stay.
         assert!(!runs.join(dead_pid.to_string()).exists());
         assert!(runs.join(live.id().to_string()).exists());

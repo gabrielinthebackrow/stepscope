@@ -761,7 +761,9 @@ pub fn get_problems(db: &Path, n: u64, offset: u64, limit: u64) -> Res<Problems>
         .collect::<Result<_, _>>()
         .map_err(err)?;
     let ended: u8 = conn
-        .query_row("SELECT event FROM steps WHERE idx = ?1", [n - 1], |r| r.get(0))
+        .query_row("SELECT event FROM steps WHERE idx = ?1", [n - 1], |r| {
+            r.get(0)
+        })
         .map_err(err)?;
     let uncaught = if ended == 4 {
         conn.prepare(&format!(

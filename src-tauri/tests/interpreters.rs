@@ -61,9 +61,16 @@ async fn discovers_the_app_path_project_and_conda_interpreters() {
     };
     let began = Instant::now();
     let list = discover(&app_python, &common::python(), &found).await;
-    assert!(began.elapsed() < Duration::from_secs(8), "{:?}", began.elapsed());
+    assert!(
+        began.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        began.elapsed()
+    );
 
-    let summary: Vec<(Source, PathBuf)> = list.iter().map(|i| (i.source, PathBuf::from(&i.path))).collect();
+    let summary: Vec<(Source, PathBuf)> = list
+        .iter()
+        .map(|i| (i.source, PathBuf::from(&i.path)))
+        .collect();
     assert_eq!(
         summary,
         vec![

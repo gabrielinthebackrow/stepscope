@@ -30,7 +30,9 @@ const OPERATORS: [&str; 7] = ["==", "!=", ">=", "<=", "~=", "<", ">"];
 /// PEP 508 name, optional extras in `[...]` and optional comma-separated version specifiers.
 pub fn parse_spec(spec: &str) -> Res<Vec<String>> {
     if spec.chars().count() > MAX_LEN {
-        return Err(format!("the package spec is longer than {MAX_LEN} characters"));
+        return Err(format!(
+            "the package spec is longer than {MAX_LEN} characters"
+        ));
     }
     let items: Vec<String> = spec.split_whitespace().map(str::to_owned).collect();
     if items.is_empty() {
@@ -49,7 +51,10 @@ fn check_item(item: &str) -> Result<(), String> {
     if let Some(c) = item.chars().find(|c| FORBIDDEN.contains(c)) {
         return Err(format!("{c:?} is not allowed (no URLs, paths or markers)"));
     }
-    let (name, rest) = item.split_at(item.find(['[', '=', '!', '<', '>', '~']).unwrap_or(item.len()));
+    let (name, rest) = item.split_at(
+        item.find(['[', '=', '!', '<', '>', '~'])
+            .unwrap_or(item.len()),
+    );
     check_name(name)?;
     let specifiers = match rest.strip_prefix('[') {
         Some(inside) => {
@@ -70,14 +75,19 @@ fn check_name(name: &str) -> Result<(), String> {
     let alnum = |c: char| c.is_ascii_alphanumeric();
     let inside = |c: char| alnum(c) || matches!(c, '.' | '_' | '-');
     let ok = name.starts_with(alnum) && name.ends_with(alnum) && name.chars().all(inside);
-    if ok { Ok(()) } else { Err(format!("{name:?} is not a valid name")) }
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("{name:?} is not a valid name"))
+    }
 }
 
 /// An operator and a version of letters, digits and `. + ! * - _`.
 fn check_specifier(part: &str) -> Result<(), String> {
     let operator = OPERATORS.iter().find(|op| part.starts_with(**op));
     let version = operator.map_or("", |op| &part[op.len()..]);
-    let version_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '!' | '*' | '-' | '_');
+    let version_char =
+        |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '!' | '*' | '-' | '_');
     if !version.is_empty() && version.chars().all(version_char) {
         Ok(())
     } else {
@@ -98,9 +108,15 @@ pub struct PipPackage {
 pub async fn pip_list(python: &Path) -> Res<Vec<PipPackage>> {
     let mut cmd = Command::new(python);
     pyenv::clean_python_env(&mut cmd);
-    cmd.args(["-m", "pip", "list", "--format=json", "--disable-pip-version-check"])
-        .stdin(Stdio::null())
-        .kill_on_drop(true);
+    cmd.args([
+        "-m",
+        "pip",
+        "list",
+        "--format=json",
+        "--disable-pip-version-check",
+    ])
+    .stdin(Stdio::null())
+    .kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     let out = tokio::time::timeout(PIP_LIST_TIMEOUT, cmd.output())
@@ -110,9 +126,13 @@ pub async fn pip_list(python: &Path) -> Res<Vec<PipPackage>> {
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let last = stderr.lines().rev().find(|l| !l.trim().is_empty());
-        return Err(last.map_or_else(|| format!("pip list failed: {}", out.status), |l| l.trim().to_owned()));
+        return Err(last.map_or_else(
+            || format!("pip list failed: {}", out.status),
+            |l| l.trim().to_owned(),
+        ));
     }
-    serde_json::from_slice(&out.stdout).map_err(|e| format!("cannot read the output of pip list: {e}"))
+    serde_json::from_slice(&out.stdout)
+        .map_err(|e| format!("cannot read the output of pip list: {e}"))
 }
 
 /// What `pip_install` streams to the Channel: a line of pip's stdout or stderr.
@@ -140,19 +160,38 @@ pub struct PipResult {
 
 /// `pip install` of `items` (already checked by `parse_spec`, so they come after `--`) in its
 /// own process group, tagged for the kill of its tree, with `extra_env` added.
-pub fn install_command(python: &Path, items: &[String], extra_env: &[(String, String)], tag: &str) -> Command {
+pub fn install_command(
+    python: &Path,
+    items: &[String],
+    extra_env: &[(String, String)],
+    tag: &str,
+) -> Command {
     let mut cmd = Command::new(python);
     pyenv::clean_python_env(&mut cmd);
-    cmd.args(["-m", "pip", "install", "--disable-pip-version-check", "--no-input"])
-        .args(["--progress-bar", "off", "--retries", "1", "--timeout", "15", "--"])
-        .args(items)
-        .env(TAG_VAR, tag)
-        .env("PYTHONUNBUFFERED", "1")
-        .envs(extra_env.iter().map(|(k, v)| (k, v)))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+    cmd.args([
+        "-m",
+        "pip",
+        "install",
+        "--disable-pip-version-check",
+        "--no-input",
+    ])
+    .args([
+        "--progress-bar",
+        "off",
+        "--retries",
+        "1",
+        "--timeout",
+        "15",
+        "--",
+    ])
+    .args(items)
+    .env(TAG_VAR, tag)
+    .env("PYTHONUNBUFFERED", "1")
+    .envs(extra_env.iter().map(|(k, v)| (k, v)))
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .kill_on_drop(true);
     // A group of its own, so the kill reaches every subprocess of pip.
     #[cfg(unix)]
     cmd.process_group(0);
@@ -186,7 +225,9 @@ async fn stream_lines(
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
-        let text = String::from_utf8_lossy(&raw).trim_end_matches(['\r', '\n']).to_owned();
+        let text = String::from_utf8_lossy(&raw)
+            .trim_end_matches(['\r', '\n'])
+            .to_owned();
         if let Some(error) = text.strip_prefix("ERROR:") {
             *last_error.lock().unwrap() = Some(error.trim().to_owned());
         }
@@ -205,7 +246,11 @@ pub async fn finish(
     let last_error = Arc::new(Mutex::new(None));
     let mut readers = vec![];
     if let Some(out) = child.stdout.take() {
-        readers.push(tokio::spawn(stream_lines(out, emit.clone(), last_error.clone())));
+        readers.push(tokio::spawn(stream_lines(
+            out,
+            emit.clone(),
+            last_error.clone(),
+        )));
     }
     if let Some(err) = child.stderr.take() {
         readers.push(tokio::spawn(stream_lines(err, emit, last_error.clone())));
@@ -245,13 +290,20 @@ mod tests {
             ("numpy pandas", vec!["numpy", "pandas"]),
             ("  numpy \t pandas\n", vec!["numpy", "pandas"]),
             ("numpy==2.1", vec!["numpy==2.1"]),
-            ("pandas[performance]>=2,<3", vec!["pandas[performance]>=2,<3"]),
+            (
+                "pandas[performance]>=2,<3",
+                vec!["pandas[performance]>=2,<3"],
+            ),
             ("Foo.bar_baz-2 a1", vec!["Foo.bar_baz-2", "a1"]),
             ("pkg[a,b-c]~=1.4.2", vec!["pkg[a,b-c]~=1.4.2"]),
             ("pkg!=1.0.*", vec!["pkg!=1.0.*"]),
             ("pkg==1!2.0rc1+local.1", vec!["pkg==1!2.0rc1+local.1"]),
         ] {
-            assert_eq!(parse_spec(spec), Ok(items.into_iter().map(String::from).collect()), "{spec:?}");
+            assert_eq!(
+                parse_spec(spec),
+                Ok(items.into_iter().map(String::from).collect()),
+                "{spec:?}"
+            );
         }
     }
 
@@ -283,9 +335,33 @@ mod tests {
     #[test]
     fn refuses_malformed_names_extras_and_specifiers() {
         for spec in [
-            "_x", "x_", "-x", "x-", ".x", "x.", "num py=1", "numpy=2", "numpy===2", "numpy==", "numpy==2,",
-            "numpy==2,,<3", "numpy>=", "numpy>>2", "pandas[", "pandas[]", "pandas[a", "pandas[a,]", "pandas[a b]",
-            "pandas[a]x", "numpy>=2<3", "numpy==2 .1", "numpy>=", "==2", "[x]", "n$mpy", "nümpy",
+            "_x",
+            "x_",
+            "-x",
+            "x-",
+            ".x",
+            "x.",
+            "num py=1",
+            "numpy=2",
+            "numpy===2",
+            "numpy==",
+            "numpy==2,",
+            "numpy==2,,<3",
+            "numpy>=",
+            "numpy>>2",
+            "pandas[",
+            "pandas[]",
+            "pandas[a",
+            "pandas[a,]",
+            "pandas[a b]",
+            "pandas[a]x",
+            "numpy>=2<3",
+            "numpy==2 .1",
+            "numpy>=",
+            "==2",
+            "[x]",
+            "n$mpy",
+            "nümpy",
         ] {
             assert!(parse_spec(spec).is_err(), "{spec:?}");
         }
@@ -296,6 +372,9 @@ mod tests {
         let json = br#"[{"name": "pip", "version": "26.0"}, {"name": "Foo", "version": "1.0", "editable_project_location": "/x"}]"#;
         let list: Vec<PipPackage> = serde_json::from_slice(json).unwrap();
         assert_eq!(list.len(), 2);
-        assert_eq!((list[1].name.as_str(), list[1].version.as_str()), ("Foo", "1.0"));
+        assert_eq!(
+            (list[1].name.as_str(), list[1].version.as_str()),
+            ("Foo", "1.0")
+        );
     }
 }

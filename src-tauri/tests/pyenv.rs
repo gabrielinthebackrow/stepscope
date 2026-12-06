@@ -55,7 +55,9 @@ async fn environment_made_from_another_home_is_repaired_in_place() {
     let text = String::from_utf8(out.stdout).unwrap();
     let (value, prefix) = text.trim().split_once(' ').unwrap();
     // The stable copy of the bundle, the only one under runtime/.
-    let version = std::fs::read_dir(dir.path().join("runtime")).unwrap().next();
+    let version = std::fs::read_dir(dir.path().join("runtime"))
+        .unwrap()
+        .next();
     let bundle = version.unwrap().unwrap().path().join("python");
     let bundle = bundle.canonicalize().unwrap();
     assert_eq!(
@@ -273,7 +275,10 @@ async fn ensure_waits_for_the_lock_of_another_process() {
     let mut helper = spawn_helper(&a, &data);
     std::thread::sleep(std::time::Duration::from_secs(2));
     assert!(helper.try_wait().unwrap().is_none(), "helper finished");
-    assert!(!data.join("env").exists(), "env made while the lock is held");
+    assert!(
+        !data.join("env").exists(),
+        "env made while the lock is held"
+    );
 
     drop(lock);
     assert!(wait_success(helper));

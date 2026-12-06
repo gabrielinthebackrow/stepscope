@@ -16,9 +16,9 @@ use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
 use crate::packages::{self, PipEvent, PipResult, PipStatus};
-use crate::{interpreters, pyenv};
 use crate::trace::{self, Res, SourceLine, TimelineCache};
 use crate::tree::{process_alive, Tree, TAG_VAR};
+use crate::{interpreters, pyenv};
 
 /// How long a stop or a retirement waits for the killed process to be reaped.
 const EXIT_WAIT: Duration = Duration::from_secs(5);
@@ -193,8 +193,8 @@ impl Run {
             let _reading = reading;
             f(&db, n, exception_done)
         })
-            .await
-            .map_err(|e| e.to_string())?
+        .await
+        .map_err(|e| e.to_string())?
     }
 
     /// `breakpoints` adds the `breakpoint` flag to every bucket. The per-step summary is shared
@@ -208,7 +208,14 @@ impl Run {
         let cache = self.timeline.clone();
         self.query_with(move |db, n, exception_done| {
             let mut cache = cache.lock().unwrap();
-            trace::get_timeline(db, n, exception_done, buckets, breakpoints.as_deref(), &mut cache)
+            trace::get_timeline(
+                db,
+                n,
+                exception_done,
+                buckets,
+                breakpoints.as_deref(),
+                &mut cache,
+            )
         })
         .await
     }
@@ -675,17 +682,30 @@ impl Runner {
         };
         self.ensure_env().await?;
         let Some((child, tree)) = self.spawn_pip(&items)? else {
-            return Ok(PipResult { status: PipStatus::Cancelled, code: None, message: None });
+            return Ok(PipResult {
+                status: PipStatus::Cancelled,
+                code: None,
+                message: None,
+            });
         };
-        let finished = packages::finish(child, &tree, Arc::new(emit), packages::INSTALL_LIMIT).await;
+        let finished =
+            packages::finish(child, &tree, Arc::new(emit), packages::INSTALL_LIMIT).await;
         let cancelled = {
             let life = self.life.lock().unwrap();
             life.shutdown || life.install_cancelled
         };
         Ok(if finished.success {
-            PipResult { status: PipStatus::Ok, code: finished.code, message: None }
+            PipResult {
+                status: PipStatus::Ok,
+                code: finished.code,
+                message: None,
+            }
         } else if cancelled {
-            PipResult { status: PipStatus::Cancelled, code: finished.code, message: None }
+            PipResult {
+                status: PipStatus::Cancelled,
+                code: finished.code,
+                message: None,
+            }
         } else {
             let message = if finished.timed_out {
                 "the installation took more than 10 minutes and was stopped".to_string()
@@ -695,7 +715,11 @@ impl Runner {
                     None => "pip was killed".to_string(),
                 })
             };
-            PipResult { status: PipStatus::Failed, code: finished.code, message: Some(message) }
+            PipResult {
+                status: PipStatus::Failed,
+                code: finished.code,
+                message: Some(message),
+            }
         })
     }
 
@@ -718,7 +742,10 @@ impl Runner {
     fn spawn_pip(&self, items: &[String]) -> Res<Option<(tokio::process::Child, Arc<Tree>)>> {
         // Unique among processes of the app, like the trace path that tags a run.
         let n = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let tag = self.runs_dir.join(std::process::id().to_string()).join(format!("pip-{n}"));
+        let tag = self
+            .runs_dir
+            .join(std::process::id().to_string())
+            .join(format!("pip-{n}"));
         let tag = tag.to_string_lossy().into_owned();
         let extra = self.pip_env.lock().unwrap().clone();
         let mut life = self.life.lock().unwrap();

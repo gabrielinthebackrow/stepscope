@@ -233,11 +233,24 @@ async fn timeline_of(source: &str, nb: u64) -> (Vec<Value>, Vec<Value>, Vec<u64>
     let (run, _) = h.finished(source).await;
     let n = run.readable();
     let t = trace::get_timeline(&run.db, n, true, nb, None, &mut Default::default()).unwrap();
-    let buckets = serde_json::to_value(t).unwrap()["buckets"].as_array().unwrap().clone();
+    let buckets = serde_json::to_value(t).unwrap()["buckets"]
+        .as_array()
+        .unwrap()
+        .clone();
     let out = serde_json::to_value(trace::get_output(&run.db, n, n, 0, 100).unwrap()).unwrap();
-    let output_steps = out["chunks"].as_array().unwrap().iter().map(|c| c["step"].as_u64().unwrap()).collect();
+    let output_steps = out["chunks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["step"].as_u64().unwrap())
+        .collect();
     let rows = serde_json::to_value(trace::get_exceptions(&run.db, n).unwrap()).unwrap();
-    (buckets, all_steps(&run.db, n), output_steps, rows.as_array().unwrap().clone())
+    (
+        buckets,
+        all_steps(&run.db, n),
+        output_steps,
+        rows.as_array().unwrap().clone(),
+    )
 }
 
 /// `call` and `output` of every bucket follow the steps that it covers.
@@ -247,7 +260,11 @@ fn assert_call_and_output_flags(buckets: &[Value], steps: &[Value], output_steps
         let range = (i as u64 * n / nb)..((i as u64 + 1) * n / nb);
         let call = range.clone().any(|s| steps[s as usize]["event"] == 0);
         let output = output_steps.iter().any(|s| range.contains(s));
-        assert_eq!((bucket["call"].as_bool(), bucket["output"].as_bool()), (Some(call), Some(output)), "bucket {i}");
+        assert_eq!(
+            (bucket["call"].as_bool(), bucket["output"].as_bool()),
+            (Some(call), Some(output)),
+            "bucket {i}"
+        );
     }
 }
 
@@ -258,8 +275,11 @@ async fn timeline_marks_the_buckets_of_the_uncaught_propagation() {
         let (buckets, steps, output_steps, rows) = timeline_of(source, nb).await;
         let n = steps.len() as u64;
         assert_call_and_output_flags(&buckets, &steps, &output_steps);
-        let uncaught_steps: Vec<u64> =
-            rows.iter().filter(|r| r["caught"] == false).map(|r| r["step"].as_u64().unwrap()).collect();
+        let uncaught_steps: Vec<u64> = rows
+            .iter()
+            .filter(|r| r["caught"] == false)
+            .map(|r| r["step"].as_u64().unwrap())
+            .collect();
         assert!(uncaught_steps.len() >= 2, "{rows:?}"); // the frame of f and the final step
         let origin = rows.last().unwrap()["origin"].as_u64().unwrap();
         for i in 0..buckets.len() {
@@ -268,12 +288,16 @@ async fn timeline_marks_the_buckets_of_the_uncaught_propagation() {
                 .chain([&origin, &(n - 1)])
                 .any(|&s| trace::bucket_of(s, n, buckets.len() as u64) == i);
             assert_eq!(buckets[i]["uncaught"], expected, "nb {nb} bucket {i}");
-            let has_exception = (i as u64 * n / buckets.len() as u64..(i as u64 + 1) * n / buckets.len() as u64)
+            let has_exception = (i as u64 * n / buckets.len() as u64
+                ..(i as u64 + 1) * n / buckets.len() as u64)
                 .any(|s| steps[s as usize]["event"] == 3 || steps[s as usize]["event"] == 4);
             assert_eq!(buckets[i]["exception"], has_exception, "nb {nb} bucket {i}");
         }
         assert_eq!(buckets.last().unwrap()["uncaught"], true);
-        assert_eq!(buckets[trace::bucket_of(origin, n, buckets.len() as u64)]["uncaught"], true);
+        assert_eq!(
+            buckets[trace::bucket_of(origin, n, buckets.len() as u64)]["uncaught"],
+            true
+        );
     }
 }
 
@@ -283,7 +307,10 @@ async fn timeline_does_not_mark_a_caught_exception_as_uncaught() {
     let (buckets, steps, output_steps, _) = timeline_of(source, 1000).await;
     assert_call_and_output_flags(&buckets, &steps, &output_steps);
     assert!(buckets.iter().any(|b| b["exception"] == true));
-    assert!(buckets.iter().all(|b| b["uncaught"] == false), "{buckets:?}");
+    assert!(
+        buckets.iter().all(|b| b["uncaught"] == false),
+        "{buckets:?}"
+    );
 }
 
 #[tokio::test]
@@ -292,9 +319,15 @@ async fn timeline_is_not_uncaught_before_the_last_step_is_readable() {
     let (run, _) = h.finished("def f():\n    return [][1]\nf()\n").await;
     let n = run.readable();
     let t = trace::get_timeline(&run.db, n - 1, true, 1000, None, &mut Default::default()).unwrap();
-    let buckets = serde_json::to_value(t).unwrap()["buckets"].as_array().unwrap().clone();
+    let buckets = serde_json::to_value(t).unwrap()["buckets"]
+        .as_array()
+        .unwrap()
+        .clone();
     assert!(buckets.iter().any(|b| b["exception"] == true));
-    assert!(buckets.iter().all(|b| b["uncaught"] == false), "{buckets:?}");
+    assert!(
+        buckets.iter().all(|b| b["uncaught"] == false),
+        "{buckets:?}"
+    );
 }
 
 #[tokio::test]
@@ -307,9 +340,20 @@ async fn timeline_keeps_no_uncaught_rows_until_the_row_of_the_final_step_is_in()
     let conn = rusqlite::Connection::open(&run.db).unwrap();
     let row = "SELECT rowid, step, type, message, traceback, caught, origin FROM exceptions WHERE step = ?1";
     let last: (i64, i64, String, String, String, i64, i64) = conn
-        .query_row(row, [n - 1], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))
+        .query_row(row, [n - 1], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        })
         .unwrap();
-    conn.execute("DELETE FROM exceptions WHERE rowid = ?1", [last.0]).unwrap();
+    conn.execute("DELETE FROM exceptions WHERE rowid = ?1", [last.0])
+        .unwrap();
     let mut cache = trace::TimelineCache::default();
     let uncaught = |cache: &mut trace::TimelineCache| {
         let t = trace::get_timeline(&run.db, n, true, n, None, cache).unwrap();
@@ -321,7 +365,10 @@ async fn timeline_keeps_no_uncaught_rows_until_the_row_of_the_final_step_is_in()
             .collect::<Vec<_>>()
     };
     let before = uncaught(&mut cache);
-    assert!(before.iter().any(|&u| u) && !before[n as usize - 1], "{before:?}");
+    assert!(
+        before.iter().any(|&u| u) && !before[n as usize - 1],
+        "{before:?}"
+    );
     conn.execute(
         "INSERT INTO exceptions(rowid, step, type, message, traceback, caught, origin) VALUES (?1,?2,?3,?4,?5,?6,?7)",
         rusqlite::params![last.0, last.1, last.2, last.3, last.4, last.5, last.6],
@@ -595,7 +642,10 @@ wrapper()
     let groups = all["groups"].as_array().unwrap();
     let kinds: Vec<_> = groups.iter().map(|g| g["type"].as_str().unwrap()).collect();
     assert_eq!(kinds, ["KeyError", "IndexError", "ValueError"]);
-    let caught: Vec<_> = groups.iter().map(|g| g["caught"].as_bool().unwrap()).collect();
+    let caught: Vec<_> = groups
+        .iter()
+        .map(|g| g["caught"].as_bool().unwrap())
+        .collect();
     assert_eq!(caught, [true, false, true]);
     assert_eq!(all["total"], 3);
     assert!(groups.iter().all(|g| g.get("traceback").is_none()));
@@ -621,8 +671,15 @@ wrapper()
     assert_eq!(all["uncaught"], groups[1]);
     for (offset, limit) in [(0, 1), (1, 1), (2, 1), (1, 5), (3, 5)] {
         let p = page(offset, limit);
-        let want: Vec<_> = groups.iter().skip(offset as usize).take(limit as usize).collect();
-        assert_eq!(p["groups"].as_array().unwrap().iter().collect::<Vec<_>>(), want);
+        let want: Vec<_> = groups
+            .iter()
+            .skip(offset as usize)
+            .take(limit as usize)
+            .collect();
+        assert_eq!(
+            p["groups"].as_array().unwrap().iter().collect::<Vec<_>>(),
+            want
+        );
         assert_eq!((p["total"].as_u64(), &p["uncaught"]), (Some(3), &groups[1]));
     }
     assert!(trace::get_problems(&run.db, n, 0, 20_000).is_ok());
@@ -634,8 +691,14 @@ wrapper()
     // Nothing is readable at N = 0, and a missing database is not an error.
     let none = json!({"groups": [], "total": 0, "uncaught": null});
     let missing = std::path::Path::new("/nonexistent/run.sqlite");
-    assert_eq!(serde_json::to_value(trace::get_problems(missing, 0, 0, 10).unwrap()).unwrap(), none);
-    assert_eq!(serde_json::to_value(trace::get_problems(&run.db, 0, 0, 10).unwrap()).unwrap(), none);
+    assert_eq!(
+        serde_json::to_value(trace::get_problems(missing, 0, 0, 10).unwrap()).unwrap(),
+        none
+    );
+    assert_eq!(
+        serde_json::to_value(trace::get_problems(&run.db, 0, 0, 10).unwrap()).unwrap(),
+        none
+    );
 }
 
 #[tokio::test]
@@ -650,7 +713,9 @@ async fn the_traceback_of_a_group_is_the_one_of_its_last_row() {
     let groups = problems["groups"].as_array().unwrap();
     assert_eq!(groups.len(), 2);
     for g in groups {
-        let want = rows.iter().rfind(|r| r["origin"] == g["origin"]).unwrap()["traceback"].as_str().unwrap();
+        let want = rows.iter().rfind(|r| r["origin"] == g["origin"]).unwrap()["traceback"]
+            .as_str()
+            .unwrap();
         let got = trace::get_traceback(&run.db, n, g["origin"].as_u64().unwrap()).unwrap();
         assert_eq!(got.as_deref(), Some(want));
     }
@@ -660,10 +725,16 @@ async fn the_traceback_of_a_group_is_the_one_of_its_last_row() {
     // Not an origin: a step that is not the first row of a group, or beyond the readable steps.
     assert_eq!(trace::get_traceback(&run.db, n, n + 100).unwrap(), None);
     assert_eq!(trace::get_traceback(&run.db, n, 0).unwrap(), None);
-    assert_eq!(trace::get_traceback(&run.db, uncaught, uncaught).unwrap(), None);
+    assert_eq!(
+        trace::get_traceback(&run.db, uncaught, uncaught).unwrap(),
+        None
+    );
     // Nothing readable at N = 0, and no database.
     assert_eq!(trace::get_traceback(&run.db, 0, 0).unwrap(), None);
-    assert_eq!(trace::get_traceback(std::path::Path::new("/nonexistent/run.sqlite"), 0, 0).unwrap(), None);
+    assert_eq!(
+        trace::get_traceback(std::path::Path::new("/nonexistent/run.sqlite"), 0, 0).unwrap(),
+        None
+    );
 }
 
 /// Every call of the run as `(id, parent)`, read through `get_calls` in pages of 2.
@@ -673,7 +744,8 @@ fn all_calls(db: &std::path::Path, n: u64) -> Vec<(u64, u64)> {
     while let Some(parent) = todo.pop() {
         let mut offset = 0;
         loop {
-            let page = serde_json::to_value(trace::get_calls(db, n, parent, offset, 2).unwrap()).unwrap();
+            let page =
+                serde_json::to_value(trace::get_calls(db, n, parent, offset, 2).unwrap()).unwrap();
             let calls = page["calls"].as_array().unwrap();
             for c in calls {
                 out.push((c["id"].as_u64().unwrap(), parent));
@@ -700,7 +772,10 @@ async fn locate_call_gives_the_path_and_the_page_offsets_of_a_call() {
         let path = serde_json::to_value(trace::locate_call(&run.db, n, id).unwrap()).unwrap();
         let path = path.as_array().unwrap();
         let last = path.last().unwrap();
-        assert_eq!((last["id"].as_u64(), last["parent"].as_u64()), (Some(id), Some(parent)));
+        assert_eq!(
+            (last["id"].as_u64(), last["parent"].as_u64()),
+            (Some(id), Some(parent))
+        );
         assert_eq!(path[0]["parent"], 0, "the path starts at the root");
         for (i, step) in path.iter().enumerate() {
             if i > 0 {
@@ -708,22 +783,43 @@ async fn locate_call_gives_the_path_and_the_page_offsets_of_a_call() {
             }
             // The offset is the position that `get_calls` gives the call among its siblings.
             let at = serde_json::to_value(
-                trace::get_calls(&run.db, n, step["parent"].as_u64().unwrap(), step["offset"].as_u64().unwrap(), 1).unwrap(),
+                trace::get_calls(
+                    &run.db,
+                    n,
+                    step["parent"].as_u64().unwrap(),
+                    step["offset"].as_u64().unwrap(),
+                    1,
+                )
+                .unwrap(),
             )
             .unwrap();
             assert_eq!(at["calls"][0]["id"], step["id"], "{step}");
         }
     }
     // The second call of `fact` made by the module is its sibling number 1.
-    let second = serde_json::to_value(trace::locate_call(&run.db, n, calls.iter().find(|c| c.1 == 1 && c.0 > 2).unwrap().0).unwrap()).unwrap();
+    let second = serde_json::to_value(
+        trace::locate_call(
+            &run.db,
+            n,
+            calls.iter().find(|c| c.1 == 1 && c.0 > 2).unwrap().0,
+        )
+        .unwrap(),
+    )
+    .unwrap();
     assert_eq!(second.as_array().unwrap().last().unwrap()["offset"], 1);
     // Unknown, zero and unreadable ids give an empty path.
     for id in [0, 9999] {
         assert!(trace::locate_call(&run.db, n, id).unwrap().is_empty());
     }
-    assert!(trace::locate_call(&run.db, 1, calls.last().unwrap().0).unwrap().is_empty());
+    assert!(trace::locate_call(&run.db, 1, calls.last().unwrap().0)
+        .unwrap()
+        .is_empty());
     assert!(trace::locate_call(&run.db, 0, 1).unwrap().is_empty());
-    assert!(trace::locate_call(std::path::Path::new("/nonexistent/run.sqlite"), 0, 1).unwrap().is_empty());
+    assert!(
+        trace::locate_call(std::path::Path::new("/nonexistent/run.sqlite"), 0, 1)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -734,7 +830,9 @@ async fn locate_call_gives_nothing_for_the_id_of_a_module_scope_frame() {
     let n = run.readable();
     let ids: Vec<u64> = all_calls(&run.db, n).iter().map(|c| c.0).collect();
     // The scope of `util` took an id from the counter of call ids: a gap.
-    let gaps: Vec<u64> = (1..*ids.iter().max().unwrap()).filter(|i| !ids.contains(i)).collect();
+    let gaps: Vec<u64> = (1..*ids.iter().max().unwrap())
+        .filter(|i| !ids.contains(i))
+        .collect();
     assert!(!gaps.is_empty(), "{ids:?}");
     for gap in gaps {
         assert!(trace::locate_call(&run.db, n, gap).unwrap().is_empty());
@@ -744,13 +842,18 @@ async fn locate_call_gives_nothing_for_the_id_of_a_module_scope_frame() {
 
 /// A finished run whose `calls` table has `wide` children of call 1 (ids from 1000, readable) and
 /// 5 more that start at or after the readable steps.
-async fn run_with_wide_parent(h: &Harness, wide: u64) -> (std::sync::Arc<stepscope_lib::runner::Run>, u64) {
+async fn run_with_wide_parent(
+    h: &Harness,
+    wide: u64,
+) -> (std::sync::Arc<stepscope_lib::runner::Run>, u64) {
     let (run, _) = h.finished("x = 1\n").await;
     let n = run.readable();
     let mut conn = rusqlite::Connection::open(&run.db).unwrap();
     let tx = conn.transaction().unwrap();
     {
-        let mut insert = tx.prepare("INSERT INTO calls VALUES (?1, 1, 'f', 1, 1, ?2, ?2, NULL)").unwrap();
+        let mut insert = tx
+            .prepare("INSERT INTO calls VALUES (?1, 1, 'f', 1, 1, ?2, ?2, NULL)")
+            .unwrap();
         for i in 0..wide {
             insert.execute([1000 + i, 1]).unwrap();
         }
@@ -785,10 +888,19 @@ async fn get_calls_on_a_parent_with_200000_children_stays_fast() {
 #[tokio::test]
 async fn a_run_with_only_caught_exceptions_has_no_uncaught_problem() {
     let h = Harness::new();
-    let (run, _) = h.finished("try:\n    [][1]\nexcept IndexError:\n    pass\n").await;
+    let (run, _) = h
+        .finished("try:\n    [][1]\nexcept IndexError:\n    pass\n")
+        .await;
     let n = run.readable();
     let p = serde_json::to_value(trace::get_problems(&run.db, n, 0, 10).unwrap()).unwrap();
-    assert_eq!((p["total"].as_u64(), &p["uncaught"], p["groups"][0]["caught"].as_bool()), (Some(1), &Value::Null, Some(true)));
+    assert_eq!(
+        (
+            p["total"].as_u64(),
+            &p["uncaught"],
+            p["groups"][0]["caught"].as_bool()
+        ),
+        (Some(1), &Value::Null, Some(true))
+    );
 }
 
 #[tokio::test]
@@ -810,8 +922,13 @@ raise KeyError('final')
     let all = serde_json::to_value(trace::get_exceptions(&run.db, n).unwrap()).unwrap();
     let all = all.as_array().unwrap();
     let last = all.last().unwrap();
-    let (final_step, origin) = (last["step"].as_u64().unwrap(), last["origin"].as_u64().unwrap());
-    let caught = all.iter().find(|r| r["caught"] == true).unwrap()["step"].as_u64().unwrap();
+    let (final_step, origin) = (
+        last["step"].as_u64().unwrap(),
+        last["origin"].as_u64().unwrap(),
+    );
+    let caught = all.iter().find(|r| r["caught"] == true).unwrap()["step"]
+        .as_u64()
+        .unwrap();
 
     let at = |steps: &[u64], n: u64| {
         serde_json::to_value(trace::get_exceptions_at(&run.db, n, steps).unwrap()).unwrap()
@@ -824,7 +941,11 @@ raise KeyError('final')
     let by_step = |s: u64| rows.iter().find(|r| r["step"] == s).unwrap();
     let end = by_step(final_step);
     assert_eq!(
-        (end["type"].as_str(), end["caught"].as_bool(), end["origin"].as_u64()),
+        (
+            end["type"].as_str(),
+            end["caught"].as_bool(),
+            end["origin"].as_u64()
+        ),
         (Some("KeyError"), Some(false), Some(origin))
     );
     assert_eq!(by_step(caught)["type"], "ValueError");
@@ -833,7 +954,10 @@ raise KeyError('final')
     // The payload does not grow with the history: the full list is far larger.
     let small = serde_json::to_string(&rows).unwrap().len();
     let full = serde_json::to_string(&all).unwrap().len();
-    assert!(small < 1024 && full > 50 * small, "small {small} full {full}");
+    assert!(
+        small < 1024 && full > 50 * small,
+        "small {small} full {full}"
+    );
     // Rows of steps past the readable count are left out.
     assert_eq!(at(&[final_step], final_step), json!([]));
     assert_eq!(at(&[final_step], 0), json!([]));
@@ -1063,8 +1187,10 @@ async fn nothing_is_readable_at_n_0_even_when_the_file_has_rows() {
         json!({"calls": [], "total": 0})
     );
     assert_eq!(
-        serde_json::to_value(trace::get_timeline(db, 0, true, 4, None, &mut Default::default()).unwrap())
-            .unwrap(),
+        serde_json::to_value(
+            trace::get_timeline(db, 0, true, 4, None, &mut Default::default()).unwrap()
+        )
+        .unwrap(),
         json!({"steps": 0, "buckets": []})
     );
     assert_eq!(

@@ -50,7 +50,12 @@ fn offline_index(dir: &Path) -> Vec<(String, String)> {
 fn output_text(run: &stepscope_lib::runner::Run) -> String {
     let n = run.readable();
     let page = serde_json::to_value(trace::get_output(&run.db, n, n, 0, 10_000).unwrap()).unwrap();
-    page["chunks"].as_array().unwrap().iter().map(|c| c["text"].as_str().unwrap()).collect()
+    page["chunks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["text"].as_str().unwrap())
+        .collect()
 }
 
 fn lines_into(lines: &Arc<Mutex<Vec<String>>>) -> impl Fn(PipEvent) + Send + Sync + 'static {
@@ -64,8 +69,15 @@ async fn pip_list_names_pip_in_the_app_environment() {
     // The first call creates the environment, as `start_run` does.
     let list = h.runner.pip_list().await.unwrap();
     assert!(h.runner.app_python().exists());
-    let pip = list.iter().find(|p| p.name == "pip").expect("pip is listed");
-    assert!(pip.version.starts_with(|c: char| c.is_ascii_digit()), "{}", pip.version);
+    let pip = list
+        .iter()
+        .find(|p| p.name == "pip")
+        .expect("pip is listed");
+    assert!(
+        pip.version.starts_with(|c: char| c.is_ascii_digit()),
+        "{}",
+        pip.version
+    );
 }
 
 #[tokio::test]
@@ -74,13 +86,32 @@ async fn installs_a_package_and_a_run_imports_it_and_a_missing_one_fails() {
     *h.runner.pip_env.lock().unwrap() = offline_index(h.dir.path());
 
     let lines = Arc::new(Mutex::new(vec![]));
-    let result = h.runner.pip_install("stepscope-probe", lines_into(&lines)).await.unwrap();
+    let result = h
+        .runner
+        .pip_install("stepscope-probe", lines_into(&lines))
+        .await
+        .unwrap();
     let text = lines.lock().unwrap().join("\n");
-    assert_eq!(result, PipResult { status: PipStatus::Ok, code: Some(0), message: None }, "{text}");
-    assert!(text.contains("Successfully installed stepscope-probe-1.0"), "{text}");
+    assert_eq!(
+        result,
+        PipResult {
+            status: PipStatus::Ok,
+            code: Some(0),
+            message: None
+        },
+        "{text}"
+    );
+    assert!(
+        text.contains("Successfully installed stepscope-probe-1.0"),
+        "{text}"
+    );
 
     let list = h.runner.pip_list().await.unwrap();
-    assert!(list.iter().any(|p| p.name == "stepscope-probe" && p.version == "1.0"), "{list:?}");
+    assert!(
+        list.iter()
+            .any(|p| p.name == "stepscope-probe" && p.version == "1.0"),
+        "{list:?}"
+    );
 
     let mut cfg = h.config("import stepscope_probe\nprint(stepscope_probe.VALUE)\n");
     cfg.interpreter = h.runner.app_python().to_string_lossy().into_owned();
@@ -93,7 +124,9 @@ async fn installs_a_package_and_a_run_imports_it_and_a_missing_one_fails() {
     let lines = Arc::new(Mutex::new(vec![]));
     let result = loop {
         match h.runner.pip_install("not-there", lines_into(&lines)).await {
-            Err(e) if e.contains("a run is active") => tokio::time::sleep(Duration::from_millis(50)).await,
+            Err(e) if e.contains("a run is active") => {
+                tokio::time::sleep(Duration::from_millis(50)).await
+            }
             other => break other.unwrap(),
         }
     };
@@ -108,9 +141,15 @@ async fn installs_a_package_and_a_run_imports_it_and_a_missing_one_fails() {
 async fn an_invalid_spec_is_rejected_before_anything_runs() {
     let h = Harness::new();
     for spec in ["-r x", "", "foo @ http://h/f.whl", "./pkg"] {
-        assert!(h.runner.pip_install(spec, |_| {}).await.is_err(), "{spec:?}");
+        assert!(
+            h.runner.pip_install(spec, |_| {}).await.is_err(),
+            "{spec:?}"
+        );
     }
-    assert!(!h.runner.app_python().exists(), "no environment for a rejected spec");
+    assert!(
+        !h.runner.app_python().exists(),
+        "no environment for a rejected spec"
+    );
 }
 
 #[tokio::test]
@@ -122,7 +161,11 @@ async fn one_install_at_a_time_and_none_beside_a_run() {
     *h.runner.pip_env.lock().unwrap() = vec![("PIP_INDEX_URL".into(), url)];
 
     let (tx, mut first_line) = unbounded_channel();
-    let first = h.runner.pip_install("slow-one", move |PipEvent::Line { text }| drop(tx.send(text)));
+    let first = h
+        .runner
+        .pip_install("slow-one", move |PipEvent::Line { text }| {
+            drop(tx.send(text))
+        });
     let during = async {
         first_line.recv().await.expect("pip printed a line");
         let second = h.runner.pip_install("slow-two", |_| {}).await.unwrap_err();
@@ -145,7 +188,10 @@ async fn no_install_while_a_run_is_starting_or_live() {
     let mut cfg = h.config("import time\nwhile True:\n    time.sleep(0.01)\n");
     cfg.interpreter = h.runner.app_python().to_string_lossy().into_owned();
     // The start is pending (it creates the environment) when the install arrives.
-    let (started, early) = tokio::join!(h.runner.start(cfg, |_| {}), h.runner.pip_install("x", |_| {}));
+    let (started, early) = tokio::join!(
+        h.runner.start(cfg, |_| {}),
+        h.runner.pip_install("x", |_| {})
+    );
     let early = early.unwrap_err();
     assert!(early.contains("run"), "{early}");
     let id = started.unwrap();
@@ -168,13 +214,19 @@ fn hang_pip(h: &Harness) -> Hung {
     let site = h.dir.path().join("site");
     std::fs::create_dir(&site).unwrap();
     let pid = h.dir.path().join("pip.pid");
-    let code = format!("import os\nopen({:?}, 'w').write(str(os.getpid()))\n", pid.to_string_lossy());
+    let code = format!(
+        "import os\nopen({:?}, 'w').write(str(os.getpid()))\n",
+        pid.to_string_lossy()
+    );
     std::fs::write(site.join("sitecustomize.py"), code).unwrap();
     *h.runner.pip_env.lock().unwrap() = vec![
         ("PIP_INDEX_URL".into(), url),
         ("PYTHONPATH".into(), site.to_string_lossy().into_owned()),
     ];
-    Hung { _listener: listener, pid }
+    Hung {
+        _listener: listener,
+        pid,
+    }
 }
 
 /// The pid pip wrote, once it is there (the environment may still be created first).
@@ -224,7 +276,14 @@ async fn pip_cancel_while_the_environment_is_prepared_starts_no_pip() {
     let cancel = async { h.runner.pip_cancel() };
     let (result, ()) = tokio::join!(install, cancel);
     let result = result.unwrap();
-    assert_eq!(result, PipResult { status: PipStatus::Cancelled, code: None, message: None });
+    assert_eq!(
+        result,
+        PipResult {
+            status: PipStatus::Cancelled,
+            code: None,
+            message: None
+        }
+    );
 }
 
 #[tokio::test]

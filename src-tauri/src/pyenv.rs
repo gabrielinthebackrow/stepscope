@@ -107,7 +107,10 @@ async fn run_checked(python: &Path, args: &[&str], what: &str) -> Res<std::proce
     if out.status.success() {
         return Ok(out);
     }
-    Err(format!("cannot {what}: {}", String::from_utf8_lossy(&out.stderr)))
+    Err(format!(
+        "cannot {what}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    ))
 }
 
 /// The app environment folder inside the app data folder.

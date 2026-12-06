@@ -26,8 +26,15 @@ pub struct Probe {
 fn parse(line: &str) -> Option<Probe> {
     let (version, prefix) = line.strip_prefix('(')?.split_once(") ")?;
     let mut parts = version.split(", ").map(|n| n.parse::<u32>());
-    let version = (parts.next()?.ok()?, parts.next()?.ok()?, parts.next()?.ok()?);
-    Some(Probe { version, prefix: prefix.to_owned() })
+    let version = (
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+        parts.next()?.ok()?,
+    );
+    Some(Probe {
+        version,
+        prefix: prefix.to_owned(),
+    })
 }
 
 /// Runs a command with a null stdin and the 5 s limit; the process is killed when it is over.
@@ -46,7 +53,10 @@ async fn output_within(mut cmd: Command) -> Res<std::process::Output> {
 pub async fn probe(path: &Path) -> Res<Probe> {
     let mut cmd = Command::new(path);
     pyenv::clean_user_python_env(&mut cmd);
-    cmd.args(["-c", "import sys, sqlite3; print(sys.version_info[:3], sys.prefix)"]);
+    cmd.args([
+        "-c",
+        "import sys, sqlite3; print(sys.version_info[:3], sys.prefix)",
+    ]);
     let out = output_within(cmd).await?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -111,7 +121,10 @@ pub struct Discovery {
 fn is_windows_apps_alias(path: &Path) -> bool {
     let text = path.to_string_lossy().to_lowercase().replace('\\', "/");
     let mut parts = text.rsplit('/');
-    let (name, parent) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+    let (name, parent) = (
+        parts.next().unwrap_or_default(),
+        parts.next().unwrap_or_default(),
+    );
     parent == "windowsapps" && name.starts_with("python") && name.ends_with(".exe")
 }
 
@@ -121,7 +134,9 @@ fn parse_py_list(text: &str) -> Vec<PathBuf> {
         .filter_map(|line| {
             let b = line.as_bytes();
             let colon = (1..b.len().saturating_sub(1)).find(|&i| {
-                b[i] == b':' && b[i + 1] == b'\\' && b[i - 1].is_ascii_alphabetic()
+                b[i] == b':'
+                    && b[i + 1] == b'\\'
+                    && b[i - 1].is_ascii_alphabetic()
                     && (i == 1 || b[i - 2].is_ascii_whitespace())
             })?;
             Some(PathBuf::from(line[colon - 1..].trim()))
@@ -133,7 +148,9 @@ fn parse_py_list(text: &str) -> Vec<PathBuf> {
 fn parse_conda_envs(json: &[u8]) -> Vec<PathBuf> {
     let value: serde_json::Value = serde_json::from_slice(json).unwrap_or_default();
     let envs = value["envs"].as_array().into_iter().flatten();
-    envs.filter_map(|e| e.as_str().map(PathBuf::from)).filter(|p| p.is_absolute()).collect()
+    envs.filter_map(|e| e.as_str().map(PathBuf::from))
+        .filter(|p| p.is_absolute())
+        .collect()
 }
 
 fn conda_python(prefix: &Path) -> PathBuf {
@@ -147,10 +164,16 @@ fn conda_python(prefix: &Path) -> PathBuf {
 /// `python3` and `python` in the folders of PATH, except the ones inside the AppImage.
 fn path_candidates(path_var: &OsStr) -> Vec<PathBuf> {
     let appdir = std::env::var_os("APPDIR");
-    let names = if cfg!(windows) { ["python3.exe", "python.exe"] } else { ["python3", "python"] };
+    let names = if cfg!(windows) {
+        ["python3.exe", "python.exe"]
+    } else {
+        ["python3", "python"]
+    };
     let dirs = std::env::split_paths(path_var)
         .filter(|d| d.is_absolute() && !appdir.as_ref().is_some_and(|a| d.starts_with(a)));
-    dirs.flat_map(|d| names.map(|n| d.join(n))).filter(|p| p.is_file()).collect()
+    dirs.flat_map(|d| names.map(|n| d.join(n)))
+        .filter(|p| p.is_file())
+        .collect()
 }
 
 /// Runs `command args`, with the 5 s limit; `None` when it fails or does not exist.
@@ -172,10 +195,19 @@ async fn probe_all(candidates: Vec<PathBuf>, source: Source) -> Vec<(Interpreter
         .collect();
     let mut found = vec![];
     for probe in probes {
-        let Ok((Ok(probe), path)) = probe.await else { continue };
+        let Ok((Ok(probe), path)) = probe.await else {
+            continue;
+        };
         if (probe.version.0, probe.version.1) >= MIN_VERSION {
             let path = path.to_string_lossy().into_owned();
-            found.push((Interpreter { path, version: probe.version, source }, probe.prefix));
+            found.push((
+                Interpreter {
+                    path,
+                    version: probe.version,
+                    source,
+                },
+                probe.prefix,
+            ));
         }
     }
     found
@@ -190,7 +222,14 @@ pub async fn discover(app_python: &Path, bundled: &Path, found: &Discovery) -> V
         let probe = probe(bundled).await.ok()?;
         let path = app_python.to_string_lossy().into_owned();
         // The venv is its own prefix, which no other candidate can share.
-        Some((Interpreter { path: path.clone(), version: probe.version, source: Source::App }, path))
+        Some((
+            Interpreter {
+                path: path.clone(),
+                version: probe.version,
+                source: Source::App,
+            },
+            path,
+        ))
     };
     let on_path = probe_all(path_candidates(&found.path_var), Source::Path);
     let py = async {
@@ -199,20 +238,37 @@ pub async fn discover(app_python: &Path, bundled: &Path, found: &Discovery) -> V
         probe_all(parse_py_list(&String::from_utf8_lossy(&text)), Source::Py).await
     };
     let project = {
-        let dirs = found.root.iter().flat_map(|r| [r.join(".venv"), r.join("venv")]);
-        let pythons = dirs.map(|d| pyenv::venv_python(&d)).filter(|p| p.exists()).collect();
+        let dirs = found
+            .root
+            .iter()
+            .flat_map(|r| [r.join(".venv"), r.join("venv")]);
+        let pythons = dirs
+            .map(|d| pyenv::venv_python(&d))
+            .filter(|p| p.exists())
+            .collect();
         probe_all(pythons, Source::Project)
     };
     let conda = async {
-        let json = command_output(&found.conda, &["env", "list", "--json"]).await.unwrap_or_default();
-        let pythons = parse_conda_envs(&json).iter().map(|p| conda_python(p)).collect();
+        let json = command_output(&found.conda, &["env", "list", "--json"])
+            .await
+            .unwrap_or_default();
+        let pythons = parse_conda_envs(&json)
+            .iter()
+            .map(|p| conda_python(p))
+            .collect();
         probe_all(pythons, Source::Conda).await
     };
     let (app, on_path, py, project, conda) = tokio::join!(app, on_path, py, project, conda);
 
     let mut seen = vec![];
     let mut list = vec![];
-    for (interpreter, prefix) in app.into_iter().chain(on_path).chain(py).chain(project).chain(conda) {
+    for (interpreter, prefix) in app
+        .into_iter()
+        .chain(on_path)
+        .chain(py)
+        .chain(project)
+        .chain(conda)
+    {
         let key = (prefix, interpreter.version);
         if !seen.contains(&key) {
             seen.push(key);
@@ -230,7 +286,10 @@ mod tests {
     fn parses_what_python_prints() {
         assert_eq!(
             parse("(3, 13, 1) /opt/my python"),
-            Some(Probe { version: (3, 13, 1), prefix: "/opt/my python".into() })
+            Some(Probe {
+                version: (3, 13, 1),
+                prefix: "/opt/my python".into()
+            })
         );
         assert_eq!(parse("3.13.1 /usr"), None);
         assert_eq!(parse("(3, x, 1) /usr"), None);
@@ -257,9 +316,15 @@ mod tests {
     #[test]
     fn drops_only_the_windows_store_alias() {
         let alias = |p: &str| is_windows_apps_alias(Path::new(p));
-        assert!(alias(r"C:\Users\me\AppData\Local\Microsoft\WindowsApps\python.exe"));
-        assert!(alias(r"C:\Users\me\AppData\Local\Microsoft\WindowsApps\python3.exe"));
-        assert!(!alias(r"C:\Users\me\AppData\Local\Programs\Python\Python313\python.exe"));
+        assert!(alias(
+            r"C:\Users\me\AppData\Local\Microsoft\WindowsApps\python.exe"
+        ));
+        assert!(alias(
+            r"C:\Users\me\AppData\Local\Microsoft\WindowsApps\python3.exe"
+        ));
+        assert!(!alias(
+            r"C:\Users\me\AppData\Local\Programs\Python\Python313\python.exe"
+        ));
         assert!(!alias(
             r"C:\Program Files\WindowsApps\PythonSoftwareFoundation.Python.3.13_x64\python.exe"
         ));
@@ -268,7 +333,10 @@ mod tests {
     #[test]
     fn reads_the_prefixes_of_conda_env_list() {
         let json = br#"{"envs": ["/opt/conda", "/opt/conda/envs/x", "relative"]}"#;
-        assert_eq!(parse_conda_envs(json), ["/opt/conda", "/opt/conda/envs/x"].map(PathBuf::from));
+        assert_eq!(
+            parse_conda_envs(json),
+            ["/opt/conda", "/opt/conda/envs/x"].map(PathBuf::from)
+        );
         assert!(parse_conda_envs(b"not json").is_empty());
     }
 }
