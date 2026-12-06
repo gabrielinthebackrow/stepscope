@@ -1,6 +1,9 @@
 //! The update check (F43): asks the manifest of the latest release whether a newer version exists.
+use std::sync::Mutex;
+
 use serde::Serialize;
-use tauri_plugin_updater::Updater;
+use tauri::{AppHandle, Runtime};
+use tauri_plugin_updater::{Updater, UpdaterExt};
 
 use crate::trace::Res;
 
@@ -13,6 +16,37 @@ pub struct UpdateInfo {
     /// The manifest's `pub_date`, RFC 3339.
     pub date: Option<String>,
     pub installable: bool,
+}
+
+/// The update the check at start found, kept for `get_update_status`.
+#[derive(Default)]
+pub struct Status(Mutex<Option<UpdateInfo>>);
+
+impl Status {
+    pub fn get(&self) -> Option<UpdateInfo> {
+        self.0.lock().unwrap().clone()
+    }
+
+    pub fn set(&self, info: Option<UpdateInfo>) {
+        *self.0.lock().unwrap() = info;
+    }
+}
+
+/// Only an installed (release) build connects: dev runs and the E2E build never do (N3).
+pub fn should_check_at_start(debug_build: bool) -> bool {
+    !debug_build
+}
+
+/// The check at start (Q11): the result goes to `Status`; a failure is only logged, never shown.
+pub async fn check_at_start<R: Runtime>(app: &AppHandle<R>, status: &Status) {
+    let found = match app.updater() {
+        Ok(updater) => find_update(&updater).await,
+        Err(e) => Err(e.to_string()),
+    };
+    match found {
+        Ok(info) => status.set(info),
+        Err(e) => eprintln!("update check failed: {e}"),
+    }
 }
 
 fn installable() -> bool {

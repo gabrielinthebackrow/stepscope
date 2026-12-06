@@ -6,7 +6,7 @@ use std::path::Path;
 use std::thread::JoinHandle;
 
 use serde_json::json;
-use stepscope_lib::update::{find_update, install_update};
+use stepscope_lib::update::{find_update, install_update, should_check_at_start};
 use tauri::test::{mock_builder, mock_context, noop_assets};
 use tauri::Url;
 use tauri_plugin_updater::{Updater, UpdaterExt};
@@ -187,4 +187,10 @@ async fn refuses_a_tampered_package() {
     assert!(install_update(&updater(url, &executable)).await.is_err());
     server.join().unwrap();
     assert_eq!(std::fs::read(&executable).unwrap(), b"old");
+}
+
+#[test]
+fn debug_builds_never_check_at_start() {
+    assert!(!should_check_at_start(true));
+    assert!(should_check_at_start(false));
 }
