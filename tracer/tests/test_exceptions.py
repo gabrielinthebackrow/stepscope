@@ -502,7 +502,8 @@ def test_a_cleanup_exception_between_the_rows_of_one_propagation_does_not_move_i
     got = origins(r.trace())
     # The caught ValueError is between the IndexError rows; every IndexError row still points to line 2.
     assert ("ValueError", 1, 8) in got
-    assert [line for kind, _, line in got if kind == "IndexError"] == [2] * len([1 for k, _, _ in got if k == "IndexError"])
+    index_error_lines = [line for kind, _, line in got if kind == "IndexError"]
+    assert index_error_lines == [2] * len(index_error_lines)
     last = r.trace().exceptions()[-1]
     assert last["type"] == "IndexError" and last["caught"] == 0 and last["step"] == r.done["steps"] - 1
 
@@ -765,3 +766,34 @@ def test_a_group_raised_anew_in_an_except_star_handler_has_its_own_origin(trace_
     assert fresh and all(e["origin"] == fresh[0]["step"] for e in fresh)
     assert fresh[0]["origin"] != rows[0]["step"]
     assert rows[-1]["caught"] == 0 and rows[-1]["origin"] != rows[0]["step"]
+
+
+MUTUAL_RECURSION = """
+    def even(n):
+        if n == 0:
+            raise ValueError("bottom")
+        return odd(n - 1)
+    def odd(n):
+        return even(n - 1)
+    even(%d)
+"""
+
+
+def test_a_deep_unwind_stores_each_traceback_segment_once(trace_run):
+    depth = 800
+    r = trace_run(MUTUAL_RECURSION % depth)
+    assert r.done["status"] == "exception", r.stderr
+    t = r.trace()
+    path = t.files()[0]["path"]
+    stored = t.stored_tracebacks()
+    rows = t.exceptions()
+    assembled = [row["traceback"] for row in rows]
+    # The row of the outermost frame, before the uncaught row: the full text of the unwind.
+    frames = ['  File "%s", line 7, in <module>\n' % path]
+    for n in range(depth, -1, -1):
+        name, line = ("even", 4 if n else 3) if n % 2 == 0 else ("odd", 6)
+        frames.append('  File "%s", line %d, in %s\n' % (path, line, name))
+    expected = "Traceback (most recent call last):\n" + "".join(frames) + "ValueError: bottom\n"
+    assert assembled[-2] == expected
+    assert len(rows) >= depth
+    assert sum(len(text) for text in stored) <= 3 * max(len(text) for text in assembled)

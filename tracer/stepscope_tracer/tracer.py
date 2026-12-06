@@ -91,7 +91,8 @@ def with_sep(path):
 
 # The running interpreter's library folders are never the user's files, whatever the project root.
 # path in _check_user_file is already a real path, so the real path of each folder is what matches.
-LIBRARY_PREFIXES = tuple({with_sep(real(sysconfig.get_path(n))) for n in ("stdlib", "platstdlib", "purelib", "platlib")})
+LIBRARY_PREFIXES = tuple(
+    {with_sep(real(sysconfig.get_path(n))) for n in ("stdlib", "platstdlib", "purelib", "platlib")})
 
 
 def plain(a, budget):
@@ -136,6 +137,25 @@ def uncounted(f):
     return int(flags & METH_CALLING == METH_FASTCALL)
 
 
+def frame_line(tb):
+    return '  File "%s", line %d, in %s\n' % (tb.tb_frame.f_code.co_filename, tb.tb_lineno, tb.tb_frame.f_code.co_name)
+
+
+def frame_lines(tb):
+    lines = []
+    while tb is not None:
+        lines.append(frame_line(tb))
+        tb = tb.tb_next
+    return lines
+
+
+def tail_line(t, message):
+    """The last line of a traceback: the exception type and its message."""
+    name = viewers.type_name(t)
+    name = name[len("__main__."):] if name.startswith("__main__.") else name
+    return "%s: %s\n" % (name, message) if message else name + "\n"
+
+
 def traceback_text(tb, t, message, source=False, extra=""):
     """Traceback of an exception, built from the built-in metadata: no str(exc) and no hook of the
     program. source: also the source lines, read from the files (an event row does not need them);
@@ -148,7 +168,7 @@ def traceback_text(tb, t, message, source=False, extra=""):
         repeats = repeats + 1 if key == last else 1
         last = key
         if repeats <= 3:  # as CPython, a line that repeats is shown three times
-            lines.append('  File "%s", line %d, in %s\n' % (co.co_filename, tb.tb_lineno, co.co_name))
+            lines.append(frame_line(tb))
             if source:
                 text = linecache.getline(co.co_filename, tb.tb_lineno).strip()  # no module globals: no loader
                 if text:
@@ -159,9 +179,7 @@ def traceback_text(tb, t, message, source=False, extra=""):
             more = repeats - 3
             lines.append("  [Previous line repeated %d more time%s]\n" % (more, "" if more == 1 else "s"))
     lines.append(extra)
-    name = viewers.type_name(t)
-    name = name[len("__main__."):] if name.startswith("__main__.") else name
-    lines.append("%s: %s\n" % (name, message) if message else name + "\n")
+    lines.append(tail_line(t, message))
     return "".join(lines)
 
 
@@ -201,7 +219,8 @@ def scrub_limit_error(tb):
 def scrub_own_frames(tb, is_user_file):
     """Unlink from a traceback what the tracer added: its own frames (the input replacement, the
     limit pause) and the library frames they called. Program frames after them stay (a __str__
-    called from the prompt), with the library frames that they called. The first frame is never ours: it is the program's."""
+    called from the prompt), with the library frames that they called. The first frame is never ours: it is the
+    program's."""
     inside = False
     while tb.tb_next is not None:
         filename = tb.tb_next.tb_frame.f_code.co_filename
@@ -305,7 +324,8 @@ class Tracer:
         self.n = 0
         self.next_fid = 0
         self.scopes = {}       # id(globals) -> (fid, name, globals) of the modules shown as scopes
-        self.chain = []        # (row ids, exception, frames of the stack below) of what a frame raised, when it exited with one
+        # (row ids, exception, frames of the stack below) of what a frame raised, when it exited with one
+        self.chain = []
         self.chain_top = 0     # the greatest of those depths
         self.chan.install(self.output, self.commit)
         self._stop = threading.Event()
@@ -327,7 +347,8 @@ class Tracer:
         self.call_depth = 0  # of the frame global_trace is looking at
         self.base = None  # before 3.12: the interpreter's depth minus the program's, in global_trace
         self.rearm = False  # the profile hook turns tracing back on after an overflow
-        self.c_levels = 0  # 3.11: METH_FASTCALL builtin functions running, which the interpreter does not charge once specialized
+        # 3.11: METH_FASTCALL builtin functions running, which the interpreter does not charge once specialized
+        self.c_levels = 0
         if COUNT_C_CALLS:
             sys.setprofile(self._profile)
         self.frames_below = None  # Python frames under the program's module frame (run.py)
@@ -623,7 +644,8 @@ class Tracer:
             else:
                 # absorbed[0] is the row written where this exception was raised, whatever happened in between.
                 row = self.store.add_exception(self.n, viewers.name_of(t), message,
-                                               traceback_text(tb, t, message), absorbed[0] if absorbed else None)
+                                               traceback_text(tb, t, message), absorbed[0] if absorbed else None,
+                                               (frame_lines(tb), tail_line(t, message)))
                 entry.rows = absorbed + [row]
             entry.exc = exc
             entry.handled = False
@@ -837,7 +859,8 @@ class Tracer:
         """Commit pending rows every 100 ms, also while the program is blocked in a library call."""
         while not self._stop.wait(COMMIT_SECONDS):
             try:
-                with self.store.lock:  # the check and the commit are one: a pause that committed first leaves nothing to send
+                # the check and the commit are one: a pause that committed first leaves nothing to send
+                with self.store.lock:
                     if self.store.dirty():
                         self.commit()
             except Exception:

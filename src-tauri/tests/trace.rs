@@ -1428,7 +1428,17 @@ async fn assert_tracebacks_match_golden(source: &str, name: &str, segmented: boo
     let root = h.root().to_string_lossy().into_owned();
     let norm = |t: &str| t.replace(&root, "<root>");
     if segmented {
-        assert!(rewrite_as_segments(&run.db) >= 2);
+        // The tracer stores segments itself now: the rewrite only changes rows it left whole.
+        rewrite_as_segments(&run.db);
+        let stored: i64 = rusqlite::Connection::open(&run.db)
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM exceptions WHERE traceback LIKE ?1 || '%'",
+                [SEGMENT_MARK],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(stored >= 2, "{stored} segment rows");
     }
     let rows = serde_json::to_value(trace::get_exceptions(&run.db, n).unwrap()).unwrap();
     let rows = rows.as_array().unwrap();

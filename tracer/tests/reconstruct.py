@@ -3,6 +3,7 @@
 This is the reference implementation the frontend reconstruction is checked against.
 State shape: {"frames": [frame, ...], "heap": {"<oid>": object, ...}} exactly like a keyframe.
 """
+import itertools
 import json
 import sqlite3
 import zlib
@@ -37,6 +38,39 @@ def rebuild(data_of, keyframe_idx, idx):
     for i in range(keyframe_idx + 1, idx + 1):
         stack = apply_delta(frames_by_fid, stack, heap, data_of(i))
     return {"frames": [frames_by_fid[str(fid)] for fid in stack], "heap": heap}
+
+
+SEGMENT_MARK = "\x1eSEGMENT\n"
+TRACEBACK_HEADER = "Traceback (most recent call last):\n"
+
+
+def text_lines(text):
+    return [line + "\n" for line in text.split("\n")[:-1]]
+
+
+def join_segments(base, segments):
+    """The traceback of a row that follows the whole text `base` with `segments` (oldest first): each
+    segment goes in front of the frames so far, then a line that repeats is collapsed after three."""
+    frames = [line for segment in reversed(segments) for line in text_lines(segment)]
+    header = TRACEBACK_HEADER if base.startswith(TRACEBACK_HEADER) else ""
+    rest = text_lines(base[len(header):])
+    i = 0
+    while i < len(rest):
+        line = rest[i]
+        if line.startswith('  File "'):
+            frames.append(line)
+        elif line.startswith("  [Previous line repeated ") and frames:
+            frames.extend([frames[-1]] * int(line.split()[3]))
+        else:
+            break
+        i += 1
+    out = [header]
+    for line, run in itertools.groupby(frames):
+        count = len(list(run))
+        out.append(line * min(count, 3))
+        if count > 3:
+            out.append("  [Previous line repeated %d more time%s]\n" % (count - 3, "" if count == 4 else "s"))
+    return "".join(out + rest[i:])
 
 
 class Trace:
@@ -84,9 +118,23 @@ class Trace:
     def exceptions(self):
         cols = ("step", "type", "message", "traceback", "caught", "origin")
         # `origin` is stored as the id of the first row of the propagation; the step is what is exposed.
-        q = ("SELECT e.step, e.type, e.message, e.traceback, e.caught, o.step FROM exceptions e "
+        q = ("SELECT e.step, e.type, e.message, e.traceback, e.caught, o.step, e.origin FROM exceptions e "
              "JOIN exceptions o ON o.rowid = e.origin ORDER BY e.rowid")
-        return [dict(zip(cols, r)) for r in self.db.execute(q)]
+        rows, groups = [], {}
+        for *row, group in self.db.execute(q):
+            row = dict(zip(cols, row))
+            # As the reader does (TDD 4.7): segments are joined onto the last row of the group stored whole.
+            if row["traceback"].startswith(SEGMENT_MARK):
+                groups[group][1].append(row["traceback"][len(SEGMENT_MARK):])
+                row["traceback"] = join_segments(*groups[group])
+            else:
+                groups[group] = (row["traceback"], [])
+            rows.append(row)
+        return rows
+
+    def stored_tracebacks(self):
+        """The traceback column as stored (segments not joined), in row order."""
+        return [t for (t,) in self.db.execute("SELECT traceback FROM exceptions ORDER BY rowid")]
 
     def files(self):
         rows = self.db.execute("SELECT id, path, source FROM files ORDER BY id")
