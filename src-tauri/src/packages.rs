@@ -161,9 +161,16 @@ pub struct PipResult {
     pub message: Option<String>,
 }
 
+/// Install-destination settings pip reads from the environment: any of them would send the
+/// package outside the app environment.
+const DESTINATION_VARS: [&str; 4] = ["PIP_TARGET", "PIP_PREFIX", "PIP_ROOT", "PIP_USER"];
+
 /// `pip install` of `items` (already checked by `parse_spec`, so they come after `--`) in `cwd`
 /// (the app data folder, so no module of the launch folder is imported) and in its own process
-/// group, tagged for the kill of its tree, with `extra_env` added.
+/// group, tagged for the kill of its tree, with `extra_env` added. It installs into the
+/// interpreter's environment whatever the user's settings say: the destination variables are
+/// removed, `--no-user` is passed and no `pip.conf` is read (`PIP_CONFIG_FILE` is the null
+/// device). The index and offline variables still apply.
 pub fn install_command(
     python: &Path,
     items: &[String],
@@ -173,6 +180,9 @@ pub fn install_command(
 ) -> Command {
     let mut cmd = Command::new(python);
     pyenv::clean_python_env(&mut cmd);
+    for var in DESTINATION_VARS {
+        cmd.env_remove(var);
+    }
     // `-I` ignores PYTHONUNBUFFERED, so `-u` asks for unbuffered output.
     cmd.current_dir(cwd)
         .args([
@@ -183,6 +193,7 @@ pub fn install_command(
             "install",
             "--disable-pip-version-check",
             "--no-input",
+            "--no-user",
         ])
         .args([
             "--progress-bar",
@@ -195,6 +206,10 @@ pub fn install_command(
         ])
         .args(items)
         .env(TAG_VAR, tag)
+        .env(
+            "PIP_CONFIG_FILE",
+            if cfg!(windows) { "nul" } else { "/dev/null" },
+        )
         .envs(extra_env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

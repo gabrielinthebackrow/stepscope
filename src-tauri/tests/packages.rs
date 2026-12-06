@@ -101,6 +101,71 @@ async fn pip_never_imports_modules_from_the_launch_folder() {
     assert!(!launch.pip_ran(), "the pip.py of the launch folder ran");
 }
 
+/// Sets an environment variable of the test process (the app inherits its environment) and
+/// removes it when dropped.
+struct EnvVar(&'static str);
+
+impl EnvVar {
+    fn set(name: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
+        std::env::set_var(name, value);
+        EnvVar(name)
+    }
+}
+
+impl Drop for EnvVar {
+    fn drop(&mut self) {
+        std::env::remove_var(self.0);
+    }
+}
+
+#[tokio::test]
+async fn an_install_cannot_be_redirected_outside_the_environment() {
+    let h = Harness::new();
+    *h.runner.pip_env.lock().unwrap() = offline_index(h.dir.path());
+    let target = h.dir.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    let conf = h.dir.path().join("pip.conf");
+    std::fs::write(&conf, format!("[install]\ntarget = {}\n", target.display())).unwrap();
+    let cases = [
+        ("PIP_TARGET", target.as_os_str()),
+        ("PIP_PREFIX", target.as_os_str()),
+        ("PIP_ROOT", target.as_os_str()),
+        ("PIP_USER", "1".as_ref()),
+        ("PIP_CONFIG_FILE", conf.as_os_str()),
+    ];
+    let python = |args: &[&str]| {
+        let out = Command::new(h.runner.app_python().as_os_str())
+            .args(args)
+            .current_dir(h.dir.path())
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    for (name, value) in cases {
+        let _var = EnvVar::set(name, value);
+        let lines = Arc::new(Mutex::new(vec![]));
+        let result = h
+            .runner
+            .pip_install("stepscope-probe", lines_into(&lines))
+            .await
+            .unwrap();
+        let text = lines.lock().unwrap().join("\n");
+        assert_eq!(result.status, PipStatus::Ok, "{name}: {text}");
+        let (imported, stderr) = python(&["-c", "import stepscope_probe"]);
+        assert!(
+            imported,
+            "{name}: the package is not in the environment: {stderr}"
+        );
+        let left: Vec<_> = std::fs::read_dir(&target).unwrap().collect();
+        assert!(left.is_empty(), "{name}: {left:?}");
+        let (removed, stderr) = python(&["-m", "pip", "uninstall", "-y", "stepscope-probe"]);
+        assert!(removed, "{name}: {stderr}");
+    }
+}
+
 #[tokio::test]
 async fn installs_a_package_and_a_run_imports_it_and_a_missing_one_fails() {
     let h = Harness::new();
