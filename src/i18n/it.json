@@ -3,7 +3,8 @@
   "errors": {
     "needsTauri": "Le finestre di file e il salvataggio sono disponibili solo nell'app desktop.",
     "entryGone": "Il file di ingresso {{path}} non esiste più, quindi non è più fissato. Premi di nuovo Esegui per eseguire il file attivo.",
-    "sourceEncoding": "{{path}} non è un sorgente Python UTF-8 (i byte non sono UTF-8 valido, oppure dichiara un'altra codifica). Stepscope ne cambierebbe i byte al salvataggio, quindi non lo apre."
+    "sourceEncoding": "{{path}} non è un sorgente Python UTF-8 (i byte non sono UTF-8 valido, oppure dichiara un'altra codifica). Stepscope ne cambierebbe i byte al salvataggio, quindi non lo apre.",
+    "exportFailed": "Impossibile creare l'immagine. Riprova."
   },
   "top": {
     "run": "Esegui",

@@ -120,3 +120,33 @@ export async function renderSvg(world: HTMLElement): Promise<string> {
     unpin();
   }
 }
+
+/** The longest side of a PNG, in px: a bigger world is drawn smaller (a canvas past the limits of the browser comes out empty). */
+const MAX_PNG_SIDE = 8192;
+
+/** The i18n key of the error that `renderPng` rejects with. */
+const EXPORT_FAILED = "errors.exportFailed";
+
+/** The world as a PNG at the screen's pixel ratio, scaled down to MAX_PNG_SIDE on its longest side. */
+export async function renderPng(world: HTMLElement): Promise<Blob> {
+  const svg = await renderSvg(world);
+  const width = world.offsetWidth + 2 * MARGIN;
+  const height = world.offsetHeight + 2 * MARGIN;
+  const ratio = Math.min(window.devicePixelRatio || 1, MAX_PNG_SIDE / Math.max(width, height));
+  try {
+    const image = new Image();
+    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.min(MAX_PNG_SIDE, Math.round(width * ratio));
+    canvas.height = Math.min(MAX_PNG_SIDE, Math.round(height * ratio));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("no 2d context");
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob || blob.size === 0) throw new Error("empty PNG");
+    return blob;
+  } catch (cause) {
+    throw new Error(EXPORT_FAILED, { cause });
+  }
+}

@@ -24,7 +24,7 @@
 //       step within the N2 budget (W2).
 //   18. the install log of the Packages tab keeps its height beside a list of 7 packages in the default panel (U5).
 //   19. the current step exports as a standalone SVG that loads as an image, with every card and arrow, arrows unfilled, under
-//       600 KB (EX1).
+//       600 KB (EX1); its PNG is the world size times the pixel ratio, at most 8,192 px on the longest side (EX2).
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -1489,6 +1489,46 @@ try {
     check(r.unfilled && r.stroked, "every arrow has fill=none and a resolved stroke color");
     check(r.restored, "the attributes of the live arrows and arrowheads are the same after the export");
     check(r.bytes < 600 * 1024, `the SVG is under 600 KB (${Math.round(r.bytes / 1024)} KB)`);
+    // 19b. The PNG (EX2) is the same image at the pixel ratio; the world plus its 24 px margin on each side.
+    const png = await page.evaluate(async () => {
+      Object.defineProperty(window, "devicePixelRatio", { value: 2, configurable: true });
+      const world = document.querySelector("[data-heap]").parentElement;
+      const blob = await window.stepscopeExport.renderPng(world);
+      const bitmap = await createImageBitmap(blob);
+      const toBlob = HTMLCanvasElement.prototype.toBlob; // an empty result (a canvas the browser refused) rejects with the i18n key
+      HTMLCanvasElement.prototype.toBlob = function (callback) { callback(null); };
+      const refused = await window.stepscopeExport.renderPng(world).then(() => null, (e) => e.message);
+      HTMLCanvasElement.prototype.toBlob = toBlob;
+      return { refused, type: blob.type, w: bitmap.width, h: bitmap.height, expectW: (world.offsetWidth + 48) * 2, expectH: (world.offsetHeight + 48) * 2 };
+    });
+    console.log(`     class_instances PNG at pixel ratio 2: ${png.w} x ${png.h}`);
+    check(png.type === "image/png" && Math.abs(png.w - png.expectW) <= 1 && Math.abs(png.h - png.expectH) <= 1, `the PNG is the world size times the pixel ratio (${png.w} x ${png.h}, expected ${png.expectW} x ${png.expectH})`);
+    check(png.refused === "errors.exportFailed", `an empty PNG rejects with errors.exportFailed (${png.refused})`);
+    await page.close();
+  }
+  // 19c. A world past the cap: the 621 object grid at pixel ratio 2 is scaled down so its longest side is 8,192 px, never cut.
+  {
+    const lib = join(dist, "export-lib");
+    const page = await openState(
+      browser,
+      served.url,
+      `const heap = { "1": { k: "list", items: Array.from({ length: 20 }, (_, i) => ({ r: 2 + i })), len: 20 } };
+       let oid = 22;
+       for (let i = 0; i < 20; i++) heap[String(2 + i)] = { k: "list", items: Array.from({ length: 30 }, () => ({ r: oid++ })), len: 30 };
+       for (let o = 22; o < oid; o++) heap[String(o)] = { k: "instance", cls: "Cell", attrs: { v: { v: o } } };
+       return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { grid: { r: 1 } } }], heap };`,
+    );
+    await page.addScriptTag({ path: join(lib, "export.js") });
+    const png = await page.evaluate(async () => {
+      Object.defineProperty(window, "devicePixelRatio", { value: 2, configurable: true });
+      const world = document.querySelector("[data-heap]").parentElement;
+      const blob = await window.stepscopeExport.renderPng(world);
+      const bitmap = await createImageBitmap(blob);
+      return { w: bitmap.width, h: bitmap.height, side: (Math.max(world.offsetWidth, world.offsetHeight) + 48) * 2, ratio: bitmap.width / bitmap.height, worldRatio: (world.offsetWidth + 48) / (world.offsetHeight + 48) };
+    });
+    console.log(`     621 objects PNG at pixel ratio 2: ${png.w} x ${png.h} (uncapped longest side ${png.side} px)`);
+    check(png.side > 8192, `the 621 grid at pixel ratio 2 is past the cap (${png.side} px)`);
+    check(Math.max(png.w, png.h) === 8192 && Math.abs(png.ratio - png.worldRatio) < 0.01, "its PNG has a longest side of 8,192 px and the proportions of the world");
     await page.close();
   }
 } finally {

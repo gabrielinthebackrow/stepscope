@@ -3,7 +3,8 @@
   "errors": {
     "needsTauri": "File dialogs and saving are only available in the desktop app.",
     "entryGone": "The entry file {{path}} no longer exists, so it is unpinned. Run again to run the active file.",
-    "sourceEncoding": "{{path}} is not UTF-8 Python source (its bytes are not valid UTF-8, or it declares another encoding). Stepscope would change its bytes when saving, so it does not open it."
+    "sourceEncoding": "{{path}} is not UTF-8 Python source (its bytes are not valid UTF-8, or it declares another encoding). Stepscope would change its bytes when saving, so it does not open it.",
+    "exportFailed": "Could not create the image. Try again."
   },
   "top": {
     "run": "Run",
