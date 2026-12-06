@@ -1,0 +1,7 @@
+[
+  "Traceback (most recent call last):\n  File \"<root>/main.py\", line 2, in a\nExceptionGroup: eg (2 sub-exceptions)\n",
+  "Traceback (most recent call last):\n  File \"<root>/main.py\", line 4, in b\n  File \"<root>/main.py\", line 2, in a\nExceptionGroup: eg (2 sub-exceptions)\n",
+  "Traceback (most recent call last):\n  File \"<root>/main.py\", line 6, in c\n  File \"<root>/main.py\", line 4, in b\n  File \"<root>/main.py\", line 2, in a\nExceptionGroup: eg (2 sub-exceptions)\n",
+  "Traceback (most recent call last):\n  File \"<root>/main.py\", line 7, in <module>\n  File \"<root>/main.py\", line 6, in c\n  File \"<root>/main.py\", line 4, in b\n  File \"<root>/main.py\", line 2, in a\nExceptionGroup: eg (2 sub-exceptions)\n",
+  "Traceback (most recent call last):\n  File \"<root>/main.py\", line 7, in <module>\n    c()\n  File \"<root>/main.py\", line 6, in c\n    b()\n  File \"<root>/main.py\", line 4, in b\n    a()\n  File \"<root>/main.py\", line 2, in a\n    raise ExceptionGroup(\"eg\", [ValueError(1), TypeError(2)])\nExceptionGroup: eg (2 sub-exceptions)\n  +---------------- 1 ----------------\n  | ValueError: 1\n  +---------------- 2 ----------------\n  | TypeError: 2\n"
+]

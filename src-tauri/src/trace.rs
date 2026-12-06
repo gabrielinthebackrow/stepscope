@@ -1,6 +1,7 @@
 //! Read-only queries on the trace database (TDD 4.7, 5.1). The tracer writes the same file in
 //! WAL mode, so each query opens its own read-only connection. `n` is the number of readable
 //! steps (the last `progress`): nothing at or past it is ever returned (docs/ipc.md).
+use std::collections::HashMap;
 use std::fmt::Display;
 use std::io::Read;
 use std::path::Path;
@@ -621,30 +622,105 @@ pub struct ExceptionRow {
     origin: u64,
 }
 
+/// First line of a traceback stored as a segment (TDD 4.7): the rest of the text is the frame
+/// lines that are new at that row, outermost first. Any other text is a whole traceback.
+const SEGMENT_MARK: &str = "\x1eSEGMENT\n";
+const TRACEBACK_HEADER: &str = "Traceback (most recent call last):\n";
+const FRAME_PREFIX: &str = "  File \"";
+const REPEAT_PREFIX: &str = "  [Previous line repeated ";
+/// As CPython: a line that repeats is shown this many times, then counted.
+const REPEAT_SHOWN: usize = 3;
+
+/// The traceback of a row that follows `base` (the last row of its group stored whole, or "")
+/// with `segments` (the texts after the marker, oldest first): each segment goes in front of the
+/// frames so far. Runs of equal frame lines are collapsed again as the tracer does.
+fn join_segments(base: &str, segments: &[&str]) -> String {
+    let mut frames: Vec<&str> = segments
+        .iter()
+        .rev()
+        .flat_map(|s| s.split_inclusive('\n'))
+        .collect();
+    let (header, mut rest) = match base.strip_prefix(TRACEBACK_HEADER) {
+        Some(rest) => (TRACEBACK_HEADER, rest),
+        None => ("", base),
+    };
+    while let Some(end) = rest.find('\n') {
+        let (line, after) = (&rest[..=end], &rest[end + 1..]);
+        if line.starts_with(FRAME_PREFIX) {
+            frames.push(line);
+        } else if let Some(more) = line
+            .strip_prefix(REPEAT_PREFIX)
+            .and_then(|s| s.split(' ').next())
+            .and_then(|s| s.parse::<usize>().ok())
+            .filter(|_| !frames.is_empty())
+        {
+            frames.extend(std::iter::repeat_n(frames[frames.len() - 1], more));
+        } else {
+            break;
+        }
+        rest = after;
+    }
+    let mut out = String::from(header);
+    let mut i = 0;
+    while i < frames.len() {
+        let run = frames[i..].iter().take_while(|f| **f == frames[i]).count();
+        for _ in 0..run.min(REPEAT_SHOWN) {
+            out.push_str(frames[i]);
+        }
+        if run > REPEAT_SHOWN {
+            let more = run - REPEAT_SHOWN;
+            let s = if more == 1 { "" } else { "s" };
+            out.push_str(&format!("{REPEAT_PREFIX}{more} more time{s}]\n"));
+        }
+        i += run;
+    }
+    out.push_str(rest);
+    out
+}
+
 pub fn get_exceptions(db: &Path, n: u64) -> Res<Vec<ExceptionRow>> {
     let Some(conn) = open(db, n)? else {
         return Ok(vec![]);
     };
     let mut stmt = conn
         .prepare(
-            "SELECT e.step, e.type, e.message, e.traceback, e.caught, o.step FROM exceptions e
+            "SELECT e.step, e.type, e.message, e.traceback, e.caught, o.step, e.origin FROM exceptions e
              JOIN exceptions o ON o.rowid = e.origin WHERE e.step < ?1 ORDER BY e.rowid",
         )
         .map_err(err)?;
-    let rows = stmt
+    let found = stmt
         .query_map([n], |r| {
-            Ok(ExceptionRow {
+            let row = ExceptionRow {
                 step: r.get(0)?,
                 r#type: r.get(1)?,
                 message: r.get(2)?,
                 traceback: r.get(3)?,
                 caught: r.get(4)?,
                 origin: r.get(5)?,
-            })
+            };
+            Ok((row, r.get::<_, i64>(6)?))
         })
         .map_err(err)?
-        .collect::<Result<_, _>>()
+        .collect::<Result<Vec<_>, _>>()
         .map_err(err)?;
+    // Per group: the index of its last row stored whole and the segments after it.
+    let mut groups: HashMap<i64, (usize, Vec<String>)> = HashMap::new();
+    let mut rows: Vec<ExceptionRow> = Vec::with_capacity(found.len());
+    for (mut row, group) in found {
+        match row.traceback.strip_prefix(SEGMENT_MARK) {
+            None => {
+                groups.insert(group, (rows.len(), vec![]));
+            }
+            Some(segment) => {
+                let (whole, segments) = groups.entry(group).or_insert((usize::MAX, vec![]));
+                segments.push(segment.to_string());
+                let base = rows.get(*whole).map_or("", |b| b.traceback.as_str());
+                let refs: Vec<&str> = segments.iter().map(String::as_str).collect();
+                row.traceback = join_segments(base, &refs);
+            }
+        }
+        rows.push(row);
+    }
     Ok(rows)
 }
 
@@ -790,16 +866,45 @@ pub fn get_traceback(db: &Path, n: u64, origin: u64) -> Res<Option<String>> {
     let Some(conn) = open(db, n)? else {
         return Ok(None);
     };
-    conn.query_row(
-        "SELECT l.traceback FROM exceptions o
-         JOIN exceptions l ON l.rowid =
-            (SELECT MAX(e.rowid) FROM exceptions e WHERE e.origin = o.rowid AND e.step < ?1)
-         WHERE o.rowid = o.origin AND o.step = ?2 AND o.step < ?1 ORDER BY o.rowid LIMIT 1",
-        [n, origin],
-        |r| r.get(0),
-    )
-    .optional()
-    .map_err(err)
+    let Some(first): Option<i64> = conn
+        .query_row(
+            "SELECT rowid FROM exceptions
+             WHERE rowid = origin AND step = ?2 AND step < ?1 ORDER BY rowid LIMIT 1",
+            [n, origin],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?
+    else {
+        return Ok(None);
+    };
+    // From the last readable row back to the last one stored whole.
+    let mut stmt = conn
+        .prepare(
+            "SELECT traceback FROM exceptions WHERE origin = ?1 AND step < ?2 ORDER BY rowid DESC",
+        )
+        .map_err(err)?;
+    let mut rows = stmt.query(rusqlite::params![first, n]).map_err(err)?;
+    let mut segments: Vec<String> = vec![];
+    let mut base = String::new();
+    while let Some(row) = rows.next().map_err(err)? {
+        let text: String = row.get(0).map_err(err)?;
+        if text.starts_with(SEGMENT_MARK) {
+            segments.push(text);
+        } else {
+            base = text;
+            break;
+        }
+    }
+    if segments.is_empty() {
+        return Ok(Some(base));
+    }
+    let refs: Vec<&str> = segments
+        .iter()
+        .rev()
+        .map(|t| &t[SEGMENT_MARK.len()..])
+        .collect();
+    Ok(Some(join_segments(&base, &refs)))
 }
 
 #[derive(Serialize)]

@@ -207,6 +207,8 @@ CREATE INDEX exceptions_origin ON exceptions(origin);
 
 Un passo puo' avere molte righe di `output`, ciascuna di al massimo `ROW_CHARS` (16 384) caratteri: il tracer accoda al testo dell'ultima riga dello stesso passo e flusso solo fino a quel limite e divide il resto in righe successive, nell'ordine di scrittura.
 
+Il campo `exceptions.traceback` e' un testo intero oppure un segmento. Un **segmento** inizia con la riga marcatore `\x1eSEGMENT` (byte `0x1E`, il testo `SEGMENT`, `\n`) e contiene solo le righe di frame (`  File "...", line N, in f`, una per frame, senza collasso e senza sorgente) che sono nuove in quella riga, dal frame piu' esterno al piu' interno. Un testo che non inizia con il marcatore e' un traceback intero, come nelle tracce precedenti. Per leggere la riga `k` di un gruppo (righe con lo stesso `origin`), Rust parte dall'ultima riga del gruppo, con indice minore o uguale a `k`, salvata intera e antepone i segmenti successivi, dal piu' vecchio al piu' recente, ai suoi frame. Poi riscrive il collasso `[Previous line repeated N more times]` (dopo tre ripetizioni, come CPython) e lascia invariati intestazione e coda (riga dell'eccezione, concatenamento, sotto-eccezioni). `get_exceptions` e `get_traceback` restituiscono sempre il testo assemblato; una riga intera e' restituita byte per byte.
+
 Formato di `steps.data` (JSON compresso con zlib):
 - **Keyframe** ogni 200 passi, e sempre al passo 0: `{"frames": [...], "heap": {...}}` completi.
 - **Delta** negli altri passi: `{"frames": <stack se cambiato>, "fset": {fid: frame cambiato}, "hset": {oid: obj cambiato}, "hdel": [oid]}`.
