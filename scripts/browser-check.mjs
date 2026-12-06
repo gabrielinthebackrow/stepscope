@@ -23,6 +23,8 @@
 //   17. Next in the section control of a 3-d array moves no card, and four 50 x 20 arrays, one changing per step, keep a cached
 //       step within the N2 budget (W2).
 //   18. the install log of the Packages tab keeps its height beside a list of 7 packages in the default panel (U5).
+//   19. the current step exports as a standalone SVG that loads as an image, with every card and arrow, arrows unfilled, under
+//       600 KB (EX1).
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -32,6 +34,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { build } from "vite";
 import { median, percentile } from "./stats.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -1437,6 +1440,55 @@ try {
     console.log(`     4 arrays of 50 x 20, one changing per step: p50 ${percentile(result.out, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms (step shown: ${result.step})`);
     check(result.step && result.section, "the steps advanced and the chosen section stayed");
     check(p95 < N2_MS, `N2: a cached step updates in under ${N2_MS} ms (p95) with four 50 x 20 arrays in view`);
+    await page.close();
+  }
+  // 19. The current step as a standalone SVG (EX1): src/viz/export.ts is bundled on its own (the app bundle does not expose it) and
+  // loaded in the page. The text loads as an image, holds every card and arrow of the DOM, draws arrows unfilled, and stays small.
+  {
+    const lib = join(dist, "export-lib");
+    await build({
+      configFile: false,
+      logLevel: "error",
+      build: { lib: { entry: join(ROOT, "src/viz/export.ts"), name: "stepscopeExport", formats: ["iife"], fileName: () => "export.js" }, outDir: lib, emptyOutDir: true },
+    });
+    const page = await open(browser, served.url, "class_instances");
+    await page.keyboard.press("End"); // the last step has the most cards
+    await page.waitForSelector("[data-oid]");
+    await page.addScriptTag({ path: join(lib, "export.js") });
+    const r = await page.evaluate(async () => {
+      const world = document.querySelector("[data-heap]").parentElement;
+      const attrs = () => [...world.querySelectorAll("path.arrow, marker path")].map((p) => [...p.attributes].map((a) => `${a.name}=${a.value}`).join(" ")).join("|");
+      const attrsBefore = attrs();
+      const text = await window.stepscopeExport.renderSvg(world);
+      const restored = attrs() === attrsBefore && attrsBefore.includes("fill=var(--muted)");
+      const doc = new DOMParser().parseFromString(text, "image/svg+xml");
+      const arrows = [...doc.querySelectorAll("path.arrow")];
+      const loaded = await new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
+        img.onerror = () => resolve(null);
+        img.src = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
+      });
+      return {
+        restored,
+        parsed: doc.querySelector("parsererror") === null && doc.documentElement.localName === "svg",
+        loaded,
+        cards: doc.querySelectorAll("[data-oid]").length,
+        domCards: world.querySelectorAll("[data-oid]").length,
+        arrows: arrows.length,
+        domArrows: world.querySelectorAll("path.arrow").length,
+        unfilled: arrows.every((a) => a.getAttribute("fill") === "none"),
+        stroked: arrows.every((a) => /^(rgb|oklch|color|lab|#)/.test(a.getAttribute("stroke") ?? "")),
+        bytes: new TextEncoder().encode(text).length,
+      };
+    });
+    console.log(`     class_instances: ${r.cards} cards, ${r.arrows} arrows, ${Math.round(r.bytes / 1024)} KB, image ${r.loaded?.w} x ${r.loaded?.h}`);
+    check(r.parsed && r.loaded !== null, "the exported SVG parses and loads in an <img>");
+    check(r.domCards > 0 && r.cards === r.domCards, `the SVG holds every card of the DOM (${r.cards} of ${r.domCards})`);
+    check(r.domArrows > 0 && r.arrows === r.domArrows, `the SVG holds every arrow of the DOM (${r.arrows} of ${r.domArrows})`);
+    check(r.unfilled && r.stroked, "every arrow has fill=none and a resolved stroke color");
+    check(r.restored, "the attributes of the live arrows and arrowheads are the same after the export");
+    check(r.bytes < 600 * 1024, `the SVG is under 600 KB (${Math.round(r.bytes / 1024)} KB)`);
     await page.close();
   }
 } finally {

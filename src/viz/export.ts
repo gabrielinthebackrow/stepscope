@@ -1,0 +1,122 @@
+// Export of the current step (PRD F39): the world of Viz as a standalone SVG (a <foreignObject> that browsers open).
+import { toSvg } from "html-to-image";
+
+/** Space around the world, in px of the exported image. */
+const MARGIN = 24;
+
+/**
+ * The properties copied from the live DOM to the clone. html-to-image copies every computed property of the root element
+ * by default, custom properties included (about 14 MB for nine cards); none of the app's styles needs a `--*` property once
+ * computed. No `transform`: the export is at scale 1.
+ */
+const STYLE_PROPERTIES = [
+  "display", "position", "top", "left", "right", "bottom", "z-index", "box-sizing", "visibility", "opacity",
+  "width", "height", "min-width", "min-height", "max-width", "max-height",
+  "margin-top", "margin-right", "margin-bottom", "margin-left", "padding-top", "padding-right", "padding-bottom", "padding-left",
+  "flex-direction", "flex-wrap", "flex-grow", "flex-shrink", "flex-basis", "align-items", "align-self", "justify-content", "row-gap", "column-gap",
+  "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
+  "border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
+  "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
+  "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius",
+  "border-collapse", "border-spacing", "table-layout", "background-color", "box-shadow", "color",
+  "overflow-x", "overflow-y", "text-overflow", "white-space", "word-break", "overflow-wrap", "text-align", "vertical-align",
+  "font-family", "font-size", "font-weight", "font-style", "font-variant-numeric", "line-height", "letter-spacing",
+  "text-decoration-line", "text-transform", "-webkit-line-clamp", "-webkit-box-orient",
+  "fill", "stroke", "stroke-width",
+];
+
+/** The properties of an arrow that its CSS class sets: html-to-image does not copy the style of the children of an <svg>. */
+const ARROW_PROPERTIES = ["fill", "stroke", "stroke-width", "opacity"];
+
+/** Writes the computed ARROW_PROPERTIES of each arrow and arrowhead as attributes; the returned function puts the old ones back. */
+function pinArrowStyle(world: HTMLElement): () => void {
+  const saved = [...world.querySelectorAll("path.arrow, marker path")].map((path) => {
+    const old = ARROW_PROPERTIES.map((name) => path.getAttribute(name)); // an arrowhead has its own `fill` attribute
+    const computed = getComputedStyle(path);
+    for (const name of ARROW_PROPERTIES) path.setAttribute(name, computed.getPropertyValue(name));
+    return { path, old };
+  });
+  return () => {
+    for (const { path, old } of saved) {
+      ARROW_PROPERTIES.forEach((name, i) => {
+        const value = old[i];
+        if (value === null || value === undefined) path.removeAttribute(name);
+        else path.setAttribute(name, value);
+      });
+    }
+  };
+}
+
+const FACE_URL = /url\(\s*["']?([^"')]+\.woff2)["']?\s*\)/;
+
+/** True when one of the code points falls in a `unicode-range` descriptor (hex values and ranges, as @fontsource writes it). */
+function coversAny(range: string, points: Set<number>): boolean {
+  if (range === "") return true;
+  for (const m of range.matchAll(/U\+([0-9a-f]+)(?:-([0-9a-f]+))?/gi)) {
+    const from = parseInt(m[1] ?? "0", 16);
+    const to = m[2] ? parseInt(m[2], 16) : from;
+    for (const p of points) if (p >= from && p <= to) return true;
+  }
+  return false;
+}
+
+async function dataUrl(url: string): Promise<string> {
+  const blob = await (await fetch(url)).blob();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
+ * The @font-face rules the world uses: those of a family, weight and style found in it with a unicode-range that covers one of
+ * its characters, as the woff2 file only, embedded as a data URL. html-to-image embeds every subset and both formats (1 MB).
+ */
+async function usedFontCss(world: HTMLElement): Promise<string> {
+  const used = new Set<string>();
+  for (const el of [world, ...world.querySelectorAll("*")]) {
+    const s = getComputedStyle(el);
+    used.add(`${(s.fontFamily.split(",")[0] ?? "").replace(/["']/g, "").trim()}|${s.fontWeight}|${s.fontStyle}`);
+  }
+  const points = new Set<number>();
+  for (const ch of world.textContent ?? "") points.add(ch.codePointAt(0) ?? 0);
+  const css: Promise<string>[] = [];
+  for (const sheet of document.styleSheets) {
+    for (const rule of sheet.cssRules) {
+      if (!(rule instanceof CSSFontFaceRule)) continue;
+      const { style } = rule;
+      const family = style.getPropertyValue("font-family").replace(/["']/g, "").trim();
+      const file = FACE_URL.exec(style.getPropertyValue("src"))?.[1];
+      if (!file || !used.has(`${family}|${style.getPropertyValue("font-weight")}|${style.getPropertyValue("font-style")}`)) continue;
+      const range = style.getPropertyValue("unicode-range");
+      if (!coversAny(range, points)) continue;
+      const face = (data: string) =>
+        `@font-face{font-family:"${family}";font-weight:${style.getPropertyValue("font-weight")};font-style:${style.getPropertyValue("font-style")};src:url(${data}) format("woff2");${range && `unicode-range:${range};`}}`;
+      css.push(dataUrl(new URL(file, sheet.href ?? document.baseURI).href).then(face));
+    }
+  }
+  return (await Promise.all(css)).join("\n");
+}
+
+/** The world as the text of an SVG file at 100%, on the theme's background. */
+export async function renderSvg(world: HTMLElement): Promise<string> {
+  const unpin = pinArrowStyle(world);
+  try {
+    const background = getComputedStyle(world).getPropertyValue("--background").trim();
+    const dataUrl = await toSvg(world, {
+      width: world.offsetWidth + 2 * MARGIN,
+      height: world.offsetHeight + 2 * MARGIN,
+      backgroundColor: background,
+      includeStyleProperties: STYLE_PROPERTIES,
+      fontEmbedCSS: await usedFontCss(world),
+      // The root keeps the size of the world and sits MARGIN px in; its shadow paints the margin (padding would not move the arrows,
+      // which are positioned from the top left corner).
+      style: { transform: "none", left: `${MARGIN}px`, top: `${MARGIN}px`, width: `${world.offsetWidth}px`, height: `${world.offsetHeight}px`, boxShadow: `0 0 0 ${MARGIN}px ${background}` },
+    });
+    return decodeURIComponent(dataUrl.slice(dataUrl.indexOf(",") + 1));
+  } finally {
+    unpin();
+  }
+}
