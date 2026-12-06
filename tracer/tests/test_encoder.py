@@ -91,7 +91,7 @@ def test_garbage_cycles_larger_than_one_chunk_or_budget_are_released():
 
 def test_one_snapshot_does_a_bounded_amount_of_sweep_work():
     enc = Encoder(600, False, False, lambda path: True)
-    keep = [[0] * 9000 for _ in range(500)]
+    keep = [[0] * 9000 for _ in range(1000)]
     enc.snapshot(frames_for({"lists": keep}, 1), NO_RET, False)
     slowest = total = 0
     for _ in range(10000):
@@ -99,7 +99,7 @@ def test_one_snapshot_does_a_bounded_amount_of_sweep_work():
         enc.snapshot(frames_for({"n": 1}, 1), NO_RET, False)
         took = time.perf_counter() - start
         slowest, total = max(slowest, took), total + took
-    assert len(keep) == 500
+    assert len(keep) == 1000
     # measured: 3 ms with the work limits, 270 ms without them
     assert slowest < 0.05 and total < 3
 
@@ -169,3 +169,101 @@ def test_integral_floats_are_tagged_so_json_cannot_turn_them_into_ints():
     assert enc.value(2.5) == {"v": 2.5}
     assert enc.value(5) == {"v": 5}
     assert enc.value(float("inf")) == {"f": "inf"}
+
+
+class Gone:
+    freed_at = None
+    step = 0
+
+    def __del__(self):
+        Gone.freed_at = Gone.step
+
+
+def hidden_item_program(make):
+    """The program: a displayed list of 150 items, `make()` appended as item 151 and named by a
+    variable, the name dropped, 150 steps of other work, then big.clear() and one more line.
+    1,000 long lists that left the display keep the periodic sweep busy (TDD 4.5).
+    Returns the step of the line after the clear."""
+    enc = Encoder(100, False, False, lambda path: True)
+    big = list(range(150))
+    lists = [[0] * 9000 for _ in range(1000)]
+    values = {"big": big, "obj": make(), "lists": lists}
+    big.append(values["obj"])
+    step = 0
+    for line in ["append", "drop the name"] + ["work"] * 150 + ["clear", "after"]:
+        if line == "drop the name":
+            del values["obj"], values["lists"]
+        elif line == "clear":
+            big.clear()
+        Gone.step = step
+        enc.snapshot(frames_for(values, 1), NO_RET, False)
+        step += 1
+    return step - 1
+
+
+def test_an_object_hidden_past_the_preview_dies_with_the_clear_of_its_list():
+    Gone.freed_at = None
+    after = hidden_item_program(Gone)
+    # Natively `gone` is printed by big.clear(); here no later than one step after the line after it.
+    assert Gone.freed_at is not None and Gone.freed_at <= after + 1
+
+
+def test_a_temporary_directory_hidden_past_the_preview_is_removed_with_the_clear_of_its_list():
+    import tempfile
+    paths = []
+
+    def make():
+        d = tempfile.TemporaryDirectory()
+        paths.append(d.name)
+        return d
+
+    hidden_item_program(make)
+    assert os.path.exists(paths[0]) is False
+
+
+def count_free_unheld(enc):
+    calls = []
+    original = enc._free_unheld
+    enc._free_unheld = lambda: calls.append(1) or original()
+    return calls
+
+
+def retained_lists(enc, values):
+    """Shows 1,000 lists as variables for a step, then hides them: they are retained, and the steps
+    that are young (rechecked every step) have passed."""
+    keep = [[0] for _ in range(1000)]
+    values.update({"k%d" % i: k for i, k in enumerate(keep)})
+    enc.snapshot(frames_for(values, 1), NO_RET, False)
+    for i in range(1000):
+        del values["k%d" % i]
+    for _ in range(20):
+        enc.snapshot(frames_for(values, 1), NO_RET, False)
+    assert len(enc.retained) >= 1000
+    return keep
+
+
+def test_growing_a_long_container_never_looks_at_the_retained_entries():
+    enc = Encoder(100, False, False, lambda path: True)
+    grow = list(range(150))
+    values = {"grow": grow}
+    keep = retained_lists(enc, values)
+    calls = count_free_unheld(enc)
+    for i in range(2000):
+        grow.append(i)
+        enc.snapshot(frames_for(values, 1), NO_RET, False)
+    assert len(calls) == 0
+    assert len(keep) == 1000
+
+
+def test_a_long_container_that_shrinks_at_every_step_costs_a_bounded_amount():
+    enc = Encoder(100, False, False, lambda path: True)
+    stack = list(range(2000))
+    values = {"stack": stack}
+    keep = retained_lists(enc, values)
+    calls = count_free_unheld(enc)
+    for _ in range(1000):
+        stack.pop()
+        enc.snapshot(frames_for(values, 1), NO_RET, False)
+    # one look at 1,000 entries per 1,000 // SWEEP_RATE steps: about 32 in all, not 1,000
+    assert 1 <= len(calls) <= 40, len(calls)
+    assert len(keep) == 1000
