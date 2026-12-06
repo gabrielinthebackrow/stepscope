@@ -15,6 +15,15 @@ use crate::trace::Res;
 /// Oldest Python that Stepscope supports.
 const MIN_VERSION: (u32, u32) = (3, 9);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+/// The probe error of a probe that ran out of time, which `require` codes as `interpreter_timeout`.
+const TIMED_OUT: &str = "timed out";
+
+/// A user-facing error as JSON text, `{"code","params","message"}`: the UI translates by `code`
+/// and `params`, `message` is the English text.
+//NOTE: lives here because a new module needs `lib.rs`; the codes of the other modules import it.
+pub(crate) fn coded(code: &str, params: serde_json::Value, message: &str) -> String {
+    serde_json::json!({"code": code, "params": params, "message": message}).to_string()
+}
 
 #[derive(Debug, PartialEq)]
 pub struct Probe {
@@ -44,7 +53,7 @@ async fn output_within(mut cmd: Command) -> Res<std::process::Output> {
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     tokio::time::timeout(PROBE_TIMEOUT, cmd.output())
         .await
-        .map_err(|_| "timed out".to_string())?
+        .map_err(|_| TIMED_OUT.to_string())?
         .map_err(|e| e.to_string())
 }
 
@@ -68,21 +77,46 @@ pub async fn probe(path: &Path) -> Res<Probe> {
     parse(line).ok_or_else(|| format!("unexpected output: {line:?}"))
 }
 
-/// The checks of `start_run` for an interpreter that is not the app one.
+/// The checks of `start_run` for an interpreter that is not the app one. The errors are `coded`:
+/// `interpreter_not_found`, `interpreter_timeout`, `interpreter_unusable` and `interpreter_too_old`.
 pub async fn require(path: &Path) -> Res<()> {
-    let shown = path.display();
+    let shown = path.display().to_string();
     if !path.exists() {
-        return Err(format!("interpreter not found: {shown}"));
+        let message = format!("interpreter not found: {shown}");
+        return Err(coded(
+            "interpreter_not_found",
+            serde_json::json!({"path": shown}),
+            &message,
+        ));
     }
-    let probe = probe(path)
-        .await
-        .map_err(|reason| format!("{shown} is not a usable Python: {reason}"))?;
+    let probe = probe(path).await.map_err(|reason| {
+        let message = format!("{shown} is not a usable Python: {reason}");
+        if reason == TIMED_OUT {
+            coded(
+                "interpreter_timeout",
+                serde_json::json!({"path": shown}),
+                &message,
+            )
+        } else {
+            coded(
+                "interpreter_unusable",
+                serde_json::json!({"path": shown, "detail": reason}),
+                &message,
+            )
+        }
+    })?;
     let (major, minor, patch) = probe.version;
     if (major, minor) < MIN_VERSION {
-        return Err(format!(
+        let message = format!(
             "{shown} is Python {major}.{minor}.{patch}; Stepscope needs Python {}.{} or newer",
             MIN_VERSION.0, MIN_VERSION.1
-        ));
+        );
+        let params = serde_json::json!({
+            "path": shown,
+            "version": format!("{major}.{minor}"),
+            "min": format!("{}.{}", MIN_VERSION.0, MIN_VERSION.1),
+        });
+        return Err(coded("interpreter_too_old", params, &message));
     }
     Ok(())
 }

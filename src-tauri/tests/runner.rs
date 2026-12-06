@@ -496,6 +496,13 @@ fn fake_interpreter(h: &Harness, body: &str) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// The `message` of a coded interpreter error (`{"code","params","message"}`).
+#[cfg(unix)]
+fn message(err: &str) -> String {
+    let value: serde_json::Value = serde_json::from_str(err).unwrap();
+    value["message"].as_str().unwrap().to_owned()
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_missing_interpreter_is_rejected_before_any_run() {
@@ -503,7 +510,7 @@ async fn a_missing_interpreter_is_rejected_before_any_run() {
     let mut cfg = h.config("x = 1\n");
     cfg.interpreter = "/nonexistent/python".into();
     let err = h.runner.start(cfg, |_| {}).await.unwrap_err();
-    assert_eq!(err, "interpreter not found: /nonexistent/python");
+    assert_eq!(message(&err), "interpreter not found: /nonexistent/python");
     assert!(h.runner.get(1).is_err());
 }
 
@@ -516,7 +523,7 @@ async fn an_interpreter_below_3_9_is_rejected() {
     cfg.interpreter = fake.clone();
     let err = h.runner.start(cfg, |_| {}).await.unwrap_err();
     assert_eq!(
-        err,
+        message(&err),
         format!("{fake} is Python 3.8.20; Stepscope needs Python 3.9 or newer")
     );
 }
@@ -533,7 +540,7 @@ async fn an_interpreter_that_fails_the_probe_is_not_a_usable_python() {
     cfg.interpreter = fake.clone();
     let err = h.runner.start(cfg, |_| {}).await.unwrap_err();
     assert_eq!(
-        err,
+        message(&err),
         format!("{fake} is not a usable Python: ModuleNotFoundError: No module named sqlite3")
     );
 }
@@ -546,7 +553,11 @@ async fn an_interpreter_that_hangs_is_killed_after_5_seconds() {
     cfg.interpreter = fake_interpreter(&h, "exec sleep 30");
     let began = Instant::now();
     let err = h.runner.start(cfg, |_| {}).await.unwrap_err();
-    assert!(err.contains("is not a usable Python: timed out"), "{err}");
+    assert!(
+        message(&err).ends_with("is not a usable Python: timed out"),
+        "{err}"
+    );
+    assert!(err.contains("\"interpreter_timeout\""), "{err}");
     assert!(began.elapsed() < Duration::from_secs(15));
 }
 

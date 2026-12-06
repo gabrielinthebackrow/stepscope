@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use stepscope_lib::interpreters::{discover, Discovery, Source};
+use stepscope_lib::interpreters::{discover, require, Discovery, Source};
 use stepscope_lib::pyenv;
 
 fn script(path: &Path, body: &str) {
@@ -97,4 +97,65 @@ async fn missing_sources_give_only_the_app_interpreter() {
     let list = discover(&app_python, &common::python(), &found).await;
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].source, Source::App);
+}
+
+/// The rejection of `require` as JSON: `{code, params, message}`.
+async fn rejection(path: &Path) -> serde_json::Value {
+    let err = require(path).await.unwrap_err();
+    serde_json::from_str(&err).unwrap_or_else(|e| panic!("not JSON ({e}): {err}"))
+}
+
+#[tokio::test]
+async fn a_missing_interpreter_is_coded_not_found() {
+    let err = rejection(Path::new("/nonexistent/python")).await;
+    assert_eq!(err["code"], "interpreter_not_found");
+    assert_eq!(
+        err["params"],
+        serde_json::json!({"path": "/nonexistent/python"})
+    );
+    assert_eq!(err["message"], "interpreter not found: /nonexistent/python");
+}
+
+#[tokio::test]
+async fn an_interpreter_below_3_9_is_coded_too_old() {
+    let dir = tempfile::tempdir().unwrap();
+    let python = dir.path().join("python");
+    script(&python, "echo '(3, 8, 20) /usr'");
+    let err = rejection(&python).await;
+    let path = python.to_string_lossy();
+    assert_eq!(err["code"], "interpreter_too_old");
+    assert_eq!(
+        err["params"],
+        serde_json::json!({"path": path, "version": "3.8", "min": "3.9"})
+    );
+    assert_eq!(
+        err["message"],
+        format!("{path} is Python 3.8.20; Stepscope needs Python 3.9 or newer")
+    );
+}
+
+#[tokio::test]
+async fn a_failing_or_odd_interpreter_is_coded_unusable_with_the_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let python = dir.path().join("python");
+    let path = python.to_string_lossy();
+    script(
+        &python,
+        "echo 'ModuleNotFoundError: no sqlite3' >&2; exit 1",
+    );
+    let err = rejection(&python).await;
+    assert_eq!(err["code"], "interpreter_unusable");
+    assert_eq!(
+        err["params"],
+        serde_json::json!({"path": path, "detail": "ModuleNotFoundError: no sqlite3"})
+    );
+    assert_eq!(
+        err["message"],
+        format!("{path} is not a usable Python: ModuleNotFoundError: no sqlite3")
+    );
+
+    script(&python, "echo hello");
+    let err = rejection(&python).await;
+    assert_eq!(err["code"], "interpreter_unusable");
+    assert_eq!(err["params"]["detail"], "unexpected output: \"hello\"");
 }
