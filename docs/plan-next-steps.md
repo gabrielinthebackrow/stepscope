@@ -3446,3 +3446,13 @@ Minor findings:
 Candidates (outside the list):
 - Windows: a drive-relative `PATH` entry such as `C:foo` counts as relative and `launch.join("C:foo")` replaces the launch folder, so the result is not the absolute path the point guarantees. Very rare; the T16 test is in a `#![cfg(unix)]` file, so Windows is not tested.
 - `-I` exists from Python 3.4: a 3.0-3.3 interpreter now exits with `Unknown option: -I` and is reported as `interpreter_unusable` with the usage text instead of `interpreter_too_old`. Practically extinct.
+
+## Steps 6-7 lane 15 top bar and update dialog: status and candidates
+
+Closed: none. All points closed.
+
+Minor findings:
+- None.
+
+Candidates:
+- None.
