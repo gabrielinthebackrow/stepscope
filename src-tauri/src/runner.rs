@@ -165,6 +165,12 @@ impl Run {
         self.state.lock().unwrap().readable
     }
 
+    /// Test seam: holds the read guard exclusively, like a retirement waiting to delete the
+    /// trace. Reads (and the final count of `end`) wait until the returned guard is dropped.
+    pub async fn hold_reads(&self) -> tokio::sync::OwnedRwLockWriteGuard<()> {
+        self.reads.clone().write_owned().await
+    }
+
     /// Runs a blocking trace query on the readable steps.
     pub async fn query<T: Send + 'static>(
         &self,
@@ -260,11 +266,17 @@ impl Run {
             st.inputs.clear();
             st.limit = None;
         }
+        // The guard lives as long as the read, like in `query_with`: `retire` must not delete the
+        // files under it.
+        let reading = self.reads.clone().read_owned().await;
         let db = self.db.clone();
-        let committed = tokio::task::spawn_blocking(move || trace::committed_steps(&db))
-            .await
-            .ok()
-            .and_then(Result::ok);
+        let committed = tokio::task::spawn_blocking(move || {
+            let _reading = reading;
+            trace::committed_steps(&db)
+        })
+        .await
+        .ok()
+        .and_then(Result::ok);
         let mut st = self.state.lock().unwrap();
         // Retirement is recorded under this lock: a run closed while the count was read ends silently.
         if self.retired.load(Ordering::SeqCst) {
