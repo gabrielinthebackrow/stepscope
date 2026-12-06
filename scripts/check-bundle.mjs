@@ -11,7 +11,8 @@
 // - Linux installers (AppImage, deb, rpm): the bundled Python runs and traces a program.
 // - AppImage: from its read-only mount the Python creates a venv, and the bundle is not writable.
 // Every subprocess is bounded (extract 120 s, Python and tracer runs 30 s, mount 30 s): a timeout is a FAIL line.
-// The msi, nsis and dmg content checks list the unpacked files only: they cannot run here.
+// - dmg on macOS: mounted read-only (hdiutil, detached at the end); the bundled Python and the tracer run from the mount.
+// The msi, nsis and dmg (off macOS) content checks list the unpacked files only: they cannot run here.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -117,14 +118,27 @@ function checkTracer(python, run, dir, ms) {
   if (done.t !== "done" || done.status !== "ok") throw new Error(`the tracer ended with ${JSON.stringify(done)}`);
 }
 
-/** Throws unless the installer ships Python 3.13 and the tracer, and (Linux) both work; an AppImage must also load on `glibcMax`. */
-function checkContent(file, repoDir, timeouts, glibcMax) {
+/**
+ * Throws unless the installer ships Python 3.13 and the tracer, and (Linux, and a dmg on macOS) both work;
+ * an AppImage must also load on `glibcMax`. On macOS a dmg is mounted read-only instead of unpacked.
+ */
+function checkContent(file, repoDir, timeouts, glibcMax, platform) {
   const dir = mkdtempSync(join(tmpdir(), "stepscope-bundle-"));
+  const mount = join(dir, "mount");
+  const mounted = platform === "darwin" && file.endsWith(".dmg");
+  let attached = false;
   try {
-    unpack(file, dir, timeouts.extract);
+    if (mounted) {
+      mkdirSync(mount);
+      runBounded("the mount", timeouts.mount, "hdiutil", ["attach", "-nobrowse", "-readonly", "-mountpoint", mount, file], { stdio: "ignore" });
+      attached = true;
+    } else {
+      unpack(file, dir, timeouts.extract);
+    }
+    const tree = mounted ? mount : dir;
     const windows = file.endsWith(".msi") || file.endsWith(".exe");
-    const python = find(dir, windows ? "resources/python/python.exe" : "resources/python/bin/python3.13");
-    const run = find(dir, "resources/tracer/run.py");
+    const python = find(tree, windows ? "resources/python/python.exe" : "resources/python/bin/python3.13");
+    const run = find(tree, "resources/tracer/run.py");
     if (!python || !run) throw new Error(`missing ${python ? "resources/tracer/run.py" : "the bundled Python"}`);
     const stale = staleTracerFiles(dirname(run), repoDir);
     if (stale.length > 0) throw new Error(`the tracer differs from tracer/ in: ${stale.join(", ")}; rebuild the installer`);
@@ -133,11 +147,20 @@ function checkContent(file, repoDir, timeouts, glibcMax) {
       console.log(`     ${file}: highest glibc needed ${highest ? `GLIBC_${highest}` : "none"} (max ${glibcMax})`);
       if (over.length > 0) throw new Error(`glibc: ${over.map((o) => `${o.file} needs GLIBC_${o.version}`).join(", ")} (max ${glibcMax})`);
     }
-    if (windows || file.endsWith(".dmg")) return;
+    if (windows || (file.endsWith(".dmg") && !mounted)) return;
     const out = runBounded("the Python run", timeouts.run, python, ["-c", VERSION_CODE], { encoding: "utf8" }).trim();
     if (out !== "(3, 13)") throw new Error(`bundled Python printed ${out}, expected (3, 13)`);
     checkTracer(python, run, dir, timeouts.run);
+    console.log(`     ${file}: bundled Python ${out}, tracer ok`);
   } finally {
+    // Detach before the scratch folder (which holds the mount point) is removed; a failed detach must not hide the verdict.
+    if (attached) {
+      try {
+        runBounded("the detach", timeouts.mount, "hdiutil", ["detach", "-force", mount], { stdio: "ignore" });
+      } catch (e) {
+        console.log(`warn ${file}: ${e.message}`);
+      }
+    }
     rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -174,9 +197,10 @@ async function checkReadOnlyMount(file, timeouts) {
 /**
  * Checks every installer under `bundle`. Resolves to true when any check failed.
  * `options.expect` lists the kinds (folder names) that must hold an installer, `options.glibcMax` is the highest
- * glibc an AppImage may need; the other options override TIMEOUTS_MS.
+ * glibc an AppImage may need, `options.platform` (default `process.platform`) picks the macOS branch for a dmg;
+ * the other options override TIMEOUTS_MS.
  */
-export async function main(bundle, repoDir, { expect = [], glibcMax = GLIBC_MAX, ...timeouts } = {}) {
+export async function main(bundle, repoDir, { expect = [], glibcMax = GLIBC_MAX, platform = process.platform, ...timeouts } = {}) {
   const limits = { ...TIMEOUTS_MS, ...timeouts };
   // Stepscope.app.tar.gz is the macOS updater archive (the dmg is the installer): it holds no bundled Python layout to check.
   const installers = files(bundle).filter(
@@ -196,7 +220,7 @@ export async function main(bundle, repoDir, { expect = [], glibcMax = GLIBC_MAX,
     failed ||= over;
     console.log(`${over ? "FAIL" : "ok  "} ${file}: ${size.toFixed(1)} MiB (budget ${BUDGET_MIB[ext]})`);
     try {
-      checkContent(file, repoDir, limits, glibcMax);
+      checkContent(file, repoDir, limits, glibcMax, platform);
       if (file.endsWith(".AppImage")) await checkReadOnlyMount(file, limits);
     } catch (e) {
       failed = true;

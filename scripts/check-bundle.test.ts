@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -233,6 +233,59 @@ if [ "$1" = "-c" ]; then echo "(3, 13)"; else echo '{"t":"done","status":"ok"}';
       const body = `if [ "$1" = "--appimage-extract" ]; then cp -a "${join(stage, "squashfs-root")}" .; else sleep 100; fi`;
       expect(await main(appImage(body), join(tmp, "repo"), fast)).toBe(true);
       expect(log).toHaveBeenCalledWith(expect.stringMatching(/FAIL .*Fake\.AppImage: the mount timed out/));
+    }, 10_000);
+  });
+
+  // The hdiutil stub and the fake apps are POSIX shell scripts.
+  describe.skipIf(process.platform === "win32")("a dmg on macOS", () => {
+    const PYTHON_312 = `#!/bin/sh\nif [ "$1" = "-c" ]; then echo "(3, 12)"; else echo '{"t":"done","status":"ok"}'; fi\n`;
+    afterEach(() => vi.unstubAllEnvs());
+
+    /**
+     * A bundle with one dmg and an hdiutil stub first on PATH: `attach` copies a fake app tree into the -mountpoint folder
+     * and every call is appended to the returned log file.
+     */
+    function dmgBundle(python: string, hdiutilBody = ""): { bundle: string; calls: string } {
+      const app = join(tmp, "app", "Stepscope.app", "Contents", "Resources", "resources");
+      put(join(app, "tracer"), repoTracer);
+      put(join(app, "python", "bin"), { python3: python });
+      chmodSync(join(app, "python", "bin", "python3"), 0o755);
+      symlinkSync("python3", join(app, "python", "bin", "python3.13"));
+      const calls = join(tmp, "hdiutil.log");
+      put(join(tmp, "fakebin"), {
+        hdiutil: `#!/bin/sh\necho "$@" >> "${calls}"\n${hdiutilBody}\nif [ "$1" = "attach" ]; then\n  while [ $# -gt 0 ]; do [ "$1" = "-mountpoint" ] && mp="$2"; shift; done\n  cp -a "${join(tmp, "app")}/." "$mp"\nfi\n`,
+      });
+      chmodSync(join(tmp, "fakebin", "hdiutil"), 0o755);
+      vi.stubEnv("PATH", `${join(tmp, "fakebin")}:${process.env.PATH}`);
+      put(join(tmp, "bundle"), { "dmg/Fake.dmg": "not read: the hdiutil stub mounts the fake tree" });
+      put(join(tmp, "repo"), repoTracer);
+      return { bundle: join(tmp, "bundle"), calls };
+    }
+
+    test("a bundled Python that prints 3.12 fails with the version line, and the dmg is detached", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      const { bundle, calls } = dmgBundle(PYTHON_312);
+      expect(await main(bundle, join(tmp, "repo"), { platform: "darwin" })).toBe(true);
+      expect(log).toHaveBeenCalledWith(
+        expect.stringMatching(/FAIL .*Fake\.dmg: bundled Python printed \(3, 12\), expected \(3, 13\)/),
+      );
+      expect(readFileSync(calls, "utf8")).toMatch(/^attach -nobrowse -readonly -mountpoint \S+ \S+Fake\.dmg\ndetach /);
+    });
+
+    test("a bundled Python that prints 3.13 and a tracer that ends ok pass", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      const { bundle, calls } = dmgBundle(STUB_PYTHON);
+      expect(await main(bundle, join(tmp, "repo"), { platform: "darwin" })).toBe(false);
+      expect(log).not.toHaveBeenCalledWith(expect.stringContaining("FAIL"));
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/Fake\.dmg: bundled Python \(3, 13\), tracer ok$/));
+      expect(readFileSync(calls, "utf8")).toContain("detach ");
+    });
+
+    test("a mount that never ends fails with a FAIL line naming the step", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      const { bundle } = dmgBundle(STUB_PYTHON, 'if [ "$1" = "attach" ]; then exec sleep 100; fi');
+      expect(await main(bundle, join(tmp, "repo"), { platform: "darwin", mount: 400 })).toBe(true);
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/FAIL .*Fake\.dmg: the mount timed out/));
     }, 10_000);
   });
 
