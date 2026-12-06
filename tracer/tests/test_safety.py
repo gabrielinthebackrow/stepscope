@@ -570,7 +570,8 @@ EXACT_TYPES = {
     "uuid": ("import uuid", "uuid.UUID(int=1)"),
     "timezone": ("import datetime", "datetime.timezone(datetime.timedelta(hours=2))"),
     "bytearray": ("", "bytearray(b'abc')"),
-    "zoneinfo datetime": ("import datetime, zoneinfo", "datetime.datetime(2020, 1, 1, tzinfo=zoneinfo.ZoneInfo('UTC'))"),
+    "zoneinfo datetime": ("import datetime, zoneinfo",
+                          "datetime.datetime(2020, 1, 1, tzinfo=zoneinfo.ZoneInfo('UTC'))"),
 }
 
 
@@ -585,7 +586,8 @@ def test_the_repr_of_verified_exact_library_types_is_still_shown(trace_run, impo
     assert r.done["status"] == "ok", r.stderr
     t = r.trace()
     last = t.state(t.count() - 1)
-    expected = eval(expression, {m: __import__(m) for m in ("decimal", "fractions", "datetime", "pathlib", "uuid", "zoneinfo")})
+    modules = ("decimal", "fractions", "datetime", "pathlib", "uuid", "zoneinfo")
+    expected = eval(expression, {m: __import__(m) for m in modules})
     assert deref(last, var(last, "v"))["repr"] == repr(expected)
 
 
@@ -638,7 +640,8 @@ def test_numpy_scalars_show_their_repr_whatever_the_print_options(trace_run):
 @pytest.mark.parametrize("raising,expected", [
     ("{}[(1, 2)]", "KeyError: (1, 2)"),
     ('raise ValueError([1, 2, (3, "x")])', "ValueError: [1, 2, (3, 'x')]"),
-    ("b'\\xff'.decode('utf-8')", "UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"),
+    ("b'\\xff'.decode('utf-8')",
+     "UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"),
     ("raise ValueError(object())", "ValueError: <object>"),
 ])
 def test_an_uncaught_report_shows_the_native_message_of_plain_arguments(trace_run, raising, expected):

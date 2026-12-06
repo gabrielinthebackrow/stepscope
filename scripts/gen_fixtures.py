@@ -6,7 +6,8 @@ reconstructed state of a few steps. The frontend reconstruction must reproduce
 expected_states from steps. Some states depend on the interpreter (generator state, exception
 details), so the reference is the bundled CPython 3.13. Run from the repository root:
 uv run --no-project --python 3.13 --with numpy --with pandas python scripts/gen_fixtures.py [name ...]
-Without names every fixture is regenerated. A "source" that is a dict maps file names to sources (main.py is the entry, or the "entry" of the spec).
+Without names every fixture is regenerated. A "source" that is a dict maps file names to sources
+(main.py is the entry, or the "entry" of the spec).
 The "libs" program needs numpy and pandas in the interpreter that generates it.
 """
 import importlib.util

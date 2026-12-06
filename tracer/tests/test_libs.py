@@ -42,7 +42,8 @@ def test_the_repr_of_a_large_buffer_costs_no_more_than_its_start(trace_run):
     assert buffer < 3 * plain + 3, (buffer, plain)
     t = r.trace()
     s = t.state(t.count() - 1)
-    assert deref(s, var(s, "buf"))["repr"].startswith("bytearray(b'\\x00") and len(deref(s, var(s, "buf"))["repr"]) == 200
+    buf_repr = deref(s, var(s, "buf"))["repr"]
+    assert buf_repr.startswith("bytearray(b'\\x00") and len(buf_repr) == 200
 
 
 def test_a_cut_buffer_repr_never_shows_an_invented_end(trace_run):
