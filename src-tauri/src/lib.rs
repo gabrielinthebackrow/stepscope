@@ -90,7 +90,7 @@ async fn write_text_file_atomic(path: String, text: String) -> Res<()> {
     })
     .await
     .map_err(|e| e.to_string())?
-    .map_err(|e| format!("cannot write {path}: {e}"))
+    .map_err(|e| atomic_write::save_failed(Path::new(&path), &e))
 }
 
 #[tauri::command]
@@ -804,7 +804,9 @@ mod tests {
         let folder = dir.path().join("folder.py");
         std::fs::create_dir(&folder).unwrap();
         let err = call(&w, "write_text_file_atomic", args(&folder)).unwrap_err();
-        assert!(err.as_str().unwrap().starts_with("cannot write "), "{err}");
+        let coded: Value = serde_json::from_str(err.as_str().unwrap()).unwrap();
+        assert_eq!(coded["code"], "save_failed", "{err}");
+        assert_eq!(coded["params"]["path"], folder.to_str().unwrap());
         assert!(folder.is_dir());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }

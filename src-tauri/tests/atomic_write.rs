@@ -3,7 +3,9 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
-use stepscope_lib::atomic_write::{write_atomic, write_atomic_with, write_atomic_with_create};
+use stepscope_lib::atomic_write::{
+    save_failed, write_atomic, write_atomic_with, write_atomic_with_create,
+};
 
 const ORIGINAL: &str = "print('original')\n";
 
@@ -296,4 +298,19 @@ fn a_file_name_of_250_characters_is_saved() {
     write_atomic(&path, "y = 1\n").unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "y = 1\n");
     assert_eq!(names(dir.path()).len(), 1);
+}
+
+#[test]
+fn a_failed_save_is_coded_with_the_path_and_the_os_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("missing").join("main.py");
+    let err = write_atomic(&path, "y = 1\n").unwrap_err();
+    let coded: serde_json::Value = serde_json::from_str(&save_failed(&path, &err)).unwrap();
+    assert_eq!(coded["code"], "save_failed");
+    assert_eq!(coded["params"]["path"], path.to_str().unwrap());
+    assert_eq!(coded["params"]["detail"], err.to_string());
+    assert_eq!(
+        coded["message"],
+        format!("cannot write {}: {err}", path.display())
+    );
 }
