@@ -1,9 +1,15 @@
 """Library objects: numpy and pandas views (job with the libraries), opaque fallback."""
+import os
+import sys
 import time
+import tracemalloc
 
 import pytest
 
-from reconstruct import deref, var
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from reconstruct import deref, var  # noqa: E402
+from stepscope_tracer import viewers  # noqa: E402
 
 
 def test_opaque_objects_for_library_types(trace_run):
@@ -162,6 +168,30 @@ def test_numpy_arrays_of_3_or_more_dimensions_store_their_sections(trace_run):
     assert len(thin["sections"]) == 2047  # the preview is the 2048th cell
     assert "sections" not in deref(s, var(s, "single"))
     assert "sections" not in deref(s, var(s, "grid"))
+
+
+def test_numpy_section_enumeration_is_bounded_by_the_stored_sections():
+    np = pytest.importorskip("numpy")
+
+    def encode(lead):
+        # Broadcast view: 3 values of data; the section at [i0, i1] holds the value i1.
+        view = np.broadcast_to(np.arange(3).reshape(1, 3, 1, 1), (lead, 3, 2, 2))
+        tracemalloc.start()
+        try:
+            d = viewers.ndarray(view)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        return d, peak
+
+    small, small_peak = encode(10_000)
+    large, large_peak = encode(1_000_000)
+    # 2048 cells // 4 per section = 512 sections: the preview and 511 stored, in C order over the leading axes.
+    expected = [[[k % 3] * 2] * 2 for k in range(1, 512)]
+    assert small["preview"] == [[0, 0], [0, 0]]
+    assert small["sections"] == expected
+    assert large["sections"] == expected and large["preview"] == small["preview"]
+    assert abs(large_peak - small_peak) < 1_000_000
 
 
 def test_numpy_array_section_changes_show_up_in_the_delta_of_the_array_only(trace_run):
