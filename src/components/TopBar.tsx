@@ -58,6 +58,12 @@ export function TopBar() {
   const run_ = useApp((s) => s.run);
   const starting = useApp((s) => s.starting !== null);
   // Between Run and the answer of start_run there is no run yet: the first Run builds the environment (about 110 MB).
+  // The file Run will run, as controller.run() picks it: the pinned entry, else the active tab (a trace tab stands for the tab its trace came from).
+  const target = useApp((s) => {
+    const open = activeTab(s);
+    return s.project?.entry?.split(/[\\/]/).at(-1) ?? (open?.trace ? s.tabs.find((x) => x.id === s.run?.entryTab) : open)?.name;
+  });
+  const runTitle = `${target ? t("top.runFile", { name: target }) : t("top.run")} (Ctrl+Enter)`;
   const status = run_?.status ?? (starting ? "preparing" : undefined);
   const done = run_?.done;
 
@@ -138,7 +144,7 @@ export function TopBar() {
         </span>
       )}
       <InterpreterSelect />
-      <button className="btn btn-primary" onClick={() => void run()} title={`${t("top.run")} (Ctrl+Enter)`}>
+      <button className="btn btn-primary" onClick={() => void run()} title={runTitle}>
         <Play size={13} fill="currentColor" />
         {t("top.run")}
       </button>

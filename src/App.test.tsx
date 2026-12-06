@@ -1371,3 +1371,18 @@ describe("the badge while Run waits for the environment (CA1)", () => {
     }
   });
 });
+
+describe("the Run tooltip names the file that will run (CA4a, Q12)", () => {
+  const tab = (id: string, name: string): Tab => ({ id, path: `/p/${name}`, name, text: "x", dirty: false, rev: 0, disk: "x" });
+  const title = (): string => screen.getByRole("button", { name: /Run/ }).getAttribute("title") ?? "";
+
+  test("the active tab, then the pinned entry, which wins and needs no open tab", () => {
+    useApp.setState({ tabs: [tab("t1", "a.py"), tab("t2", "b.py")], activeId: "t1" });
+    render(<TopBar />);
+    expect(title()).toBe("Run a.py (Ctrl+Enter)");
+    act(() => useApp.setState({ activeId: "t2" }));
+    expect(title()).toContain("b.py");
+    act(() => useApp.setState({ project: { root: "/p", entry: "/p/main.py" } }));
+    expect(title()).toBe("Run main.py (Ctrl+Enter)");
+  });
+});

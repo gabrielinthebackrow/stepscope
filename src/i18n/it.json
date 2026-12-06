@@ -9,6 +9,7 @@
   },
   "top": {
     "run": "Esegui",
+    "runFile": "Esegui {{name}}",
     "stop": "Stop",
     "settings": "Impostazioni",
     "open": "Apri file",
