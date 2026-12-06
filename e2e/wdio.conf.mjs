@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { driverEnv } from "./env.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const EXE = process.platform === "win32" ? "stepscope.exe" : "stepscope";
@@ -60,7 +61,7 @@ export const config = {
     process.once("exit", stopDriver);
     driver = spawn(join(homedir(), ".cargo", "bin", "tauri-driver"), ["--port", String(PORT), "--native-port", String(NATIVE_PORT)], {
       stdio: ["ignore", process.stdout, process.stderr],
-      env: {
+      env: driverEnv({
         ...process.env,
         XDG_DATA_HOME: join(scratch, "data"),
         XDG_CACHE_HOME: join(scratch, "cache"),
@@ -68,7 +69,7 @@ export const config = {
         // pip never reaches a package index: packages.spec.mjs installs from the wheel it writes here.
         PIP_NO_INDEX: "1",
         PIP_FIND_LINKS: join(scratch, "wheels"),
-      },
+      }),
     });
     const failed = new Promise((_, reject) => driver.once("error", reject));
     const listening = (async () => {
