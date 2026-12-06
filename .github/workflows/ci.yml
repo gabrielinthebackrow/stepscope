@@ -74,3 +74,26 @@ jobs:
         with:
           enable-cache: false
       - run: uvx --no-config ruff@0.13.3 check --config ruff.toml tracer scripts e2e
+
+  python:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+        python: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - run: uv run --no-project --python ${{ matrix.python }} --with pytest python -m pytest -q tracer/tests
+
+  python-libs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - run: uv run --no-project --python 3.13 --with pytest --with numpy --with pandas python -m pytest -q tracer/tests
