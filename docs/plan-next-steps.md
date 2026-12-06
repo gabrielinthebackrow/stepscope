@@ -3253,3 +3253,15 @@ Minor findings:
 Candidates (outside the list):
 - `draw.ts` (first bucket loop, `ctx.fillRect(x, 0, Math.max(2, w), 3)`): the caught tick of the last bucket still spills past the canvas when `bw < 2` (x 99 to 101 on 100 px) and the cursor covers it on the last step. The canvas clips it. Same pattern S13 fixed for the uncaught bar.
 - `src/interpreters.ts:36-37` and `InterpreterSelect.tsx`: while detection runs (up to 5 s per probe, plus conda) the selector shows nothing, and a Refresh picked during a call in flight is dropped without a sign. Q3 does not decide a pending state.
+
+## Steps 6-7 lane 3 run and tabs in the controller: status and candidates
+
+Closed: H13 (tab of a file listed after its step), H12 (real file closes its trace tab), CA2 (Clear entry), CA4b (folder closes the untouched sample). All points closed.
+
+Minor findings:
+- H13 test setup: the test cuts `run.files` to file 0 with `useApp.setState` (`src/controller.test.tsx:1421`) instead of making the mock answer `get_files` with file 0 first. Same end state, and it fails without the fix.
+- H13 guard has no test: `refreshMeta` (`src/controller.ts:426`) activates the tab only when the shown step's file was missing from `run.files` before the patch, so a refresh never pulls the user back from a tab they chose. With the guard removed all 176 controller tests still pass. A test is missing: at a step in a listed file, pick another tab, a progress refresh keeps it.
+- H12 `reloadTab` has no test: `closeTraceTwin` runs after a reload from disk, but the tests cover only `load` (`openPath`) and `editTab`. A test is missing: a tab of util.py with another text gets the traced text from disk, the trace tab closes, its breakpoints move.
+
+Candidates (outside the list):
+- Save As does not trigger the twin check: `saveTab` (`src/controller.ts`, about line 310, `{ ...t, path, name: baseName(path), ... }`) never calls `closeTraceTwin`. An untitled tab with the traced text of util.py saved as `/project/util.py` during the trace keeps its trace tab, and `breakpointLines()` counts the breakpoints of that file for both. Rare; H12 names only "opened or its text changes".
