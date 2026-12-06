@@ -6,6 +6,7 @@ pub mod pyenv;
 pub mod runner;
 pub mod trace;
 pub mod tree;
+pub mod update;
 
 use std::path::{Path, PathBuf};
 
@@ -368,6 +369,7 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_os::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             setup(
                 app.handle(),
