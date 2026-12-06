@@ -17,3 +17,15 @@ describe("README install guide", () => {
     expect(readme).toContain(text);
   });
 });
+
+// The release notes (decision Q15) and the update dialog are cut from the 1.0.0 section of the changelog.
+describe("CHANGELOG", () => {
+  test("has a 1.0.0 section with at least one bullet", () => {
+    const lines = readFileSync("CHANGELOG.md", "utf8").split(/\r?\n/);
+    const start = lines.findIndex((l) => l === "## 1.0.0");
+    expect(start).toBeGreaterThanOrEqual(0);
+    const next = lines.findIndex((l, i) => i > start && l.startsWith("## "));
+    const section = lines.slice(start + 1, next < 0 ? undefined : next);
+    expect(section.some((l) => l.startsWith("- "))).toBe(true);
+  });
+});
