@@ -512,6 +512,9 @@ async fn delete_with_retry(path: &Path, delete: impl Fn(&Path) -> std::io::Resul
     }
 }
 
+/// A spawned pip: its process, its tree and its temporary folder.
+type PipSpawn = (tokio::process::Child, Arc<Tree>, PathBuf);
+
 /// The shutdown flag and the current run change together, under one lock.
 struct Lifecycle {
     shutdown: bool,
@@ -681,7 +684,7 @@ impl Runner {
             Installing(&self.life)
         };
         self.ensure_env().await?;
-        let Some((child, tree)) = self.spawn_pip(&items)? else {
+        let Some((child, tree, tmp)) = self.spawn_pip(&items)? else {
             return Ok(PipResult {
                 status: PipStatus::Cancelled,
                 code: None,
@@ -690,6 +693,7 @@ impl Runner {
         };
         let finished =
             packages::finish(child, &tree, Arc::new(emit), packages::INSTALL_LIMIT).await;
+        delete_with_retry(&tmp, |p: &Path| std::fs::remove_dir_all(p)).await;
         let cancelled = {
             let life = self.life.lock().unwrap();
             life.shutdown || life.install_cancelled
@@ -738,8 +742,9 @@ impl Runner {
     }
 
     /// Spawns pip under the lock that `shutdown` and `pip_cancel` take, so it cannot start
-    /// after they looked for it, and records its tree for their kill. `None`: cancelled already.
-    fn spawn_pip(&self, items: &[String]) -> Res<Option<(tokio::process::Child, Arc<Tree>)>> {
+    /// after they looked for it, and records its tree for their kill. Also makes the temporary
+    /// folder of the install, which the caller removes. `None`: cancelled already.
+    fn spawn_pip(&self, items: &[String]) -> Res<Option<PipSpawn>> {
         // Unique among processes of the app, like the trace path that tags a run.
         let n = self.next_id.fetch_add(1, Ordering::Relaxed);
         let tag = self
@@ -755,19 +760,24 @@ impl Runner {
         if life.install_cancelled {
             return Ok(None);
         }
-        let mut child =
-            packages::install_command(&self.app_python, items, &extra, &tag, &self.data_dir)
+        let tmp = self.pip_tmp_dir().join(n.to_string());
+        std::fs::create_dir_all(&tmp)
+            .map_err(|e| format!("cannot create {}: {e}", tmp.display()))?;
+        let spawned =
+            packages::install_command(&self.app_python, items, &extra, &tag, &self.data_dir, &tmp)
                 .spawn()
-                .map_err(|e| format!("cannot start pip: {e}"))?;
+                .map_err(|e| format!("cannot start pip: {e}"));
+        let mut child = spawned.inspect_err(|_| drop(std::fs::remove_dir_all(&tmp)))?;
         match Tree::new(&child, &tag) {
             Ok(tree) => {
                 let tree = Arc::new(tree);
                 life.install = Some(tree.clone());
-                Ok(Some((child, tree)))
+                Ok(Some((child, tree, tmp)))
             }
             // Not contained: it must not run, nor be left unreaped.
             Err(e) => {
                 let _ = child.start_kill();
+                let _ = std::fs::remove_dir_all(&tmp);
                 Err(format!("cannot contain pip: {e}"))
             }
         }
@@ -806,6 +816,14 @@ impl Runner {
         }
         let folder = self.runs_dir.join(std::process::id().to_string());
         delete_with_retry(&folder, |p: &Path| std::fs::remove_dir_all(p)).await;
+        // The install task may not get to remove its own folder before the app exits.
+        delete_with_retry(&self.pip_tmp_dir(), |p: &Path| std::fs::remove_dir_all(p)).await;
+    }
+
+    /// The folders of the installs of this process: `<data>/pip-tmp/<pid>/<install>`.
+    fn pip_tmp_dir(&self) -> PathBuf {
+        let pid = std::process::id().to_string();
+        self.data_dir.join("pip-tmp").join(pid)
     }
 
     /// Stop or discard of a launch whose `start` has not spawned yet: every start that arrived

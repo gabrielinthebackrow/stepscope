@@ -167,7 +167,9 @@ const DESTINATION_VARS: [&str; 4] = ["PIP_TARGET", "PIP_PREFIX", "PIP_ROOT", "PI
 
 /// `pip install` of `items` (already checked by `parse_spec`, so they come after `--`) in `cwd`
 /// (the app data folder, so no module of the launch folder is imported) and in its own process
-/// group, tagged for the kill of its tree, with `extra_env` added. It installs into the
+/// group, tagged for the kill of its tree, with `extra_env` added. `tmp` is the temporary folder
+/// of the install (`TMPDIR`, `TEMP` and `TMP`): pip's build folders go there, so the caller can
+/// remove them all. It installs into the
 /// interpreter's environment whatever the user's settings say: the destination variables are
 /// removed, `--no-user` is passed and no `pip.conf` is read (`PIP_CONFIG_FILE` is the null
 /// device). The index and offline variables still apply.
@@ -177,6 +179,7 @@ pub fn install_command(
     extra_env: &[(String, String)],
     tag: &str,
     cwd: &Path,
+    tmp: &Path,
 ) -> Command {
     let mut cmd = Command::new(python);
     pyenv::clean_python_env(&mut cmd);
@@ -206,6 +209,7 @@ pub fn install_command(
         ])
         .args(items)
         .env(TAG_VAR, tag)
+        .envs(["TMPDIR", "TEMP", "TMP"].map(|name| (name, tmp)))
         .env(
             "PIP_CONFIG_FILE",
             if cfg!(windows) { "nul" } else { "/dev/null" },

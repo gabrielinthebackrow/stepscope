@@ -47,6 +47,71 @@ fn offline_index(dir: &Path) -> Vec<(String, String)> {
     ]
 }
 
+/// A source package whose build backend writes the temporary folder it runs in to the file named
+/// by SLOW_BUILD_MARK and then sleeps (a `setup.py` that sleeps, without needing setuptools).
+const BUILD_SLOW_SDIST: &str = r#"
+import io, sys, tarfile
+files = {
+    'pyproject.toml': '[build-system]\nrequires = []\nbuild-backend = "slow_backend"\nbackend-path = ["."]\n',
+    'slow_backend.py': (
+        'import os, tempfile, time\n'
+        'def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):\n'
+        '    open(os.environ["SLOW_BUILD_MARK"], "w").write(tempfile.gettempdir())\n'
+        '    time.sleep(120)\n'
+    ),
+}
+with tarfile.open(sys.argv[1], 'w:gz') as t:
+    for name, text in files.items():
+        data = text.encode()
+        info = tarfile.TarInfo('slowpkg-1.0/' + name)
+        info.size = len(data)
+        t.addfile(info, io.BytesIO(data))
+"#;
+
+/// Offline index with a package whose build is slow, and the file in which its build reports the
+/// temporary folder it runs in.
+fn slow_build_index(dir: &Path) -> (Vec<(String, String)>, std::path::PathBuf) {
+    let mut env = offline_index(dir);
+    let built = Command::new(common::python())
+        .args(["-c", BUILD_SLOW_SDIST])
+        .arg(dir.join("links").join("slowpkg-1.0.tar.gz"))
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let mark = dir.join("build-tmp");
+    env.push((
+        "SLOW_BUILD_MARK".into(),
+        mark.to_string_lossy().into_owned(),
+    ));
+    (env, mark)
+}
+
+/// The temporary folder of the build, once it runs: it is under the app data folder and pip has
+/// put its build folders in it.
+async fn build_tmp(mark: &Path, data: &Path) -> std::path::PathBuf {
+    for _ in 0..1200 {
+        match std::fs::read_to_string(mark) {
+            Ok(text) if !text.is_empty() => {
+                let tmp = std::path::PathBuf::from(text);
+                assert!(
+                    tmp.starts_with(data),
+                    "{} is not in {}",
+                    tmp.display(),
+                    data.display()
+                );
+                assert!(
+                    tmp.read_dir().unwrap().next().is_some(),
+                    "{} is empty",
+                    tmp.display()
+                );
+                return tmp;
+            }
+            _ => tokio::time::sleep(Duration::from_millis(50)).await,
+        }
+    }
+    panic!("the build did not start");
+}
+
 fn output_text(run: &stepscope_lib::runner::Run) -> String {
     let n = run.readable();
     let page = serde_json::to_value(trace::get_output(&run.db, n, n, 0, 10_000).unwrap()).unwrap();
@@ -375,6 +440,40 @@ async fn pip_cancel_while_the_environment_is_prepared_starts_no_pip() {
             message: None
         }
     );
+}
+
+#[tokio::test]
+async fn cancelling_a_build_removes_the_temporary_folder_of_the_install() {
+    let h = Harness::new();
+    let (env, mark) = slow_build_index(h.dir.path());
+    *h.runner.pip_env.lock().unwrap() = env;
+    let install = h.runner.pip_install("slowpkg", |_| {});
+    let cancel = async {
+        let tmp = build_tmp(&mark, h.dir.path()).await;
+        h.runner.pip_cancel();
+        tmp
+    };
+    let (result, tmp) = tokio::join!(install, cancel);
+    assert_eq!(result.unwrap().status, PipStatus::Cancelled);
+    assert!(!tmp.exists(), "{} is still there", tmp.display());
+}
+
+#[tokio::test]
+async fn shutdown_during_a_build_removes_the_temporary_folder_of_the_install() {
+    let h = Harness::new();
+    let (env, mark) = slow_build_index(h.dir.path());
+    *h.runner.pip_env.lock().unwrap() = env;
+    let install = h.runner.pip_install("slowpkg", |_| {});
+    let close = async {
+        let tmp = build_tmp(&mark, h.dir.path()).await;
+        h.runner.shutdown().await;
+        // The folder is gone when `shutdown` returns, not only once the install task ends.
+        assert!(!tmp.exists(), "{} is still there", tmp.display());
+        tmp
+    };
+    let (result, tmp) = tokio::join!(install, close);
+    assert_eq!(result.unwrap().status, PipStatus::Cancelled);
+    assert!(!tmp.exists(), "{} is still there", tmp.display());
 }
 
 #[tokio::test]
