@@ -74,3 +74,18 @@ jobs:
         with:
           enable-cache: false
       - run: uvx --no-config ruff@0.13.3 check --config ruff.toml tracer scripts e2e
+
+  browser-check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright-core install --with-deps --only-shell chromium
+      # Scale 3: the shared runner is slower than the reference hardware (N2 is checked at scale 1 before a release).
+      - run: npm run browser-check
+        env:
+          STEPSCOPE_N2_SCALE: "3"
