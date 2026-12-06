@@ -1,17 +1,25 @@
-// Python interpreter of the run (PRD 8.1, F14): the app environment, or a path the user typed. Session only until step 6 (F42).
+// Python interpreter of the run (PRD 8.1, F14): the app environment, the detected ones, or a path the user typed. Session only until step 6 (F42).
 import { useTranslation } from "react-i18next";
+import { ensureInterpreters, refreshInterpreters, useInterpreters } from "@/interpreters";
 import { useApp } from "@/store";
 
-/** Value of the option that opens the dialog: an interpreter path is absolute, so it is never this. */
+/** Values of the options that are actions: an interpreter path is absolute, so it is never one of these. */
 const CUSTOM = "custom";
+const REFRESH = "refresh";
+/** Version the Stepscope entry shows until the list says otherwise: the bundled Python. */
+const APP_VERSION = "3.13";
 
 export function InterpreterSelect() {
   const { t } = useTranslation();
   const interpreter = useApp((s) => s.interpreter);
+  const list = useInterpreters((s) => s.list);
+  const app = list.find((i) => i.source === "app");
+  const others = list.filter((i) => i.source !== "app");
 
   const onChange = (value: string): void => {
     if (value === CUSTOM) useApp.setState({ interpreterOpen: true });
-    else if (value === "") useApp.setState({ interpreter: null });
+    else if (value === REFRESH) void refreshInterpreters();
+    else useApp.setState({ interpreter: value === "" ? null : value });
   };
 
   return (
@@ -20,11 +28,18 @@ export function InterpreterSelect() {
       title={interpreter ?? t("interp.label")}
       className="h-7 max-w-48 shrink-0 truncate rounded-md border border-border bg-background px-1.5 text-[12px]"
       value={interpreter ?? ""}
+      onFocus={() => void ensureInterpreters()}
       onChange={(e) => onChange(e.target.value)}
     >
-      <option value="">{t("interp.app")}</option>
-      {interpreter !== null && <option value={interpreter}>{interpreter}</option>}
+      <option value="">{t("interp.app", { version: app ? `${app.version[0]}.${app.version[1]}` : APP_VERSION })}</option>
+      {others.map((i) => (
+        <option key={i.path} value={i.path}>
+          {`${i.source}: ${i.path} (Python ${i.version.join(".")})`}
+        </option>
+      ))}
+      {interpreter !== null && !others.some((i) => i.path === interpreter) && <option value={interpreter}>{interpreter}</option>}
       <option value={CUSTOM}>{t("interp.custom")}</option>
+      <option value={REFRESH}>{t("interp.refresh")}</option>
     </select>
   );
 }

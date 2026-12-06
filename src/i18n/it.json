@@ -30,7 +30,8 @@
   },
   "interp": {
     "label": "Interprete Python",
-    "app": "Stepscope (Python 3.13)",
+    "app": "Stepscope (Python {{version}})",
+    "refresh": "Aggiorna",
     "custom": "Percorso personalizzato...",
     "title": "Interprete Python personalizzato",
     "path": "Percorso assoluto dell'eseguibile python",

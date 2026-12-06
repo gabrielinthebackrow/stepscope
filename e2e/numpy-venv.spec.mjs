@@ -94,7 +94,7 @@ describe("numpy and pandas from a user venv (criterion 3)", () => {
   });
 
   it("negative control: with the Stepscope environment the run ends with ModuleNotFoundError", async () => {
-    await selector().selectByVisibleText("Stepscope (Python 3.13)");
+    await selector().selectByAttribute("value", "");
     assert.equal(await selector().getValue(), "");
     await $("button=Run").click();
     await waitFor(headerHas("Raised an exception"), "the run did not end with an exception");
