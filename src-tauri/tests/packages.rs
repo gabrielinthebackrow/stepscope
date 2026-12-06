@@ -81,6 +81,27 @@ async fn pip_list_names_pip_in_the_app_environment() {
 }
 
 #[tokio::test]
+async fn pip_never_imports_modules_from_the_launch_folder() {
+    let launch = common::LaunchFolder::new();
+    let h = Harness::new();
+    *h.runner.pip_env.lock().unwrap() = offline_index(h.dir.path());
+
+    // The environment is made, pip lists real packages, and an install that cannot succeed fails.
+    let list = h.runner.pip_list().await.unwrap();
+    assert!(list.iter().any(|p| p.name == "pip"), "{list:?}");
+    assert!(!list.iter().any(|p| p.name == "fake-pip"), "{list:?}");
+    let lines = Arc::new(Mutex::new(vec![]));
+    let result = h
+        .runner
+        .pip_install("not-there", lines_into(&lines))
+        .await
+        .unwrap();
+    let text = lines.lock().unwrap().join("\n");
+    assert_eq!(result.status, PipStatus::Failed, "{text}");
+    assert!(!launch.pip_ran(), "the pip.py of the launch folder ran");
+}
+
+#[tokio::test]
 async fn installs_a_package_and_a_run_imports_it_and_a_missing_one_fails() {
     let h = Harness::new();
     *h.runner.pip_env.lock().unwrap() = offline_index(h.dir.path());
@@ -202,34 +223,39 @@ async fn no_install_while_a_run_is_starting_or_live() {
 }
 
 /// A pip that waits for ever: the index is a socket that accepts and never answers. A
-/// `sitecustomize` on its PYTHONPATH writes the pid of the process to `pid`.
+/// `sitecustomize` in the environment writes the pid of the process to `pid` (pip runs isolated:
+/// it ignores PYTHONPATH, but not the site-packages of its venv).
 struct Hung {
     _listener: std::net::TcpListener,
     pid: std::path::PathBuf,
 }
 
-fn hang_pip(h: &Harness) -> Hung {
+async fn hang_pip(h: &Harness) -> Hung {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/simple", listener.local_addr().unwrap());
-    let site = h.dir.path().join("site");
-    std::fs::create_dir(&site).unwrap();
+    h.runner.ensure_env().await.unwrap();
+    let purelib = Command::new(h.runner.app_python())
+        .args([
+            "-c",
+            "import sysconfig; print(sysconfig.get_paths()['purelib'])",
+        ])
+        .output()
+        .unwrap();
+    let site = String::from_utf8(purelib.stdout).unwrap();
     let pid = h.dir.path().join("pip.pid");
     let code = format!(
         "import os\nopen({:?}, 'w').write(str(os.getpid()))\n",
         pid.to_string_lossy()
     );
-    std::fs::write(site.join("sitecustomize.py"), code).unwrap();
-    *h.runner.pip_env.lock().unwrap() = vec![
-        ("PIP_INDEX_URL".into(), url),
-        ("PYTHONPATH".into(), site.to_string_lossy().into_owned()),
-    ];
+    std::fs::write(Path::new(site.trim()).join("sitecustomize.py"), code).unwrap();
+    *h.runner.pip_env.lock().unwrap() = vec![("PIP_INDEX_URL".into(), url)];
     Hung {
         _listener: listener,
         pid,
     }
 }
 
-/// The pid pip wrote, once it is there (the environment may still be created first).
+/// The pid pip wrote, once it is there.
 async fn pip_pid(hung: &Hung) -> u32 {
     for _ in 0..1200 {
         if let Ok(text) = std::fs::read_to_string(&hung.pid) {
@@ -245,7 +271,7 @@ async fn pip_pid(hung: &Hung) -> u32 {
 #[tokio::test]
 async fn pip_cancel_ends_the_install_and_leaves_no_process() {
     let h = Harness::new();
-    let hung = hang_pip(&h);
+    let hung = hang_pip(&h).await;
     let install = h.runner.pip_install("slow-one", |_| {});
     let cancel = async {
         let pid = pip_pid(&hung).await;
@@ -289,7 +315,7 @@ async fn pip_cancel_while_the_environment_is_prepared_starts_no_pip() {
 #[tokio::test]
 async fn shutdown_ends_the_install_and_leaves_no_process() {
     let h = Harness::new();
-    let hung = hang_pip(&h);
+    let hung = hang_pip(&h).await;
     let install = h.runner.pip_install("slow-one", |_| {});
     let close = async {
         let pid = pip_pid(&hung).await;

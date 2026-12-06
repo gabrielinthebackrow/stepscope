@@ -126,6 +126,7 @@ async fn environment_without_pip_gets_pip_and_keeps_packages() {
     let python = pyenv::ensure(&bundled, dir.path()).await.unwrap();
     let pip = Command::new(&python)
         .args(["-m", "pip", "--version"])
+        .current_dir(dir.path())
         .output()
         .unwrap();
     assert!(
@@ -148,6 +149,35 @@ async fn environment_without_pip_gets_pip_and_keeps_packages() {
         .modified()
         .unwrap();
     assert_eq!(before, after);
+}
+
+#[tokio::test]
+async fn repairing_an_environment_without_pip_ignores_the_launch_folder() {
+    let launch = common::LaunchFolder::new();
+    let dir = tempfile::tempdir().unwrap();
+    let env = dir.path().join("env");
+    let bundled = pyenv::bundled_python(&common::resources());
+    let made = Command::new(&bundled)
+        .args(["-m", "venv", "--without-pip"])
+        .arg(&env)
+        .status()
+        .unwrap();
+    assert!(made.success());
+
+    let python = pyenv::ensure(&bundled, dir.path()).await.unwrap();
+    // Run in the data folder, not in the launch folder that holds the fake pip.py.
+    let pip = Command::new(&python)
+        .args(["-m", "pip", "--version"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        pip.status.success(),
+        "{}",
+        String::from_utf8_lossy(&pip.stderr)
+    );
+    assert!(String::from_utf8_lossy(&pip.stdout).starts_with("pip "));
+    assert!(!launch.pip_ran(), "the pip.py of the launch folder ran");
 }
 
 /// A copy of `resources/python` in `<dir>/<name>/python`: one "mount" of the bundle.

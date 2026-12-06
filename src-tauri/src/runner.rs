@@ -653,7 +653,7 @@ impl Runner {
     /// environment lock is not held while pip runs.
     pub async fn pip_list(&self) -> Res<Vec<packages::PipPackage>> {
         self.ensure_env().await?;
-        packages::pip_list(&self.app_python).await
+        packages::pip_list(&self.app_python, &self.data_dir).await
     }
 
     /// Installs the packages of `spec` into the app environment, streaming the output of pip to
@@ -755,9 +755,10 @@ impl Runner {
         if life.install_cancelled {
             return Ok(None);
         }
-        let mut child = packages::install_command(&self.app_python, items, &extra, &tag)
-            .spawn()
-            .map_err(|e| format!("cannot start pip: {e}"))?;
+        let mut child =
+            packages::install_command(&self.app_python, items, &extra, &tag, &self.data_dir)
+                .spawn()
+                .map_err(|e| format!("cannot start pip: {e}"))?;
         match Tree::new(&child, &tag) {
             Ok(tree) => {
                 let tree = Arc::new(tree);
