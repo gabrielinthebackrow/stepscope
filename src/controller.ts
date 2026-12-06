@@ -5,6 +5,7 @@ import i18n from "@/i18n";
 import { activeTab, isLive, plain, sameText, tabFileId, useApp, type AppState, type RunInfo, type Tab } from "@/store";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { sha256Hex } from "@/lib/sha256";
+import { DEFAULTS, LIMIT_MAX, isInt, splitArgs } from "@/settings/settings";
 import { withInputRequest, withProgress } from "@/runIo";
 import { command, inTauri, isMock, startRun } from "@/trace/client";
 import type { Snapshot } from "@/trace/reconstruct";
@@ -26,8 +27,6 @@ print(fact(5))
 `;
 /** Steps per second at speed 1x. */
 export const BASE_RATE = 5;
-/** Container preview size of the run configuration (PRD F30 default). */
-const PREVIEW = 100;
 
 export function report(e: unknown): void {
   set({ error: e instanceof Error ? e.message : String(e) });
@@ -632,11 +631,12 @@ export async function run(): Promise<void> {
       entry,
       root: inProject ? project.root : dirName(entry),
       single_file: !inProject,
-      args: [],
-      limit: get().limit,
-      preview: PREVIEW,
-      primitives: "inline",
-      show_stdlib: false,
+      args: splitArgs(get().args[entry] ?? ""),
+      // NOTE: the settings dialog keeps the limit valid; this is the defence behind it.
+      limit: isInt(get().limit, 0, LIMIT_MAX) ? get().limit : DEFAULTS.limit,
+      preview: get().preview,
+      primitives: get().primitives,
+      show_stdlib: get().showStdlib,
       exclude: [],
       entry_sha256: entrySha256,
     };

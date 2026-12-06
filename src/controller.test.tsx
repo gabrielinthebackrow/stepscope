@@ -99,6 +99,26 @@ describe("running", () => {
     expect(vi.mocked(startRun).mock.calls[1]?.[0]).toMatchObject({ limit: 0 });
   });
 
+  test("Run sends the saved preview, primitives, show_stdlib and the arguments of the file it runs", async () => {
+    backendFor("recursion");
+    const tab = (id: string, path: string) => ({ id, path, name: path.split("/").pop() ?? path, text: "x = 1", dirty: false, rev: 0, disk: "x = 1" });
+    useApp.setState({ tabs: [tab("t1", "/p/main.py"), tab("t2", "/p/other.py")], activeId: "t1", preview: 5, primitives: "heap", showStdlib: true, args: { "/p/main.py": 'a "b c"' } });
+    vi.mocked(readSourceFile).mockResolvedValue("x = 1");
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ preview: 5, primitives: "heap", show_stdlib: true, args: ["a", "b c"] });
+    useApp.setState({ activeId: "t2" });
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[1]?.[0]).toMatchObject({ preview: 5, primitives: "heap", show_stdlib: true, args: [] });
+  });
+
+  test.each([-1, 1.5, Number.NaN])("a step limit of %s that reaches Run is replaced by 10,000", async (limit) => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x = 1", dirty: false, rev: 0, disk: "x = 1" }], activeId: "t1", limit });
+    vi.mocked(readSourceFile).mockResolvedValue("x = 1");
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ limit: 10_000 });
+  });
+
   test("the run is bound to the text that was verified: its SHA-256 goes with the config", async () => {
     backendFor("recursion");
     const text = "print('caff\u00e8')\n";
