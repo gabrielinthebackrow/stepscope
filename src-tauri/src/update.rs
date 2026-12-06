@@ -32,3 +32,17 @@ pub async fn find_update(updater: &Updater) -> Res<Option<UpdateInfo>> {
         installable: installable(),
     }))
 }
+
+/// Downloads the update `updater` finds, checks its signature against the public key and only then
+/// replaces the executable path the updater was built with (on Linux, the AppImage).
+pub async fn install_update(updater: &Updater) -> Res<()> {
+    let update = updater
+        .check()
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("there is no update to install")?;
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| e.to_string())
+}
