@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { discardTrace, editTab, jumpToLine, moveBreakpoints, reportFor, toggleBreakpoint } from "@/controller";
 import { activeTab, locksEditor, tabFileId, useApp } from "@/store";
+import { onThemeChange } from "@/theme";
 import { command } from "@/trace/client";
 import type { ExceptionSummary } from "@/trace/types";
 import { cn } from "@/lib/utils";
@@ -85,13 +86,10 @@ export function EditorPane() {
   // A pending launch owns its entry tab: an edit now would not be the text that the run attaches with.
   const readOnly = locksEditor(run) || (starting !== null && starting === tab?.id) || tab?.trace !== undefined;
 
-  // Follow the system theme.
+  // Follow the chosen theme and the system theme.
   useEffect(() => {
     if (!m) return;
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const on = (): void => applyMonacoTheme(m.monaco);
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
+    return onThemeChange(() => applyMonacoTheme(m.monaco));
   }, [m]);
 
   // Current and previous line (F23).

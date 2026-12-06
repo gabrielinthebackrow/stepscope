@@ -1,5 +1,6 @@
 import type * as Monaco from "monaco-editor";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { applyTheme } from "@/theme";
 import { applyMonacoTheme } from "./theme";
 
 const TOKENS = ["--surface", "--foreground", "--muted", "--accent-soft", "--accent", "--border", "--danger"];
@@ -26,6 +27,8 @@ afterEach(() => {
   HTMLCanvasElement.prototype.getContext = realGetContext;
   TOKENS.forEach((t) => document.documentElement.style.removeProperty(t));
   vi.unstubAllGlobals();
+  document.documentElement.removeAttribute("data-theme");
+  document.documentElement.style.removeProperty("color-scheme");
 });
 
 function apply(dark: boolean): { name: string; def: Monaco.editor.IStandaloneThemeData; selected: string[] } {
@@ -74,4 +77,13 @@ test("the editor colours are read from the CSS tokens", () => {
 test("changing a token changes the theme", () => {
   document.documentElement.style.setProperty("--surface", "zzzz");
   expect(apply(true).def.colors["editor.background"]).toBe(hex("zzzz"));
+});
+
+test("a chosen theme wins over the system: dark on a light system, light on a dark system", () => {
+  applyTheme("dark");
+  expect(apply(false).selected).toEqual(["stepscope-dark"]);
+  applyTheme("light");
+  expect(apply(true).selected).toEqual(["stepscope-light"]);
+  applyTheme("system");
+  expect(apply(true).selected).toEqual(["stepscope-dark"]);
 });

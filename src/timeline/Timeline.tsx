@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { breakpointLines, first, goTo, last, reportFor, setSpeed, stepBy, stepOut, stepOver, togglePlay } from "@/controller";
 import { useApp } from "@/store";
+import { onThemeChange } from "@/theme";
 import { command } from "@/trace/client";
 import type { SourceLine } from "@/trace/types";
 import { draw, HEIGHT, readColors, stepAt } from "./draw";
@@ -90,10 +91,7 @@ export function Timeline() {
   }, []);
 
   useEffect(() => {
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const on = (): void => setScheme((n) => n + 1);
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
+    return onThemeChange(() => setScheme((n) => n + 1));
   }, []);
 
   const [refresher] = useState(timelineRefresher);

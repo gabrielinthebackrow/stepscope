@@ -1,5 +1,6 @@
 // Monaco themes derived from the CSS tokens (TDD 6.3).
 import type * as Monaco from "monaco-editor";
+import { isDark } from "@/theme";
 
 /** Any CSS color (oklch included) to #rrggbbaa, through a canvas. */
 function toHex(css: string): string {
@@ -14,7 +15,7 @@ function toHex(css: string): string {
 
 /** Defines and selects the theme that matches the current color scheme. */
 export function applyMonacoTheme(monaco: typeof Monaco): void {
-  const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+  const dark = isDark();
   const s = getComputedStyle(document.documentElement);
   const c = (name: string): string => toHex(s.getPropertyValue(name).trim());
   const name = dark ? "stepscope-dark" : "stepscope-light";
