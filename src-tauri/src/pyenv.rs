@@ -4,9 +4,24 @@
 //! neither inside it nor based on it.
 use std::path::{Path, PathBuf};
 
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use tokio::process::Command;
+use tokio::sync::watch;
 
 use crate::trace::Res;
+use crate::tree::{Tree, TAG_VAR};
+
+/// Set to true when the app closes: `ensure_until` then refuses to start and ends its processes.
+pub type Stop = watch::Receiver<bool>;
+
+const CLOSING: &str = "the app is closing";
+
+/// Resolves once `stop` is set.
+async fn stopped(mut stop: Stop) {
+    let _ = stop.wait_for(|stopped| *stopped).await;
+}
 
 /// Python of the bundled distribution inside the resource folder `resources/python`. On Unix it
 /// is the real file `python3.13`: fetch-python.mjs drops the aliases (python, python3), because
@@ -81,29 +96,47 @@ const READY: &str = ".stepscope-ready";
 
 /// A Python command with the app's clean environment (no console window on Windows). It runs
 /// isolated (`-I`) in `cwd`, the app data folder, so it never imports a module of the folder the
-/// app was launched from (a `pip.py` there would replace pip).
-fn python_command(python: &Path, args: &[&str], cwd: &Path) -> Command {
+/// app was launched from (a `pip.py` there would replace pip). It has a process group of its
+/// own and carries `tag`, so a `Tree` reaches everything it starts (`ensurepip` is a child).
+fn python_command(python: &Path, args: &[&str], cwd: &Path, tag: &str) -> Command {
     let mut cmd = Command::new(python);
     clean_python_env(&mut cmd);
-    cmd.arg("-I").args(args).current_dir(cwd);
+    cmd.arg("-I").args(args).current_dir(cwd).env(TAG_VAR, tag);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    cmd.process_group(0);
+    // CREATE_NO_WINDOW | CREATE_SUSPENDED: `Tree::new` puts the process in its job first.
     #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    cmd.creation_flags(0x0800_0000 | 0x0000_0004);
     cmd
 }
+
+/// Unique among the processes of the app, like the tag of a run.
+static NEXT_TAG: AtomicU64 = AtomicU64::new(1);
 
 /// Runs `python args`; an error carries `what` and the stderr of the process when it fails.
 /// Starting an interpreter that was just copied can fail with "text file busy": another thread
 /// forked while the copy held the file open for writing, and the child keeps that descriptor
 /// until it runs its own program. It goes away in milliseconds, so the start is tried again.
+/// When `stop` is set the process tree is killed and reaped before this returns, so the caller
+/// still holds `env.lock` while no process of it is left.
 async fn run_checked(
     python: &Path,
     args: &[&str],
     cwd: &Path,
     what: &str,
+    stop: &Stop,
 ) -> Res<std::process::Output> {
+    let tag = format!(
+        "bootstrap-{}-{}",
+        std::process::id(),
+        NEXT_TAG.fetch_add(1, Ordering::Relaxed)
+    );
     let mut busy = 0;
-    let out = loop {
-        match python_command(python, args, cwd).output().await {
+    let mut child = loop {
+        match python_command(python, args, cwd, &tag).spawn() {
             Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && busy < 100 => {
                 busy += 1;
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -111,6 +144,30 @@ async fn run_checked(
             other => break other.map_err(|e| format!("cannot {what}: {e}"))?,
         }
     };
+    let tree = match Tree::new(&child, &tag) {
+        Ok(tree) => tree,
+        // Not contained: it must not run, nor be left unreaped.
+        Err(e) => {
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+            return Err(format!("cannot {what}: {e}"));
+        }
+    };
+    let waited = child.wait_with_output();
+    tokio::pin!(waited);
+    let mut closing = false;
+    let out = tokio::select! {
+        out = &mut waited => out,
+        () = stopped(stop.clone()) => {
+            closing = true;
+            tree.kill();
+            waited.await
+        }
+    };
+    let out = out.map_err(|e| format!("cannot {what}: {e}"))?;
+    if closing {
+        return Err(CLOSING.into());
+    }
     if out.status.success() {
         return Ok(out);
     }
@@ -172,9 +229,9 @@ fn copy_bundle(src: &Path, dst: &Path) -> std::io::Result<()> {
 
 /// The folder `<data>/runtime/<version>` that holds the stable copy of the bundled Python. The
 /// version comes from the bundled Python itself.
-async fn runtime_dir(bundled: &Path, data: &Path) -> Res<PathBuf> {
+async fn runtime_dir(bundled: &Path, data: &Path, stop: &Stop) -> Res<PathBuf> {
     let version = ["-c", "import sys; print('%d.%d.%d' % sys.version_info[:3])"];
-    let out = run_checked(bundled, &version, data, "probe the bundled Python").await?;
+    let out = run_checked(bundled, &version, data, "probe the bundled Python", stop).await?;
     let version = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     if version.is_empty() {
         return Err("the bundled Python printed no version".into());
@@ -220,9 +277,21 @@ async fn lock_env(data: &Path) -> Res<std::fs::File> {
 /// app instances that start cold do not race; readiness is checked again once the lock is taken.
 /// The lock is not held after `ensure` returns, so runs and installs do not hold it.
 pub async fn ensure(bundled: &Path, data: &Path) -> Res<PathBuf> {
+    // The sender stays alive here, so the receiver never reports a stop.
+    let (_never, stop) = watch::channel(false);
+    ensure_until(bundled, data, stop).await
+}
+
+/// `ensure`, which does nothing once `stop` is set and ends its processes (venv, ensurepip,
+/// pip) when it is set meanwhile. The app sets it at shutdown: the processes are gone before
+/// `env.lock` is released, so the next app instance does not work on the env beside them.
+pub async fn ensure_until(bundled: &Path, data: &Path, stop: Stop) -> Res<PathBuf> {
+    if *stop.borrow() {
+        return Err(CLOSING.into());
+    }
     // The folder every Python of the app runs in; a first launch has not made it yet.
     std::fs::create_dir_all(data).map_err(|e| format!("cannot create {}: {e}", data.display()))?;
-    let runtime = runtime_dir(bundled, data).await?;
+    let runtime = runtime_dir(bundled, data, &stop).await?;
     let stable = bundled_python(&runtime);
     let env = env_dir(data);
     let env = env.as_path();
@@ -232,7 +301,11 @@ pub async fn ensure(bundled: &Path, data: &Path) -> Res<PathBuf> {
     if ready() {
         return Ok(python);
     }
-    let _lock = lock_env(data).await?;
+    // Another instance may hold the lock for a long time: closing does not wait for it.
+    let _lock = tokio::select! {
+        lock = lock_env(data) => lock?,
+        () = stopped(stop.clone()) => return Err(CLOSING.into()),
+    };
     if ready() {
         return Ok(python);
     }
@@ -259,13 +332,16 @@ pub async fn ensure(bundled: &Path, data: &Path) -> Res<PathBuf> {
         }
         let env_arg = env.to_string_lossy();
         args.push(&env_arg);
-        run_checked(&stable, &args, data, "create the app environment").await?;
+        run_checked(&stable, &args, data, "create the app environment", &stop).await?;
     }
     let pip = ["-m", "pip", "--version"];
-    if run_checked(&python, &pip, data, "run pip").await.is_err() {
+    if run_checked(&python, &pip, data, "run pip", &stop)
+        .await
+        .is_err()
+    {
         let ensurepip = ["-m", "ensurepip", "--upgrade", "--default-pip"];
-        run_checked(&python, &ensurepip, data, "install pip").await?;
-        run_checked(&python, &pip, data, "run pip").await?;
+        run_checked(&python, &ensurepip, data, "install pip", &stop).await?;
+        run_checked(&python, &pip, data, "run pip", &stop).await?;
     }
     std::fs::write(&marker, "").map_err(|e| format!("cannot write {}: {e}", marker.display()))?;
     Ok(python)

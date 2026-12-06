@@ -595,6 +595,8 @@ pub struct Runner {
     app_python: PathBuf,
     /// Serializes the creation of the app environment (startup task and `start`).
     env_lock: tokio::sync::Mutex<()>,
+    /// Set by `shutdown`: stops the preparation of the environment and the processes of it.
+    closing: watch::Sender<bool>,
     next_id: AtomicU64,
     life: Mutex<Lifecycle>,
     /// Serializes `start`, so two calls cannot leave two live runs.
@@ -622,6 +624,7 @@ impl Runner {
             app_python: pyenv::venv_python(&pyenv::env_dir(&data_dir)),
             data_dir,
             env_lock: tokio::sync::Mutex::new(()),
+            closing: watch::channel(false).0,
             next_id: AtomicU64::new(1),
             life: Mutex::new(Lifecycle {
                 shutdown: false,
@@ -660,7 +663,12 @@ impl Runner {
     /// does not wait for it.
     pub async fn ensure_env(&self) -> Res<()> {
         let _guard = self.env_lock.lock().await;
-        pyenv::ensure(&self.bundled_python, &self.data_dir).await?;
+        pyenv::ensure_until(
+            &self.bundled_python,
+            &self.data_dir,
+            self.closing.subscribe(),
+        )
+        .await?;
         Ok(())
     }
 
@@ -813,13 +821,17 @@ impl Runner {
     }
 
     /// App close: kill the run and delete the trace folder of this process. No start succeeds
-    /// afterwards.
+    /// afterwards. A running preparation of the environment is stopped and its processes are
+    /// gone when this returns, so `env.lock` is released only after them.
     pub async fn shutdown(&self) {
         let (run, install) = {
             let mut life = self.life.lock().unwrap();
             life.shutdown = true;
             (life.current.take(), life.install.clone())
         };
+        self.closing.send_replace(true);
+        // `ensure_env` holds this while it works; a new one finds `closing` set.
+        drop(self.env_lock.lock().await);
         if let Some(install) = install {
             install.kill();
         }
