@@ -159,3 +159,37 @@ async fn a_failing_or_odd_interpreter_is_coded_unusable_with_the_reason() {
     assert_eq!(err["code"], "interpreter_unusable");
     assert_eq!(err["params"]["detail"], "unexpected output: \"hello\"");
 }
+
+#[tokio::test]
+async fn a_relative_path_entry_is_searched_from_the_launch_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = dir.path().join("env");
+    venv(&env);
+
+    // The same folder written relative to the launch folder, without changing it: `../..` up to
+    // the root of the file system, then down to the venv.
+    let launch = std::env::current_dir().unwrap();
+    let up = launch.components().count() - 1;
+    let relative: PathBuf = std::iter::repeat_n("..", up)
+        .collect::<PathBuf>()
+        .join(env.strip_prefix("/").unwrap())
+        .join("bin");
+    assert!(relative.is_relative());
+
+    let found = Discovery {
+        path_var: relative.clone().into(),
+        root: None,
+        conda: dir.path().join("no-conda").into(),
+        py: None,
+    };
+    let app_python = pyenv::venv_python(&dir.path().join("data").join("env"));
+    let list = discover(&app_python, &common::python(), &found).await;
+    let on_path: Vec<&str> = list
+        .iter()
+        .filter(|i| i.source == Source::Path)
+        .map(|i| i.path.as_str())
+        .collect();
+    let expected = launch.join(&relative).join("python3");
+    assert_eq!(on_path, [expected.to_str().unwrap()]);
+    assert!(expected.is_absolute() && expected.to_str().unwrap().contains(".."));
+}

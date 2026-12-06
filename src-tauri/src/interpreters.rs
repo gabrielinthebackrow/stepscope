@@ -195,7 +195,8 @@ fn conda_python(prefix: &Path) -> PathBuf {
     }
 }
 
-/// `python3` and `python` in the folders of PATH, except the ones inside the AppImage.
+/// `python3` and `python` in the folders of PATH (a relative one is read from the launch folder),
+/// except the ones inside the AppImage.
 fn path_candidates(path_var: &OsStr) -> Vec<PathBuf> {
     let appdir = std::env::var_os("APPDIR");
     let names = if cfg!(windows) {
@@ -203,8 +204,14 @@ fn path_candidates(path_var: &OsStr) -> Vec<PathBuf> {
     } else {
         ["python3", "python"]
     };
+    // A relative entry is read from the launch folder; the path is joined, never canonicalized.
+    let launch = std::env::current_dir().ok();
     let dirs = std::env::split_paths(path_var)
-        .filter(|d| d.is_absolute() && !appdir.as_ref().is_some_and(|a| d.starts_with(a)));
+        .filter_map(|d| match &launch {
+            Some(launch) if d.is_relative() => Some(launch.join(d)),
+            _ => d.is_absolute().then_some(d),
+        })
+        .filter(|d| !appdir.as_ref().is_some_and(|a| d.starts_with(a)));
     dirs.flat_map(|d| names.map(|n| d.join(n)))
         .filter(|p| p.is_file())
         .collect()
