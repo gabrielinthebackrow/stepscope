@@ -34,3 +34,10 @@ HTMLCanvasElement.prototype.getContext = (() =>
 
 // jsdom does not scroll.
 Element.prototype.scrollIntoView = vi.fn();
+
+// jsdom has no ResizeObserver: a test that needs one replaces it (vi.stubGlobal).
+globalThis.ResizeObserver ??= class {
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+};

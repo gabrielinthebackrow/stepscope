@@ -636,7 +636,7 @@ describe("input field (F9, F36)", () => {
     await waiting("Name? ");
     const label = screen.getByText("Name?");
     expect(label).toBeVisible();
-    expect(label.tagName).toBe("LABEL");
+    expect(label.closest("label")).not.toBeNull();
     expect(screen.getByLabelText("Name?")).toBe(field());
     expect(field()).toHaveAccessibleName("Name?");
     expect(label.compareDocumentPosition(field()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
