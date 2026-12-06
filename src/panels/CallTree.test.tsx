@@ -6,7 +6,8 @@ import { command } from "@/trace/client";
 import type { CallRow } from "@/trace/types";
 import { goTo } from "@/controller";
 import { resetApp, startFixtureRun, type Backend } from "@/test-support";
-import { CallTree } from "./CallTree";
+import { CALLS_PAGE, useCalls } from "./calls";
+import { CallTree, flatten } from "./CallTree";
 
 beforeEach(() => resetApp());
 
@@ -223,6 +224,51 @@ describe("call tree (N2)", () => {
     await waitFor(() => expect(tree().textContent).toContain("child49999"));
     expect(items().length).toBeLessThan(100);
     expect(items().find((r) => r.textContent?.includes("child0"))).toBeUndefined();
+  });
+
+  test("500,000 children: the pages not loaded are ranges, and End then Enter reaches the exact last call (T17)", async () => {
+    const total = 500_000;
+    // jsdom has no layout: the content is the root and its children, and Element.scrollTo, which the virtualizer uses, does not exist
+    const height = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight");
+    Object.defineProperty(Element.prototype, "scrollHeight", { configurable: true, get: (): number => (total + 1) * 24 });
+    onTestFinished(() => {
+      if (height) Object.defineProperty(Element.prototype, "scrollHeight", height);
+    });
+    Object.defineProperty(Element.prototype, "scrollTo", {
+      configurable: true,
+      value(this: Element, o: ScrollToOptions): void {
+        this.scrollTop = o.top ?? 0;
+        this.dispatchEvent(new Event("scroll"));
+      },
+    });
+    onTestFinished(() => void Reflect.deleteProperty(Element.prototype, "scrollTo"));
+    const b = await startFixtureRun("recursion");
+    const real = vi.mocked(command).getMockImplementation() as (cmd: string, args: unknown) => Promise<unknown>;
+    vi.mocked(command).mockImplementation((async (cmd: string, args: { parent: number; offset: number; limit: number }) => {
+      if (cmd !== "get_calls" || args.parent !== 1) return real(cmd, args);
+      b.log.push({ cmd, args });
+      const n = Math.max(0, Math.min(args.limit, total - args.offset));
+      const calls: CallRow[] = Array.from({ length: n }, (_, i) => ({
+        id: 1000 + args.offset + i, parent: 1, func: `child${args.offset + i}`, file_id: 0, line: 1, start_step: args.offset + i === total - 1 ? 9 : 1, end_step: 10, ret: "None", child_count: 0,
+      }));
+      return { calls, total };
+    }) as never);
+    useApp.setState({ bottomTab: "callTree" });
+    render(<CallTree />);
+    await waitFor(() => expect(tree().textContent).toContain("child0"));
+    // The JS entries of the children: the rows of the loaded pages, and one range for the rest
+    const childEntries = (): number => flatten(useCalls.getState().parents).items.filter((it) => it.parent === 1).length;
+    expect(childEntries()).toBe(CALLS_PAGE + 1);
+    expect(flatten(useCalls.getState().parents).count).toBe(1 + total);
+    act(() => tree().focus());
+
+    fireEvent.keyDown(tree(), { key: "End" });
+    await waitFor(() => expect(tree().textContent).toContain(`child${total - 1}`));
+    expect(childEntries()).toBe(2 * CALLS_PAGE + 1);
+    expect(b.log.filter((l) => l.cmd === "get_calls" && l.args.parent === 1).map((l) => l.args.offset)).toEqual([0, total - CALLS_PAGE]);
+    expect(tree().getAttribute("aria-activedescendant")).toBe(rowOf(`child${total - 1}`).id);
+    fireEvent.keyDown(tree(), { key: "Enter" });
+    await waitFor(() => expect(cur()).toBe(9));
   });
 
   test("the keyboard focus on a row that is still loading stays on it when its page arrives (S10)", async () => {
