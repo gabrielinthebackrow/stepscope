@@ -1500,6 +1500,37 @@ describe("the traced source of a file that has no tab (F3, M4)", () => {
     expect(useApp.getState().breakpoints[id]).toBeUndefined();
   });
 
+  test("opening the real file closes its trace tab when the text is the same, and keeps both when it differs (H12)", async () => {
+    await started();
+    await act(() => ctl.goTo(7)); // util.py: a trace tab opens
+    const traceId = useApp.getState().activeId;
+    ctl.toggleBreakpoint(traceId, 3);
+    vi.mocked(readSourceFile).mockResolvedValue(UTIL + "# edited\n");
+    await ctl.openPath("/project/util.py"); // another text: both tabs stay
+    expect(useApp.getState().tabs.filter((t) => t.name.startsWith("util.py"))).toHaveLength(2);
+    expect(ctl.breakpointLines()).toEqual([{ file_id: 1, line: 3 }]);
+    const real = useApp.getState().tabs.find((t) => t.path === "/project/util.py");
+    ctl.closeTab(real?.id ?? "");
+    vi.mocked(readSourceFile).mockResolvedValue(UTIL);
+    await ctl.openPath("/project/util.py"); // the traced text: the trace tab goes, its breakpoint moves
+    const utils = useApp.getState().tabs.filter((t) => t.name.startsWith("util.py"));
+    expect(utils).toHaveLength(1);
+    expect(utils[0]?.path).toBe("/project/util.py");
+    expect(utils[0]?.trace).toBeUndefined();
+    expect(useApp.getState().activeId).toBe(utils[0]?.id);
+    expect(useApp.getState().breakpoints[traceId]).toBeUndefined();
+    expect(ctl.breakpointLines()).toEqual([{ file_id: 1, line: 3 }]);
+  });
+
+  test("editing a tab of the file back to the traced text closes its trace tab (H12)", async () => {
+    await started([{ id: "t2", path: "/project/util.py", name: "util.py", text: UTIL + "# edited\n", dirty: true, rev: 0, disk: UTIL }]);
+    await act(() => ctl.goTo(7));
+    expect(traceTabs()).toHaveLength(1);
+    ctl.editTab("t2", UTIL);
+    expect(traceTabs()).toHaveLength(0);
+    expect(useApp.getState().activeId).toBe("t2");
+  });
+
   test("the breakpoints of a trace tab that was closed go with the trace", async () => {
     await started();
     await act(() => ctl.goTo(7));

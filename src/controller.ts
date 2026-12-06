@@ -97,6 +97,25 @@ export function requestClose(id: string): void {
 /** A trace tab is read-only: what the editor reports for it (Monaco drops a BOM) is not an edit. */
 export function editTab(id: string, text: string): void {
   set((s) => ({ tabs: s.tabs.map((t) => (t.id === id && !t.trace && t.text !== text ? { ...t, text, dirty: true, rev: t.rev + 1 } : t)) }));
+  closeTraceTwin(id);
+}
+
+/** A tab of a file with the text that was traced is the tab of that file: its trace tab closes and the breakpoints move to it (same lines). */
+function closeTraceTwin(id: string): void {
+  const { tabs, run } = get();
+  const tab = tabs.find((t) => t.id === id);
+  const fileId = tab?.trace ? undefined : tabFileId(run, tab);
+  const twin = tabs.find((t) => t.trace && t.trace.file_id === fileId);
+  if (!tab || !twin) return;
+  set((s) => {
+    const { [twin.id]: moved = [], ...breakpoints } = s.breakpoints;
+    const lines = [...new Set([...(breakpoints[id] ?? []), ...moved])].sort((a, b) => a - b);
+    return {
+      tabs: s.tabs.filter((t) => t.id !== twin.id),
+      activeId: s.activeId === twin.id ? id : s.activeId,
+      breakpoints: lines.length > 0 ? { ...breakpoints, [id]: lines } : breakpoints,
+    };
+  });
 }
 
 /** The tabs without the trace tabs, and the active one moved to the entry tab if it was a trace tab: for the moment the trace goes. */
@@ -129,6 +148,7 @@ async function load(path: string, live: () => boolean = () => true): Promise<voi
   if (raced) return activateTab(raced.id);
   const tab: Tab = { id: newId(), path, name: baseName(path), text, dirty: false, rev: 0, disk: text };
   set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
+  closeTraceTwin(tab.id);
   remember(path);
 }
 
@@ -327,6 +347,7 @@ export async function reloadTab(id: string): Promise<void> {
     // The trace, or the launch still starting it, belongs to the text that was run: the new text does not match it (F6).
     dropLaunchOf(id);
     set((s) => ({ conflict: null, tabs: s.tabs.map((t) => (t.id === id ? { ...t, text, disk: text, dirty: false, rev: t.rev + 1 } : t)) }));
+    closeTraceTwin(id);
   } catch (e) {
     if (gen === reloadGen) report(e);
   }
