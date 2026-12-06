@@ -369,7 +369,7 @@ Le frecce controllano la timeline solo quando il focus non e' nell'editor.
   - cargo test, vitest;
   - e2e su Linux e Windows.
 - **Release** (`release.yml`, sui tag `v*`):
-  - `tauri-action` su ubuntu-22.04, windows-latest e macos-latest; su macos-latest si costruiscono sia aarch64 sia x86_64 con `--target`;
+  - `tauri-action` (versione fissata) su quattro gambe con etichette esplicite, mai `-latest`: `windows-2025`, `macos-15` (aarch64, `--target aarch64-apple-darwin`), `macos-15-intel` (x86_64, costruito e avviato su Intel) e Linux in un container `ubuntu:22.04` su un host `ubuntu-24.04` (glibc 2.35 come minimo; il runner 22.04 viene ritirato in aprile 2027). Il job `version` controlla che il tag corrisponda alla versione dell'app (`scripts/check-version.mjs`); un push su `release-dry-run/**` e' una prova a vuoto che crea una bozza `dry-run-<id>` da cancellare;
   - per ogni target, `fetch-python.mjs` scarica l'archivio Python corrispondente;
   - dopo ogni `tauri build`, `scripts/check-bundle.mjs` apre ogni installer e fallisce se i file del tracer (`run.py` e `stepscope_tracer/*.py`) non hanno gli stessi nomi e lo stesso SHA-256 di `tracer/` (un installer costruito prima di una modifica del tracer non passa);
   - la release viene creata come bozza, con `latest.json` per l'updater.

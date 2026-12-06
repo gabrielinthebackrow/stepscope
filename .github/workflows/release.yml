@@ -1,0 +1,72 @@
+# Release (TDD 7). A `v*` tag builds the installers into a draft release; you publish the draft by hand.
+# A push to release-dry-run/** is a dry run: same build, into a throwaway draft named dry-run-<run id>.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+    branches: ["release-dry-run/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The tag must match the app version. Skipped on a dry run and on a dispatch from a branch.
+  version:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: node scripts/check-version.mjs "$GITHUB_REF_NAME"
+
+  windows:
+    needs: version
+    # The version job is skipped (not failed) when there is no tag.
+    if: ${{ !cancelled() && needs.version.result != 'failure' }}
+    runs-on: windows-2025
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: node scripts/fetch-python.mjs
+      - name: Release tag and notes
+        id: release
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag="$GITHUB_REF_NAME"
+            notes=$(node scripts/release-notes.mjs "${tag#v}")
+          else
+            tag="dry-run-$GITHUB_RUN_ID"
+            notes="Dry run of release.yml: delete this draft."
+          fi
+          {
+            echo "tag=$tag"
+            echo "notes<<RELEASE_NOTES_EOF"
+            echo "$notes"
+            echo "RELEASE_NOTES_EOF"
+          } >> "$GITHUB_OUTPUT"
+      - uses: tauri-apps/tauri-action@action-v1.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ steps.release.outputs.tag }}
+          releaseName: Stepscope ${{ steps.release.outputs.tag }}
+          releaseBody: ${{ steps.release.outputs.notes }}
+          releaseDraft: true
+          # TDD 7: NSIS only on Windows (tauri.conf.json has `targets: all`, which also builds an MSI).
+          args: --bundles nsis
+      - run: node scripts/check-bundle.mjs src-tauri/target/release/bundle --expect nsis

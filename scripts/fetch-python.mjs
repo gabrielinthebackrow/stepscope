@@ -112,9 +112,9 @@ async function main() {
     console.log(`downloading ${asset}`);
     const data = Buffer.from(await (await get(`${prefix}/${encodeURIComponent(asset)}`)).arrayBuffer());
     verifyChecksum(data, sha, asset);
-    const archive = join(tmp, "python.tar.gz");
-    writeFileSync(archive, data);
-    execFileSync("tar", ["-xzf", archive, "-C", tmp]);
+    writeFileSync(join(tmp, "python.tar.gz"), data);
+    // Relative names: GNU tar (Git Bash on Windows) reads "D:\..." as host:file.
+    execFileSync("tar", ["-xzf", "python.tar.gz"], { cwd: tmp });
     rmSync(OUT, { recursive: true, force: true });
     renameSync(join(tmp, "python"), OUT);
     dropBigAliases(OUT);
