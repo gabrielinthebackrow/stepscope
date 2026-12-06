@@ -20,7 +20,7 @@ const PROGRAM = [
 const waitFor = (condition, timeoutMsg) => browser.waitUntil(condition, { timeout: 60_000, interval: 100, timeoutMsg });
 const headerHas = (text) => async () => (await $("header").getText()).includes(text);
 const selector = () => $('select[aria-label="Python interpreter"]');
-/** The cards of the visualization: label, chips, numeric cells and column heads (name and dtype) of each. */
+/** The cards of the visualization: label, chips, grid rows (one text per row) and column heads (name and dtype) of each. */
 const cards = () =>
   browser.execute(() =>
     [...document.querySelectorAll(".viz-box")].map((box) => ({
@@ -88,7 +88,7 @@ describe("numpy and pandas from a user venv (criterion 3)", () => {
     const array = all.find((c) => c.label === "ndarray");
     assert.ok(array, `an ndarray card is shown (${JSON.stringify(all)})`);
     assert.deepEqual(array.chips, ["(2, 3)", "int64"]);
-    assert.deepEqual(array.nums, ["0", "1", "2", "3", "4", "5"]);
+    assert.deepEqual(array.nums, ["0  1  2", "3  4  5"]);
     const frame = all.find((c) => c.label === "dataframe");
     assert.deepEqual(frame.heads.slice(1), [["x", "int64"], ["y", "float64"]]);
   });
