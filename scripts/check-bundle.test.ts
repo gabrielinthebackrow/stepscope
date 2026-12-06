@@ -103,6 +103,29 @@ if [ "$1" = "-c" ]; then echo "(3, 13)"; else echo '{"t":"done","status":"ok"}';
     );
   });
 
+  describe("the macOS update archive", () => {
+    function macosBundle(): string {
+      const bundle = join(tmp, "bundle");
+      put(bundle, { "macos/Stepscope.app.tar.gz": "archive", "macos/Stepscope.app.tar.gz.sig": "sig" });
+      return bundle;
+    }
+
+    test("Stepscope.app.tar.gz and its .sig alone are not installers", async () => {
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      await expect(main(macosBundle(), join(tmp, "repo"))).rejects.toThrow("no installer found");
+    });
+
+    test("next to a deb with its .sig, only the deb is checked", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      const bundle = macosBundle();
+      put(bundle, { "deb/x.deb": "not a deb", "deb/x.deb.sig": "sig" });
+      expect(await main(bundle, join(tmp, "repo"))).toBe(true);
+      const lines = log.mock.calls.map(([line]) => String(line));
+      expect(lines.some((l) => l.includes("x.deb"))).toBe(true);
+      expect(lines.filter((l) => l.includes("Stepscope.app.tar.gz") || l.includes(".sig"))).toEqual([]);
+    });
+  });
+
   // The fakes hang on purpose: POSIX shell scripts only.
   describe.skipIf(process.platform === "win32")("a subprocess that never ends", () => {
     const fast = { extract: 400, run: 400, mount: 400 };

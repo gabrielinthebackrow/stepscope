@@ -163,7 +163,10 @@ async function checkReadOnlyMount(file, timeouts) {
 /** Checks every installer under `bundle`. Resolves to true when any check failed. `timeouts` overrides TIMEOUTS_MS. */
 export async function main(bundle, repoDir, timeouts = {}) {
   const limits = { ...TIMEOUTS_MS, ...timeouts };
-  const installers = files(bundle).filter((f) => Object.keys(BUDGET_MIB).some((ext) => f.endsWith(ext)));
+  // Stepscope.app.tar.gz is the macOS updater archive (the dmg is the installer): it holds no bundled Python layout to check.
+  const installers = files(bundle).filter(
+    (f) => !f.endsWith(".app.tar.gz") && Object.keys(BUDGET_MIB).some((ext) => f.endsWith(ext)),
+  );
   if (installers.length === 0) throw new Error(`no installer found under ${bundle}`);
   let failed = false;
   for (const file of installers) {
