@@ -513,6 +513,13 @@ async fn delete_with_retry(path: &Path, delete: impl Fn(&Path) -> std::io::Resul
 }
 
 /// The shutdown flag and the current run change together, under one lock.
+/// What `Runner::busy` found going on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Busy {
+    Run,
+    Install,
+}
+
 struct Lifecycle {
     shutdown: bool,
     current: Option<(u64, Arc<Run>)>,
@@ -813,6 +820,19 @@ impl Runner {
     pub fn cancel_start(&self) {
         let mut life = self.life.lock().unwrap();
         life.cancelled = life.issued;
+    }
+
+    /// What keeps an update from being installed now: a pip installation, or a run that is
+    /// starting or live (one thing at a time).
+    pub fn busy(&self) -> Option<Busy> {
+        let life = self.life.lock().unwrap();
+        if life.installing {
+            Some(Busy::Install)
+        } else if life.starting > 0 || life.current.as_ref().is_some_and(|(_, run)| run.is_live()) {
+            Some(Busy::Run)
+        } else {
+            None
+        }
     }
 
     fn closing_error() -> String {

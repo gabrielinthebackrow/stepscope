@@ -5,6 +5,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_updater::{Updater, UpdaterExt};
 
+use crate::runner::{Busy, Runner};
 use crate::trace::Res;
 
 /// A newer version found in the manifest. `installable` is false for deb and rpm installs, which
@@ -67,16 +68,52 @@ pub async fn find_update(updater: &Updater) -> Res<Option<UpdateInfo>> {
     }))
 }
 
-/// Downloads the update `updater` finds, checks its signature against the public key and only then
-/// replaces the executable path the updater was built with (on Linux, the AppImage).
-pub async fn install_update(updater: &Updater) -> Res<()> {
+/// A rejection as coded text, `{"code":..,"params":{..},"message":..}`.
+//NOTE: written inline here until the shared helper of EC1 lands; the format is the same.
+fn coded(code: &str, params: serde_json::Value, message: &str) -> String {
+    serde_json::json!({"code": code, "params": params, "message": message}).to_string()
+}
+
+/// The coded rejection of an update that failed to download, verify or install.
+pub fn update_failed(detail: &str) -> String {
+    coded(
+        "update_failed",
+        serde_json::json!({"detail": detail}),
+        &format!("the update failed: {detail}"),
+    )
+}
+
+/// Installs the update `updater` finds, unless a run or a pip installation is going on (one thing
+/// at a time): that rejects with `run_active` or `install_running` before anything is downloaded.
+/// The package is downloaded, checked against the public key and only then replaces the executable
+/// path the updater was built with (on Linux, the AppImage); a failure rejects with `update_failed`.
+//NOTE: a run started after the check and during the download is not prevented here; UP5 ends
+// any run before the restart.
+pub async fn install_update(runner: &Runner, updater: &Updater) -> Res<()> {
+    match runner.busy() {
+        Some(Busy::Run) => {
+            return Err(coded(
+                "run_active",
+                serde_json::json!({}),
+                "a run is active: stop it before installing the update",
+            ))
+        }
+        Some(Busy::Install) => {
+            return Err(coded(
+                "install_running",
+                serde_json::json!({}),
+                "a package installation is running: wait for it before installing the update",
+            ))
+        }
+        None => {}
+    }
     let update = updater
         .check()
         .await
-        .map_err(|e| e.to_string())?
-        .ok_or("there is no update to install")?;
+        .map_err(|e| update_failed(&e.to_string()))?
+        .ok_or_else(|| update_failed("there is no update to install"))?;
     update
         .download_and_install(|_, _| {}, || {})
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| update_failed(&e.to_string()))
 }

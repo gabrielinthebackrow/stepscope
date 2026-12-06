@@ -36,6 +36,7 @@ const ARGS: { [C in keyof Commands]: Record<keyof Commands[C]["args"], true> } =
   list_project_files: { root: true },
   write_text_file_atomic: { path: true, text: true },
   get_update_status: {},
+  install_update: {},
 };
 
 const doc = readFileSync(join(import.meta.dirname, "../../docs/ipc.md"), "utf8");
@@ -86,6 +87,7 @@ const RESULT: { [C in keyof Commands]: string } = {
   list_project_files: "ProjectFiles",
   write_text_file_atomic: "null",
   get_update_status: "UpdateInfo | null",
+  install_update: "null",
 };
 
 test("type level: the documented result names are the result types", () => {
@@ -114,6 +116,7 @@ test("type level: the documented result names are the result types", () => {
   expectTypeOf<Commands["list_project_files"]["result"]>().toEqualTypeOf<ProjectFiles>();
   expectTypeOf<Commands["write_text_file_atomic"]["result"]>().toEqualTypeOf<null>();
   expectTypeOf<Commands["get_update_status"]["result"]>().toEqualTypeOf<UpdateInfo | null>();
+  expectTypeOf<Commands["install_update"]["result"]>().toEqualTypeOf<null>();
 });
 
 test("ipc.md lists exactly the commands, argument names and results of Commands", () => {

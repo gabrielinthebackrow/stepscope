@@ -11,6 +11,9 @@ use tauri::test::{mock_builder, mock_context, noop_assets};
 use tauri::Url;
 use tauri_plugin_updater::{Updater, UpdaterExt};
 
+mod common;
+use common::Harness;
+
 const PUBKEY: &str = include_str!("fixtures/updater/test-only.key.pub");
 const PACKAGE: &[u8] = include_bytes!("fixtures/updater/Stepscope-test.AppImage");
 const SIGNATURE: &str = include_str!("fixtures/updater/Stepscope-test.AppImage.sig");
@@ -163,14 +166,26 @@ fn serve_package(served: Vec<u8>) -> (Url, JoinHandle<()>) {
     )
 }
 
+/// The `code` and `params` of a coded rejection (`{"code":..,"params":{..},"message":..}`).
+fn coded(error: &str) -> (String, serde_json::Value) {
+    let error: serde_json::Value = serde_json::from_str(error).expect(error);
+    assert!(error["message"].is_string(), "{error}");
+    (
+        error["code"].as_str().unwrap().into(),
+        error["params"].clone(),
+    )
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn installs_a_signed_appimage_over_the_executable_path() {
-    let dir = tempfile::tempdir().unwrap();
-    let executable = dir.path().join("Stepscope.AppImage");
+    let h = Harness::new();
+    let executable = h.dir.path().join("Stepscope.AppImage");
     std::fs::write(&executable, "old").unwrap();
     let (url, server) = serve_package(PACKAGE.to_vec());
-    install_update(&updater(url, &executable)).await.unwrap();
+    install_update(&h.runner, &updater(url, &executable))
+        .await
+        .unwrap();
     server.join().unwrap();
     assert_eq!(std::fs::read(&executable).unwrap(), PACKAGE);
 }
@@ -178,15 +193,62 @@ async fn installs_a_signed_appimage_over_the_executable_path() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn refuses_a_tampered_package() {
-    let dir = tempfile::tempdir().unwrap();
-    let executable = dir.path().join("Stepscope.AppImage");
+    let h = Harness::new();
+    let executable = h.dir.path().join("Stepscope.AppImage");
     std::fs::write(&executable, "old").unwrap();
     let mut tampered = PACKAGE.to_vec();
     *tampered.last_mut().unwrap() ^= 1;
     let (url, server) = serve_package(tampered);
-    assert!(install_update(&updater(url, &executable)).await.is_err());
+    let error = install_update(&h.runner, &updater(url, &executable))
+        .await
+        .unwrap_err();
     server.join().unwrap();
+    let (code, params) = coded(&error);
+    assert_eq!(code, "update_failed");
+    assert!(
+        params["detail"].as_str().unwrap().contains("signature"),
+        "{params}"
+    );
     assert_eq!(std::fs::read(&executable).unwrap(), b"old");
+}
+
+/// A local server that records whether anything connected.
+fn silent_server() -> (Url, TcpListener) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/latest.json", listener.local_addr().unwrap());
+    (url.parse().unwrap(), listener)
+}
+
+#[tokio::test]
+async fn install_is_refused_while_a_run_is_active_and_asks_no_server() {
+    let h = Harness::new();
+    let (_id, _events) = h
+        .run_source("import time\nwhile True:\n    time.sleep(0.05)\n")
+        .await;
+    let (url, listener) = silent_server();
+    let error = install_update(&h.runner, &updater(url, Path::new("unused")))
+        .await
+        .unwrap_err();
+    assert_eq!(coded(&error).0, "run_active");
+    assert!(listener.accept().is_err(), "the server was asked");
+    h.runner.shutdown().await;
+}
+
+#[tokio::test]
+async fn install_is_refused_while_a_package_install_runs_and_asks_no_server() {
+    let h = Harness::new();
+    let (url, listener) = silent_server();
+    let updater = updater(url, Path::new("unused"));
+    let install = h.runner.pip_install("slow-one", |_| {});
+    let refused = async {
+        let error = install_update(&h.runner, &updater).await.unwrap_err();
+        h.runner.pip_cancel();
+        error
+    };
+    let (_, error) = tokio::join!(install, refused);
+    assert_eq!(coded(&error).0, "install_running");
+    assert!(listener.accept().is_err(), "the server was asked");
 }
 
 #[test]

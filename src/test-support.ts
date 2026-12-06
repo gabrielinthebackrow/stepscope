@@ -50,6 +50,7 @@ export function backendFor(name: string, readable?: number): Backend {
     pip_install: () => ({ status: "ok", code: 0, message: null }),
     pip_cancel: () => null,
     get_update_status: () => null,
+    install_update: () => null,
     stop_run: () => null,
     cancel_start: () => null,
     close_run: () => null,

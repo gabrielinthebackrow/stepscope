@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime, State};
+use tauri_plugin_updater::UpdaterExt;
 
 use runner::{RunConfig, RunEvent, Runner};
 use trace::{FindQuery, Res, SourceLine};
@@ -251,6 +252,15 @@ async fn get_update_status(status: State<'_, update::Status>) -> Res<Option<upda
     Ok(status.get())
 }
 
+/// Installs the update the check found; see `update::install_update`.
+#[tauri::command]
+async fn install_update<R: Runtime>(app: AppHandle<R>, runner: State<'_, Runner>) -> Res<()> {
+    let updater = app
+        .updater()
+        .map_err(|e| update::update_failed(&e.to_string()))?;
+    update::install_update(&runner, &updater).await
+}
+
 /// Startup (TDD 5.2, 5.3): removes the traces of dead sessions, registers the runner and
 /// starts creating the app environment, so the first run does not wait for it.
 /// `resources` is the `resources` folder of the bundle.
@@ -351,7 +361,8 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
         get_problems,
         get_traceback,
         get_files,
-        get_update_status
+        get_update_status,
+        install_update
     ]
 }
 
@@ -618,7 +629,7 @@ mod tests {
             .filter(|l| l.starts_with("  ") && !l.starts_with("   "))
             .filter_map(|l| l.trim().split_once(": {").map(|(name, _)| name))
             .collect();
-        assert_eq!(names.len(), 25, "{names:?}");
+        assert_eq!(names.len(), 26, "{names:?}");
         let (_app, w, _rx) = build_app(None);
         for name in names {
             let err = call(&w, name, json!({})).err().map(|e| e.to_string());
