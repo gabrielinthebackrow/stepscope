@@ -1166,6 +1166,10 @@ async fn close_waits_for_a_read_whose_caller_was_cancelled() {
     }
 }
 
+// Not on Windows: tokio reads the child's pipes on the blocking pool there, so with one blocking
+// thread no event ever arrives. The app runs on a pool of many threads; the race it checks is in
+// code that does not depend on the system.
+#[cfg(not(windows))]
 #[test]
 fn stop_emits_no_done_once_close_retired_the_run() {
     // One blocking thread: the final step-count read of Stop waits behind a barrier.
@@ -1266,6 +1270,7 @@ async fn a_start_rejected_by_shutdown_does_not_recreate_the_cache_folder() {
 
 /// Starts a sleeping Python that is not in the process group (`start_new_session`), or that
 /// is an orphan of a launcher that already exited. Both write their pid.
+#[cfg(target_os = "linux")]
 fn detached_program(root: &Path) -> String {
     format!(
         "import subprocess, sys, time\n\
@@ -1278,6 +1283,7 @@ fn detached_program(root: &Path) -> String {
     )
 }
 
+#[cfg(target_os = "linux")]
 async fn detached_pids(root: &Path) -> Vec<u32> {
     for _ in 0..600 {
         let text = std::fs::read_to_string(root.join("pids")).unwrap_or_default();

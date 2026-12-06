@@ -394,11 +394,14 @@ mod tests {
 
     #[test]
     fn reads_the_prefixes_of_conda_env_list() {
-        let json = br#"{"envs": ["/opt/conda", "/opt/conda/envs/x", "relative"]}"#;
-        assert_eq!(
-            parse_conda_envs(json),
-            ["/opt/conda", "/opt/conda/envs/x"].map(PathBuf::from)
-        );
+        let root = PathBuf::from(if cfg!(windows) {
+            r"C:\opt\conda"
+        } else {
+            "/opt/conda"
+        });
+        let env = root.join("envs").join("x");
+        let json = serde_json::json!({"envs": [&root, &env, "relative"]}).to_string();
+        assert_eq!(parse_conda_envs(json.as_bytes()), [root, env]);
         assert!(parse_conda_envs(b"not json").is_empty());
     }
 }

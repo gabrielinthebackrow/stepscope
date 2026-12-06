@@ -271,9 +271,11 @@ fn on_run_event<R: Runtime>(app: &AppHandle<R>, event: &tauri::RunEvent) {
 }
 
 /// Id of the Quit menu item that replaces the platform's own.
-const QUIT_ID: &str = "quit";
+#[doc(hidden)]
+pub const QUIT_ID: &str = "quit";
 /// Its accelerator: Cmd+Q on macOS, Ctrl+Q elsewhere. Checking the key itself needs a Mac.
-const QUIT_ACCELERATOR: &str = "CmdOrCtrl+Q";
+#[doc(hidden)]
+pub const QUIT_ACCELERATOR: &str = "CmdOrCtrl+Q";
 
 /// Quit (the menu item and Cmd+Q) asks the window to close, which the frontend guards against
 /// losing unsaved tabs. The platform's own Quit (macOS `terminate:`) ends the app without a
@@ -290,7 +292,11 @@ fn on_menu_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
 
 /// Replaces the predefined Quit item of the menu (in whichever submenu it is) with an item of
 /// ours, at the same place and with the same accelerator.
-fn route_quit<R: Runtime>(app: &AppHandle<R>, menu: &tauri::menu::Menu<R>) -> tauri::Result<()> {
+#[doc(hidden)]
+pub fn route_quit<R: Runtime>(
+    app: &AppHandle<R>,
+    menu: &tauri::menu::Menu<R>,
+) -> tauri::Result<()> {
     use tauri::menu::{MenuItem, MenuItemKind};
     for kind in menu.items()? {
         let MenuItemKind::Submenu(submenu) = kind else {
@@ -340,10 +346,11 @@ fn invoke_handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send
     ]
 }
 
-type MenuFn<R> = fn(&AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>>;
+pub type MenuFn<R> = fn(&AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>>;
 
 /// The platform's default menu, with its Quit item routed to the guarded close.
-fn guarded_default_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
+#[doc(hidden)]
+pub fn guarded_default_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
     let menu = tauri::menu::Menu::default(app)?;
     route_quit(app, &menu)?;
     Ok(menu)
@@ -351,7 +358,11 @@ fn guarded_default_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::
 
 /// The menu wiring of the app, shared by the app and the tests: `menu` replaces the default one and
 /// every menu event goes to `on_menu_event`.
-fn configure<R: Runtime>(builder: tauri::Builder<R>, menu: Option<MenuFn<R>>) -> tauri::Builder<R> {
+#[doc(hidden)]
+pub fn configure<R: Runtime>(
+    builder: tauri::Builder<R>,
+    menu: Option<MenuFn<R>>,
+) -> tauri::Builder<R> {
     let builder = match menu {
         Some(menu) => builder.menu(menu),
         None => builder,
@@ -453,7 +464,14 @@ mod tests {
             cmd: cmd.into(),
             callback: CallbackFn(0),
             error: CallbackFn(1),
-            url: "tauri://localhost".parse().unwrap(),
+            // The origin of the app's own pages: Windows and Android serve them over http.
+            url: if cfg!(windows) {
+                "http://tauri.localhost"
+            } else {
+                "tauri://localhost"
+            }
+            .parse()
+            .unwrap(),
             body: InvokeBody::Json(args),
             headers: Default::default(),
             invoke_key: INVOKE_KEY.to_string(),
@@ -1066,71 +1084,5 @@ mod tests {
             *log.lock().unwrap(),
             ["close requested", "last window gone"]
         );
-    }
-
-    #[test]
-    fn the_app_configuration_installs_the_menu_with_our_quit_item() {
-        use tauri::menu::{Menu, MenuItemKind, PredefinedMenuItem, Submenu};
-
-        // A menu laid out like the macOS one, whose default cannot be built here.
-        fn mac_like<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-            let quit = PredefinedMenuItem::quit(app, None)?;
-            let menu = Menu::with_items(app, &[&Submenu::with_items(app, "App", true, &[&quit])?])?;
-            route_quit(app, &menu)?;
-            Ok(menu)
-        }
-        let app = configure(mock_builder(), Some(mac_like))
-            .build(mock_context(noop_assets()))
-            .unwrap();
-        let menu = app
-            .handle()
-            .menu()
-            .expect("the configuration sets the app menu");
-        let MenuItemKind::Submenu(submenu) = menu.items().unwrap().remove(0) else {
-            panic!("no app submenu");
-        };
-        let items = submenu.items().unwrap();
-        assert!(
-            matches!(&items[..], [MenuItemKind::MenuItem(item)] if item.id().as_ref() == QUIT_ID)
-        );
-        assert_eq!(QUIT_ACCELERATOR, "CmdOrCtrl+Q");
-        // NOTE: the mock runtime drops menu events (its event proxy does nothing), so that the registered
-        // listener receives them is not tested here; `on_menu_event` is tested directly.
-    }
-
-    #[test]
-    fn the_guarded_default_menu_builds() {
-        let app = configure(mock_builder(), Some(guarded_default_menu))
-            .build(mock_context(noop_assets()))
-            .unwrap();
-        assert!(app.handle().menu().is_some());
-    }
-
-    #[test]
-    fn route_quit_replaces_the_predefined_quit_item_with_ours() {
-        use tauri::menu::{Menu, MenuItemKind, PredefinedMenuItem, Submenu};
-
-        let app = mock_builder().build(mock_context(noop_assets())).unwrap();
-        let handle = app.handle();
-        let quit = PredefinedMenuItem::quit(handle, None).unwrap();
-        let app_menu = Submenu::with_items(
-            handle,
-            "App",
-            true,
-            &[&PredefinedMenuItem::hide(handle, None).unwrap(), &quit],
-        )
-        .unwrap();
-        let menu = Menu::with_items(handle, &[&app_menu]).unwrap();
-        route_quit(handle, &menu).unwrap();
-        let items = app_menu.items().unwrap();
-        assert_eq!(items.len(), 2);
-        assert!(matches!(&items[0], MenuItemKind::Predefined(_)));
-        match &items[1] {
-            MenuItemKind::MenuItem(item) => {
-                assert_eq!(item.id().as_ref(), QUIT_ID);
-                assert!(item.text().unwrap().starts_with("Quit"));
-            }
-            other => panic!("the last item is not ours: {:?}", other.id()),
-        }
     }
 }
