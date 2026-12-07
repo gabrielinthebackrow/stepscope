@@ -118,8 +118,10 @@ jobs:
         run: |
           app=$(echo ${{ matrix.bundle }}/macos/*.app)
           /usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$app/Contents/Info.plist" | sed 's/^/LSMinimumSystemVersion=/'
-          # Evidence only: an unsigned app (Intel today, before RC4) must not fail the leg.
-          codesign -dv "$app" || echo "codesign exit $?"
+          codesign -dv "$app"
+          # Both legs are ad hoc signed (RC4): a failed verification fails the leg and its exit code is in the log.
+          codesign --verify --deep --strict "$app"
+          echo "codesign verify exit $?"
       - uses: actions/upload-artifact@v5
         with:
           name: installers-${{ matrix.os }}
