@@ -66,6 +66,8 @@ RAISE_OPS = _ops("RAISE_VARARGS", "RERAISE")
 # The instruction of a frame that finishes a yield from or an await: YIELD_FROM on 3.9 and 3.10, SEND
 # on 3.11, END_SEND on 3.12 and later. The StopIteration of the delegate's return is an event there.
 DELEGATION_OPS = _ops("YIELD_FROM", "SEND", "END_SEND")
+FOR_ITER = dis.opmap["FOR_ITER"]
+GET_ANEXT = dis.opmap["GET_ANEXT"]  # the instruction two before the SEND of an async for
 SUSPEND_OPS = RETURN_OPS | _ops("YIELD_VALUE", "YIELD_FROM", "SEND", "RESUME", "LOAD_CONST")
 GENERATOR_FLAGS = (inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR
                    | inspect.CO_ITERABLE_COROUTINE)
@@ -78,6 +80,20 @@ RECURSION_HEADROOM = 100
 PROFILE_ROOM = 10  # 3.11: interpreter levels that the profile hook needs below its limit
 PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__)) + os.sep
 DEFAULT_EXCLUDES = (".venv", "venv", "env", "site-packages", "__pycache__")
+
+
+def ends_iteration(t, tb, frame):
+    """Whether the exception is the end of a yield from, an await, a for over a generator or an async for over
+    an async generator, raised by the interpreter: not a problem. A StopIteration raised by program code has a
+    traceback; so does the StopAsyncIteration of an async __anext__."""
+    at = frame.f_lasti
+    if at < 0:
+        return False
+    code = frame.f_code.co_code
+    if t is StopIteration and tb is None:
+        return code[at] in DELEGATION_OPS or code[at] == FOR_ITER
+    return t is StopAsyncIteration and tb is not None and tb.tb_next is None \
+        and code[at] in DELEGATION_OPS and at >= 4 and code[at - 4] == GET_ANEXT
 
 
 def real(path):
@@ -619,9 +635,8 @@ class Tracer:
     def _on_exception(self, arg):
         t, exc, tb = arg
         entry = self.stack[-1]
-        if t is StopIteration and tb is None and entry.frame.f_lasti >= 0 \
-                and entry.frame.f_code.co_code[entry.frame.f_lasti] in DELEGATION_OPS:
-            return  # the end of a yield from or an await, not a problem
+        if ends_iteration(t, tb, entry.frame):
+            return
         if t is RecursionError:
             scrub_limit_error(tb)
         if entry.rows and entry.exc is exc and (id(tb) == entry.tb or self._came_back(entry.frame, tb, entry.tb)):

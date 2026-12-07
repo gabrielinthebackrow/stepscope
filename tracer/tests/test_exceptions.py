@@ -729,6 +729,74 @@ def test_a_stop_iteration_raised_by_the_program_is_still_recorded(trace_run):
     assert outcomes(r.trace()) == {"StopIteration": [1]}
 
 
+def test_the_end_of_a_for_over_a_generator_is_not_an_exception(trace_run):
+    r = trace_run("""
+        def g():
+            yield 1
+            return 5
+        for x in g():
+            pass
+        for y in g():
+            pass
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert r.trace().exceptions() == []
+
+
+def test_the_end_of_an_async_for_is_not_an_exception(trace_run):
+    r = trace_run("""
+        import asyncio
+        async def agen():
+            yield 1
+            yield 2
+        async def main():
+            async for x in agen():
+                pass
+            return [y async for y in agen()]
+        assert asyncio.run(main()) == [1, 2]
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert r.trace().exceptions() == []
+
+
+def test_a_next_past_the_end_of_a_generator_inside_a_for_is_still_recorded(trace_run):
+    r = trace_run("""
+        def g():
+            yield 1
+            return 5
+        for x in g():
+            pass
+        it = g()
+        for x in it:
+            pass
+        try:
+            next(it)
+        except StopIteration:
+            pass
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert outcomes(r.trace()) == {"StopIteration": [1]}
+
+
+def test_an_anext_past_the_end_of_an_async_generator_outside_an_async_for_is_still_recorded(trace_run):
+    r = trace_run("""
+        import asyncio
+        async def agen():
+            yield 1
+        async def main():
+            it = agen()
+            async for x in it:
+                pass
+            try:
+                await it.__anext__()
+            except StopAsyncIteration:
+                pass
+        asyncio.run(main())
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert outcomes(r.trace()) == {"StopAsyncIteration": [1]}
+
+
 # except* is a syntax error before 3.11: the program stays in a string, which is not parsed there.
 LEFTOVER = """
     try:
