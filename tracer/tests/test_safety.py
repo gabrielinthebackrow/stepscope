@@ -3,6 +3,8 @@
 Each program prints "done" only when run natively: any other output is a side effect of the
 tracer (review findings tracer#0, #1, #2, #10).
 """
+import sys
+
 import pytest
 
 from reconstruct import deref, var
@@ -697,8 +699,13 @@ def test_a_fraction_with_int_subclass_components_is_previewed_without_running_th
     assert deref(s, var(s, "g"))["repr"] == "Fraction(1, 3)"
 
 
+# On Windows the fourth argument is the winerror, which str() shows instead of the errno.
+WINDOWS = sys.platform == "win32"
 OSERROR_FIELDS = {
-    "filenames": ("FileNotFoundError(2, 'missing', Name(), 0, Name())", "[Errno 2] missing: <Name> -> <Name>"),
+    "filenames": ("FileNotFoundError(2, 'missing', Name(), 0, Name())",
+                  "[WinError 0] missing: <Name> -> <Name>" if WINDOWS else "[Errno 2] missing: <Name> -> <Name>"),
+    "winerror": ("OSError(2, 'x', 'f', 5, 'g')",
+                 "[WinError <Name>] x: 'f' -> 'g'" if WINDOWS else "[Errno 2] x: 'f' -> 'g'", "winerror"),
     "errno": ("OSError(2, 'x')", "[Errno <Name>] x", "errno"),
     "strerror": ("OSError(2, 'x')", "[Errno 2] <Name>", "strerror"),
     "errno and a filename": ("OSError(2, 'x', Name())", "[Errno <Name>] x: <Name>", "errno"),

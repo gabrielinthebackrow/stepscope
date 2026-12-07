@@ -37,7 +37,9 @@ GROUP_CHILDREN = GROUP.__dict__["exceptions"] if GROUP else None
 GROUP_SHOWN = 10  # sub-exceptions shown per group
 GROUP_DEPTH = 5  # nested groups shown
 GROUP_BUDGET = 50  # sub-exceptions shown in all
-OSERROR_FIELDS = {name: OSError.__dict__[name] for name in ("errno", "strerror", "filename", "filename2")}
+# winerror (Windows only) comes last: when it is set, str() shows it instead of the errno
+OSERROR_FIELDS = {name: OSError.__dict__[name]
+                  for name in ("errno", "strerror", "filename", "filename2", "winerror") if name in OSError.__dict__}
 DIRECT_CAUSE = "\nThe above exception was the direct cause of the following exception:\n\n"
 DURING_HANDLING = "\nDuring handling of the above exception, another exception occurred:\n\n"
 PRIMITIVES = frozenset(id(t) for t in (type(None), bool, int, float, str))
@@ -776,9 +778,10 @@ class Tracer:
             return ""
 
     def _oserror_text(self, exc, builtin_str):
-        """str(exc) of an OSError: the built-in one when its errno, strerror and filenames are plain
-        values (its str formats all four), else the same text with the type of each other one."""
-        errno, strerror, filename, filename2 = fields = [OSERROR_FIELDS[n].__get__(exc) for n in OSERROR_FIELDS]
+        """str(exc) of an OSError: the built-in one when its errno, strerror, filenames and winerror
+        are plain values (its str formats all of them), else the same text with the type of each other one."""
+        errno, strerror, filename, filename2, *winerror = fields = [
+            OSERROR_FIELDS[n].__get__(exc) for n in OSERROR_FIELDS]
         if all(plain(f, [20]) for f in fields):
             return builtin_str(exc)
         name = viewers.name_of
@@ -786,7 +789,8 @@ class Tracer:
         def show(v, text):
             return ("%s" if text else "%r") % (v,) if plain(v, [20]) else "<%s>" % name(type(v))
 
-        head = "[Errno %s] %s" % (show(errno, True), show(strerror, True))
+        label, code = ("WinError", winerror[0]) if winerror and winerror[0] is not None else ("Errno", errno)
+        head = "[%s %s] %s" % (label, show(code, True), show(strerror, True))
         if filename is None:
             return head
         text = head + ": " + show(filename, False)
