@@ -3566,3 +3566,15 @@ Minor findings:
 - `docs/known-issues.md`, the widened in-place save entry: it still says "no backup can be kept beside the file because the folder is read-only". That holds for the read-only folder only; in the sticky folder case the folder is writable and the rename over the file is what is denied. Reword it to cover both.
 - `src-tauri/tests/atomic_write.rs`, `another_users_writable_file_in_a_sticky_folder_is_saved_in_place` (uid 65534 branch): the SAFETY comment says the process "has not started any thread of its own", but libtest runs the test on a spawned thread. It works because glibc's `setuid`, `setgid` and `setgroups` apply to every thread, and `dropped` is asserted; the comment should say that.
 - Not done in H6 (outside its files): `two_threads_in_input_get_their_own_answers` (`src-tauri/tests/runner.rs`, `THREADS_PROGRAM`) fails now and then under load (4 in 25 runs of the full binary on the loaded host, none alone). The program's `print('got', prompt, input(prompt))` writes its pieces separately from two threads and the lines interleave (`"gotgot b  2\na 1\n"`). One `sys.stdout.write` per line gave 0 failures in 40 runs. `docs/known-issues.md` (line 91) attributes the rare failure to the shared stdin buffer instead; it needs its own point and an updated entry.
+
+## Steps 6-7 lane 18 Rust env, pip gating and env errors: status and candidates
+
+Closed: CA8 (dead `python.tmp-<pid>` folders removed under `env.lock`), EC4 (`env_failed {step, detail}` for the venv, ensurepip, copy and lock failures). All points closed. The lane's end-of-lane gate failed after its points were merged into `step67` with the full gate, so the lane was parked as `wip/step67-lane18-end`; the run log (run 9c288295) does not record the failure's cause, and it was not investigated.
+
+Minor findings:
+- `src-tauri/src/pyenv.rs` `remove_dead_copies` (called at the top of `copy_runtime`) runs `read_dir` and `remove_dir_all` on the tokio worker thread; a leftover can be about 110 MB. It happens once after a crash, under `env.lock`. Moving it into a `spawn_blocking` closure would follow the pattern of `copy_bundle`.
+- `remove_dead_copies`: pids above `i32::MAX` parse as negative pids and a reused pid makes a dead folder look live; both keep the folder, which is the safe side.
+- The EC4 test covers only the `venv` step; the `copy`, `lock` and `ensurepip` mappings have no test (short `map_err` calls).
+
+Candidates (outside the list):
+- Two first-Run failures in `src-tauri/src/pyenv.rs` still reach `start_run` as plain English: the probe of the bundled Python in `runtime_dir` (`run_checked` with step `None`, and "the bundled Python printed no version"), and the `create_dir_all(data)` and marker-write errors in `ensure_until`. A later point could map the data-folder errors to `lock` or add a step for the probe.
