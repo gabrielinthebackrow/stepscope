@@ -1364,7 +1364,9 @@ Common to X1 and X2: the step 4 harness (`npm run e2e`, `e2e/run.mjs`, `e2e/wdio
 
 ## Steps 6 and 7 (one run, with Step 8 items pulled forward)
 
-### Decisions (proposed)
+### Decisions (approved)
+
+The user approved Q1-Q23 as recommended, including Q8, Q14 and Q17 (coordinator, 6/12 14:38). The PRD and TDD texts that Q8 (criterion 8) and Q17 (TDD 7 and 8) need are written; Q14's TDD 7 sentence was written by UP6.
 
 - Q1 Settings dialog: a modal dialog opened by the gear button, with Save and Cancel (Esc cancels). A change applies on Save and from the next Run: a live run, its pause and the trace on screen do not change. No "Reset to defaults" button.
 - Q2 Bounds: the step limit is a whole number >= 0 (0 = no limit); the number of container items shown (F30) is a whole number from 1 to 10,000; the editor font size is a whole number from 10 to 24 px (default 13). An invalid value keeps Save disabled with a message.

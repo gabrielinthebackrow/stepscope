@@ -192,7 +192,7 @@ Thonny offre stepping e vista heap in locale, ma con un'interfaccia datata e sen
 5. `input()` riceve il valore digitato in console e il programma prosegue.
 6. Un `IndexError` non catturato e' segnato sulla timeline, sottolineato nell'editor e mostrato con il traceback.
 7. Due variabili che puntano alla stessa lista mostrano due frecce verso un solo oggetto; dopo `b = a.copy()` gli oggetti diventano due.
-8. L'interfaccia e' completamente tradotta in italiano e inglese, senza stringhe mancanti.
+8. L'interfaccia e' completamente tradotta in italiano e inglese, senza stringhe mancanti. Sono tradotti i messaggi dell'applicazione che uno studente incontra nell'uso normale: Python non trovato, non utilizzabile o troppo vecchio; installazione rifiutata perche' un'esecuzione o un'installazione e' in corso; nome di pacchetto non valido; salvataggio non riuscito; cartella del progetto illeggibile; preparazione dell'ambiente alla prima esecuzione non riuscita; download o verifica della firma di un aggiornamento non riusciti. L'output di Python, i traceback, l'output di pip e il testo del sistema operativo restano come sono; gli altri messaggi interni (per esempio un errore dell'archivio della traccia o una risposta IPC corrotta) restano in inglese.
 9. Gli installer si installano e avviano su Windows 11, macOS (Apple Silicon) e Ubuntu 24.04 su una macchina senza Python.
 10. Un aggiornamento pubblicato su GitHub viene proposto e installato dall'app.
 
