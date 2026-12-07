@@ -3563,3 +3563,14 @@ Minor findings:
 - `docs/known-issues.md`, the widened in-place save entry: it still says "no backup can be kept beside the file because the folder is read-only". That holds for the read-only folder only; in the sticky folder case the folder is writable and the rename over the file is what is denied. Reword it to cover both.
 - `src-tauri/tests/atomic_write.rs`, `another_users_writable_file_in_a_sticky_folder_is_saved_in_place` (uid 65534 branch): the SAFETY comment says the process "has not started any thread of its own", but libtest runs the test on a spawned thread. It works because glibc's `setuid`, `setgid` and `setgroups` apply to every thread, and `dropped` is asserted; the comment should say that.
 - Not done in H6 (outside its files): `two_threads_in_input_get_their_own_answers` (`src-tauri/tests/runner.rs`, `THREADS_PROGRAM`) fails now and then under load (4 in 25 runs of the full binary on the loaded host, none alone). The program's `print('got', prompt, input(prompt))` writes its pieces separately from two threads and the lines interleave (`"gotgot b  2\na 1\n"`). One `sys.stdout.write` per line gave 0 failures in 40 runs. `docs/known-issues.md` (line 91) attributes the rare failure to the shared stdin buffer instead; it needs its own point and an updated entry.
+
+## Fix lane A: runner test: status and candidates
+
+- Closed: FL1 (`two_threads_in_input_get_their_own_answers` is deterministic; the test program prints under a lock, and `Stdin.prompt` in `tracer/stepscope_tracer/ipc.py` is thread-local, a real bug the test exposed, with its own barrier test in `tracer/tests/test_stdio.py`).
+- All points closed.
+
+Minor findings and candidates:
+
+- `tracer/tests/test_stdio.py` `test_each_overlapping_input_request_carries_the_prompt_of_its_own_thread` takes about 10 s per Python version: at exit MainThread also reads `sys.stdin.buffer.closed` and waits in the 2-party barrier until `timeout=10`. Fix: wait only while fewer than two threads have arrived (`if len(seen) < 2:`) or skip `threading.main_thread()`.
+- `docs/known-issues.md` line 88 ("Threads share one `sys.stdin` buffer") is partly stale: `stdin.prompt` is now thread-local, and the rare test failure it blames on the shared buffer was the interleaved print plus the shared prompt. Keep only the deferred `Stdin._buf` sharing (the H6 note above asked for this update).
+- Evidence gap on FL1: the old code did not fail in 30 or 300 single-test runs under load, nor in 30 full-binary runs, nor with `sys.setswitchinterval(1e-6)`. The race showed once in 400 loaded runs; the barrier test (fails 3 of 3 before the fix) and the broken-routing check (fails 10 of 10) are the deterministic evidence.
