@@ -1,8 +1,9 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import "../i18n";
 import { resetApp } from "@/test-support";
+import { useApp } from "@/store";
 import { command } from "@/trace/client";
 import { useUpdate } from "@/update";
 import { TopBar } from "./TopBar";
@@ -95,4 +96,34 @@ test("no update, no badge", async () => {
   render(<TopBar />);
   await waitFor(() => expect(calls).toContain("get_update_status"));
   expect(screen.queryByRole("button", { name: "Update available" })).toBeNull();
+});
+
+const tab = (dirty: boolean) => ({ id: "t1", path: "/p/a.py", name: "a.py", text: "x", dirty, rev: 0, disk: "x" });
+
+test("a tab with unsaved changes disables Install and shows the hint; saving enables it", async () => {
+  const user = userEvent.setup();
+  backend(() => INFO);
+  useApp.setState({ tabs: [tab(true)], activeId: "t1" });
+  render(<TopBar />);
+  await user.click(await screen.findByRole("button", { name: "Update available" }));
+  expect(within(dialog()).getByRole("button", { name: "Install and restart" })).toBeDisabled();
+  expect(within(dialog()).getByText("Save your files first")).toBeInTheDocument();
+  act(() => useApp.setState({ tabs: [tab(false)] }));
+  expect(within(dialog()).getByRole("button", { name: "Install and restart" })).toBeEnabled();
+  expect(within(dialog()).queryByText("Save your files first")).toBeNull();
+});
+
+test("a deb or rpm install shows the release address and Copy instead of Install", async () => {
+  const user = userEvent.setup();
+  const calls = backend(() => ({ ...INFO, installable: false }));
+  const writeText = vi.fn(async () => undefined);
+  vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+  render(<TopBar />);
+  await user.click(await screen.findByRole("button", { name: "Update available" }));
+  expect(within(dialog()).getByText("https://github.com/gabrielinthebackrow/stepscope/releases/latest")).toBeInTheDocument();
+  expect(within(dialog()).queryByRole("button", { name: "Install and restart" })).toBeNull();
+  await user.click(within(dialog()).getByRole("button", { name: "Copy" }));
+  expect(writeText).toHaveBeenCalledWith("https://github.com/gabrielinthebackrow/stepscope/releases/latest");
+  expect(calls).not.toContain("install_update");
+  vi.unstubAllGlobals();
 });

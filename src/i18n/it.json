@@ -272,6 +272,9 @@
     "title": "È disponibile la versione {{version}}",
     "installing": "Installazione dell'aggiornamento in corso...",
     "install": "Installa e riavvia",
-    "later": "Più tardi"
+    "later": "Più tardi",
+    "saveFirst": "Salva prima i tuoi file",
+    "manual": "Questa installazione non si aggiorna da sola. Scarica la nuova versione da:",
+    "copy": "Copia"
   }
 }
