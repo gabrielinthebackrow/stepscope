@@ -11,7 +11,7 @@ use tokio::process::Command;
 use tokio::sync::watch;
 
 use crate::trace::Res;
-use crate::tree::{Tree, TAG_VAR};
+use crate::tree::{process_alive, Tree, TAG_VAR};
 
 /// Set to true when the app closes: `ensure_until` then refuses to start and ends its processes.
 pub type Stop = watch::Receiver<bool>;
@@ -239,8 +239,24 @@ async fn runtime_dir(bundled: &Path, data: &Path, stop: &Stop) -> Res<PathBuf> {
     Ok(data.join("runtime").join(version))
 }
 
+/// Removes the `python.tmp-<pid>` folders that a killed process left in `runtime` (a half copy,
+/// up to about 110 MB). The caller holds `env.lock`; a folder of a live process is kept.
+fn remove_dead_copies(runtime: &Path) {
+    for entry in std::fs::read_dir(runtime).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let pid = name
+            .to_str()
+            .and_then(|n| n.strip_prefix("python.tmp-"))
+            .and_then(|p| p.parse::<u32>().ok());
+        if pid.is_some_and(|pid| !process_alive(pid)) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 /// Copies the bundled Python to `<runtime>/python` unless it is there. Older runtime folders stay.
 async fn copy_runtime(bundled: &Path, runtime: &Path) -> Res<()> {
+    remove_dead_copies(runtime);
     if bundled_python(runtime).exists() {
         return Ok(());
     }

@@ -438,3 +438,39 @@ async fn shutdown_ends_the_bootstrap_before_another_runner_writes() {
     let log = std::fs::read_to_string(state.join("log")).unwrap();
     assert_eq!(log.trim(), "write", "B wrote while A's process ran: {log}");
 }
+
+#[tokio::test]
+async fn a_half_copied_runtime_of_a_dead_process_is_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, data) = (dir.path().join("state"), dir.path().join("data"));
+    std::fs::create_dir(&state).unwrap();
+    std::fs::write(state.join("release"), "").unwrap();
+    let bundled = fake_bundle(&dir.path().join("bundle"), &state);
+
+    // The runtime is copied already, so no copy runs: the cleanup does not depend on one.
+    let runtime = data.join("runtime").join("3.13.0");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let copied = Command::new("cp")
+        .arg("-R")
+        .arg(dir.path().join("bundle").join("python"))
+        .arg(runtime.join("python"))
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    // What a killed process left (a pid that is not alive), and what a live one is copying.
+    let dead = runtime.join("python.tmp-999999");
+    let own = runtime.join(format!("python.tmp-{}", std::process::id()));
+    assert!(!stepscope_lib::tree::process_alive(999_999));
+    for folder in [&dead, &own] {
+        std::fs::create_dir_all(folder.join("lib")).unwrap();
+        std::fs::write(folder.join("lib").join("half"), "x").unwrap();
+    }
+
+    pyenv::ensure(&bundled, &data).await.unwrap();
+
+    assert!(
+        !dead.exists(),
+        "the folder of a dead process is still there"
+    );
+    assert!(own.exists(), "the folder of a live process was removed");
+}
