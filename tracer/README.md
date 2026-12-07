@@ -13,7 +13,7 @@ python -X utf8 -u run.py --db <run.sqlite> --root <dir> --entry <file.py> --limi
 ```
 
 `--single-file` (not in the TDD command line) traces only the entry file; without it every
-file under `--root` is traced, except `.venv`, `venv`, `env`, `site-packages`, `__pycache__`
+file under `--root` is traced, except `.venv`, `venv`, `env`, `site-packages`, `dist-packages`, `__pycache__`
 and the `--exclude` entries (a name matches any directory, a path is relative to the root).
 
 ## Protocol

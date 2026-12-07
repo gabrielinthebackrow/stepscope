@@ -82,7 +82,7 @@ METH_CALLING = 0x1 | 0x4 | 0x8 | METH_FASTCALL | 0x200
 RECURSION_HEADROOM = 100
 PROFILE_ROOM = 10  # 3.11: interpreter levels that the profile hook needs below its limit
 PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__)) + os.sep
-DEFAULT_EXCLUDES = (".venv", "venv", "env", "site-packages", "__pycache__")
+DEFAULT_EXCLUDES = (".venv", "venv", "env", "site-packages", "dist-packages", "__pycache__")
 
 
 def real(path):

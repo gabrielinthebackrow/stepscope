@@ -50,15 +50,16 @@ def test_excluded_directories_are_not_traced(trace_run):
     files = {
         "main.py": """
             import sys
-            for d in ("venv/lib", "env", "skipme", "site-packages", ".venv/x", "__pycache__"):
+            for d in ("venv/lib", "env", "skipme", "site-packages", "dist-packages", ".venv/x", "__pycache__"):
                 sys.path.insert(0, d)
-            import inside_venv, in_env, in_pycache, inside_skipme, in_site_packages, in_dot_venv
+            import inside_venv, in_env, in_pycache, inside_skipme, in_site_packages, in_dist_packages, in_dot_venv
         """,
         "venv/lib/inside_venv.py": "x = 1\n",
         "env/in_env.py": "v = 5\n",
         "__pycache__/in_pycache.py": "u = 6\n",
         "skipme/inside_skipme.py": "y = 2\n",
         "site-packages/in_site_packages.py": "z = 3\n",
+        "dist-packages/in_dist_packages.py": "q = 7\n",
         ".venv/x/in_dot_venv.py": "w = 4\n",
     }
     r = trace_run(files, exclude=["skipme"])
