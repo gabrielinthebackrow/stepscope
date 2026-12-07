@@ -70,6 +70,11 @@ SUSPEND_OPS = RETURN_OPS | _ops("YIELD_VALUE", "YIELD_FROM", "SEND", "RESUME", "
 GENERATOR_FLAGS = (inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR
                    | inspect.CO_ITERABLE_COROUTINE)
 REARM_DEPTH = 100
+# CPython 3.12.0 to 3.12.9: after a trace call, the interpreter writes back the f_locals dict that was read
+# during it. For a module or class body with inlined comprehension variables (PEP 709) the dict lacks
+# the variable that is bound at that moment, so it is overwritten with None (the program then computes
+# with None, or prints a RuntimeWarning). Read while the variable is still unbound, it is harmless.
+LOCALS_WRITE_BACK_BUG = (3, 12) <= sys.version_info[:3] < (3, 12, 10)
 COUNT_C_CALLS = sys.version_info[:2] == (3, 11) and ctypes is not None
 BUILTIN_FUNCTION = type(len)
 METH_FASTCALL = 0x80  # the flags of a builtin function: VARARGS 1, NOARGS 4, O 8, FASTCALL 0x80, METHOD 0x200
@@ -259,7 +264,7 @@ class Entry:
     again has a new one, a bare raise does not); pending: Held exceptions raised before it.
     """
     __slots__ = ("frame", "fid", "file_id", "name", "module", "rows", "exc", "handled", "raised",
-                 "tb", "pending", "depth")
+                 "tb", "pending", "depth", "namespace")
 
     def __init__(self, frame, fid, file_id, depth):
         self.frame = frame
@@ -274,6 +279,18 @@ class Entry:
         self.raised = False
         self.tb = 0
         self.pending = []
+        self.namespace = None
+
+    def variables(self):
+        """The dict of the variables of the frame. Where reading f_locals is not safe (see
+        LOCALS_WRITE_BACK_BUG) the dict of a module or class body is read once, at its first step,
+        and kept: it is the same live dict for the whole life of the frame."""
+        frame = self.frame
+        if LOCALS_WRITE_BACK_BUG and not frame.f_code.co_flags & inspect.CO_OPTIMIZED:
+            if self.namespace is None:
+                self.namespace = frame.f_locals
+            return self.namespace
+        return frame.f_locals
 
 
 class FreshSourceLoader(importlib.machinery.SourceFileLoader):
@@ -499,7 +516,7 @@ class Tracer:
                     # table may hold it as well (it once was in a variable), and on 3.11 and 3.12
                     # the f_locals dict of the frame still holds the variables deleted since
                     # the last step until it is read again.
-                    frame.f_locals.get("")
+                    entry.variables().get("")
                     refs = EXC_REFS + (id(entry.exc) in self.enc.table)
                     if sys.getrefcount(entry.exc) <= refs:
                         entry.exc = None
@@ -822,7 +839,7 @@ class Tracer:
                 shown.add(id(frame.f_globals))
                 frames.append(self._scope(frame, e.file_id))
             frames.append((e.fid, e.name, e.file_id, frame.f_lineno or frame.f_code.co_firstlineno,
-                           frame.f_locals, e.module))
+                           e.variables(), e.module))
         keyframe = idx % KEYFRAME_EVERY == 0
         data = self.enc.snapshot(frames, ret, keyframe)
         top = stack[-1]

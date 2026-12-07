@@ -1,9 +1,14 @@
 """State model: heap objects, identity, deltas, primitives."""
 import json
+import os
+import sys
 import time
 import weakref
 
-from reconstruct import EVENTS, deref, var
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from reconstruct import EVENTS, deref, var  # noqa: E402
+from stepscope_tracer.tracer import LOCALS_WRITE_BACK_BUG  # noqa: E402
 
 
 def test_aliasing_and_copy(trace_run):
@@ -1448,3 +1453,55 @@ def test_an_ordereddict_with_keys_that_run_hooks_is_not_iterated_and_claims_no_o
     d = deref(s, var(s, "q"))
     assert d["len"] == 2 and d["entries"] == []  # no order is claimed
     assert var(s, "n0") == var(s, "n1") and var(s, "n0")["v"] > 0  # the snapshots called no hook
+
+
+def test_a_comprehension_variable_gives_no_warning_and_the_right_output(trace_run):
+    # Multi-line comprehensions: a step runs while the variable is bound, in a module, a class body,
+    # an except handler and a function.
+    r = trace_run("""
+        class Rec:
+            pass
+        pool = [Rec() for i in range(50)]
+        xs = [
+            i * 2
+            for i in range(3)
+        ]
+        class C:
+            zs = [
+                k * 3
+                for k in range(3)
+            ]
+        try:
+            raise ValueError
+        except ValueError:
+            caught = [
+                m + 1
+                for m in range(3)
+            ]
+        def f():
+            return [
+                w * 4
+                for w in range(3)
+            ]
+        for n in range(40):
+            pass
+        print(len(pool), xs, C.zs, caught, f())
+    """, preview=400)
+    assert r.done["status"] == "ok", r.stderr
+    assert [o[2] for o in r.trace().output()] == ["50 [0, 2, 4] [0, 3, 6] [1, 2, 3] [0, 4, 8]\n"]
+    assert r.stderr == ""
+
+
+def test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value(trace_run):
+    r = trace_run("""
+        def g(x):
+            return x
+        xs = [
+            g(i)
+            for i in range(2)
+        ]
+    """)
+    s = r.state_at_line(2, nth=1)  # inside g, called from the comprehension for i = 1
+    shown = [f["vars"].get("i") for f in s["frames"] if "i" in f["vars"]]
+    # On the builds with LOCALS_WRITE_BACK_BUG reading the variable would overwrite it: it is not shown.
+    assert shown == ([] if LOCALS_WRITE_BACK_BUG else [{"v": 1}])
