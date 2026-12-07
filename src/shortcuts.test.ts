@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { focusContext, resolveShortcut, type FocusContext, type KeyInfo } from "./shortcuts";
+import { SHORTCUTS, SHORTCUT_ACTIONS, focusContext, resolveShortcut, type FocusContext, type KeyInfo } from "./shortcuts";
 
 const key = (k: string, mods: Partial<KeyInfo> = {}): KeyInfo => ({
   key: k,
@@ -100,5 +100,15 @@ describe("focusContext", () => {
     expect(resolveShortcut(key("Escape"), "tree")).toBe("stop");
     expect(focusContext(document.createElement("div"))).toBe("other");
     expect(focusContext(null)).toBe("other");
+  });
+});
+
+describe("SHORTCUTS (the list of the settings dialog)", () => {
+  test("every action has exactly one row, with a label key and a key text", () => {
+    expect(SHORTCUTS.map((r) => r.action).sort()).toEqual([...SHORTCUT_ACTIONS].sort());
+    for (const r of SHORTCUTS) {
+      expect(r.label, r.action).toBe(`shortcuts.${r.action}`);
+      expect(r.keys, r.action).not.toBe("");
+    }
   });
 });

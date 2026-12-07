@@ -216,10 +216,33 @@
     "update_failed": "L'aggiornamento non è riuscito: {{detail}}",
     "env_failed": "Impossibile preparare l'ambiente Python ({{step}}): {{detail}}"
   },
+  "shortcuts": {
+    "run": "Esegui",
+    "stop": "Ferma",
+    "stepForward": "Passo avanti",
+    "stepBack": "Passo indietro",
+    "stepOver": "Step over",
+    "stepOut": "Step out",
+    "first": "Primo passo",
+    "last": "Ultimo passo",
+    "playPause": "Riproduci / pausa",
+    "nextBreakpoint": "Breakpoint successivo",
+    "prevBreakpoint": "Breakpoint precedente",
+    "goTo": "Vai al passo",
+    "save": "Salva"
+  },
   "settings": {
     "title": "Impostazioni",
     "run": "Esecuzione",
     "visualization": "Visualizzazione",
+    "appearance": "Aspetto",
+    "language": "Lingua",
+    "languageSystem": "Sistema",
+    "theme": "Tema",
+    "themeLight": "Chiaro",
+    "themeDark": "Scuro",
+    "fontSize": "Dimensione del font dell'editor",
+    "fontSizeInvalid": "Usa un numero intero da 10 a 24.",
     "shortcuts": "Scorciatoie",
     "save": "Salva",
     "cancel": "Annulla",
@@ -234,6 +257,9 @@
     "applies": "Le modifiche valgono dalla prossima esecuzione.",
     "saveFailed": "Non è stato possibile salvare le impostazioni.",
     "args": "Argomenti per {{name}}",
-    "argsInvalid": "Un doppio apice non è chiuso."
+    "argsInvalid": "Un doppio apice non è chiuso.",
+    "interpreter": "Interprete",
+    "interpreterApp": "Ambiente Stepscope",
+    "interpreterHint": "Cambialo nella barra in alto."
   }
 }

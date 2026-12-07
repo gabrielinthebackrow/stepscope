@@ -1,8 +1,10 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { open } from "@tauri-apps/plugin-dialog";
+import { load } from "@tauri-apps/plugin-store";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import "../i18n";
 import { run } from "@/controller";
+import { loadSettings } from "@/settings/settings";
 import { useApp } from "@/store";
 import { backendFor, resetApp, type Backend } from "@/test-support";
 import { useInterpreters } from "@/interpreters";
@@ -227,5 +229,88 @@ describe("the detected interpreters (U3)", () => {
     await focus();
     expect(labels()).toEqual(["Stepscope (Python 3.13)", "project: /p/.venv/bin/python (Python 3.12.4)", PATH, "Custom path...", "Refresh"]);
     expect(select()).toHaveDisplayValue(PATH);
+  });
+});
+
+describe("the choice is remembered across restarts (F42)", () => {
+  test("a custom path is stored with the last custom path, and the Stepscope entry stores null", async () => {
+    const store = await load("settings.json");
+    mount();
+    choose("Custom path...");
+    type(PATH);
+    fireEvent.click(okButton());
+    await vi.waitFor(() => expect(store.save).toHaveBeenCalledTimes(1));
+    expect(store.set).toHaveBeenCalledWith("interpreter", PATH);
+    expect(store.set).toHaveBeenCalledWith("customInterpreter", PATH);
+    choose("Stepscope (Python 3.13)");
+    await vi.waitFor(() => expect(store.set).toHaveBeenCalledWith("interpreter", null));
+    expect(useApp.getState().customInterpreter).toBe(PATH);
+  });
+
+  test("the dialog starts from the last custom path when the Stepscope entry is chosen", () => {
+    useApp.setState({ customInterpreter: PATH });
+    mount();
+    chooseCustom();
+    expect(field()).toHaveValue(PATH);
+  });
+
+  test("a start with a stored interpreter shows it as the custom entry and detects nothing", async () => {
+    const b = backendFor("recursion");
+    await (await load("settings.json")).set("interpreter", "/x/python");
+    await loadSettings();
+    expect(useApp.getState().interpreter).toBe("/x/python");
+    mount();
+    expect(select()).toHaveDisplayValue("/x/python");
+    expect(b.log.some((l) => l.cmd === "list_interpreters")).toBe(false);
+  });
+
+  test("a write that fails keeps the choice and reports the error", async () => {
+    vi.mocked((await load("settings.json")).save).mockRejectedValueOnce(new Error("disk full"));
+    useApp.setState({ interpreter: PATH });
+    mount();
+    choose("Stepscope (Python 3.13)");
+    await vi.waitFor(() => expect(useApp.getState().error).toBe("disk full"));
+    expect(useApp.getState().interpreter).toBeNull();
+  });
+});
+
+describe("the last custom path stays in the list (T12)", () => {
+  const CUSTOM = "/x/python";
+
+  test("choose custom, Stepscope, a detected one, then the custom entry again: Run receives the custom path", async () => {
+    const b = backendFor("recursion");
+    listing(b, () => [APP, VENV]);
+    useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: "x" }], activeId: "t1" });
+    mount();
+    chooseCustom();
+    type(CUSTOM);
+    fireEvent.click(okButton());
+    choose("Stepscope (Python 3.13)");
+    expect(labels()).toContain(CUSTOM);
+    await focus();
+    choose("project: /p/.venv/bin/python (Python 3.12.4)");
+    expect(labels().filter((l) => l === CUSTOM)).toHaveLength(1);
+    choose(CUSTOM);
+    expect(useApp.getState().interpreter).toBe(CUSTOM);
+    await act(() => run());
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ interpreter: CUSTOM });
+  });
+
+  test("cancelling the custom dialog keeps the path in the list", () => {
+    useApp.setState({ customInterpreter: CUSTOM });
+    mount();
+    chooseCustom();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(useApp.getState().customInterpreter).toBe(CUSTOM);
+    expect(labels()).toContain(CUSTOM);
+  });
+
+  test("a detected path equal to the custom one is listed once", async () => {
+    const b = backendFor("recursion");
+    listing(b, () => [APP, { ...VENV, path: CUSTOM }]);
+    useApp.setState({ customInterpreter: CUSTOM });
+    mount();
+    await focus();
+    expect(labels().filter((l) => l.includes(CUSTOM))).toEqual([`project: ${CUSTOM} (Python 3.12.4)`]);
   });
 });

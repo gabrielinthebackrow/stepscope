@@ -1,8 +1,14 @@
-import { render, screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { load } from "@tauri-apps/plugin-store";
-import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "@/i18n";
+import en from "@/i18n/en.json";
+import { setLanguage } from "@/i18n";
+import { SHORTCUTS } from "@/shortcuts";
+import { useEditorFont, setEditorFontSize } from "@/editor/font";
+import { applyTheme } from "@/theme";
 import App from "@/App";
 import { stopPlay } from "@/controller";
 import { useApp, type Tab } from "@/store";
@@ -220,4 +226,129 @@ describe("the arguments of the file that Run would run (F10)", () => {
     const { dialog } = await open();
     expect(within(dialog).queryByRole("textbox")).toBeNull();
   });
+});
+
+describe("the language (F40), theme and font size (F41)", () => {
+  afterEach(() => {
+    act(() => setLanguage("en"));
+    act(() => setEditorFontSize(13));
+    applyTheme("system");
+  });
+
+  test("choosing Italiano and Save switches the top bar at once and stores the choice", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    expect(screen.getByRole("button", { name: /Run/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    expect(within(dialog).getByRole("heading", { name: "Appearance" })).toBeInTheDocument();
+    const language = within(dialog).getByRole("combobox", { name: "Language" });
+    expect(within(language).getAllByRole("option").map((o) => o.textContent)).toEqual(["System", "English", "Italiano"]);
+    expect(language).toHaveValue("system");
+    await user.selectOptions(language, "Italiano");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("button", { name: /Esegui/ })).toBeInTheDocument();
+    expect(document.documentElement.lang).toBe("it");
+    expect(useApp.getState().language).toBe("it");
+    expect((await load("settings.json")).set).toHaveBeenCalledWith("language", "it");
+  });
+
+  test("Dark and a font size of 16 are applied at once and stored", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    const theme = within(dialog).getByRole("combobox", { name: "Theme" });
+    expect(within(theme).getAllByRole("option").map((o) => o.textContent)).toEqual(["System", "Light", "Dark"]);
+    expect(theme).toHaveValue("system");
+    const font = within(dialog).getByRole("spinbutton", { name: "Editor font size" });
+    expect(font).toHaveValue(13);
+    await user.selectOptions(theme, "Dark");
+    await user.clear(font);
+    await user.type(font, "16");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(useEditorFont.getState().editorFontSize).toBe(16);
+    expect(useApp.getState()).toMatchObject({ theme: "dark", editorFontSize: 16 });
+    const store = await load("settings.json");
+    expect(store.set).toHaveBeenCalledWith("theme", "dark");
+    expect(store.set).toHaveBeenCalledWith("editorFontSize", 16);
+  });
+
+  test("a font size outside 10 to 24 disables Save with a message", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    const font = within(dialog).getByRole("spinbutton", { name: "Editor font size" });
+    for (const bad of ["30", "9", "12.5"]) {
+      await user.clear(font);
+      await user.type(font, bad);
+      expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(within(dialog).getByText("Use a whole number from 10 to 24.")).toBeInTheDocument();
+    }
+  });
+
+  test("Cancel keeps the language and the theme", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Language" }), "Italiano");
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Theme" }), "Dark");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: /Run/ })).toBeInTheDocument();
+    expect(useApp.getState().language).toBe("system");
+    expect(document.documentElement.getAttribute("data-theme")).toBeNull();
+  });
+
+  test("a saved language, theme and font size are applied before the first render", async () => {
+    vi.spyOn(navigator, "language", "get").mockReturnValue("it-IT");
+    act(() => setLanguage("system"));
+    const store = await load("settings.json");
+    await store.set("language", "en");
+    await store.set("theme", "dark");
+    await store.set("editorFontSize", 16);
+    let atFirstRender: { theme: string | null; font: number } | undefined;
+    document.body.innerHTML = '<div id="root"></div>';
+    vi.doMock("@/monaco", () => ({}));
+    vi.doMock("@/session", () => ({ startSession: vi.fn() }));
+    vi.doMock("react-dom/client", () => ({ createRoot: () => ({ render: (el: ReactNode) => {
+          atFirstRender = { theme: document.documentElement.getAttribute("data-theme"), font: useEditorFont.getState().editorFontSize };
+          render(el);
+        } }) }));
+    await import("@/main");
+    expect(await screen.findByRole("button", { name: /Run/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Esegui/ })).toBeNull();
+    expect(atFirstRender).toEqual({ theme: "dark", font: 16 });
+    vi.doUnmock("react-dom/client");
+    vi.restoreAllMocks();
+  });
+});
+
+test("the Shortcuts section lists every shortcut, read-only", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  const dialog = screen.getByRole("dialog", { name: "Settings" });
+  const rows = within(within(dialog).getByRole("list")).getAllByRole("listitem");
+  expect(rows).toHaveLength(SHORTCUTS.length);
+  SHORTCUTS.forEach((shortcut, i) => {
+    expect(rows[i]).toHaveTextContent(en.shortcuts[shortcut.action]);
+    expect(within(rows[i]!).getByText(shortcut.keys)).toBeInTheDocument();
+  });
+  const text = (name: string) => rows.find((r) => r.textContent?.includes(name))?.textContent;
+  expect(text("Step over")).toContain("Alt+→");
+  expect(text("Next breakpoint")).toContain("F8");
+});
+
+test("the Run section shows the current interpreter read-only, with a hint to change it in the top bar", async () => {
+  const user = userEvent.setup();
+  useApp.setState({ interpreter: "/x/python" });
+  render(<App />);
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  const dialog = screen.getByRole("dialog", { name: "Settings" });
+  expect(within(dialog).getByText("/x/python")).toBeInTheDocument();
+  expect(within(dialog).getByText("Change it in the top bar.")).toBeInTheDocument();
+  expect(within(dialog).getAllByRole("combobox").map((c) => c.id)).not.toContain("settings-interpreter");
 });

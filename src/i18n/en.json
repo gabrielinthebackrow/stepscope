@@ -216,10 +216,33 @@
     "update_failed": "The update failed: {{detail}}",
     "env_failed": "Could not prepare the Python environment ({{step}}): {{detail}}"
   },
+  "shortcuts": {
+    "run": "Run",
+    "stop": "Stop",
+    "stepForward": "Step forward",
+    "stepBack": "Step back",
+    "stepOver": "Step over",
+    "stepOut": "Step out",
+    "first": "First step",
+    "last": "Last step",
+    "playPause": "Play / pause",
+    "nextBreakpoint": "Next breakpoint",
+    "prevBreakpoint": "Previous breakpoint",
+    "goTo": "Go to step",
+    "save": "Save"
+  },
   "settings": {
     "title": "Settings",
     "run": "Run",
     "visualization": "Visualization",
+    "appearance": "Appearance",
+    "language": "Language",
+    "languageSystem": "System",
+    "theme": "Theme",
+    "themeLight": "Light",
+    "themeDark": "Dark",
+    "fontSize": "Editor font size",
+    "fontSizeInvalid": "Use a whole number from 10 to 24.",
     "shortcuts": "Shortcuts",
     "save": "Save",
     "cancel": "Cancel",
@@ -234,6 +257,9 @@
     "applies": "Changes apply from the next Run.",
     "saveFailed": "The settings could not be saved.",
     "args": "Arguments for {{name}}",
-    "argsInvalid": "A double quote is not closed."
+    "argsInvalid": "A double quote is not closed.",
+    "interpreter": "Interpreter",
+    "interpreterApp": "Stepscope environment",
+    "interpreterHint": "Change it in the top bar."
   }
 }
