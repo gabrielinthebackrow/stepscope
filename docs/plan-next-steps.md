@@ -2249,6 +2249,7 @@ Common to the E2E points (EH1, EX4, T6, CA7, T10, T11, T14): the step 4 harness 
 - **Depends on:** none.
 
 #### CA7: A multi-line prompt leaves room for the console
+- **Decided (coordinator, 6/12):** no layout change, the 60 px acceptance is dropped, and the limit is recorded in `docs/known-issues.md`. The text below is the original point and is not built; the code on `wip/step67-lane16-CA7` is not used.
 - **Source:** step 5 lane 4 minor (S7): the console shrinks to about 16 px at the default panel height.
 - **Current state:** the prompt area is capped at `max-h-28` (`src/panels/InputField.tsx:60`) whatever the panel height.
 - **What to do:** cap it at 40% of the bottom panel instead of a fixed height.
