@@ -1295,7 +1295,7 @@ Common to X1 and X2: the step 4 harness (`npm run e2e`, `e2e/run.mjs`, `e2e/wdio
 - torch and other library objects with real libraries (torch was not run here; the claim that a tensor shows its type only comes from reading the code): step 8 verification.
 - Step 4 minors and candidates, as assigned in scout-candidates section 3 (the C2 multi-line prompt, the N6 traceback placement and the E1 last-step bar of the step 4 fix lane are now S7, S9 and S13). Step 6: limit validation, locale of counts, the Italian plural badge, the E4 notice. Step 7: rustfmt drift, the cfg-gated `Running` dead code, bundle targets, e2e scratch left on SIGINT. Step 8: timing-based tests and weak assertions, `get_calls` and `get_problems` paging, the `Run::end` read guard, stale `pressed`, right or middle click jumps, a trace tab next to a file tab of the same file, no tab for a file not yet in `run.files`.
 - Saving over another user's writable file in a sticky folder (EPERM at the rename, P2 candidate): step 8; not an ordinary student case, and the save fails with an error, it loses nothing.
-- Doc pass: known-issues "No UI code reads `exceptions.traceback`" (false since the Problems panel), the "F8/Shift+F8 exact targets" and "raw_output decoding across 8 KB" test gaps, the "tests skip as root" wording: step 8.
+- Doc pass: known-issues "No UI code reads `exceptions.traceback`" (false since the Problems panel), the "F8/Shift+F8 exact targets" and "raw_output decoding across 8 KB" test gaps, the "tests skip as root" wording: done by H18 (steps 6 and 7).
 
 **Accepted, no work (Q15, Q17)**
 - Index and column names, MultiIndex labels, `Period`, ndarray subclasses, `pd.Index` and `pd.Timestamp` cards, numpy scalars as separate cards, `"nan"` versus NaN, DataFrame head only: known-issues entries written by V4.
@@ -2693,13 +2693,12 @@ Common to the lane: the local tests are in `scripts/config.test.ts` (created by 
 - N2 at 16 ms with `STEPSCOPE_N2_SCALE=1` on reference hardware (A3).
 - Native checks not reachable from CI: conda activation on Windows, `py -0p`, the WindowsApps alias, the macOS `/usr/bin/python3` installer prompt, the AppImage mounted twice, Gatekeeper on a quarantined download.
 - torch and other library objects with real libraries.
-- Layout memory (slot positions for the whole trace are a TDD 6.2 requirement; known-issues "Layout memory is not bounded").
 - Edge cases that need unusual input (scout-candidates section 2D): the 3.11 `IndexError` at `tracer.py:432` (`gen.throw` into a `yield from`, 3.11 only); the Debian `dist-packages` leak (a project opened at `/`); nested `except*` groups; the late live `get_problems` reply after `done` (a wrong badge for under a second); save after the tab closed with a non-modal Save As dialog.
 - From the step 5 lanes: S3 (`.pyc` in excluded folders); `get_calls` on a very wide parent beyond T17; route B for sections and a cell budget per snapshot (only if trace size needs them).
 - Step 5 lane minors: in Packages, the pending state and the stale table after an install, the install log not following the output, the silent `pip_cancel` rejection (`Packages.tsx:88`, harmless), the missing client test of `pipInstall`; the fixed waits of the X1 and X2 specs; U3's `loaded` flag staying false; the caught tick spilling in `src/timeline/draw.ts`; the `(2,0,3)` control row of the section control; the S14 mock rule.
 
 **Decided against (no work)**
-- "Reset to defaults" (Q1), shortcut remapping (Q4), translated Monaco menus (Q6), a manual "Check for updates" and an off switch (Q11), a modal at start for updates (Q12), in-app install for deb and rpm (Q14), restoring unsaved text, traces, breakpoints or panel sizes (Q10), conda discovery outside PATH (Q23, known-issues only).
+- "Reset to defaults" (Q1), shortcut remapping (Q4), translated Monaco menus (Q6), a manual "Check for updates" and an off switch (Q11), a modal at start for updates (Q12), in-app install for deb and rpm (Q14), restoring unsaved text, traces, breakpoints or panel sizes (Q10), conda discovery outside PATH (Q23, known-issues "Conda environments are found only with conda on PATH"), bounding the layout memory (slot positions for the whole trace are a TDD 6.2 requirement, by design; known-issues "Layout memory is not bounded").
 
 **Not in the PRD**
 - Code signing with an Apple or Windows certificate, notarization, telemetry, a branch protection rule (optional user action).
@@ -2747,7 +2746,7 @@ Open on purpose, documented in `docs/known-issues.md` (do not chase; stability f
 - The `next` arrows of a chain built through `__init__` that wraps into another lane (`head = Node(i, head)` with 15 nodes) and an arrow from a variable into the middle of a chain (`cur`) may cross cards.
 - Arrows from the items of a list or dict are curves and cross the items before them on the row.
 - A card that outgrows its room, or whose size swings across its home size, moves itself and returns when the step is shown again.
-- The layout memory is not bounded (positions for the whole trace); the cache of states is not bounded by bytes (frontend#17, step 8).
+- The layout memory is not bounded: positions for the whole trace are a TDD 6.2 requirement, by design (known-issues "Layout memory is not bounded"). The cache of states is bounded by an estimate of its bytes (H8, frontend#17).
 - Fit shows a long chain or a deep tree whole but small.
 
 ## Phase A editor and files: status and candidates
