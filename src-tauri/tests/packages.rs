@@ -128,8 +128,14 @@ fn lines_into(lines: &Arc<Mutex<Vec<String>>>) -> impl Fn(PipEvent) + Send + Syn
     move |PipEvent::Line { text }| lines.lock().unwrap().push(text)
 }
 
+/// `an_install_cannot_be_redirected_outside_the_environment` sets `PIP_USER` and others in the
+/// environment of the test process, which makes `pip list` list nothing: the tests that run
+/// `pip list` take this lock too.
+static PIP_ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[tokio::test]
 async fn pip_list_names_pip_in_the_app_environment() {
+    let _env = PIP_ENV.lock().await;
     let h = Harness::new();
     // The first call creates the environment, as `start_run` does.
     let list = h.runner.pip_list().await.unwrap();
@@ -185,6 +191,7 @@ impl Drop for EnvVar {
 
 #[tokio::test]
 async fn an_install_cannot_be_redirected_outside_the_environment() {
+    let _env = PIP_ENV.lock().await;
     let h = Harness::new();
     *h.runner.pip_env.lock().unwrap() = offline_index(h.dir.path());
     let target = h.dir.path().join("target");
@@ -233,6 +240,7 @@ async fn an_install_cannot_be_redirected_outside_the_environment() {
 
 #[tokio::test]
 async fn installs_a_package_and_a_run_imports_it_and_a_missing_one_fails() {
+    let _env = PIP_ENV.lock().await;
     let h = Harness::new();
     *h.runner.pip_env.lock().unwrap() = offline_index(h.dir.path());
 
@@ -273,14 +281,11 @@ async fn installs_a_package_and_a_run_imports_it_and_a_missing_one_fails() {
     // A finished run does not block an install (once its process is gone); a package that does not
     // exist fails with pip's error.
     let lines = Arc::new(Mutex::new(vec![]));
-    let result = loop {
-        match h.runner.pip_install("not-there", lines_into(&lines)).await {
-            Err(e) if e.contains("a run is active") => {
-                tokio::time::sleep(Duration::from_millis(50)).await
-            }
-            other => break other.unwrap(),
-        }
-    };
+    let result = h
+        .runner
+        .pip_install("not-there", lines_into(&lines))
+        .await
+        .unwrap();
     assert_eq!(result.status, PipStatus::Failed);
     assert_eq!(result.code, Some(1));
     let message = result.message.unwrap();
@@ -320,11 +325,11 @@ async fn one_install_at_a_time_and_none_beside_a_run() {
     let during = async {
         first_line.recv().await.expect("pip printed a line");
         let second = h.runner.pip_install("slow-two", |_| {}).await.unwrap_err();
-        assert!(second.contains("already running"), "{second}");
+        assert_eq!(code_of(&second), "install_running", "{second}");
         let mut cfg = h.config("x = 1\n");
         cfg.interpreter = h.runner.app_python().to_string_lossy().into_owned();
         let start = h.runner.start(cfg, |_| {}).await.unwrap_err();
-        assert_eq!(start, "a package installation is running");
+        assert_eq!(code_of(&start), "install_running", "{start}");
         // The app closing ends the install.
         h.runner.shutdown().await;
     };
@@ -492,4 +497,114 @@ async fn shutdown_ends_the_install_and_leaves_no_process() {
     assert_eq!(result.unwrap().status, PipStatus::Cancelled);
     assert!(at.elapsed() < Duration::from_secs(2), "{:?}", at.elapsed());
     assert!(!process_alive(pid), "pip {pid} is still there");
+}
+
+/// The `code` of a coded error (`{"code","params","message"}` as text).
+fn code_of(err: &str) -> String {
+    let coded: serde_json::Value =
+        serde_json::from_str(err).unwrap_or_else(|_| panic!("not a coded error: {err}"));
+    coded["code"].as_str().unwrap().to_string()
+}
+
+/// A second `Runner` on the data folder of `h`, like a second app instance.
+fn second_instance(h: &Harness) -> stepscope_lib::runner::Runner {
+    stepscope_lib::runner::Runner::new(
+        h.dir.path().join("runs-b"),
+        common::resources().join("tracer").join("run.py"),
+        common::python(),
+        h.dir.path().to_path_buf(),
+    )
+}
+
+/// A config of a run that never ends, with the Stepscope Python (`app`) or the bundled one.
+fn endless(h: &Harness, app: bool) -> stepscope_lib::runner::RunConfig {
+    let mut cfg = h.config("import time\nwhile True:\n    time.sleep(0.01)\n");
+    if app {
+        cfg.interpreter = h.runner.app_python().to_string_lossy().into_owned();
+    }
+    cfg
+}
+
+/// Repeats `attempt` while it is refused with `code`, for at most 10 s. The use lock is released
+/// when the process that held it is reaped, but a process that another test thread forked while
+/// it was open can keep the lock for a few milliseconds more, until it runs its program.
+async fn once_released<T, F: std::future::Future<Output = Result<T, String>>>(
+    code: &str,
+    mut attempt: impl FnMut() -> F,
+) -> T {
+    for _ in 0..200 {
+        match attempt().await {
+            Err(e) if code_of(&e) == code => tokio::time::sleep(Duration::from_millis(50)).await,
+            other => return other.unwrap(),
+        }
+    }
+    panic!("still refused with {code}");
+}
+
+#[tokio::test]
+async fn two_instances_never_install_and_run_on_one_environment_together() {
+    let h = Harness::new();
+    let b = second_instance(&h);
+    let hung = hang_pip(&h).await;
+
+    // An install in A: B refuses a Stepscope run and an install, and allows a user interpreter.
+    let install = h.runner.pip_install("slow-one", |_| {});
+    let during = async {
+        pip_pid(&hung).await;
+        let refused = b.start(endless(&h, true), |_| {}).await.unwrap_err();
+        assert_eq!(code_of(&refused), "install_running", "{refused}");
+        let refused = b.pip_install("slow-two", |_| {}).await.unwrap_err();
+        assert_eq!(code_of(&refused), "install_running", "{refused}");
+        let id = b.start(endless(&h, false), |_| {}).await.unwrap();
+        b.close(id).await.unwrap();
+        h.runner.pip_cancel();
+    };
+    let (result, ()) = tokio::join!(install, during);
+    assert_eq!(result.unwrap().status, PipStatus::Cancelled);
+
+    // After the cancel B's Stepscope run starts; while it is live A refuses an install.
+    let id = once_released("install_running", || b.start(endless(&h, true), |_| {})).await;
+    let refused = h.runner.pip_install("x", |_| {}).await.unwrap_err();
+    assert_eq!(code_of(&refused), "run_active", "{refused}");
+    // Another Stepscope run is not refused by a run (they share the environment).
+    let other = h.runner.start(endless(&h, true), |_| {}).await.unwrap();
+    h.runner.close(other).await.unwrap();
+    let refused = h.runner.pip_install("x", |_| {}).await.unwrap_err();
+    assert_eq!(code_of(&refused), "run_active", "{refused}");
+
+    // After the stop the install runs.
+    b.close(id).await.unwrap();
+    *h.runner.pip_env.lock().unwrap() = vec![("PIP_NO_INDEX".into(), "1".into())];
+    let done = once_released("run_active", || h.runner.pip_install("not-there", |_| {})).await;
+    assert_eq!(done.status, PipStatus::Failed, "{done:?}");
+
+    // A finished install does not block a run in the other instance.
+    let id = once_released("install_running", || b.start(endless(&h, true), |_| {})).await;
+    b.close(id).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_install_right_after_done_waits_for_the_process_to_exit() {
+    let h = Harness::new();
+    *h.runner.pip_env.lock().unwrap() = vec![("PIP_NO_INDEX".into(), "1".into())];
+    // The tracer runs the exit handlers before it sends `done`, so an `atexit` sleep would come
+    // first. The interpreter finalizes after `done`: the `__del__` of an object kept in
+    // `sys.modules` (it keeps what it needs as defaults, the modules are torn down by then)
+    // holds the process for 1 s after `done`. (One kept as a global of the program is not freed
+    // while the control pipe is open.)
+    let marker = h.dir.path().join("exit-finished");
+    let source = format!(
+        "import sys, time\nclass Slow:\n    def __del__(self, sleep=time.sleep, open=open):\n        sleep(1)\n        open({:?}, 'w').write('x')\nsys.modules['slow'] = Slow()\n",
+        marker.to_string_lossy()
+    );
+    let mut cfg = h.config(&source);
+    cfg.interpreter = h.runner.app_python().to_string_lossy().into_owned();
+    let (_, mut events) = h.start(cfg).await;
+    assert_eq!(status_of(&events.done().await), "ok");
+    assert!(!marker.exists(), "done came after the finalization");
+
+    // Called at the `done` event: it waits for the process instead of refusing.
+    let result = h.runner.pip_install("not-there", |_| {}).await.unwrap();
+    assert_eq!(result.status, PipStatus::Failed, "{result:?}");
+    assert!(marker.exists(), "the install did not wait for the exit");
 }

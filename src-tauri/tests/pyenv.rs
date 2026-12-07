@@ -337,3 +337,163 @@ async fn cold_starts_from_two_mounts_in_two_processes_agree() {
         );
     }
 }
+
+/// A fake bundled Python in `<root>/python/bin/python3.13`: it probes as 3.13.0 and its
+/// `-m venv` makes a minimal venv. The first `-m venv` holds (waits for the file `release`)
+/// and records its pid in `held.pid`; every later one appends `overlap` to `log` when the held
+/// process is still alive at its start, then `write` before its first write.
+fn fake_bundle(root: &Path, dir: &Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let python = pyenv::bundled_python(root);
+    std::fs::create_dir_all(python.parent().unwrap()).unwrap();
+    let d = dir.display();
+    let script = format!(
+        r#"#!/bin/sh
+D='{d}'
+if [ "$2" = -c ]; then echo 3.13.0; exit 0; fi
+if [ "$3" = pip ]; then exit 0; fi
+if mkdir "$D/first" 2>/dev/null; then
+  echo $$ > "$D/held.pid"
+  while [ ! -e "$D/release" ]; do sleep 0.05; done
+elif kill -0 "$(cat "$D/held.pid")" 2>/dev/null; then
+  echo overlap >> "$D/log"
+fi
+echo write >> "$D/log"
+mkdir -p "$5/bin"
+echo "home = $(dirname "$0")" > "$5/pyvenv.cfg"
+cp "$0" "$5/bin/python"
+"#
+    );
+    std::fs::write(&python, script).unwrap();
+    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+    python
+}
+
+/// Lets the held fake process go when the test ends, also when an assertion fails.
+struct Release<'a>(&'a Path);
+
+impl Drop for Release<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::write(self.0.join("release"), "");
+    }
+}
+
+#[tokio::test]
+async fn shutdown_ends_the_bootstrap_before_another_runner_writes() {
+    use std::sync::Arc;
+    use std::time::Duration;
+    use stepscope_lib::runner::Runner;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (state, data) = (dir.path().join("state"), dir.path().join("data"));
+    std::fs::create_dir(&state).unwrap();
+    let _release = Release(&state);
+    let bundled = fake_bundle(&dir.path().join("bundle"), &state);
+    let new_runner = || {
+        let runs = dir.path().join("runs");
+        Arc::new(Runner::new(
+            runs,
+            dir.path().join("tracer.py"),
+            bundled.clone(),
+            data.clone(),
+        ))
+    };
+
+    // Runner A: its `-m venv` waits.
+    let a = new_runner();
+    let task = tokio::spawn({
+        let a = a.clone();
+        async move { a.ensure_env().await }
+    });
+    let held = state.join("held.pid");
+    for _ in 0..200 {
+        if held.exists() && !std::fs::read_to_string(&held).unwrap().trim().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let pid: u32 = std::fs::read_to_string(&held)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+
+    // The app closes: shutdown, then the process (and so the lock) goes away.
+    tokio::time::timeout(Duration::from_secs(20), a.shutdown())
+        .await
+        .expect("shutdown did not finish");
+    task.abort();
+    let _ = task.await;
+    assert!(
+        !stepscope_lib::tree::process_alive(pid),
+        "the bootstrap process outlived shutdown"
+    );
+
+    // Runner B, a new launch on the same data folder.
+    let b = new_runner();
+    tokio::time::timeout(Duration::from_secs(20), b.ensure_env())
+        .await
+        .expect("ensure_env did not finish")
+        .unwrap();
+    let log = std::fs::read_to_string(state.join("log")).unwrap();
+    assert_eq!(log.trim(), "write", "B wrote while A's process ran: {log}");
+}
+
+#[tokio::test]
+async fn a_half_copied_runtime_of_a_dead_process_is_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, data) = (dir.path().join("state"), dir.path().join("data"));
+    std::fs::create_dir(&state).unwrap();
+    std::fs::write(state.join("release"), "").unwrap();
+    let bundled = fake_bundle(&dir.path().join("bundle"), &state);
+
+    // The runtime is copied already, so no copy runs: the cleanup does not depend on one.
+    let runtime = data.join("runtime").join("3.13.0");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let copied = Command::new("cp")
+        .arg("-R")
+        .arg(dir.path().join("bundle").join("python"))
+        .arg(runtime.join("python"))
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    // What a killed process left (a pid that is not alive), and what a live one is copying.
+    let dead = runtime.join("python.tmp-999999");
+    let own = runtime.join(format!("python.tmp-{}", std::process::id()));
+    assert!(!stepscope_lib::tree::process_alive(999_999));
+    for folder in [&dead, &own] {
+        std::fs::create_dir_all(folder.join("lib")).unwrap();
+        std::fs::write(folder.join("lib").join("half"), "x").unwrap();
+    }
+
+    pyenv::ensure(&bundled, &data).await.unwrap();
+
+    assert!(
+        !dead.exists(),
+        "the folder of a dead process is still there"
+    );
+    assert!(own.exists(), "the folder of a live process was removed");
+}
+
+#[tokio::test]
+async fn a_failed_venv_is_the_coded_error_env_failed_with_the_step() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let python = pyenv::bundled_python(&dir.path().join("bundle"));
+    std::fs::create_dir_all(python.parent().unwrap()).unwrap();
+    let script = "#!/bin/sh\nif [ \"$2\" = -c ]; then echo 3.13.0; exit 0; fi\n\
+                  echo 'venv exploded' >&2\nexit 1\n";
+    std::fs::write(&python, script).unwrap();
+    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let error = pyenv::ensure(&python, &data).await.unwrap_err();
+
+    let error: serde_json::Value = serde_json::from_str(&error)
+        .unwrap_or_else(|_| panic!("the error is not coded JSON: {error}"));
+    assert_eq!(error["code"], "env_failed");
+    assert_eq!(error["params"]["step"], "venv");
+    let detail = error["params"]["detail"].as_str().unwrap();
+    assert!(detail.contains("venv exploded"), "detail: {detail}");
+}

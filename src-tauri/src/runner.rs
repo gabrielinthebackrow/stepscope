@@ -231,6 +231,11 @@ impl Run {
         !*self.exited.borrow()
     }
 
+    /// The run sent its `done` (its process may still be exiting).
+    fn is_done(&self) -> bool {
+        self.state.lock().unwrap().done
+    }
+
     /// Kills the process and everything it started. Safe after the process has exited.
     fn kill_tree(&self) {
         if let Some(tree) = &self.tree {
@@ -595,6 +600,8 @@ pub struct Runner {
     app_python: PathBuf,
     /// Serializes the creation of the app environment (startup task and `start`).
     env_lock: tokio::sync::Mutex<()>,
+    /// Set by `shutdown`: stops the preparation of the environment and the processes of it.
+    closing: watch::Sender<bool>,
     next_id: AtomicU64,
     life: Mutex<Lifecycle>,
     /// Serializes `start`, so two calls cannot leave two live runs.
@@ -622,6 +629,7 @@ impl Runner {
             app_python: pyenv::venv_python(&pyenv::env_dir(&data_dir)),
             data_dir,
             env_lock: tokio::sync::Mutex::new(()),
+            closing: watch::channel(false).0,
             next_id: AtomicU64::new(1),
             life: Mutex::new(Lifecycle {
                 shutdown: false,
@@ -660,7 +668,12 @@ impl Runner {
     /// does not wait for it.
     pub async fn ensure_env(&self) -> Res<()> {
         let _guard = self.env_lock.lock().await;
-        pyenv::ensure(&self.bundled_python, &self.data_dir).await?;
+        pyenv::ensure_until(
+            &self.bundled_python,
+            &self.data_dir,
+            self.closing.subscribe(),
+        )
+        .await?;
         Ok(())
     }
 
@@ -681,19 +694,31 @@ impl Runner {
         emit: impl Fn(PipEvent) + Send + Sync + 'static,
     ) -> Res<PipResult> {
         let items = packages::parse_spec(spec)?;
-        let _installing = {
+        // The UI shows `done` before the process is reaped (exit handlers, finalization): wait for
+        // the exit of a finished run, bounded, before deciding whether a run is still active.
+        let finished = {
+            let life = self.life.lock().unwrap();
+            life.current.as_ref().map(|(_, run)| run.clone())
+        };
+        if let Some(run) = finished.filter(|run| run.is_done()) {
+            run.wait_exit().await;
+        }
+        // The use lock is released last, after the cleanup below.
+        let (_installing, _using) = {
             let mut life = self.life.lock().unwrap();
             if life.shutdown {
                 return Err(Self::closing_error());
             }
             if life.installing {
-                return Err("a package installation is already running".into());
+                return Err(pyenv::install_running());
             }
             if life.starting > 0 || life.current.as_ref().is_some_and(|(_, run)| run.is_live()) {
-                return Err("a run is active: stop it before installing packages".into());
+                return Err(pyenv::run_active());
             }
+            // Refused at once when a run or an install of another app instance holds it.
+            let using = pyenv::use_env(&self.data_dir, true)?;
             life.installing = true;
-            Installing(&self.life)
+            (Installing(&self.life), using)
         };
         self.ensure_env().await?;
         let Some((child, tree, tmp)) = self.spawn_pip(&items)? else {
@@ -813,13 +838,17 @@ impl Runner {
     }
 
     /// App close: kill the run and delete the trace folder of this process. No start succeeds
-    /// afterwards.
+    /// afterwards. A running preparation of the environment is stopped and its processes are
+    /// gone when this returns, so `env.lock` is released only after them.
     pub async fn shutdown(&self) {
         let (run, install) = {
             let mut life = self.life.lock().unwrap();
             life.shutdown = true;
             (life.current.take(), life.install.clone())
         };
+        self.closing.send_replace(true);
+        // `ensure_env` holds this while it works; a new one finds `closing` set.
+        drop(self.env_lock.lock().await);
         if let Some(install) = install {
             install.kill();
         }
@@ -855,12 +884,18 @@ impl Runner {
         cfg: RunConfig,
         emit: impl Fn(RunEvent) + Send + Sync + 'static,
     ) -> Res<u64> {
+        // Held until the process has exited (`launch` hands it to the task that reaps it).
+        let mut using = None;
         let ticket = {
             let mut life = self.life.lock().unwrap();
             // An install writes into the app environment: a run with that interpreter could import a
-            // half-written package. Refused before it counts as a newer start.
-            if life.installing && Path::new(&cfg.interpreter) == self.app_python {
-                return Err("a package installation is running".into());
+            // half-written package. Refused before it counts as a newer start. The use lock does
+            // the same across app instances.
+            if Path::new(&cfg.interpreter) == self.app_python {
+                if life.installing {
+                    return Err(pyenv::install_running());
+                }
+                using = Some(pyenv::use_env(&self.data_dir, false)?);
             }
             life.issued += 1;
             life.starting += 1;
@@ -900,13 +935,9 @@ impl Runner {
             previous.retire().await;
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let db = self
-            .runs_dir
-            .join(std::process::id().to_string())
-            .join(format!("{id}.sqlite"));
         drop(self.launch_gate.lock().await);
 
-        if let Some(mut child) = self.launch(ticket, id, &cfg, db, env, emit)? {
+        if let Some(mut child) = self.launch(ticket, id, &cfg, env, &mut using, emit)? {
             let _ = child.wait().await;
         }
         Ok(id)
@@ -920,10 +951,14 @@ impl Runner {
         ticket: u64,
         id: u64,
         cfg: &RunConfig,
-        db: PathBuf,
         env: Res<()>,
+        using: &mut Option<std::fs::File>,
         emit: impl Fn(RunEvent) + Send + Sync + 'static,
     ) -> Res<Option<tokio::process::Child>> {
+        let db = self
+            .runs_dir
+            .join(std::process::id().to_string())
+            .join(format!("{id}.sqlite"));
         // Unique among runs: the trace path holds the app pid, the run id and the cache folder.
         let tag = db.to_string_lossy().into_owned();
         let tag = tag.as_str();
@@ -964,9 +999,11 @@ impl Runner {
                         .lock()
                         .unwrap()
                         .extend([control.abort_handle(), stderr.abort_handle()]);
-                    // Reaps the process and tells whoever waits for it.
+                    // Reaps the process, releases the use lock and tells whoever waits for it.
+                    let using = using.take();
                     tokio::spawn(async move {
                         let _ = child.wait().await;
+                        drop(using);
                         let _ = exit.send(true);
                     });
                     run
