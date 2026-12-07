@@ -450,6 +450,22 @@ def test_a_long_write_is_split_into_rows_of_at_most_row_chars(trace_run):
         assert all(len(t) == ROW_CHARS for t in texts[:-1])
 
 
+def test_many_small_writes_of_one_step_fill_the_rows_of_the_store(tmp_path):
+    import os
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    from stepscope_tracer.store import Store
+    store = Store(str(tmp_path / "t.sqlite"))
+    try:
+        for i in range(10000):
+            store.add_output(0, 1, str(i))
+        expected = "".join(str(i) for i in range(10000))
+        assert [text for _, _, text in store.output] == [
+            expected[i:i + ROW_CHARS] for i in range(0, len(expected), ROW_CHARS)]
+    finally:
+        store.close()
+
+
 def test_many_small_writes_of_one_step_still_coalesce(trace_run):
     r = trace_run("""
         from functools import partial
@@ -461,4 +477,7 @@ def test_many_small_writes_of_one_step_still_coalesce(trace_run):
     assert len(steps) == 1
     (texts,) = steps.values()
     assert "".join(texts) == expected
-    assert len(texts) == -(-len(expected) // ROW_CHARS)
+    # A row is final once committed (readers cache pages and read new rows by rowid), and the 100 ms
+    # committer can run in the middle of the step: each commit may cut one row short.
+    commits = len([m for m in r.msgs if m["t"] == "progress"])
+    assert len(texts) <= -(-len(expected) // ROW_CHARS) + commits
