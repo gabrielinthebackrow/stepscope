@@ -116,7 +116,18 @@ fn python_command(python: &Path, args: &[&str], cwd: &Path, tag: &str) -> Comman
 /// Unique among the processes of the app, like the tag of a run.
 static NEXT_TAG: AtomicU64 = AtomicU64::new(1);
 
-/// Runs `python args`; an error carries `what` and the stderr of the process when it fails.
+/// The coded error `env_failed` of the first-Run environment preparation: `step` is one of
+/// `copy`, `venv`, `ensurepip` and `lock`, `detail` the OS or Python text.
+fn env_failed(step: &str, what: &str, detail: &str) -> String {
+    crate::interpreters::coded(
+        "env_failed",
+        serde_json::json!({"step": step, "detail": detail}),
+        &format!("cannot {what}: {detail}"),
+    )
+}
+
+/// Runs `python args`; an error carries `what` and the stderr of the process when it fails: the
+/// coded `env_failed` of `step`, or plain text when `step` is `None` (the probe).
 /// Starting an interpreter that was just copied can fail with "text file busy": another thread
 /// forked while the copy held the file open for writing, and the child keeps that descriptor
 /// until it runs its own program. It goes away in milliseconds, so the start is tried again.
@@ -126,9 +137,13 @@ async fn run_checked(
     python: &Path,
     args: &[&str],
     cwd: &Path,
-    what: &str,
+    (what, step): (&str, Option<&str>),
     stop: &Stop,
 ) -> Res<std::process::Output> {
+    let fail = |detail: String| match step {
+        Some(step) => env_failed(step, what, &detail),
+        None => format!("cannot {what}: {detail}"),
+    };
     let tag = format!(
         "bootstrap-{}-{}",
         std::process::id(),
@@ -141,7 +156,7 @@ async fn run_checked(
                 busy += 1;
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
-            other => break other.map_err(|e| format!("cannot {what}: {e}"))?,
+            other => break other.map_err(|e| fail(e.to_string()))?,
         }
     };
     let tree = match Tree::new(&child, &tag) {
@@ -150,7 +165,7 @@ async fn run_checked(
         Err(e) => {
             let _ = child.start_kill();
             let _ = child.wait().await;
-            return Err(format!("cannot {what}: {e}"));
+            return Err(fail(e.to_string()));
         }
     };
     let waited = child.wait_with_output();
@@ -164,17 +179,14 @@ async fn run_checked(
             waited.await
         }
     };
-    let out = out.map_err(|e| format!("cannot {what}: {e}"))?;
+    let out = out.map_err(|e| fail(e.to_string()))?;
     if closing {
         return Err(CLOSING.into());
     }
     if out.status.success() {
         return Ok(out);
     }
-    Err(format!(
-        "cannot {what}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    ))
+    Err(fail(String::from_utf8_lossy(&out.stderr).into_owned()))
 }
 
 /// The app environment folder inside the app data folder.
@@ -231,7 +243,14 @@ fn copy_bundle(src: &Path, dst: &Path) -> std::io::Result<()> {
 /// version comes from the bundled Python itself.
 async fn runtime_dir(bundled: &Path, data: &Path, stop: &Stop) -> Res<PathBuf> {
     let version = ["-c", "import sys; print('%d.%d.%d' % sys.version_info[:3])"];
-    let out = run_checked(bundled, &version, data, "probe the bundled Python", stop).await?;
+    let out = run_checked(
+        bundled,
+        &version,
+        data,
+        ("probe the bundled Python", None),
+        stop,
+    )
+    .await?;
     let version = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     if version.is_empty() {
         return Err("the bundled Python printed no version".into());
@@ -263,8 +282,8 @@ async fn copy_runtime(bundled: &Path, runtime: &Path) -> Res<()> {
     let (src, dst) = (python_root(bundled), runtime.join("python"));
     tokio::task::spawn_blocking(move || copy_bundle(&src, &dst))
         .await
-        .map_err(|e| format!("cannot copy the bundled Python: {e}"))?
-        .map_err(|e| format!("cannot copy the bundled Python: {e}"))
+        .map_err(|e| env_failed("copy", "copy the bundled Python", &e.to_string()))?
+        .map_err(|e| env_failed("copy", "copy the bundled Python", &e.to_string()))
 }
 
 /// Takes the exclusive lock `<data>/env.lock`, which other app instances on the same data folder
@@ -279,8 +298,8 @@ async fn lock_env(data: &Path) -> Res<std::fs::File> {
     };
     tokio::task::spawn_blocking(locked)
         .await
-        .map_err(|e| format!("cannot lock the app environment: {e}"))?
-        .map_err(|e| format!("cannot lock the app environment: {e}"))
+        .map_err(|e| env_failed("lock", "lock the app environment", &e.to_string()))?
+        .map_err(|e| env_failed("lock", "lock the app environment", &e.to_string()))
 }
 
 /// `run_active` and `install_running` (coded errors): a run and an install on the Stepscope
@@ -392,16 +411,19 @@ pub async fn ensure_until(bundled: &Path, data: &Path, stop: Stop) -> Res<PathBu
         }
         let env_arg = env.to_string_lossy();
         args.push(&env_arg);
-        run_checked(&stable, &args, data, "create the app environment", &stop).await?;
+        let what = ("create the app environment", Some("venv"));
+        run_checked(&stable, &args, data, what, &stop).await?;
     }
     let pip = ["-m", "pip", "--version"];
-    if run_checked(&python, &pip, data, "run pip", &stop)
+    let run_pip = ("run pip", Some("ensurepip"));
+    if run_checked(&python, &pip, data, run_pip, &stop)
         .await
         .is_err()
     {
         let ensurepip = ["-m", "ensurepip", "--upgrade", "--default-pip"];
-        run_checked(&python, &ensurepip, data, "install pip", &stop).await?;
-        run_checked(&python, &pip, data, "run pip", &stop).await?;
+        let what = ("install pip", Some("ensurepip"));
+        run_checked(&python, &ensurepip, data, what, &stop).await?;
+        run_checked(&python, &pip, data, run_pip, &stop).await?;
     }
     std::fs::write(&marker, "").map_err(|e| format!("cannot write {}: {e}", marker.display()))?;
     Ok(python)
