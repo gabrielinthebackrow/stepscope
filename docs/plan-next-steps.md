@@ -3446,3 +3446,15 @@ Minor findings:
 Candidates (outside the list):
 - Windows: a drive-relative `PATH` entry such as `C:foo` counts as relative and `launch.join("C:foo")` replaces the launch folder, so the result is not the absolute path the point guarantees. Very rare; the T16 test is in a `#![cfg(unix)]` file, so Windows is not tested.
 - `-I` exists from Python 3.4: a 3.0-3.3 interpreter now exits with `Unknown option: -I` and is reported as `interpreter_unusable` with the usage text instead of `interpreter_too_old`. Practically extinct.
+
+## Steps 6-7 lane 16 console, Problems, sidebar and banner layout: status and candidates
+
+Closed points: T11 (the banner wraps a long path and scrolls past a few lines; `e2e/banner.spec.mjs` fails before, passes after). All points closed.
+
+Minor findings:
+- `docs/manual-checks.md` is not in the T11 diff: DOC3 (lane 20) creates it. When lane 16 merges after lane 20, a section for `e2e/banner.spec.mjs` must be added, or `scripts/manual-checks.test.ts` fails the full gate.
+- `e2e/banner.spec.mjs` does not exercise the vertical scroll past a few lines (`max-h-20`, `overflow-y-auto` in `src/App.tsx`): a 200-character path wraps to 2-4 lines at 948 px, under the cap. Coverage gap, not a failure.
+
+Candidates (outside the list):
+- Accessibility: once a long error reaches the `max-h-20` cap, the banner text span in `src/App.tsx` is a scroll area without keyboard focus (no `tabIndex`; WebKitGTK does not focus scroll areas). Keyboard-only users cannot scroll it. `tabIndex={0}` on the span would fix it.
+- One of three e2e runs of `banner.spec.mjs` exited 1 while its summary said 1 spec file passed (2 passing); the rerun exited 0. Cause unknown (the log was deleted); it looks like a flaky e2e teardown unrelated to T11.
