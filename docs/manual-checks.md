@@ -1,0 +1,123 @@
+# Checks done by hand
+
+CI runs the end-to-end specs (`npm run e2e`, WebdriverIO and tauri-driver) on Linux only. Windows is checked by hand before each
+release (decision Q17), and macOS has no automated end-to-end at all (TDD 8). This list is what a tester follows: one section
+per spec in `e2e/`, with the steps and the expected result in plain English, then the macOS list and the update check.
+
+Every spec opens its program from the Recent menu, because the specs cannot drive native dialogs. By hand, use "Open file"
+instead: save the program under your home folder, open it, and the steps are the same. Start each section from a freshly
+installed app with no open tabs. Note the result of each check (pass or fail) and the app version.
+
+`isolation-a.spec.mjs` and `isolation-b.spec.mjs` only check that the test harness starts every spec with empty settings and
+a kept Python environment. There is nothing to do by hand for them.
+
+## Run and editor
+
+### `main-flow.spec.mjs`: the main flow
+1. Start the app. The sample program is open in a tab and the editor shows its text.
+2. Save this program as `sample.py` under your home folder and open it:
+   ```python
+   def fact(n):
+       if n <= 1:
+           return 1
+       return n * fact(n - 1)
+
+
+   print(fact(5))
+   ```
+3. Press Run. The top bar ends at "Finished"; the trace has 24 steps.
+4. Press the Right and Left arrow keys. The current step moves forward and back by one.
+5. Go to step 4. Expected: the frames are "Global frame" and `fact`, and the frame of `fact` shows `n = 5`.
+6. Expected: an arrow runs from the variable `fact` in the Global frame to the card of the function it refers to.
+
+### `save-file.spec.mjs`: save a file
+1. Save a file `double.py` with one line of code under your home folder and open it.
+2. Type a new first line in the editor.
+3. Expected: the tab shows the "Unsaved changes" dot, and the file on disk is still the old text.
+4. Press Ctrl+S (Cmd+S on macOS).
+5. Expected: the dot is gone and the file on disk holds the edited text.
+
+### `stop-loop.spec.mjs`: Stop on an infinite loop
+1. Open this program and press Run:
+   ```python
+   import time
+   while True:
+       time.sleep(0.01)
+   ```
+2. Expected: the step count in the top bar keeps growing (about 100 steps per second).
+3. Press Stop.
+4. Expected: the status says "Stopped".
+5. Expected: no tracer process is left. On Windows open Task Manager and check that no `python.exe` of the app's
+   environment is running. On macOS and Linux run `ps aux | grep tracer`.
+6. Go to the last step, then step back with Left, then go to the first step. The recorded steps can still be browsed.
+
+### `export.spec.mjs`: export the current step
+1. Open and run the `fact` program of the main flow, and stay on any step.
+2. Press PNG and choose a file name in the save dialog.
+3. Expected: the file exists, is not empty, opens in an image viewer as a picture of the step, and is a PNG.
+4. Press SVG and choose a file name.
+5. Expected: the file is not empty and opens in a browser as an SVG drawing of the step. Both buttons work again and no
+   error is shown.
+
+### `numpy-venv.spec.mjs`: numpy and pandas from a user venv (criterion 3)
+Needs `uv`, or any Python 3.13 venv with numpy and pandas.
+1. Make a venv with numpy and pandas (`uv venv --python 3.13`, then `uv pip install numpy pandas`), outside the app.
+2. Save `ac3.py` with an ndarray and a DataFrame, for example `import numpy as np`, `import pandas as pd`,
+   `a = np.arange(6).reshape(2, 3)`, `df = pd.DataFrame({"x": [1, 2], "y": [1.5, 2.5]})`, and open it.
+3. In the interpreter menu choose "Custom path..." and type the path of the python of the venv.
+4. Run and go to the last step.
+5. Expected: `a` is an ndarray card with the chips `(2, 3)` and `int64` and the cells 0 to 5; `df` is a DataFrame card with
+   the columns `x` (`int64`) and `y` (`float64`).
+6. Negative control: choose the Stepscope environment and run again.
+7. Expected: the run ends with `ModuleNotFoundError: No module named 'numpy'`.
+
+## Top bar and updates
+
+Lane 15 adds the specs of this heading when it merges. The update check below is by hand only.
+
+### Update check (criterion 10, user action A6)
+1. Install the build `0.0.1` of the throwaway test repository (it has its own key and endpoint) and start it.
+2. Publish the release `0.0.2` of the same repository and start `0.0.1` again.
+3. Expected: the app proposes `0.0.2`. Nothing is installed before you confirm.
+4. With an unsaved tab open, expected: "Install and restart" is disabled and says "Save your files first". Save the tab.
+5. Confirm. Expected: the app downloads `0.0.2`, installs it, restarts, and the version is now `0.0.2`.
+6. On Windows the installer closes the app first: expected, the app is gone while the installer runs and starts again after.
+
+## Console and panels
+
+### `input.spec.mjs`: `input()` from the console
+1. Open and run this program:
+   ```python
+   n = input("Name? ")
+   print("Hi", n)
+   ```
+2. Expected: the run waits; the console shows a field labelled `Name? ` and the top bar does not say "Finished".
+3. Type `Ada` and press Enter.
+4. Expected: the run finishes and the field is gone.
+5. Go to the last step. Expected: the console shows the echo of the reply `Ada` and the program's own output `Hi Ada`.
+
+### `packages.spec.mjs`: install a package
+Needs a package you can install without the network, or a network; on a real machine use any small pure Python package.
+1. Open the Packages tab. Expected: the list of installed packages loads.
+2. Type the package name in "Package to install" and press Install.
+3. Expected: the status says "Installed" and the list shows the package with its version.
+4. Open a program that imports it and prints one of its values, choose the Stepscope interpreter, and press Run.
+5. Expected: the run finishes and the console shows the value.
+
+## macOS (before each release, TDD 8)
+
+Run on Apple Silicon and on Intel. The app is signed ad hoc: the first start needs the approval in Privacy and Security.
+1. Start the app and check that a run works (the bundled Python starts after the approval).
+2. Cmd+Q with an unsaved tab: open a file, type a character, press Cmd+Q (also try the Quit item of the app menu).
+   Expected: the window shows the "Unsaved changes" dialog (Save all, Don't save, Cancel). Cancel keeps the app open with
+   the text. Pressing Cmd+Q again and choosing Don't save quits.
+3. Dock Quit with an unsaved tab: repeat with a right-click on the Dock icon, then Quit. Expected: the same dialog. If the
+   app quits at once and loses the text, note it as a failure (a known limit, see `docs/known-issues.md`).
+4. A detached child and Stop: run this program (its child lives in its own session), then press Stop:
+   ```python
+   import subprocess, sys, time
+   subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"], start_new_session=True)
+   time.sleep(300)
+   ```
+   Expected: within 1 second no `sleep` child of the program is left (`ps aux | grep "time.sleep(300)"`). Repeat by closing
+   the tab (Close) while the run is live.
