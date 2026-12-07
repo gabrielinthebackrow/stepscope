@@ -62,6 +62,80 @@ async fn wait_gone(pid: u32) {
     panic!("process {pid} is still alive");
 }
 
+/// Polls `condition` until it holds (up to 30 s), as `wait_for_file` does for a file.
+async fn wait_until(what: &str, condition: impl Fn() -> bool) {
+    for _ in 0..6000 {
+        if condition() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("{what}");
+}
+
+/// Returns once the runner reaped the process of a run and the tasks that its exit woke (a
+/// retirement, a stop) went on to their next wait. A test runtime has one thread: the reaping and
+/// the wake of those tasks are one poll, so one yield lets them run.
+async fn wait_reaped(pid: u32) {
+    wait_until("the process was not reaped", || !process_alive(pid)).await;
+    tokio::task::yield_now().await;
+}
+
+/// A program that runs until it is stopped, and the path of its trace.
+async fn running_program(h: &Harness) -> (u64, std::path::PathBuf) {
+    let (id, mut events) = h
+        .run_source("import time\nwhile True:\n    time.sleep(0.01)\n")
+        .await;
+    events.until(is_progress).await;
+    (id, h.runner.get(id).unwrap().db.clone())
+}
+
+/// A program that stays alive, so a process it leaves behind is still there to be seen.
+const SLEEPS: &str = "import time\ntime.sleep(300)\n";
+
+/// Fails if a process of a run of `h` is alive (and kills it). A run's processes carry
+/// `STEPSCOPE_RUN=<trace path>` in their environment, and `spawn` returns after the exec, so a
+/// program that a refused start ran anyway is visible as soon as `start` returns. Linux only.
+#[cfg(target_os = "linux")]
+fn assert_nothing_spawned(h: &Harness) {
+    let prefix = format!(
+        "{}={}",
+        stepscope_lib::tree::TAG_VAR,
+        h.dir.path().join("runs").display()
+    );
+    let alive: Vec<i32> = std::fs::read_dir("/proc")
+        .unwrap()
+        .flatten()
+        .filter_map(|e| Some((e.file_name().to_str()?.parse::<i32>().ok()?, e.path())))
+        .filter(|(_, path)| {
+            std::fs::read(path.join("environ"))
+                .unwrap_or_default()
+                .split(|b| *b == 0)
+                .any(|entry| entry.starts_with(prefix.as_bytes()))
+        })
+        .map(|(pid, _)| pid)
+        .collect();
+    for pid in &alive {
+        unsafe { libc::kill(*pid, libc::SIGKILL) };
+    }
+    assert!(
+        alive.is_empty(),
+        "a refused start ran its program: {alive:?}"
+    );
+}
+
+#[cfg(not(target_os = "linux"))]
+fn assert_nothing_spawned(_: &Harness) {}
+
+/// Returns once a `start` has retired the run whose trace is `previous_db`: the retirement deletes
+/// the trace and the start goes on to the launch gate in the same poll, so it waits there.
+async fn wait_at_the_launch_gate(previous_db: &Path) {
+    wait_until("no start retired the previous run", || {
+        !previous_db.exists()
+    })
+    .await;
+}
+
 fn is_progress(e: &RunEvent) -> bool {
     matches!(e, RunEvent::Progress { steps } if *steps > 0)
 }
@@ -1093,11 +1167,14 @@ async fn an_input_request_and_a_limit_pause_can_be_pending_together() {
     );
 }
 
+/// A fake tracer that writes its pid, commits steps and waits.
+const WRITES_PID_THEN_WAITS: &str = "hello()\nopen('pid', 'w').write(str(os.getpid()))\nc = make_db(3)\nsend(t='progress', steps=3)\ntime.sleep(300)\n";
+
 #[tokio::test]
 async fn close_waits_for_reads_in_flight_and_reaps_the_process() {
-    let (h, id, mut events) =
-        run_fake("hello()\nc = make_db(3)\nsend(t='progress', steps=3)\ntime.sleep(300)\n").await;
+    let (h, id, mut events) = run_fake(WRITES_PID_THEN_WAITS).await;
     events.until(is_progress).await;
+    let pid: u32 = wait_for_file(&h.root().join("pid")).await.parse().unwrap();
     let run = h.runner.get(id).unwrap();
     let (held, release) = std::sync::mpsc::channel::<()>();
     let (started_tx, started) = tokio::sync::oneshot::channel();
@@ -1116,7 +1193,8 @@ async fn close_waits_for_reads_in_flight_and_reaps_the_process() {
     started.await.unwrap();
     let db = run.db.clone();
     let release = async {
-        tokio::time::sleep(Duration::from_millis(400)).await;
+        // The process is reaped: a retirement that does not wait for reads deletes the trace now.
+        wait_reaped(pid).await;
         assert!(db.exists(), "the trace was deleted under a running read");
         held.send(()).unwrap();
     };
@@ -1129,9 +1207,9 @@ async fn close_waits_for_reads_in_flight_and_reaps_the_process() {
 
 #[tokio::test]
 async fn close_waits_for_a_read_whose_caller_was_cancelled() {
-    let (h, id, mut events) =
-        run_fake("hello()\nc = make_db(3)\nsend(t='progress', steps=3)\ntime.sleep(300)\n").await;
+    let (h, id, mut events) = run_fake(WRITES_PID_THEN_WAITS).await;
     events.until(is_progress).await;
+    let pid: u32 = wait_for_file(&h.root().join("pid")).await.parse().unwrap();
     let run = h.runner.get(id).unwrap();
     let (held, release) = std::sync::mpsc::channel::<()>();
     let (started_tx, started) = tokio::sync::oneshot::channel();
@@ -1153,7 +1231,7 @@ async fn close_waits_for_a_read_whose_caller_was_cancelled() {
     assert!(reader.await.unwrap_err().is_cancelled());
     let db = run.db.clone();
     let release = async {
-        tokio::time::sleep(Duration::from_millis(400)).await;
+        wait_reaped(pid).await;
         assert!(db.exists(), "the trace was deleted under a running read");
         held.send(()).unwrap();
     };
@@ -1175,11 +1253,11 @@ fn stop_emits_no_done_once_close_retired_the_run() {
         .build()
         .unwrap();
     rt.block_on(async {
-        let body =
-            "hello()\nc = make_db(3)\nsend(t='progress', steps=3)\nready()\ntime.sleep(300)\n";
+        let body = "hello()\nopen('pid', 'w').write(str(os.getpid()))\nc = make_db(3)\nsend(t='progress', steps=3)\nready()\ntime.sleep(300)\n";
         let (h, id, mut events) = run_fake(body).await;
         events.until(is_progress).await;
         wait_for_file(&h.root().join("ready")).await;
+        let pid: u32 = wait_for_file(&h.root().join("pid")).await.parse().unwrap();
         let run = h.runner.get(id).unwrap();
         let (held, release) = std::sync::mpsc::channel::<()>();
         let barrier = tokio::task::spawn_blocking(move || release.recv());
@@ -1188,7 +1266,7 @@ fn stop_emits_no_done_once_close_retired_the_run() {
             async move { run.stop().await }
         });
         // Stop has killed the process and queued its count read behind the barrier.
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        wait_reaped(pid).await;
         h.runner.close(id).await.unwrap();
         held.send(()).unwrap();
         barrier.await.unwrap().unwrap();
@@ -1211,8 +1289,9 @@ async fn shutdown_rejects_starts_in_flight_and_queued() {
     first.interpreter = app_python.clone();
     second.interpreter = app_python;
     let shutdown = async {
-        // The first start is creating the app environment, the second one waits for it.
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // The first start is creating the app environment, the second one waits for it (it was
+        // polled with the first one, so it is queued).
+        wait_for_env_creation(&h).await;
         h.runner.shutdown().await;
     };
     let (a, b, ()) = tokio::join!(
@@ -1249,7 +1328,8 @@ async fn a_start_rejected_by_shutdown_does_not_recreate_the_cache_folder() {
     });
     started.await.unwrap();
     let steps = async {
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // The new start took the run over and now waits for its read.
+        wait_until("no start took the run over", || h.runner.get(id).is_err()).await;
         h.runner.shutdown().await;
         held.send(()).unwrap();
     };
@@ -1583,10 +1663,17 @@ mod windows {
 
     #[tokio::test]
     async fn a_suspended_process_is_contained_and_resumed() {
-        let mut child = suspended("import time; time.sleep(300)").spawn().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let ran = root.path().join("ran");
+        let code = format!(
+            "import time; open({:?}, 'w').write('x'); time.sleep(300)",
+            ran.to_string_lossy()
+        );
+        let mut child = suspended(&code).spawn().unwrap();
         let pid = child.id().unwrap();
         let tree = Tree::new(&child, "tag").expect("job setup on a live suspended process");
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // A suspended process writes nothing: the file shows that it runs.
+        wait_for_file(&ran).await;
         assert!(
             process_alive(pid),
             "the process should be running after Tree::new"
@@ -1683,29 +1770,42 @@ async fn stop_spares_a_process_whose_environment_only_contains_the_marker() {
     let tag = wait_for_file(&h.root().join("tag")).await;
     events.until(is_progress).await;
     let value = format!("x{}={tag}", stepscope_lib::tree::TAG_VAR);
+    // A sibling appends to its file every 10 ms: it is running (with its own environment) once
+    // the file has a byte, and it is alive while the file grows.
+    let beat = |name: &str| {
+        let file = h.root().join(name);
+        let mut cmd = std::process::Command::new(common::python());
+        cmd.arg("-c")
+            .arg("import sys, time\nwhile True:\n    open(sys.argv[1], 'a').write('x')\n    time.sleep(0.01)\n")
+            .arg(&file);
+        (cmd, file)
+    };
     // Same text as the real entry, but as the tail of another variable.
-    let mut sibling = std::process::Command::new("sleep")
-        .arg("300")
-        .env("OTHER", &value)
-        .spawn()
-        .unwrap();
+    let (mut cmd, sibling_beats) = beat("sibling");
+    let mut sibling = cmd.env("OTHER", &value).spawn().unwrap();
     // Same text as the real entry plus a suffix, as its own entry.
-    let mut suffixed = std::process::Command::new("sleep")
-        .arg("300")
+    let (mut cmd, suffixed_beats) = beat("suffixed");
+    let mut suffixed = cmd
         .env(stepscope_lib::tree::TAG_VAR, format!("{tag}-x"))
         .spawn()
         .unwrap();
+    let beats = |file: &Path| std::fs::metadata(file).map_or(0, |m| m.len());
+    wait_until("the siblings did not start", || {
+        beats(&sibling_beats) > 0 && beats(&suffixed_beats) > 0
+    })
+    .await;
     h.runner.get(id).unwrap().stop().await;
     assert_eq!(status_of(&events.done().await), "stopped");
-    std::thread::sleep(Duration::from_millis(300));
-    assert!(
-        sibling.try_wait().unwrap().is_none(),
-        "the sibling was killed"
-    );
-    assert!(
-        suffixed.try_wait().unwrap().is_none(),
-        "the suffixed sibling was killed"
-    );
+    // The kills are sent. A process killed now writes at most one more byte, so two more show
+    // that a sibling is alive.
+    let (sibling_at_stop, suffixed_at_stop) = (beats(&sibling_beats), beats(&suffixed_beats));
+    wait_until("a sibling was killed", || {
+        beats(&sibling_beats) >= sibling_at_stop + 2
+            && beats(&suffixed_beats) >= suffixed_at_stop + 2
+    })
+    .await;
+    assert!(sibling.try_wait().unwrap().is_none());
+    assert!(suffixed.try_wait().unwrap().is_none());
     sibling.kill().unwrap();
     sibling.wait().unwrap();
     suffixed.kill().unwrap();
@@ -1738,17 +1838,16 @@ async fn wait_for_env_creation(h: &Harness) {
 #[tokio::test]
 async fn a_start_cancelled_during_the_environment_preparation_never_spawns() {
     let h = Harness::new();
-    let marker = h.dir.path().join("ran.txt");
+    let mut cfg = h.config(SLEEPS);
+    cfg.interpreter = h.runner.app_python().to_string_lossy().into_owned();
     let cancel = async {
         wait_for_env_creation(&h).await;
         h.runner.cancel_start();
     };
-    let (started, ()) = tokio::join!(h.runner.start(marker_config(&h, &marker), |_| {}), cancel);
+    let (started, ()) = tokio::join!(h.runner.start(cfg, |_| {}), cancel);
     assert!(started.unwrap_err().contains("cancelled"));
     assert!(h.runner.get(1).is_err());
-    // A program that had been spawned would have written by now.
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert!(!marker.exists());
+    assert_nothing_spawned(&h);
 }
 
 #[tokio::test]
@@ -1790,34 +1889,35 @@ async fn cancelling_a_start_leaves_the_run_that_already_started() {
 #[tokio::test]
 async fn a_cancel_that_comes_right_before_the_spawn_still_refuses_the_start() {
     let h = Harness::new();
-    let marker = h.dir.path().join("ran.txt");
-    let cfg = h.config(&format!("open({:?}, 'w').write('ran')\n", marker));
+    let (previous, previous_db) = running_program(&h).await;
+    let cfg = h.config(SLEEPS);
     // The start waits at the gate, past every earlier check: only the check under the publication lock is left.
     let gate = h.runner.launch_gate.lock().await;
     let cancel = async {
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        wait_at_the_launch_gate(&previous_db).await;
         h.runner.cancel_start();
         drop(gate);
     };
     let (started, ()) = tokio::join!(h.runner.start(cfg, |_| {}), cancel);
     assert!(started.unwrap_err().contains("cancelled"));
-    assert!(h.runner.get(1).is_err());
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert!(!marker.exists());
+    assert!(h.runner.get(previous + 1).is_err());
+    assert_nothing_spawned(&h);
 }
 
 #[tokio::test]
 async fn a_newer_start_that_arrives_right_before_the_spawn_refuses_the_older_one() {
     let h = Harness::new();
+    let (_, previous_db) = running_program(&h).await;
     let (old_marker, new_marker) = (h.dir.path().join("old.txt"), h.dir.path().join("new.txt"));
     let marker = |m: &Path| h.config(&format!("open({:?}, 'w').write('ran')\n", m));
     let (old_cfg, new_cfg) = (marker(&old_marker), marker(&new_marker));
     let gate = h.runner.launch_gate.lock().await;
     let newer = async {
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        wait_at_the_launch_gate(&previous_db).await;
         let started = h.runner.start(new_cfg, |_| {});
         let release = async {
-            tokio::time::sleep(Duration::from_millis(300)).await;
+            // The first poll of `started` takes its ticket, then the older start can go on.
+            tokio::task::yield_now().await;
             drop(gate);
         };
         tokio::join!(started, release).0
