@@ -82,6 +82,8 @@ BUILTIN_FUNCTION = type(len)
 METH_FASTCALL = 0x80  # the flags of a builtin function: VARARGS 1, NOARGS 4, O 8, FASTCALL 0x80, METHOD 0x200
 METH_CALLING = 0x1 | 0x4 | 0x8 | METH_FASTCALL | 0x200
 RECURSION_HEADROOM = 100
+WATCH_STACK = sys.version_info >= (3, 14)  # a C stack overflow can remove the trace and the profile hooks
+WATCH_TOOL = 4  # a sys.monitoring tool id: an error in a callback does not remove it
 PROFILE_ROOM = 10  # 3.11: interpreter levels that the profile hook needs below its limit
 PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__)) + os.sep
 DEFAULT_EXCLUDES = (".venv", "venv", "env", "site-packages", "dist-packages", "__pycache__")
@@ -366,6 +368,7 @@ class Tracer:
         self.call_depth = 0  # of the frame global_trace is looking at
         self.base = None  # before 3.12: the interpreter's depth minus the program's, in global_trace
         self.rearm = False  # the profile hook turns tracing back on after an overflow
+        self.watching = False
         # 3.11: METH_FASTCALL builtin functions running, which the interpreter does not charge once specialized
         self.c_levels = 0
         if COUNT_C_CALLS:
@@ -557,6 +560,30 @@ class Tracer:
         self.rearm = True
         sys.setprofile(self._profile)
 
+    def _watch(self):
+        """3.14 stops a call of the trace function whose C stack is used up, and the trace and profile
+        hooks with it, on a small stack (Windows) before the recursion limit. From a deep stack on,
+        the first call of a function turns tracing back on."""
+        monitoring = sys.monitoring
+        try:
+            monitoring.use_tool_id(WATCH_TOOL, "stepscope")
+        except ValueError:
+            return
+        self.watching = True
+        self.watched_thread = threading.get_ident()  # the callback runs in every thread: only this is traced
+        monitoring.register_callback(WATCH_TOOL, monitoring.events.PY_START, self._restart)
+        monitoring.set_events(WATCH_TOOL, monitoring.events.PY_START)
+
+    def _restart(self, code, offset):
+        if threading.get_ident() != self.watched_thread:
+            return
+        if sys.gettrace() is None:
+            sys.settrace(self.global_trace)
+        elif len(self.stack) < REARM_DEPTH:
+            self.watching = False
+            sys.monitoring.set_events(WATCH_TOOL, 0)
+            sys.monitoring.free_tool_id(WATCH_TOOL)
+
     def _profile(self, frame, event, arg):
         """3.11: count the builtin functions that run (c_levels). While armed: turn tracing back on."""
         if COUNT_C_CALLS and event == "c_call":
@@ -588,6 +615,8 @@ class Tracer:
         if self.main is None:
             self.main = entry
         self.stack.append(entry)
+        if WATCH_STACK and not self.watching and len(self.stack) >= REARM_DEPTH:
+            self._watch()
         self.store.add_call(fid, parent, code.co_name, entry.file_id, code.co_firstlineno, self.n)
         self._record(EV_CALL)
 

@@ -15,10 +15,10 @@ RUN_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "run.py"
 TIMEOUT = 60
 
 
-def _prepare_child(file_size_limit):
+def prepare_child(file_size_limit=None, stack_limit=None):
     """preexec_fn: SIGINT is not inherited as ignored (a test runner started in the background
-    ignores it), and files cannot grow beyond file_size_limit, so a database write fails without
-    filling a disk."""
+    ignores it), files cannot grow beyond file_size_limit, so a database write fails without
+    filling a disk, and the stack is at most stack_limit bytes."""
     def apply():
         import signal
         signal.signal(signal.SIGINT, signal.SIG_DFL)
@@ -26,6 +26,9 @@ def _prepare_child(file_size_limit):
             import resource
             signal.signal(signal.SIGXFSZ, signal.SIG_IGN)  # the write fails with EFBIG instead of a kill
             resource.setrlimit(resource.RLIMIT_FSIZE, (file_size_limit, file_size_limit))
+        if stack_limit:
+            import resource
+            resource.setrlimit(resource.RLIMIT_STACK, (stack_limit, resource.getrlimit(resource.RLIMIT_STACK)[1]))
     return apply
 
 
@@ -34,7 +37,8 @@ class Run:
 
     def __init__(self, tmp_path, files, entry="main.py", limit=0, preview=100,
                  primitives="inline", show_stdlib=False, exclude=(), single_file=False,
-                 user_args=(), file_size_limit=None, entry_sha256=None, root=None, prepare=None):
+                 user_args=(), file_size_limit=None, entry_sha256=None, root=None, prepare=None,
+                 stack_limit=None):
         if isinstance(files, str):
             files = {entry: files}
         self.root = os.path.join(str(tmp_path), "proj")
@@ -63,7 +67,7 @@ class Run:
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8", cwd=self.root,
             env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),  # as the app starts it
-            preexec_fn=None if sys.platform == "win32" else _prepare_child(file_size_limit))
+            preexec_fn=None if sys.platform == "win32" else prepare_child(file_size_limit, stack_limit))
         self.msgs = []
         self.done = None
         self.stderr_lines = []
