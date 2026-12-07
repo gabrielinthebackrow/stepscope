@@ -3446,3 +3446,13 @@ Minor findings:
 Candidates (outside the list):
 - Windows: a drive-relative `PATH` entry such as `C:foo` counts as relative and `launch.join("C:foo")` replaces the launch folder, so the result is not the absolute path the point guarantees. Very rare; the T16 test is in a `#![cfg(unix)]` file, so Windows is not tested.
 - `-I` exists from Python 3.4: a 3.0-3.3 interpreter now exits with `Unknown option: -I` and is reported as `interpreter_unusable` with the usage text instead of `interpreter_too_old`. Practically extinct.
+
+## Steps 6-7 lane 24 native runners and process lifecycle: status and candidates
+
+Closed: MC2 (Stop and Close end detached children on macOS), H6 (a save over another user's writable file in a sticky folder writes in place). All points closed.
+
+Minor findings:
+- `src-tauri/src/tree.rs` `Tree::kill` doc comment (about line 26): still says "Kills every process of the tree, including orphans of a process that already exited". On macOS the walk starts from the live tracer pid, so an orphan whose parent already exited is not reached. The struct doc and `docs/known-issues.md` state the limit correctly; only this comment is out of date.
+- `docs/known-issues.md`, the widened in-place save entry: it still says "no backup can be kept beside the file because the folder is read-only". That holds for the read-only folder only; in the sticky folder case the folder is writable and the rename over the file is what is denied. Reword it to cover both.
+- `src-tauri/tests/atomic_write.rs`, `another_users_writable_file_in_a_sticky_folder_is_saved_in_place` (uid 65534 branch): the SAFETY comment says the process "has not started any thread of its own", but libtest runs the test on a spawned thread. It works because glibc's `setuid`, `setgid` and `setgroups` apply to every thread, and `dropped` is asserted; the comment should say that.
+- Not done in H6 (outside its files): `two_threads_in_input_get_their_own_answers` (`src-tauri/tests/runner.rs`, `THREADS_PROGRAM`) fails now and then under load (4 in 25 runs of the full binary on the loaded host, none alone). The program's `print('got', prompt, input(prompt))` writes its pieces separately from two threads and the lines interleave (`"gotgot b  2\na 1\n"`). One `sys.stdout.write` per line gave 0 failures in 40 runs. `docs/known-issues.md` (line 91) attributes the rare failure to the shared stdin buffer instead; it needs its own point and an updated entry.
