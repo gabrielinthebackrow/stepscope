@@ -266,5 +266,12 @@
     "interpreter": "Interprete",
     "interpreterApp": "Ambiente Stepscope",
     "interpreterHint": "Cambialo nella barra in alto."
+  },
+  "update": {
+    "badge": "Aggiornamento disponibile",
+    "title": "È disponibile la versione {{version}}",
+    "installing": "Installazione dell'aggiornamento in corso...",
+    "install": "Installa e riavvia",
+    "later": "Più tardi"
   }
 }
