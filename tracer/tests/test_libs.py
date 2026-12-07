@@ -342,6 +342,35 @@ def test_pandas_ints_beyond_2_pow_53_arrive_as_exact_text(trace_run):
     assert df["rows"] == [["9007199254740993"], [5]]
 
 
+def test_numpy_ints_inside_object_cells_keep_all_their_digits(trace_run):
+    pytest.importorskip("numpy")
+    pytest.importorskip("pandas")
+    r = trace_run("""
+        import numpy as np
+        import pandas as pd
+        big = np.uint64(9223372036854775809)
+        arr = np.array([big, "a"], dtype=object)
+        df = pd.DataFrame({"x": pd.Series([big, "a"], dtype=object)})
+        sr = pd.Series([big, "a"], dtype=object)
+        ix = pd.Series([1, 2], index=pd.Index([big, "a"], dtype=object))
+        td = np.timedelta64(3, "D")
+        tarr = np.array([td, "a"])
+        tdf = pd.DataFrame({"x": [td, "a"]})
+        end = 0
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    s = t.state(t.count() - 1)
+    text = "9223372036854775809"
+    # timedelta64 is a numpy integer subclass, but int() drops its unit (or raises): it stays a type card
+    assert deref(s, var(s, "tarr"))["preview"] == ["<timedelta64>", "a"]
+    assert deref(s, var(s, "tdf"))["rows"] == [["<timedelta64>"], ["a"]]
+    assert deref(s, var(s, "arr"))["preview"] == [text, "a"]
+    assert deref(s, var(s, "df"))["rows"] == [[text], ["a"]]
+    assert deref(s, var(s, "sr"))["rows"] == [[text], ["a"]]
+    assert deref(s, var(s, "ix"))["index"] == [text, "a"]
+
+
 def test_dataframe_cells_keep_the_type_of_their_column(trace_run):
     pytest.importorskip("pandas")
     r = trace_run("""

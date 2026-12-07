@@ -5,6 +5,7 @@ opaque object.
 """
 import datetime
 import math
+import numbers
 import os
 import reprlib
 import sys
@@ -148,6 +149,9 @@ def scalar(x):
         return x if -MAX_SAFE_INT <= x <= MAX_SAFE_INT else str(x)
     if x is None or t is bool or t is str:
         return x
+    # np.uint64 in an object cell; timedelta64 is an integer subclass too, but int() drops its unit or raises
+    if module_name(t) == "numpy" and name_of(t) != "timedelta64" and issubclass(t, numbers.Integral):
+        return scalar(int(x))
     if t is float:
         return x if math.isfinite(x) else repr(x)
     if t is list or t is tuple:  # not subclasses: iterating those runs user code
