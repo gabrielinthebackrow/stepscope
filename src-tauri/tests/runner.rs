@@ -1526,8 +1526,11 @@ async fn a_process_that_cannot_be_contained_is_killed_and_reaped() {
 /// Overlapping `input()` calls and a step-limit pause, with the real tracer.
 const THREADS_PROGRAM: &str = "\
 import threading
+lock = threading.Lock()
 def ask(prompt):
-    print('got', prompt, input(prompt))
+    answer = input(prompt)
+    with lock:  # one line per thread: print writes its pieces one by one
+        print('got', prompt, answer)
 threads = [threading.Thread(target=ask, args=(p,)) for p in ('a', 'b')]
 for t in threads:
     t.start()

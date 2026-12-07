@@ -82,6 +82,33 @@ def test_overlapping_input_requests_have_ids_and_are_answered_by_id(start):
     assert printed(r).endswith("[('a?', 'a?!'), ('b?', 'b?!')]\n")
 
 
+def test_each_overlapping_input_request_carries_the_prompt_of_its_own_thread(start):
+    # Both threads set their prompt before either one reads it: a prompt shared by the threads
+    # would send the same text twice. The barrier forces that interleaving.
+    r = start("""
+        import sys, threading
+        barrier = threading.Barrier(2, timeout=10)
+        seen = set()
+        def closed(self):
+            if threading.current_thread() not in seen:
+                seen.add(threading.current_thread())
+                barrier.wait()
+            return False
+        type(sys.stdin.buffer).closed = property(closed)
+        threads = [threading.Thread(target=input, args=(p,)) for p in ("a?", "b?")]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    """)
+    requests = [r.until("input_request"), r.until("input_request")]
+    assert sorted(req["prompt"] for req in requests) == ["a?", "b?"]
+    for req in requests:
+        r.send({"t": "input", "id": req["id"], "value": "x"})
+    r.drive()
+    assert r.done["status"] == "ok", r.stderr
+
+
 def test_an_input_request_and_a_limit_pause_do_not_compete_for_replies(start):
     r = start("""
         import threading, time

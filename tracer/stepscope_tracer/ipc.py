@@ -122,8 +122,17 @@ class Stdin(io.TextIOBase):
         self._ask = ask
         self._buf = b""
         self._eof = False  # an EOF reply ends the input for good, as the end of a native pipe
-        self.prompt = ""  # of the input() call that is reading
+        self._prompt = threading.local()
         self.buffer = StdinBuffer(self)
+
+    @property
+    def prompt(self):
+        """Of the input() call that this thread is in: threads in input() do not share it."""
+        return getattr(self._prompt, "text", "")
+
+    @prompt.setter
+    def prompt(self, text):
+        self._prompt.text = text
 
     def readable(self):
         return True
