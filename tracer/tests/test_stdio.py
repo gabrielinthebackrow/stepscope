@@ -461,4 +461,7 @@ def test_many_small_writes_of_one_step_still_coalesce(trace_run):
     assert len(steps) == 1
     (texts,) = steps.values()
     assert "".join(texts) == expected
-    assert len(texts) == -(-len(expected) // ROW_CHARS)
+    # The 100 ms commit may land inside the run, and the row it commits is not filled afterwards: each commit
+    # (one `progress` message each) can leave one short row. Without coalescing there would be 10000 rows.
+    commits = len([m for m in r.msgs if m["t"] == "progress"])
+    assert len(texts) <= -(-len(expected) // ROW_CHARS) + commits
