@@ -3,10 +3,16 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use serde_json::json;
-use stepscope_lib::update::{find_update, install_update, should_check_at_start};
+use stepscope_lib::tree::process_alive;
+use stepscope_lib::update::{
+    before_exit_hook, find_update, finish_install, install_update, should_check_at_start,
+};
 use tauri::test::{mock_builder, mock_context, noop_assets};
 use tauri::Url;
 use tauri_plugin_updater::{Updater, UpdaterExt};
@@ -249,6 +255,74 @@ async fn install_is_refused_while_a_package_install_runs_and_asks_no_server() {
     let (_, error) = tokio::join!(install, refused);
     assert_eq!(coded(&error).0, "install_running");
     assert!(listener.accept().is_err(), "the server was asked");
+}
+
+/// Starts a program that writes its own pid (the tracer's) to `pid` and runs until stopped.
+async fn live_run(h: &Harness) -> u32 {
+    let pid_file = h.dir.path().join("pid");
+    let source = format!(
+        "import os, time\nopen({:?}, 'w').write(str(os.getpid()))\nwhile True:\n    time.sleep(0.05)\n",
+        pid_file.to_string_lossy()
+    );
+    let (_id, _events) = h.run_source(&source).await;
+    for _ in 0..600 {
+        if let Ok(text) = std::fs::read_to_string(&pid_file) {
+            if !text.is_empty() {
+                return text.parse().unwrap();
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the program did not start");
+}
+
+/// True when the run is over: its tracer process is gone and the folder of this app process under
+/// `runs` is removed.
+fn run_ended(h: &Harness, pid: u32) -> bool {
+    !process_alive(pid)
+        && !h
+            .dir
+            .path()
+            .join("runs")
+            .join(std::process::id().to_string())
+            .exists()
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn install_ends_the_run_before_restart() {
+    let h = Harness::new();
+    let executable = h.dir.path().join("Stepscope.AppImage");
+    std::fs::write(&executable, "old").unwrap();
+    let (url, server) = serve_package(PACKAGE.to_vec());
+    install_update(&h.runner, &updater(url, &executable))
+        .await
+        .unwrap();
+    server.join().unwrap();
+    // A run that started during the download (nothing prevents it).
+    let pid = live_run(&h).await;
+    assert!(process_alive(pid));
+    let restarts = AtomicUsize::new(0);
+    finish_install(&h.runner, || {
+        assert!(run_ended(&h, pid), "the restart came before the run ended");
+        restarts.fetch_add(1, Ordering::SeqCst);
+    })
+    .await;
+    assert_eq!(restarts.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_before_exit_hook_ends_the_run_then_cleans_up_once() {
+    let h = Harness::new();
+    let pid = live_run(&h).await;
+    let cleanups = Arc::new(AtomicUsize::new(0));
+    let counted = cleanups.clone();
+    let hook = before_exit_hook(&h.runner, move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+    });
+    hook();
+    assert!(run_ended(&h, pid), "the hook did not end the run");
+    assert_eq!(cleanups.load(Ordering::SeqCst), 1);
 }
 
 #[test]
