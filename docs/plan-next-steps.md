@@ -3446,3 +3446,15 @@ Minor findings:
 Candidates (outside the list):
 - Windows: a drive-relative `PATH` entry such as `C:foo` counts as relative and `launch.join("C:foo")` replaces the launch folder, so the result is not the absolute path the point guarantees. Very rare; the T16 test is in a `#![cfg(unix)]` file, so Windows is not tested.
 - `-I` exists from Python 3.4: a 3.0-3.3 interpreter now exits with `Unknown option: -I` and is reported as `interpreter_unusable` with the usage text instead of `interpreter_too_old`. Practically extinct.
+
+## Steps 6-7 lane 18 Rust env, pip gating and env errors: status and candidates
+
+Closed: CA8 (dead `python.tmp-<pid>` folders removed under `env.lock`), EC4 (`env_failed {step, detail}` for the venv, ensurepip, copy and lock failures). All points closed.
+
+Minor findings:
+- `src-tauri/src/pyenv.rs` `remove_dead_copies` (called at the top of `copy_runtime`) runs `read_dir` and `remove_dir_all` on the tokio worker thread; a leftover can be about 110 MB. It happens once after a crash, under `env.lock`. Moving it into a `spawn_blocking` closure would follow the pattern of `copy_bundle`.
+- `remove_dead_copies`: pids above `i32::MAX` parse as negative pids and a reused pid makes a dead folder look live; both keep the folder, which is the safe side.
+- The EC4 test covers only the `venv` step; the `copy`, `lock` and `ensurepip` mappings have no test (short `map_err` calls).
+
+Candidates (outside the list):
+- Two first-Run failures in `src-tauri/src/pyenv.rs` still reach `start_run` as plain English: the probe of the bundled Python in `runtime_dir` (`run_checked` with step `None`, and "the bundled Python printed no version"), and the `create_dir_all(data)` and marker-write errors in `ensure_until`. A later point could map the data-folder errors to `lock` or add a step for the probe.
