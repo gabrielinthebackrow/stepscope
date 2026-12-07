@@ -48,7 +48,6 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 - **Quit paths that bypass the close request (macOS).** The Quit menu item and Cmd+Q are routed to the guarded window close (`on_menu_event`, `route_quit` in `src-tauri/src/lib.rs`), covered by unit tests of the routing on both sides. Not covered: Quit from the Dock icon menu and the OS logout or shutdown, which end the app through the platform. The routing was not run on a Mac (the menu is built there only; the Linux tests build the same replacement on a menu with a predefined Quit item).
 - **Window close guard and breakpoints are only unit tested.** The close-request handler and the dialog run against a mocked Tauri window, and the breakpoint tracking against a fake Monaco in the pane tests (the stickiness and change events are also tested against real Monaco in `src/editor/breakpoints.test.ts`). A real installed-app check (close with unsaved tabs, insert a line above a breakpoint) belongs to the E2E suite (TDD 10 step 8).
 - **Test gaps.** Not checked or asserted:
-  - i18n template keys;
   - F8/Shift+F8 exact targets;
   - the default CACHE_SIZE of 2000;
   - the 600 ms amber flash;

@@ -1,8 +1,20 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { act, render } from "@testing-library/react";
+import { createElement } from "react";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
+import App from "@/App";
+import { stopPlay } from "@/controller";
+import { BOTTOM_TABS, useApp } from "@/store";
+import { resetApp, startFixtureRun } from "@/test-support";
+import type { RunStatus } from "@/store";
+import type { DoneStatus, GeneratorObject } from "@/trace/types";
+import { EXPORT_FAILED } from "@/viz/export";
 import en from "./en.json";
+import i18n from "./index";
 import it from "./it.json";
+
+vi.mock("@monaco-editor/react", async () => (await import("@/test-monaco")).monacoReactMock);
 
 type Tree = { [k: string]: string | Tree };
 
@@ -79,5 +91,110 @@ describe("default language (F40)", () => {
     vi.stubGlobal("navigator", { language: "de-DE" });
     const en = (await import("./index")).default;
     expect(en.t("top.run")).toBe(E["top.run"]);
+  });
+});
+
+// The keys that the code builds from a value (`t(`status.done.${status}`)`) are not seen by the literal scan above:
+// each family is checked against its type union (a `Record` over the union does not compile when a member is missing).
+describe("dynamic key families", () => {
+  const members = (record: Record<string, true>): string[] => Object.keys(record);
+  const exist = (keys: string[]): void => {
+    expect(keys.length).toBeGreaterThan(0);
+    for (const key of keys) {
+      expect(baseKeys(E), `en ${key}`).toContain(key);
+      expect(baseKeys(I), `it ${key}`).toContain(key);
+    }
+  };
+
+  test("status.done.<DoneStatus> (TopBar)", () => {
+    const done: Record<DoneStatus, true> = { ok: true, exception: true, syntax_error: true, source_changed: true, limit: true, error: true, stopped: true, crashed: true };
+    exist(members(done).map((status) => `status.done.${status}`));
+  });
+
+  test("status.<RunStatus> (TopBar) for the statuses other than done", () => {
+    const running: Record<Exclude<RunStatus, "done">, true> = { running: true, input: true, paused: true };
+    exist(members(running).map((status) => `status.${status}`));
+  });
+
+  test("viz.genState.<state> (objects)", () => {
+    const states: Record<GeneratorObject["state"], true> = { created: true, suspended: true, running: true, finished: true };
+    exist(members(states).map((state) => `viz.genState.${state}`));
+  });
+
+  test("problems.<Badge> (Problems): the union is read from the source, it is not exported", () => {
+    const source = readFileSync(join(import.meta.dirname, "../panels/Problems.tsx"), "utf8");
+    const union = /type Badge = ([^;]+);/.exec(source)?.[1] ?? "";
+    const badges = [...union.matchAll(/"(\w+)"/g)].map((m) => m[1] ?? "");
+    expect(badges.sort()).toEqual(["caught", "propagating", "uncaught"]);
+    exist(badges.map((badge) => `problems.${badge}`));
+  });
+
+  test("the notice keys of the controller, and the one of the export", () => {
+    const notices = ["stepOut", ...(["next", "prev"] as const).flatMap((d) => [`${d}Breakpoint`, `${d}Line`])].map((n) => `timeline.notice.${n}`);
+    exist([...notices, EXPORT_FAILED]);
+    // No notice that nothing sets stays in the catalog, and none is missing here.
+    expect(Object.keys(E).filter((k) => k.startsWith("timeline.notice.")).sort()).toEqual([...notices].sort());
+  });
+});
+
+describe("the App shows no key instead of a text, in either language", () => {
+  // jsdom has no layout: give every scroll area a 240px viewport, so that the virtualized lists render rows.
+  const clientHeight = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight");
+  beforeAll(() => {
+    Object.defineProperty(Element.prototype, "clientHeight", { configurable: true, get: (): number => 240 });
+    vi.stubGlobal("ResizeObserver", class { observe(): void {} unobserve(): void {} disconnect(): void {} });
+    window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })) as never;
+    HTMLElement.prototype.setPointerCapture = vi.fn();
+  });
+  afterAll(() => {
+    if (clientHeight) Object.defineProperty(Element.prototype, "clientHeight", clientHeight);
+  });
+  beforeEach(() => {
+    resetApp();
+    stopPlay();
+  });
+
+  const namespaces = new Set(Object.keys(en));
+  const looksLikeKey = (text: string): boolean => /^[a-z]\w*(\.\w+)+$/.test(text) && namespaces.has(text.split(".")[0] ?? "");
+
+  /** The texts and the labels of the page that are a key: i18next returns the key when a text is missing and there is no fallback. */
+  function keysShown(): string[] {
+    const found: string[] = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) found.push(n.textContent?.trim() ?? "");
+    for (const el of document.body.querySelectorAll("*")) {
+      for (const name of ["aria-label", "title", "placeholder", "alt"]) found.push(el.getAttribute(name) ?? "");
+    }
+    return found.filter(looksLikeKey);
+  }
+
+  test.each(["en", "it"])("%s: a run, every bottom tab and the settings dialog", async (lng) => {
+    const fallback = i18n.options.fallbackLng;
+    i18n.options.fallbackLng = false;
+    onTestFinished(async () => {
+      i18n.options.fallbackLng = fallback;
+      await act(async () => void (await i18n.changeLanguage("en")));
+    });
+    await act(async () => void (await i18n.changeLanguage(lng)));
+    // A live run raises: running, then the propagating problem row; then input, the step limit and the end.
+    const backend = await startFixtureRun("exception", { live: true });
+    render(createElement(App));
+    const shown = (): string[] => keysShown();
+    for (const tab of BOTTOM_TABS) {
+      await act(async () => useApp.setState({ bottomTab: tab }));
+      if (tab === "problems") await vi.waitFor(() => expect(document.querySelector('[data-badge="propagating"]')).not.toBeNull());
+      expect(shown(), `${lng} ${tab} while running`).toEqual([]);
+    }
+    await act(async () => backend.emit({ t: "input_request", prompt: "Name? " }));
+    expect(shown(), `${lng} waiting for input`).toEqual([]);
+    await act(async () => backend.emit({ t: "limit_reached", steps: backend.trace.n }));
+    expect(shown(), `${lng} paused at the limit`).toEqual([]);
+    await act(async () => backend.emit({ t: "done", status: "exception", steps: backend.trace.n }));
+    await act(async () => useApp.setState({ bottomTab: "problems" }));
+    await vi.waitFor(() => expect(document.querySelector('[data-badge="uncaught"]')).not.toBeNull());
+    expect(shown(), `${lng} done, Problems`).toEqual([]);
+    await act(async () => useApp.setState({ settingsOpen: true }));
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(shown(), `${lng} settings`).toEqual([]);
   });
 });
