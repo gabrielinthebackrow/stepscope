@@ -3578,3 +3578,12 @@ Minor findings:
 
 Candidates (outside the list):
 - Two first-Run failures in `src-tauri/src/pyenv.rs` still reach `start_run` as plain English: the probe of the bundled Python in `runtime_dir` (`run_checked` with step `None`, and "the bundled Python printed no version"), and the `create_dir_all(data)` and marker-write errors in `ensure_until`. A later point could map the data-folder errors to `lock` or add a step for the probe.
+
+## Fix lane C: release step and docs: status and candidates
+
+Closed: RC4V (the Mac release step runs `codesign --verify --deep --strict "$app"`), CA7X (CA7 decided: no layout change, known issue recorded), QAP (Q1-Q23 approved, PRD criterion 8 and TDD 7 and 8 text for Q8 and Q17), L18S (lane 18 status section), WFS (the steps 6-7 workflow scripts in `docs/workflows/`). All points closed.
+
+Minor findings:
+- `.github/workflows/release.yml`, step "Minimum macOS version and signature (RC3, RC4)": the job's bash runs with `-e`, so a failed `codesign --verify` ends the step before `echo "codesign verify exit $?"`. The line can only print `codesign verify exit 0`; a failure shows as the failed step and GitHub's "Process completed with exit code N". The RC4 evidence in the dry run log is `codesign verify exit 0`. The release dry run of this lane has not run yet.
+- The RC4V acceptance check (an awk and grep of the step text) is not kept in the repo; actionlint and the dry run cover the step.
+- This file, section "Steps 6-7 lane 21 CI workflow: status and candidates": the item "TDD text for Q17 (not applied, Q17 not approved)" is stale; QAP applied the text and Q17 is approved.
