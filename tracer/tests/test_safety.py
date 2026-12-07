@@ -577,6 +577,12 @@ EXACT_TYPES = {
 
 @pytest.mark.parametrize("imports,expression", EXACT_TYPES.values(), ids=EXACT_TYPES.keys())
 def test_the_repr_of_verified_exact_library_types_is_still_shown(trace_run, imports, expression):
+    if "zoneinfo" in imports:
+        import zoneinfo
+        try:
+            zoneinfo.ZoneInfo("UTC")
+        except zoneinfo.ZoneInfoNotFoundError:  # the program fails the same way without the tracer
+            pytest.skip("no IANA time zone database here (Windows without the tzdata package)")
     r = trace_run("""
         %s
         v = %s

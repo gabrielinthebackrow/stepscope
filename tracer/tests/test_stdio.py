@@ -49,7 +49,7 @@ def test_stdout_and_stderr_buffers_are_captured_without_the_control_pipe(trace_r
         sys.stdout.buffer.write("h\u00e9llo\\n".encode())
         sys.stdout.buffer.flush()
         sys.stderr.buffer.write(b"err\\n")
-        w = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", write_through=True)
+        w = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", newline="\\n", write_through=True)
         w.write("wrapped\\n")
         print("end")
     """)
@@ -146,7 +146,7 @@ def test_restoring_sys_stdin_from_dunder_stdin_brings_back_the_ui_input(trace_ru
 def test_a_wrapped_stdout_is_flushed_at_the_end_of_the_run(trace_run):
     r = trace_run("""
         import io, sys
-        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", newline="\\n")
         print("h\u00e9llo")
         print("second")
     """)
@@ -193,7 +193,7 @@ def test_readlines_reads_to_eof_and_asks_no_more(trace_run):
 def test_input_flushes_a_reassigned_stdout_like_the_native_one(trace_run):
     r = trace_run("""
         import io, sys
-        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8")
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", newline="\\n")
         print("before")
         input("name? ")
         x = 1

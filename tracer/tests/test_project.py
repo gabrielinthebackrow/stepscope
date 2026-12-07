@@ -21,7 +21,7 @@ FILES = {
 def test_project_traces_every_file_under_root(trace_run):
     r = trace_run(FILES)
     t = r.trace()
-    files = {f["path"].replace(r.root + "/", ""): f["id"] for f in t.files()}
+    files = {r.rel(f["path"]): f["id"] for f in t.files()}
     assert set(files) == {"main.py", "util.py", "pkg/__init__.py", "pkg/mod.py"}
     assert "def double" in [f for f in t.files() if f["path"].endswith("util.py")][0]["source"]
     used = {x["file_id"] for x in t.rows()}
@@ -67,7 +67,7 @@ def test_excluded_directories_are_not_traced(trace_run):
     assert [f["path"] for f in r.trace().files()] == [r.entry]
     # without the explicit exclusion that one module is traced, the default ones are not
     r2 = trace_run(files)
-    names = [f["path"].replace(r2.root + "/", "") for f in r2.trace().files()]
+    names = [r2.rel(f["path"]) for f in r2.trace().files()]
     assert names == ["main.py", "skipme/inside_skipme.py"]
 
 
@@ -115,7 +115,7 @@ def test_entry_in_a_subfolder_is_sys_path_zero(trace_run):
     }, entry="pkg/main.py")
     assert r.done["status"] == "ok", r.stderr
     t = r.trace()
-    assert deref(t.state(t.count() - 1), var(t.state(t.count() - 1), "first")) == {"v": r.root + "/pkg"}
+    assert deref(t.state(t.count() - 1), var(t.state(t.count() - 1), "first")) == {"v": os.path.join(r.root, "pkg")}
 
 
 def test_symlink_to_a_file_outside_the_root_is_not_traced(trace_run, tmp_path):
@@ -145,7 +145,7 @@ def test_exclude_given_as_a_path_is_relative_to_the_root(trace_run):
         "other/dir/y.py": "b = 2\n",
     }, exclude=["sub/dir"])
     assert r.done["status"] == "ok", r.stderr
-    names = [f["path"].replace(r.root + "/", "") for f in r.trace().files()]
+    names = [r.rel(f["path"]) for f in r.trace().files()]
     assert names == ["main.py", "other/dir/y.py"]
 
 
@@ -192,7 +192,7 @@ def test_project_at_the_filesystem_root_traces_the_project_and_not_the_libraries
     t = r.trace()
     paths = {f["path"] for f in t.files()}
     assert r.done["status"] == "ok"
-    assert {p.replace(r.root + "/", "") for p in paths} == {"main.py", "util.py"}
+    assert {r.rel(p) for p in paths} == {"main.py", "util.py"}
     assert {x["file_id"] for x in t.rows()} == {f["id"] for f in t.files()}
     libs = {sysconfig.get_path(n) for n in ("stdlib", "platstdlib", "purelib", "platlib")}
     assert not [p for p in paths if any(p.startswith(d + "/") for d in libs)]
@@ -219,7 +219,7 @@ def test_a_module_runs_from_its_current_source_not_from_a_stale_pyc(trace_run):
         subprocess.run([sys.executable, "-c", "import util"], cwd=root, env=env, check=True)
         assert os.path.exists(importlib.util.cache_from_source(util))  # Apple's Python 3.9 keeps it elsewhere
         before = os.stat(util)
-        with open(util, "w", encoding="utf-8") as f:
+        with open(util, "w", encoding="utf-8", newline="") as f:
             f.write("def f():\n\n    return 20\n")  # the same length, the same mtime
         os.utime(util, ns=(before.st_atime_ns, before.st_mtime_ns))
 
