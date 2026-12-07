@@ -209,6 +209,7 @@ def test_root_prefix_ends_with_exactly_one_separator():
 
 
 def test_a_module_runs_from_its_current_source_not_from_a_stale_pyc(trace_run):
+    import importlib.util
     import subprocess
     import sys
 
@@ -216,7 +217,7 @@ def test_a_module_runs_from_its_current_source_not_from_a_stale_pyc(trace_run):
         util = os.path.join(root, "util.py")
         env = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
         subprocess.run([sys.executable, "-c", "import util"], cwd=root, env=env, check=True)
-        assert os.listdir(os.path.join(root, "__pycache__"))
+        assert os.path.exists(importlib.util.cache_from_source(util))  # Apple's Python 3.9 keeps it elsewhere
         before = os.stat(util)
         with open(util, "w", encoding="utf-8") as f:
             f.write("def f():\n\n    return 20\n")  # the same length, the same mtime

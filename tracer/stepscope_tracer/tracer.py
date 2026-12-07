@@ -385,7 +385,11 @@ class Tracer:
                 frame = frame.f_back
             if sys.version_info < (3, 12):
                 depth += 1
-            if depth >= limit:
+            # Python 3.9.0 to 3.9.9 compare the depth with the low-water mark of the new limit.
+            mark = limit
+            if sys.version_info < (3, 9, 10):
+                mark = limit - 50 if limit > 200 else 3 * (limit >> 2)
+            if depth >= mark:
                 raise RecursionError("cannot set the recursion limit to %i at the recursion depth %i: "
                                      "the limit is too low" % (limit, depth))
             real_set(limit + RECURSION_HEADROOM)
