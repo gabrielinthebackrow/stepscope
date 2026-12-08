@@ -48,6 +48,12 @@ describe("sanitize", () => {
     });
     expect(sanitize({ args: [1] }).args).toEqual({});
   });
+
+  it("drops an argument line with an unclosed quote and keeps the other lines and settings", () => {
+    const got = sanitize({ limit: 500, args: { "/a.py": 'x "y', "/b.py": 'a "b c"', "/c.py": "" } });
+    expect(got.args).toEqual({ "/b.py": 'a "b c"', "/c.py": "" });
+    expect(got.limit).toBe(500);
+  });
 });
 
 describe("persistence in Tauri", () => {

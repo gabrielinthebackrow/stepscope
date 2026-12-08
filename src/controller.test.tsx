@@ -15,6 +15,7 @@ import { fileIdOf, locksEditor, useApp } from "./store";
 import { command, pipInstall, startRun } from "./trace/client";
 import { fixtures } from "./trace/fixtures";
 import { backendFor, holdReplies, resetApp, startFixtureRun, type Backend } from "./test-support";
+import { loadSettings } from "@/settings/settings";
 import { sha256Hex } from "@/lib/sha256";
 import { resumeRun, sendEof, submitInput } from "./runIo";
 import { stopSession } from "./session";
@@ -112,6 +113,21 @@ describe("running", () => {
     useApp.setState({ activeId: "t2" });
     await ctl.run();
     expect(vi.mocked(startRun).mock.calls[1]?.[0]).toMatchObject({ preview: 5, primitives: "heap", show_stdlib: true, args: [] });
+  });
+
+  test("a stored argument line with an unclosed quote runs with no arguments, the other file keeps its words", async () => {
+    backendFor("recursion");
+    const store = await load("settings.json");
+    await store.set("args", { "/p/main.py": 'x "y', "/p/other.py": 'a "b c"' });
+    await loadSettings();
+    const tab = (id: string, path: string) => ({ id, path, name: path.split("/").pop() ?? path, text: "x = 1", dirty: false, rev: 0, disk: "x = 1" });
+    useApp.setState({ tabs: [tab("t1", "/p/main.py"), tab("t2", "/p/other.py")], activeId: "t1" });
+    vi.mocked(readSourceFile).mockResolvedValue("x = 1");
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ args: [] });
+    useApp.setState({ activeId: "t2" });
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[1]?.[0]).toMatchObject({ args: ["a", "b c"] });
   });
 
   test.each([-1, 1.5, Number.NaN])("a step limit of %s that reaches Run is replaced by 10,000", async (limit) => {

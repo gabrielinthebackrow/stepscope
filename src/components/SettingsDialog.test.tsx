@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vi
 import "@/i18n";
 import en from "@/i18n/en.json";
 import { setLanguage } from "@/i18n";
+import { loadSettings } from "@/settings/settings";
 import { SHORTCUTS } from "@/shortcuts";
 import { useEditorFont, setEditorFontSize } from "@/editor/font";
 import { applyTheme } from "@/theme";
@@ -242,6 +243,15 @@ describe("the arguments of the file that Run would run (F10)", () => {
     expect(label).toHaveClass("break-all");
     expect(label.parentElement).toHaveClass("flex-col");
     expect(label.parentElement).toContainElement(within(dialog).getByRole("textbox", { name: "Arguments for main.py" }));
+  });
+
+  test("a stored line with an unclosed quote does not disable Save", async () => {
+    await (await load("settings.json")).set("args", { "/p/main.py": 'x "y' });
+    await loadSettings();
+    useApp.setState({ tabs: [tab("t1", "/p/main.py")], activeId: "t1" });
+    const { dialog } = await open();
+    expect(within(dialog).getByRole("textbox", { name: "Arguments for main.py" })).toHaveValue("");
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
   test("the active file's arguments are typed and saved under its path", async () => {

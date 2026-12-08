@@ -5,7 +5,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { Modal } from "@/components/Modal";
 import { setEditorFontSize } from "@/editor/font";
 import { setLanguage } from "@/i18n";
-import { DEFAULTS, LIMIT_MAX, PREVIEW_MAX, isInt, saveSettings, splitArgs, type Settings } from "@/settings/settings";
+import { DEFAULTS, LIMIT_MAX, PREVIEW_MAX, closed, isInt, saveSettings, type Settings } from "@/settings/settings";
 import { SHORTCUTS } from "@/shortcuts";
 import { applyTheme } from "@/theme";
 import { activeTab, useApp, type AppState } from "@/store";
@@ -18,14 +18,6 @@ function entryPath(s: AppState): string | null {
   return s.project?.entry ?? (tab?.trace ? s.tabs.find((t) => t.id === s.run?.entryTab) : tab)?.path ?? null;
 }
 
-const closed = (line: string): boolean => {
-  try {
-    splitArgs(line);
-    return true;
-  } catch {
-    return false;
-  }
-};
 const baseName = (path: string): string => path.split(/[\\/]/).at(-1) ?? path;
 const field = "h-8 w-28 rounded-md border border-border bg-background px-2 font-mono text-[12px] disabled:opacity-50";
 

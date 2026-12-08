@@ -47,6 +47,16 @@ const isStr = (v: unknown): v is string => typeof v === "string";
 const pathOrNull = (v: unknown): string | null => (isStr(v) && v !== "" ? v : null);
 const oneOf = <T extends string>(v: unknown, options: readonly T[]): v is T => options.includes(v as T);
 
+/** Whether `line` is a command line `splitArgs` accepts (a hand-edited file may hold an unclosed quote). */
+export const closed = (line: string): boolean => {
+  try {
+    splitArgs(line);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 /** Settings from any stored value: a field that is missing or out of bounds takes its default. */
 export function sanitize(raw: unknown): Settings {
   const r = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
@@ -58,7 +68,7 @@ export function sanitize(raw: unknown): Settings {
     showStdlib: typeof r.showStdlib === "boolean" ? r.showStdlib : D.showStdlib,
     interpreter: pathOrNull(r.interpreter),
     customInterpreter: pathOrNull(r.customInterpreter),
-    args: typeof r.args === "object" && r.args !== null && !Array.isArray(r.args) ? Object.fromEntries(Object.entries(r.args).filter(([, v]) => isStr(v))) : {},
+    args: typeof r.args === "object" && r.args !== null && !Array.isArray(r.args) ? Object.fromEntries(Object.entries(r.args).filter(([, v]) => isStr(v) && closed(v))) : {},
     language: oneOf(r.language, ["system", "en", "it"]) ? r.language : D.language,
     theme: oneOf(r.theme, ["system", "light", "dark"]) ? r.theme : D.theme,
     editorFontSize: isInt(r.editorFontSize, 10, 24) ? r.editorFontSize : D.editorFontSize,
