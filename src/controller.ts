@@ -909,7 +909,9 @@ export function jumpBreakpoint(direction: "next" | "prev"): Promise<void> {
   const empty = `timeline.notice.${direction}Breakpoint` as const;
   if (breakpoints.length === 0) {
     // "None set" only when there is no line at all: breakpoints in tabs outside the trace are set, they can only not be hit.
-    const anySet = Object.values(get().breakpoints).some((lines) => lines.length > 0);
+    // Only the open tabs count: the breakpoints of a closed tab are gone for the user.
+    const { tabs, breakpoints: all } = get();
+    const anySet = tabs.some((t) => (all[t.id]?.length ?? 0) > 0);
     set({ notice: anySet ? nothingFound(empty, direction === "next") : "timeline.notice.noBreakpoints" });
     return Promise.resolve();
   }
@@ -920,7 +922,7 @@ export function jumpBreakpoint(direction: "next" | "prev"): Promise<void> {
 export function jumpToLine(line: number, direction: "next" | "prev"): Promise<void> {
   const file_id = tabFileId(get().run, activeTab(get()));
   if (file_id === undefined) return Promise.resolve();
-  return findAndGo((from) => ({ kind: "line", direction, file_id, line, from }), `timeline.notice.${direction}Line`);
+  return findAndGo((from) => ({ kind: "line", direction, file_id, line, from }), `timeline.notice.${direction}Line`, direction === "next");
 }
 
 // ---------------------------------------------------------------------------

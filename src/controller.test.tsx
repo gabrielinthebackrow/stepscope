@@ -540,12 +540,34 @@ describe("navigation", () => {
     expect(useApp.getState().notice).toBeNull();
     ctl.toggleBreakpoint("t1", 2); // off again
     await startFixtureRun("recursion");
-    ctl.toggleBreakpoint("other-tab", 7); // set, but in a tab that the trace does not know
+    // An open tab that the trace does not know: its breakpoint is set, it can only not be hit.
+    useApp.setState((s) => ({ tabs: [...s.tabs, { id: "other-tab", path: "/p/other.py", name: "other.py", text: "x", dirty: false, rev: 0, disk: "x" }] }));
+    ctl.toggleBreakpoint("other-tab", 7);
     expect(ctl.breakpointLines()).toEqual([]);
     await ctl.jumpBreakpoint("next");
     expect(useApp.getState().notice).toBe("timeline.notice.nextBreakpoint");
     await ctl.jumpBreakpoint("prev");
     expect(useApp.getState().notice).toBe("timeline.notice.prevBreakpoint");
+  });
+
+  test("F8 after closing the only tab with a breakpoint says that none is set", async () => {
+    const tab = (id: string, name: string): never => ({ id, path: `/p/${name}`, name, text: "x", dirty: false, rev: 0, disk: "x" }) as never;
+    useApp.setState({ tabs: [tab("a", "a.py"), tab("t1", "main.py")], activeId: "a" });
+    ctl.toggleBreakpoint("a", 3);
+    ctl.closeTab("a");
+    await startFixtureRun("recursion");
+    await ctl.jumpBreakpoint("next");
+    expect(useApp.getState().notice).toBe("timeline.notice.noBreakpoints");
+  });
+
+  test("a click on a line in a live run with no later traced run says not traced yet", async () => {
+    await startFixtureRun("recursion", { live: true });
+    const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+    vi.mocked(command).mockImplementation(((cmd: string, args: Record<string, unknown>) => (cmd === "find_step" ? Promise.resolve(null) : impl(cmd, args))) as never);
+    await ctl.jumpToLine(2, "next");
+    expect(useApp.getState().notice).toBe("timeline.notice.notYet");
+    await ctl.jumpToLine(2, "prev"); // everything before the cursor is traced: the text is true
+    expect(useApp.getState().notice).toBe("timeline.notice.prevLine");
   });
 
   test("step out at the module level of a live run keeps the true text: no caller can ever exist", async () => {
