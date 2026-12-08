@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { load } from "@tauri-apps/plugin-store";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
@@ -17,7 +18,7 @@ import { fixtures } from "./trace/fixtures";
 import { backendFor, holdReplies, resetApp, startFixtureRun, type Backend } from "./test-support";
 import { sha256Hex } from "@/lib/sha256";
 import { resumeRun, sendEof, submitInput } from "./runIo";
-import { stopSession } from "./session";
+import { startSession, stopSession } from "./session";
 
 // Real hashing unless a test holds it.
 vi.mock("@/lib/sha256", async (orig) => ({ sha256Hex: vi.fn((await orig<typeof import("@/lib/sha256")>()).sha256Hex) }));
@@ -1638,7 +1639,7 @@ describe("the traced source of a file that has no tab (F3, M4)", () => {
     ctl.editTab(tab?.id ?? "", UTIL);
     ctl.editTab(tab?.id ?? "", UTIL + "# typed\n");
     expect(traceTabs()[0]).toMatchObject({ text: UTIL, dirty: false, rev: 0 });
-    expect(ctl.requestQuit()).toBe(true);
+    expect(await ctl.requestQuit()).toBe(true);
     expect(useApp.getState().quitting).toBe(false);
   });
 
@@ -2759,6 +2760,26 @@ describe("saved tabs reopen at start (F45, SR2)", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(useApp.getState().tabs.map((t) => t.path)).toEqual(first);
     expect(await stored()).toEqual(rec);
+  });
+
+  test("a close request right after a change of the tabs stores the new set (SF1)", async () => {
+    vi.useFakeTimers();
+    startSession();
+    useApp.setState({ tabs: [{ id: "n", path: "/p/n.py", name: "n.py", text: "", dirty: false, rev: 0, disk: "" }], activeId: "n" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(await stored()).toBeUndefined();
+    expect(await ctl.requestQuit()).toBe(true);
+    expect(await stored()).toEqual({ version: 1, project: null, active: "/p/n.py", tabs: ["/p/n.py"] });
+  });
+
+  test("quitting after Save all stores the new set too (SF1)", async () => {
+    vi.useFakeTimers();
+    startSession();
+    useApp.setState({ tabs: [{ id: "n", path: "/p/n.py", name: "n.py", text: "", dirty: false, rev: 0, disk: "" }], activeId: "n" });
+    await vi.advanceTimersByTimeAsync(10);
+    await ctl.quit();
+    expect(await stored()).toEqual({ version: 1, project: null, active: "/p/n.py", tabs: ["/p/n.py"] });
+    expect(getCurrentWindow().destroy).toHaveBeenCalled();
   });
 
   describe("the project folder and the pinned entry (SR3)", () => {

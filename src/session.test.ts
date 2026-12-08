@@ -1,6 +1,6 @@
 import { load } from "@tauri-apps/plugin-store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { saveSession, startSession } from "@/session";
+import { flushSession, saveSession, startSession } from "@/session";
 import { useApp, type Tab } from "@/store";
 import { resetApp } from "@/test-support";
 
@@ -45,6 +45,24 @@ describe("the session record (F45)", () => {
     expect(store.set).not.toHaveBeenCalled();
     await settle();
     expect(store.set).toHaveBeenCalledTimes(1);
+  });
+
+  it("flushSession writes a change that is still waiting for its 300 ms", async () => {
+    useApp.setState({ tabs: [tab("a", "/p/a.py")], activeId: "a" });
+    await vi.advanceTimersByTimeAsync(10);
+    await flushSession();
+    expect(await record()).toEqual({ version: 1, project: null, active: "/p/a.py", tabs: ["/p/a.py"] });
+    const store = await load("session.json");
+    await settle();
+    expect(store.set).toHaveBeenCalledTimes(1); // the timer was cleared, not left to write again
+  });
+
+  it("flushSession with nothing waiting writes nothing, and with the record stopped it does not fail", async () => {
+    const store = await load("session.json");
+    await flushSession();
+    expect(store.set).not.toHaveBeenCalled();
+    stop();
+    await flushSession();
   });
 
   it("an edit that changes no path writes nothing", async () => {

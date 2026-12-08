@@ -7,7 +7,7 @@ import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { sha256Hex } from "@/lib/sha256";
 import { translateError } from "@/errors";
 import { DEFAULTS, LIMIT_MAX, isInt, splitArgs } from "@/settings/settings";
-import { readSession, startSession } from "@/session";
+import { flushSession, readSession, startSession } from "@/session";
 import { withInputRequest, withProgress } from "@/runIo";
 import { command, inTauri, isMock, startRun } from "@/trace/client";
 import type { Snapshot } from "@/trace/reconstruct";
@@ -416,6 +416,7 @@ export async function saveAllAndQuit(): Promise<void> {
 }
 
 export async function quit(): Promise<void> {
+  await flushSession();
   try {
     await getCurrentWindow().destroy();
   } catch (e) {
@@ -423,8 +424,9 @@ export async function quit(): Promise<void> {
   }
 }
 
-/** The window asks to close: true if it may, false after opening the dialog for the unsaved tabs. */
-export function requestQuit(): boolean {
+/** The window asks to close: true if it may, false after opening the dialog for the unsaved tabs. The session record is written first (SF1). */
+export async function requestQuit(): Promise<boolean> {
+  await flushSession();
   if (!get().tabs.some((t) => t.dirty)) return true;
   set({ quitting: true });
   return false;
