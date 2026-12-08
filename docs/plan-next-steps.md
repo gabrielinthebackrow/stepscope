@@ -4392,3 +4392,22 @@ Minor findings:
 Candidates (outside the list):
 
 - It is not settled whether `time.sleep` fails during finalization on Windows in plain CPython or only under the tracer (for example through its signal or handle handling). If the tracer causes it, a student program that sleeps in a finalizer would behave differently in Stepscope on Windows. Rare edge case, outside NW1.
+
+## Step 8 lane 4 shell and update dialog: status and candidates
+
+Closed: UI1 (error boundary around the visualizer and each bottom panel), NT3 (banner text `tabIndex={0}`), UD1 (plain-text release notes), UD2 (focus on Later while Install is disabled, `updateOpen` in the store, dialog portaled outside the inert workspace), SV14 (focusable "Release notes" region in the Tab trap). All points closed.
+
+Minor findings:
+
+- `src/App.tsx:63` and `src/components/BottomTabs.tsx:18` subscribe to `cur` only to feed `ErrorBoundary.resetKey`, so App and BottomTabs (and everything under them that is not memoized) re-render on every step. Not measured; browser-check passed. A thinner option: let `ErrorBoundary` or a tiny wrapper read `cur` itself.
+- `src/App.boundary.test.tsx`: the bottom-panel test only checks that Retry is present; Retry and the reset on the next step are not tested for a bottom panel (the shared code is tested through `<Viz/>`).
+- `e2e/banner.spec.mjs`: the new `it` focuses the banner text with a click, not with Tab, so it does not prove keyboard reachability. A Tab-based variant is optional.
+- `src/App.test.tsx` (update dialog inert test): `useUpdate.setState(useUpdate.getInitialState(), true)` is the last line, so a failing assertion leaks the update badge into later tests (`resetApp()` does not reset `useUpdate`). An `afterEach` or try/finally would fix it.
+- `src/components/Modal.tsx:36`: the Tab trap now includes every `[tabindex="0"]` element, without a disabled or hidden check. No other modal has one today (checked every `tabIndex` in `src`); a future one could get a dead stop.
+- SV14 tests: the Tab test starts with focus on Install (UD2 autofocus), not at the dialog start, and there is no `Modal.test.tsx` case for the generic `[tabindex="0"]` selector.
+- SV14 WebKit check: Page Down was checked on an injected copy of the dialog (same classes, 80 lines of notes), not on the real `UpdateDialog`, because the harness cannot make the core report an update. Without `tabindex` Page Down left `scrollTop=0`; with `tabindex="0"` it gave 154. The real component was not opened in WebKit.
+- N2-NOISE: `src/viz/export.test.tsx` (30 s timeout) and the N2 layout check in `src/viz/layout.test.ts` (260 ms vs 250 ms) failed under host load (load average 75 to 90) and pass alone; neither uses files of this lane.
+
+Candidates (outside the list):
+
+- Seen only in jsdom, not checked in a real browser: after a dialog closes (Escape or Later), focus lands on a resizable-panel Separator instead of the button that opened it, although `Modal.tsx` restores focus to it. The Settings dialog does the same on the base code, so it predates UD2 and is probably a jsdom or react-resizable-panels artifact. Worth a WebKit check if focus return matters.
