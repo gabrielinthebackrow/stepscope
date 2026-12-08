@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use serde_json::json;
 use stepscope_lib::tree::process_alive;
-use stepscope_lib::update::{
-    before_exit_hook, find_update, finish_install, install_update, should_check_at_start,
-};
+#[cfg(target_os = "linux")]
+use stepscope_lib::update::finish_install;
+use stepscope_lib::update::{before_exit_hook, find_update, install_update, should_check_at_start};
 use tauri::test::{mock_builder, mock_context, noop_assets};
 use tauri::Url;
 use tauri_plugin_updater::{Updater, UpdaterExt};
@@ -21,6 +21,7 @@ mod common;
 use common::Harness;
 
 const PUBKEY: &str = include_str!("fixtures/updater/test-only.key.pub");
+#[cfg(target_os = "linux")]
 const PACKAGE: &[u8] = include_bytes!("fixtures/updater/Stepscope-test.AppImage");
 const SIGNATURE: &str = include_str!("fixtures/updater/Stepscope-test.AppImage.sig");
 /// The version `tauri::test` gives the mock app.
@@ -136,6 +137,7 @@ fn the_shipped_config_initializes_the_plugin() {
 
 /// Serves `/latest.json` (version 1.0.1, the package signed with the test-only key) and
 /// `/Stepscope.AppImage` (the bytes `served`), then ends.
+#[cfg(target_os = "linux")]
 fn serve_package(served: Vec<u8>) -> (Url, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();

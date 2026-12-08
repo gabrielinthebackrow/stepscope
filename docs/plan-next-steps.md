@@ -3677,3 +3677,17 @@ All points closed.
 Minor findings: none.
 
 Candidates (outside the list): none.
+
+## Steps 6-7 native fix side run: status and candidates
+
+Closed: NW1 (the test assumed `time.sleep` works during interpreter finalization, which fails on Windows with "The handle is invalid"; the runner already waited; native run 47984795423 green on windows-2025 and macos-15).
+
+All points closed.
+
+Minor findings:
+
+- `src-tauri/tests/packages.rs`, `an_install_right_after_done_waits_for_the_process_to_exit`: on Windows the margin between the failing pip install (about 0.49 s measured with the venv interpreter) and the 1 s spin in `__del__` is narrow. A pip slower than 1 s on a loaded runner would show the marker even without the wait. The margin comes from the CA6 test design and is acceptable; lengthening the spin (for example 3 s) would widen it if Windows turns out flaky.
+
+Candidates (outside the list):
+
+- It is not settled whether `time.sleep` fails during finalization on Windows in plain CPython or only under the tracer (for example through its signal or handle handling). If the tracer causes it, a student program that sleeps in a finalizer would behave differently in Stepscope on Windows. Rare edge case, outside NW1.
