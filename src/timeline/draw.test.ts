@@ -169,6 +169,8 @@ describe("the uncaught bar of the last bucket (review sol4 major 13)", () => {
     const handleBottom = STRIP_H / 2 + 4.5;
     const visible = red.filter((o) => (o.args[0] ?? NaN) < (cursor[0] as number) && (o.args[1] ?? NaN) + (o.args[3] ?? NaN) > handleBottom);
     expect(visible.length).toBeGreaterThan(0);
+    // The cursor is 2 px wide: a clamp alone leaves 0.5 px of the bar beside it, the widening leaves 2 px or more.
+    for (const o of visible) expect((cursor[0] as number) - (o.args[0] ?? NaN)).toBeGreaterThanOrEqual(2);
   });
 
   test("the other buckets keep their pixels, and a bar clear of the cursor is not widened", () => {

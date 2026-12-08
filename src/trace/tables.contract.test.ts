@@ -205,8 +205,8 @@ describe("the command tables", () => {
     const section = tdd.slice(tdd.indexOf("### 5.1"), tdd.indexOf("### 5.2"));
     const rows = tableRows(section);
     expect(rows.length).toBeGreaterThan(10);
-    // A row names a command as `name(args)` or `name`.
-    const missing = commands.filter((c) => !rows.some((row) => new RegExp("`" + c + "[`(]").test(row)));
+    // The first cell names a command as `name(args)` or `name`, alone or after another (`send_input(..)` / `continue_run(..)`): a mention in another cell does not count.
+    const missing = commands.filter((c) => !rows.some((row) => new RegExp("`" + c + "[`(]").test(row.split("|")[1] ?? "")));
     expect(missing).toEqual([]);
   });
 

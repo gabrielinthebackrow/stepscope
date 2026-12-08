@@ -53,13 +53,50 @@ function sources(dir: string): string[] {
   });
 }
 
-test("every literal t() key used in src exists", () => {
-  const used = new Set<string>();
-  for (const file of sources(join(import.meta.dirname, ".."))) {
-    for (const m of readFileSync(file, "utf8").matchAll(/\bt\(\s*"([\w.]+)"/g)) used.add(m[1] ?? "");
+/** The string literals in the first argument of every `t(...)` call: the branches of a ternary (`t(open ? "a.b" : "a.c")`) count, its condition does not; a top-level key counts too. */
+function literalKeys(text: string): string[] {
+  const keys: string[] = [];
+  for (const m of text.matchAll(/\bt\(/g)) {
+    let depth = 0;
+    let found: string[] = [];
+    for (let i = m.index + m[0].length; i < text.length; i++) {
+      const c = text[i];
+      if (c === "(" || c === "[" || c === "{") depth++;
+      else if (c === ")" || c === "]" || c === "}") {
+        if (depth === 0) break;
+        depth--;
+      } else if (c === "," && depth === 0) break;
+      else if (c === "?" && depth === 0 && text[i + 1] !== "." && text[i + 1] !== "?" && text[i - 1] !== "?") found = []; // the condition ends here
+      else if (c === '"' || c === "'" || c === "`") {
+        const end = text.indexOf(c, i + 1);
+        if (end < 0) break;
+        const literal = text.slice(i + 1, end);
+        if (c === '"' && /^[A-Za-z][\w.]*$/.test(literal)) found.push(literal);
+        i = end;
+      }
+    }
+    keys.push(...found);
   }
+  return keys;
+}
+
+const used = new Set(sources(join(import.meta.dirname, "..")).flatMap((file) => literalKeys(readFileSync(file, "utf8"))));
+
+test("every literal t() key used in src exists, the branches of a ternary and the top-level keys included", () => {
   expect(used.size).toBeGreaterThan(30);
+  for (const key of ["appName", "callTree.collapse", "callTree.expand", "callTree.interrupted", "callTree.running"]) expect(used, `scan sees ${key}`).toContain(key);
   for (const key of used) expect(baseKeys(E), key).toContain(key);
+});
+
+test("a plural key has the forms of its language: one and other, in en and in it", () => {
+  const plural = [...new Set(Object.keys(E).filter((k) => /_(one|other)$/.test(k)).map(base))];
+  expect(plural.length).toBeGreaterThan(0);
+  for (const key of plural) {
+    for (const form of ["one", "other"]) {
+      expect(E, `en ${key}_${form}`).toHaveProperty([`${key}_${form}`]);
+      expect(I, `it ${key}_${form}`).toHaveProperty([`${key}_${form}`]);
+    }
+  }
 });
 
 describe("default language (F40)", () => {
@@ -155,7 +192,9 @@ describe("the App shows no key instead of a text, in either language", () => {
   });
 
   const namespaces = new Set(Object.keys(en));
-  const looksLikeKey = (text: string): boolean => /^[a-z]\w*(\.\w+)+$/.test(text) && namespaces.has(text.split(".")[0] ?? "");
+  const known = new Set(baseKeys(E));
+  // A dotted text of a namespace, or any key of the catalog (a top-level one such as `appName` has no dot).
+  const looksLikeKey = (text: string): boolean => known.has(text) || (/^[a-z]\w*(\.\w+)+$/.test(text) && namespaces.has(text.split(".")[0] ?? ""));
 
   /** The texts and the labels of the page that are a key: i18next returns the key when a text is missing and there is no fallback. */
   function keysShown(): string[] {
