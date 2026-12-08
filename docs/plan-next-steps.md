@@ -4392,3 +4392,30 @@ Minor findings:
 Candidates (outside the list):
 
 - It is not settled whether `time.sleep` fails during finalization on Windows in plain CPython or only under the tracer (for example through its signal or handle handling). If the tracer causes it, a student program that sleeps in a finalizer would behave differently in Stepscope on Windows. Rare edge case, outside NW1.
+
+## Step 8 lane 7 tracer: status and candidates
+
+Closed: TR1 (`local_trace` returns quietly for an empty stack or a frame that is not the top), SI1 (a `for` or `async for` over a class iterator records no loop-ending StopIteration or StopAsyncIteration row, decided at the raise offset).
+
+Parked: SV9 on `wip/step8-lane7-SV9`, not closed.
+
+Open:
+
+1. Gate fails on the SV9 branch: `src/viz/export.test.tsx` "every card is mounted at scale 1 while the world is rendered, and the view comes back after" times out (30000 ms; the file took 51926 ms) on the loaded host. No frontend file was changed.
+   - Skipped SV17 (needs SV9).
+   - Skipped TS1 (needs SV17).
+
+Minor findings:
+
+- `tracer.py` `local_trace`: the comment on the empty-stack guard names 3.11 and the throw into a delegating generator; the second guard (return when the frame is still not the top after `_sync`) has no comment. Both come from the same cause (a resumed frame that got no call event), and the second also drops events that used to be recorded under the top entry on every version. The comment should cover both.
+- `tracer.py` `ends_loop` and `ends_iteration` hide more than Q27 names. `ends_loop` does not check that the frame is a `__next__` or `__anext__`; the widened `ends_iteration` swallows every StopIteration with a traceback that reaches FOR_ITER. Example: `def f(x): if x == 2: raise StopIteration` with `for y in map(f, [1, 2, 3])` stops silently after 1 and shows no row (2 caught rows before); same for `map(lambda x: (x, next(it)), xs)`. Fix: require `frame.f_code.co_name in ("__next__", "__anext__")` in `ends_loop`, and consume a StopIteration with a traceback at FOR_ITER only when the frame that raised it was one of those.
+- A `__next__` that raises through a helper (`self._stop()` raising StopIteration) still leaves rows: the raise in the helper and its arrival in `__next__` (2 rows for a two-item loop, 3 before); only the row at the `for` is hidden. `ends_loop` requires `tb.tb_next is None`. Not in `docs/known-issues.md`.
+- On 3.9 and 3.10, `has_handler` scans the whole function for `try` or `with` (no block table), so a `__next__` with any `try` keeps the loop-ending rows; 3.11 and later decide at the raise offset. Conservative (the row stays); not in `docs/known-issues.md`.
+- No test covers `Entry.ends_loop` in `_on_return` (no return value for the skipped frame): reverting the line keeps the tracer suite green. Add `[c["ret"] for c in t.calls() if c["func"] == "__next__"][-1] is None` to `test_a_for_over_a_class_iterator_leaves_no_exception_rows`.
+- `test_a_stop_iteration_caught_by_the_students_own_try_is_still_recorded` asserts `outcomes() == {"StopIteration": [1, 1, 1]}`: the rows are caught (the value is the `caught` flag), but the point says "one, caught"; a class iterator gives 2 rows (the raise in `__next__` and its arrival in the module), the empty list iterator 1. Wording gap only.
+- The 3.10 flake (one failure in the first tests of a run, not reproduced in 4 reruns) looks like load noise. Other load-noise failures seen in this lane's gates: `test_encoder.py::test_snapshot_cost_stays_bounded_with_many_retained_objects` (slowest snapshot under 20 ms), `test_protocol.py::test_missing_entry_is_an_error_with_a_real_stderr_diagnostic` (the harness reads stderr in a separate thread, so `r.stderr` can be read before the line arrives), and the vitest timing tests `layout.test.ts` (N2, 250 ms) and `export.test.tsx`.
+
+Candidates (outside the list):
+
+- On 3.11 the trace leaves out the rest of `outer` after the TR1 throw: CPython 3.11 resumes `outer` without a `call` event, so its `line` and `return` events now reach `local_trace` for a frame that is not on the stack and are ignored (23 steps; 3.10 has 26, 3.12 has 28). Status and output are right. Follow-up: push an entry for such a frame, as `global_trace` does for a call; otherwise list it in `docs/known-issues.md`.
+- C consumers of a class iterator (`list(C(2))`, `sum(C(3))`, `a, b = C(2)`) still leave a caught StopIteration row, as the caller is at a CALL, not FOR_ITER. Q27 covers `for` only; hiding them is a product decision.
