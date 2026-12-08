@@ -2816,6 +2816,44 @@ describe("saved tabs reopen at start (F45, SR2)", () => {
       expect(useApp.getState().error).toMatch(/^2 saved files /);
     });
 
+    test("a pin that cannot be read in this launch is not restored, counts once, and Run starts the active file (SV8)", async () => {
+      backendFor("recursion");
+      await seed({ version: 1, project: { root: "/p", entry: "/p/main.py" }, active: "/p/a.py", tabs: ["/p/a.py"] });
+      // main.py is listed by Rust but outside the scope of this launch: the read is refused
+      vi.mocked(readSourceFile).mockImplementation(async (p: string) => {
+        if (p === "/p/a.py") return "a = 1";
+        throw new Error(`forbidden path: ${p}`);
+      });
+      const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: unknown) => Promise<unknown>;
+      vi.mocked(command).mockImplementation(((cmd: string, args: unknown) =>
+        cmd === "list_project_files" ? Promise.resolve({ files: ["a.py", "main.py"], truncated: false }) : impl(cmd, args)) as never);
+      await ctl.initTabs();
+      expect(useApp.getState().error).toMatch(/^1 saved file /);
+      expect(useApp.getState().project).toEqual({ root: "/p", entry: null });
+      await ctl.run();
+      expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/p/a.py", root: "/p", single_file: false });
+      expect(useApp.getState().error).toBeNull();
+    });
+
+    test("a pinned file that was a saved tab and cannot be read is counted once, not twice (SV8)", async () => {
+      await seed({ version: 1, project: { root: "/p", entry: "/p/main.py" }, active: "/p/a.py", tabs: ["/p/a.py", "/p/main.py"] });
+      disk({ "/p/a.py": "a = 1" });
+      listing(async () => ({ files: ["a.py", "main.py"], truncated: false }));
+      await ctl.initTabs();
+      expect(useApp.getState().error).toMatch(/^1 saved file /);
+      expect(useApp.getState().project).toEqual({ root: "/p", entry: null });
+    });
+
+    test("a readable pin without a saved tab stays pinned and opens no tab (SV8)", async () => {
+      await seed({ version: 1, project: { root: "/p", entry: "/p/main.py" }, active: "/p/a.py", tabs: ["/p/a.py"] });
+      disk({ "/p/a.py": "a = 1", "/p/main.py": "x = 1" });
+      listing(async () => ({ files: ["a.py", "main.py"], truncated: false }));
+      await ctl.initTabs();
+      expect(useApp.getState().project).toEqual({ root: "/p", entry: "/p/main.py" });
+      expect(useApp.getState().tabs.map((t) => t.path)).toEqual(["/p/a.py"]);
+      expect(useApp.getState().error).toBeNull();
+    });
+
     test("Run is refused while the restore waits for the folder; then the pinned file runs in project mode (SV4)", async () => {
       backendFor("recursion");
       const record = { version: 1, project: { root: "/p", entry: "/p/main.py" }, active: "/p/exercise.py", tabs: ["/p/exercise.py", "/p/main.py"] };

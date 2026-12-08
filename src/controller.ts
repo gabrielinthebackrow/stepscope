@@ -80,13 +80,23 @@ async function restoreTabs(): Promise<void> {
       skipped++;
     }
   }
-  // The folder is only listed here (no dialog): a folder that cannot be read is no project, and the pinned entry stays only if it is still in it.
+  // The folder is only listed here (no dialog): a folder that cannot be read is no project, and the pinned entry stays only if it is still in it
+  // and can be read in this launch (Rust lists files outside the scope of the app too; Run would fail on them, SV8).
   let project: AppState["project"] | undefined;
   if (session?.project) {
     const { root, entry } = session.project;
     try {
       const { files } = await command("list_project_files", { root });
-      project = { root, entry: entry !== null && files.some((f) => projectPath(root, f) === entry) ? entry : null };
+      let pin = entry !== null && files.some((f) => projectPath(root, f) === entry) ? entry : null;
+      if (pin !== null && !tabs.some((t) => t.path === pin)) {
+        // No tab read it: a saved tab that failed is counted already, else the file is checked without opening a tab.
+        const unreadable = session.tabs.includes(pin) || (await readSourceFile(pin).then(() => false, () => true));
+        if (unreadable) {
+          if (!session.tabs.includes(pin)) skipped++;
+          pin = null;
+        }
+      }
+      project = { root, entry: pin };
     } catch {
       skipped++;
     }
