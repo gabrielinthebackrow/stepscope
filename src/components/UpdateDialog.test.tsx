@@ -30,6 +30,16 @@ function backend(status: () => unknown, install: () => unknown = () => null) {
 const badge = (): HTMLElement => screen.getByRole("button", { name: "Update available" });
 const dialog = (): HTMLElement => screen.getByRole("dialog", { name: "Version 1.0.1 is available" });
 
+test("the notes show without Markdown marks: no heading marks, no backticks, a bullet for each list item (Q30)", async () => {
+  const user = userEvent.setup();
+  backend(() => ({ ...INFO, notes: "### Added\n\n- Use `x`\n- Second" }));
+  render(<TopBar />);
+  await user.click(await screen.findByRole("button", { name: "Update available" }));
+  const notes = within(dialog()).getByText(/Added/);
+  expect(notes.textContent).toBe("Added\n\n\u2022 Use x\n\u2022 Second");
+  expect(notes.textContent).not.toMatch(/#|`|- /);
+});
+
 test("a known update shows the badge, and the status is asked once", async () => {
   const calls = backend(() => INFO);
   const { rerender } = render(<TopBar />);

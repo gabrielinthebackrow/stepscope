@@ -10,6 +10,9 @@ import type { UpdateInfo } from "@/trace/types";
 /** Where deb and rpm users get the new package (the same repository as the updater endpoint in tauri.conf.json). */
 const RELEASE_PAGE = "https://github.com/gabrielinthebackrow/stepscope/releases/latest";
 
+/** The notes as plain text (Q30): heading marks and backticks removed, `- ` turned into a bullet. GitHub keeps the Markdown. */
+const plainNotes = (md: string): string => md.replace(/^#{1,6}[ \t]+/gm, "").replace(/`/g, "").replace(/^([ \t]*)- /gm, "$1\u2022 ");
+
 export function UpdateDialog({ info, onLater }: { info: UpdateInfo; onLater: () => void }) {
   const { t } = useTranslation();
   const [installing, setInstalling] = useState(false);
@@ -39,7 +42,7 @@ export function UpdateDialog({ info, onLater }: { info: UpdateInfo; onLater: () 
   return (
     <Modal onCancel={installing ? () => undefined : onLater} role="dialog" labelledBy="update-title" className="popover w-96 p-4">
       <h2 id="update-title" className="mb-1 text-[13px] font-semibold">{t("update.title", { version: info.version })}</h2>
-      {info.notes && <p className="mb-3 max-h-48 overflow-y-auto whitespace-pre-wrap text-[12px] text-muted">{info.notes}</p>}
+      {info.notes && <p className="mb-3 max-h-48 overflow-y-auto whitespace-pre-wrap text-[12px] text-muted">{plainNotes(info.notes)}</p>}
       {!info.installable && (
         <p className="mb-3 text-[12px]">
           {t("update.manual")} <span className="font-mono [overflow-wrap:anywhere]">{RELEASE_PAGE}</span>
