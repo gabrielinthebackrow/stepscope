@@ -865,3 +865,21 @@ def test_a_deep_unwind_stores_each_traceback_segment_once(trace_run):
     assert assembled[-2] == expected
     assert len(rows) >= depth
     assert sum(len(text) for text in stored) <= 3 * max(len(text) for text in assembled)
+
+
+def test_a_throw_into_a_delegating_generator_that_catches_it_does_not_crash_the_tracer(trace_run):
+    r = trace_run("""
+        def inner():
+            try:
+                x = yield 1
+                yield x
+            except KeyError:
+                return 9
+        def outer():
+            r = yield from inner()
+            yield r
+        g = outer(); next(g); g.send(4)
+        print(g.throw(KeyError))
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert [o[2] for o in r.trace().output()] == ["9\n"]

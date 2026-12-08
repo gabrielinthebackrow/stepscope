@@ -529,8 +529,12 @@ class Tracer:
 
     def local_trace(self, frame, event, arg):
         try:
+            if not self.stack:  # not one of ours (3.11: a frame resumed by a throw into a delegating generator)
+                return self.local_trace
             if self.stack[-1].frame is not frame:
                 self._sync(frame)
+                if self.stack[-1].frame is not frame:
+                    return self.local_trace
             if event == "line":
                 entry = self.stack[-1]
                 entry.raised = False
