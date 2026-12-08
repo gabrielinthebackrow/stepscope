@@ -2694,6 +2694,7 @@ Common to the lane: the local tests are in `scripts/config.test.ts` (created by 
 - Criterion 10 end to end on the real GitHub endpoint: the throwaway test repository with two tags (Q16, A6, prepared by UT1), then publishing 1.0.0 (A8).
 - Full E2E and all acceptance criteria on the three OSes; E2E on Windows by hand (Q17); Cmd+Q and the Dock Quit on a Mac by hand (TDD 8); the Windows path of UP5 (installer exits the app).
 - N2 at 16 ms with `STEPSCOPE_N2_SCALE=1` on reference hardware (A3).
+  Fix lane measurement (8/12, this shared server at load 6-39 on 16 threads): at scale 1 the four 50 x 20 arrays pass, but the two "a cached step that retargets an arrow" checks fail in most runs: 621 objects, median p95 8.5-21.8 ms; 30 x 40 grid (1133 cards), 14.5-37.0 ms. Run back to back, 5 runs each, old main 9d900eb and step67 3c9c3ad give the same numbers (grid median of the five medians 22.2 ms before, 21.2 ms after; 621 objects 11.0 and 9.9 ms): no regression from the steps 6-7 merges. These two checks need the reference PC check (A3).
 - Native checks not reachable from CI: conda activation on Windows, `py -0p`, the WindowsApps alias, the macOS `/usr/bin/python3` installer prompt, the AppImage mounted twice, Gatekeeper on a quarantined download.
 - torch and other library objects with real libraries.
 - Layout memory (slot positions for the whole trace are a TDD 6.2 requirement; known-issues "Layout memory is not bounded").
