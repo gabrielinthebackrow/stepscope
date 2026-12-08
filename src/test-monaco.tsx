@@ -39,6 +39,8 @@ export const fake = {
   disposed: null as (() => void) | null,
   /** Whether the editor selection is empty when the mouse is released (a drag that selects text leaves it false). */
   selectionEmpty: true,
+  /** Counts the selection changes: two selections are equal when taken at the same count. */
+  selectionRev: 0,
   readOnlyEdit: null as (() => void) | null,
   contentChanged: null as ((e: { changes: { rangeOffset: number; rangeLength: number; text: string }[] }) => void) | null,
   /** Length of the text in the model, for the whole-replacement check. */
@@ -56,6 +58,7 @@ export const fake = {
     this.mouseLeave = null;
     this.disposed = null;
     this.selectionEmpty = true;
+    this.selectionRev = 0;
     this.readOnlyEdit = null;
     this.contentChanged = null;
     this.valueLength = 0;
@@ -64,9 +67,14 @@ export const fake = {
   get decorations(): Decoration[] {
     return this.collections.flat();
   },
+  /** The selection grows (a drag, or Shift+arrows): it is no longer empty and no longer equal to an earlier one. */
+  select(): void {
+    this.selectionEmpty = false;
+    this.selectionRev += 1;
+  },
   down(line: number, type: number, shiftKey = false, button: Button = "left"): void {
     // Monaco selects the whole line on a line-number press, unless selectOnLineNumbers is off.
-    if (type === TARGET.GUTTER_LINE_NUMBERS && this.options.selectOnLineNumbers !== false) this.selectionEmpty = false;
+    if (type === TARGET.GUTTER_LINE_NUMBERS && this.options.selectOnLineNumbers !== false) this.select();
     this.mouseDown?.({ target: { type, position: { lineNumber: line } }, event: { shiftKey, ...buttons(button) } });
   },
   up(line: number, type: number, shiftKey = false, button: Button = "left"): void {
@@ -143,7 +151,10 @@ const editor = {
   onDidDispose: (cb: () => void) => {
     fake.disposed = cb;
   },
-  getSelection: () => ({ isEmpty: () => fake.selectionEmpty }),
+  getSelection: () => {
+    const rev = fake.selectionRev;
+    return { isEmpty: () => fake.selectionEmpty, equalsSelection: (o: { rev: number }) => o.rev === rev, rev };
+  },
   createDecorationsCollection: (list: Decoration[]) => {
     fake.collections.push(list);
     return {

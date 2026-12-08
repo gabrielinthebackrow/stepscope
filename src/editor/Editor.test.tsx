@@ -111,6 +111,15 @@ describe("read only (F6)", () => {
 });
 
 describe("breakpoints (F5)", () => {
+  test.each(["right", "middle"] as const)("a %s click on the glyph margin does not toggle a breakpoint, a left click does (ED3)", async (button) => {
+    useApp.setState({ tabs, activeId: "t1" });
+    await mount();
+    await act(async () => fake.click(3, TARGET.GUTTER_GLYPH_MARGIN, false, button));
+    expect(useApp.getState().breakpoints).toEqual({});
+    await act(async () => fake.click(3, TARGET.GUTTER_GLYPH_MARGIN));
+    expect(useApp.getState().breakpoints).toEqual({ t1: [3] });
+  });
+
   test("a click on the glyph margin toggles the breakpoint of the active tab only", async () => {
     useApp.setState({ tabs, activeId: "t2" });
     await mount();
@@ -237,6 +246,32 @@ describe("jump to a line (F21)", () => {
     useApp.setState({ tabs, activeId: "t1" });
     await mount();
     expect(fake.options.selectOnLineNumbers).not.toBe(false);
+  });
+
+  test("after a run with 0 steps (a syntax error) the editor is editable again and a line number selects the line (ED2)", async () => {
+    const run = { id: 1, files: [], steps: 0, raw: "", inputs: [], status: "done", done: null, entryTab: "t1", source: "" } as RunInfo;
+    useApp.setState({ tabs, activeId: "t1", run });
+    await mount();
+    expect(fake.options.readOnly).toBe(false);
+    expect(fake.options.selectOnLineNumbers).not.toBe(false);
+  });
+
+  test("a Shift+drag that grows the selection does not jump, a Shift+click that leaves it as it was still goes to the previous (ED2)", async () => {
+    const b = await startFixtureRun("recursion");
+    await mount();
+    await act(() => goTo(8));
+    const finds = (): number => b.log.filter((l) => l.cmd === "find_step").length;
+    const before = finds();
+    await act(async () => fake.down(4, TARGET.CONTENT_TEXT, true));
+    fake.select(); // the drag extends the selection while Shift is held
+    await act(async () => fake.up(6, TARGET.CONTENT_TEXT, true));
+    await act(async () => undefined);
+    expect(finds()).toBe(before);
+    expect(useApp.getState().cur).toBe(8);
+    // a selection left from before the press is not the press's: Shift+click still jumps
+    await act(async () => fake.click(4, TARGET.CONTENT_TEXT, true));
+    await vi.waitFor(() => expect(finds()).toBe(before + 1));
+    expect(b.log.findLast((l) => l.cmd === "find_step")?.args.query).toMatchObject({ direction: "prev", line: 4 });
   });
 
   test.each(["right", "middle"] as const)("a %s click does not jump, a left click still does (H11)", async (button) => {
@@ -399,7 +434,7 @@ describe("exceptions (F38)", () => {
     expect(markerLines()).toEqual([2]); // the uncaught origin keeps its error marker, the caught step has none
     expect(fake.markers[0]).toMatchObject({ severity: 8, message: "IndexError: list index out of range" });
     await vi.waitFor(() =>
-      expect(fake.decorations.find((d) => d.options.inlineClassName === "exception-caught")?.options.hoverMessage?.value).toBe("IndexError: list index out of range"),
+      expect(fake.decorations.find((d) => d.options.inlineClassName === "exception-caught")?.options.hoverMessage?.value).toBe("```\nIndexError: list index out of range\n```"),
     );
     await act(() => goTo(6));
     await vi.waitFor(() => expect(inline("exception-caught")).toEqual([]));
@@ -456,7 +491,7 @@ describe("exceptions (F38)", () => {
     await act(() => goTo(9));
     await vi.waitFor(() => expect(h.held).toHaveLength(1));
     expect(inline("exception-caught")).toEqual([6]);
-    expect(fake.decorations.find((d) => d.options.inlineClassName === "exception-caught")?.options.hoverMessage?.value).toBe("Exception");
+    expect(fake.decorations.find((d) => d.options.inlineClassName === "exception-caught")?.options.hoverMessage?.value).toBe("```\nException\n```");
     await act(async () => h.release(true));
     await vi.waitFor(() => expect(useApp.getState().error).toBe("unknown run"));
     expect(inline("exception-caught")).toEqual([6]);

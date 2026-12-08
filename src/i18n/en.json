@@ -7,7 +7,8 @@
     "sourceEncoding": "{{path}} is not UTF-8 Python source (its bytes are not valid UTF-8, or it declares another encoding). Stepscope would change its bytes when saving, so it does not open it.",
     "sessionSkipped_one": "{{count}} saved file or folder could not be reopened (missing, unreadable or outside your home folder) and was skipped.",
     "sessionSkipped_other": "{{count}} saved files or folders could not be reopened (missing, unreadable or outside your home folder) and were skipped.",
-    "exportFailed": "Could not create the image. Try again."
+    "exportFailed": "Could not create the image. Try again.",
+    "noClipboard": "The clipboard is not available."
   },
   "top": {
     "run": "Run",

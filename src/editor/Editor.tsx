@@ -27,6 +27,13 @@ interface Problem {
   text: string | null;
 }
 
+/** A Markdown code fence around `text`, longer than any run of backticks in it, so the text shows as written and cannot close the fence. */
+function fenced(text: string): string {
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  return `${fence}\n${text}\n${fence}`;
+}
+
 function ReadOnlyBanner() {
   const { t } = useTranslation();
   const warn = useApp((s) => s.editWarning);
@@ -249,7 +256,7 @@ export function EditorPane() {
     if (caughtLine !== null && caughtLine <= model.getLineCount()) {
       list.push({
         range: new m.monaco.Range(caughtLine, model.getLineFirstNonWhitespaceColumn(caughtLine) || 1, caughtLine, model.getLineMaxColumn(caughtLine)),
-        options: { inlineClassName: "exception-caught", hoverMessage: { value: hereText ?? t("editor.exception") } },
+        options: { inlineClassName: "exception-caught", hoverMessage: { value: fenced(hereText ?? t("editor.exception")) } },
       });
     }
     caughtDecorations.current = m.editor.createDecorationsCollection(list);
@@ -268,7 +275,7 @@ export function EditorPane() {
             readOnly,
             renderValidationDecorations: "on",
             // With a run, a line-number click is a jump (F21): Monaco must not select the line on it, or the jump sees a selection.
-            selectOnLineNumbers: !run,
+            selectOnLineNumbers: !locksEditor(run),
             glyphMargin: true,
             minimap: { enabled: false },
             fontFamily: '"JetBrains Mono", monospace',
@@ -313,21 +320,21 @@ export function EditorPane() {
             });
             editor.onDidAttemptReadOnlyEdit(() => useApp.setState({ editWarning: true }));
             // A line click jumps on mouse-up, and only if it left no selection: a drag to select or copy text does not (Q17).
-            let pressed: { line: number; onNumber: boolean } | null = null;
+            let pressed: { line: number; onNumber: boolean; selection: Monaco.Selection | null } | null = null;
             editor.onMouseDown((e) => {
               const line = e.target.position?.lineNumber;
               const state = useApp.getState();
               pressed = null;
               if (!line) return;
               const T = monaco.editor.MouseTargetType;
+              if (!e.event.leftButton) return;
               if (e.target.type === T.GUTTER_GLYPH_MARGIN) {
                 toggleBreakpoint(state.activeId, line);
               } else if (
                 state.run &&
-                e.event.leftButton &&
                 (e.target.type === T.GUTTER_LINE_NUMBERS || e.target.type === T.CONTENT_TEXT || e.target.type === T.CONTENT_EMPTY)
               ) {
-                pressed = { line, onNumber: e.target.type === T.GUTTER_LINE_NUMBERS };
+                pressed = { line, onNumber: e.target.type === T.GUTTER_LINE_NUMBERS, selection: editor.getSelection() };
               }
             });
             // A press that ends outside the editor never reaches onMouseUp: it must not jump on a later release.
@@ -351,9 +358,12 @@ export function EditorPane() {
               const down = pressed;
               pressed = null;
               if (down === null || !useApp.getState().run) return;
-              // NOTE: Monaco extends the selection on Shift+click, so Shift (the "previous" jump) is not a selection by intent.
+              // Monaco extends the selection on Shift+click, so with Shift only a selection that changed since the press is a drag.
               // A line-number press selects nothing and cannot drag (selectOnLineNumbers is off): an older selection is not its.
-              if (!e.event.shiftKey && !down.onNumber && !editor.getSelection()?.isEmpty()) return;
+              const now = editor.getSelection();
+              if (e.event.shiftKey) {
+                if (down.selection && now && !down.selection.equalsSelection(now)) return;
+              } else if (!down.onNumber && !now?.isEmpty()) return;
               void jumpToLine(down.line, e.event.shiftKey ? "prev" : "next");
             });
             setM({ editor, monaco });

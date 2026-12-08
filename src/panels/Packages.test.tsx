@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import "@/i18n";
 import { useApp } from "@/store";
 import { command, pipInstall } from "@/trace/client";
@@ -77,17 +77,99 @@ describe("Packages tab (F15)", () => {
   });
 });
 
-describe("install a package (F15)", () => {
-  /** An install that the test answers: `emit` sends a line of pip's output, `finish` resolves it. */
-  function holdInstall(): { emit: (text: string) => void; finish: (r: PipResult) => void; fail: (m: string) => void } {
-    let on: (e: PipEvent) => void = () => undefined;
-    let done: { resolve: (r: PipResult) => void; reject: (m: string) => void } = { resolve: () => undefined, reject: () => undefined };
-    vi.mocked(pipInstall).mockImplementation((_spec, onEvent) => {
-      on = onEvent;
-      return new Promise<PipResult>((resolve, reject) => (done = { resolve, reject }));
+/** An install that the test answers: `emit` sends a line of pip's output, `finish` resolves it. */
+function holdInstall(): { emit: (text: string) => void; finish: (r: PipResult) => void; fail: (m: string) => void } {
+  let on: (e: PipEvent) => void = () => undefined;
+  let done: { resolve: (r: PipResult) => void; reject: (m: string) => void } = { resolve: () => undefined, reject: () => undefined };
+  vi.mocked(pipInstall).mockImplementation((_spec, onEvent) => {
+    on = onEvent;
+    return new Promise<PipResult>((resolve, reject) => (done = { resolve, reject }));
+  });
+  return { emit: (text) => act(() => on({ t: "line", text })), finish: (r) => act(async () => done.resolve(r)), fail: (m) => act(async () => done.reject(m)) };
+}
+
+describe("pending state, log follow and failed Cancel (PK1)", () => {
+  const refresh = (): HTMLElement => screen.getByRole("button", { name: "Refresh" });
+  const pending = (): { resolve: (p: typeof PACKAGES) => void; reject: (m: string) => void } => {
+    const impl = vi.mocked(command).getMockImplementation() as (c: string, a: Record<string, unknown>) => Promise<unknown>;
+    const handle = { resolve: (() => undefined) as (p: typeof PACKAGES) => void, reject: (() => undefined) as (m: string) => void };
+    vi.mocked(command).mockImplementation(((cmd: string, a: Record<string, unknown>) =>
+      cmd === "pip_list" ? new Promise((resolve, reject) => Object.assign(handle, { resolve, reject })) : impl(cmd, a)) as never);
+    return handle;
+  };
+
+  test("while pip_list is in flight Refresh is disabled and busy, and it is enabled again after the answer", async () => {
+    const h = pending();
+    render(<Packages />);
+    show();
+    await vi.waitFor(() => expect(pipLists()).toBe(1));
+    expect(refresh()).toBeDisabled();
+    expect(refresh()).toHaveAttribute("aria-busy", "true");
+    await act(async () => h.resolve(PACKAGES));
+    await screen.findByText("numpy");
+    expect(refresh()).toBeEnabled();
+    expect(refresh()).not.toHaveAttribute("aria-busy", "true");
+  });
+
+  test("a failed refresh clears the table that was shown before it", async () => {
+    render(<Packages />);
+    show();
+    await screen.findByText("numpy");
+    const h = pending();
+    fireEvent.click(refresh());
+    await vi.waitFor(() => expect(pipLists()).toBe(2));
+    await act(async () => h.reject("ERROR: no pip"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("ERROR: no pip");
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  test("the log follows its end while it grows, and stays where the user scrolled it", async () => {
+    // jsdom does not scroll: a box of 600 px in a window of 160 px whose scrollTop keeps what is written, clamped like a browser.
+    const top = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
+    const stubs: [string, PropertyDescriptor][] = [
+      ["scrollHeight", { configurable: true, get: () => 600 }],
+      ["clientHeight", { configurable: true, get: () => 160 }],
+    ];
+    const saved = new Map<string, PropertyDescriptor | undefined>(stubs.map(([k]) => [k, Object.getOwnPropertyDescriptor(Element.prototype, k)]));
+    let written = 0;
+    for (const [k, d] of stubs) Object.defineProperty(Element.prototype, k, d);
+    Object.defineProperty(Element.prototype, "scrollTop", { configurable: true, get: () => written, set: (v: number) => void (written = Math.min(Math.max(v, 0), 440)) });
+    onTestFinished(() => {
+      for (const [k, d] of saved) if (d) Object.defineProperty(Element.prototype, k, d);
+      if (top) Object.defineProperty(Element.prototype, "scrollTop", top);
     });
-    return { emit: (text) => act(() => on({ t: "line", text })), finish: (r) => act(async () => done.resolve(r)), fail: (m) => act(async () => done.reject(m)) };
-  }
+    const h = holdInstall();
+    render(<Packages />);
+    show();
+    await screen.findByText("numpy");
+    fireEvent.change(screen.getByRole("textbox", { name: "Package to install" }), { target: { value: "numpy" } });
+    fireEvent.click(screen.getByRole("button", { name: "Install" }));
+    for (let i = 0; i < 30; i++) h.emit(`line ${i}`);
+    const log = screen.getByTestId("packages-log");
+    expect(log.scrollTop).toBe(log.scrollHeight - log.clientHeight);
+
+    log.scrollTop = 100; // the user scrolls up
+    fireEvent.scroll(log);
+    h.emit("line 30");
+    expect(log.scrollTop).toBe(100);
+  });
+
+  test("a pip_cancel that is rejected shows its text", async () => {
+    const h = holdInstall();
+    render(<Packages />);
+    show();
+    await screen.findByText("numpy");
+    const impl = vi.mocked(command).getMockImplementation() as (c: string, a: Record<string, unknown>) => Promise<unknown>;
+    vi.mocked(command).mockImplementation(((cmd: string, a: Record<string, unknown>) => (cmd === "pip_cancel" ? Promise.reject("no install is running") : impl(cmd, a))) as never);
+    fireEvent.change(screen.getByRole("textbox", { name: "Package to install" }), { target: { value: "numpy" } });
+    fireEvent.click(screen.getByRole("button", { name: "Install" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("no install is running");
+    await h.finish({ status: "cancelled", code: null, message: null });
+  });
+});
+
+describe("install a package (F15)", () => {
   const field = (): HTMLInputElement => screen.getByRole("textbox", { name: "Package to install" });
   const install = (): HTMLElement => screen.getByRole("button", { name: "Install" });
   const type = (text: string): void => void fireEvent.change(field(), { target: { value: text } });

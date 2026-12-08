@@ -7,7 +7,8 @@
     "sourceEncoding": "{{path}} non è un sorgente Python UTF-8 (i byte non sono UTF-8 valido, oppure dichiara un'altra codifica). Stepscope ne cambierebbe i byte al salvataggio, quindi non lo apre.",
     "sessionSkipped_one": "Non è stato possibile riaprire {{count}} elemento salvato (file o cartella: mancante, illeggibile o fuori dalla cartella home): saltato.",
     "sessionSkipped_other": "Non è stato possibile riaprire {{count}} elementi salvati (file o cartelle: mancanti, illeggibili o fuori dalla cartella home): saltati.",
-    "exportFailed": "Impossibile creare l'immagine. Riprova."
+    "exportFailed": "Impossibile creare l'immagine. Riprova.",
+    "noClipboard": "Gli appunti non sono disponibili."
   },
   "top": {
     "run": "Esegui",

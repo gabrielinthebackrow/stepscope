@@ -168,6 +168,41 @@ describe("a caught and an uncaught exception on one line look different (review 
   });
 });
 
+describe("the hover of a caught exception is its text, not Markdown (ED1)", () => {
+  const NAME = "exception-markdown";
+  const TEXT = "TypeError: Point.__init__() takes 2 args *x* `y`";
+  beforeEach(async () => {
+    for (const model of ((await loader.init()) as typeof Monaco).editor.getModels()) model.dispose();
+    const base = structuredClone(fixtures.find((f) => f.name === "exception")) as (typeof fixtures)[number];
+    base.name = NAME;
+    for (const row of base.exceptions) Object.assign(row, { type: "TypeError", message: "Point.__init__() takes 2 args *x* `y`" });
+    fixtures.push(base);
+  });
+  afterEach(() => {
+    fixtures.splice(0, fixtures.length, ...fixtures.filter((f) => f.name !== NAME));
+  });
+
+  test("the value is a fence its own text cannot close, around exactly the text", async () => {
+    await startFixtureRun(NAME);
+    render(<EditorPane />);
+    const monaco: typeof Monaco = await loader.init();
+    await vi.waitFor(() => expect(monaco.editor.getModels().length).toBe(1));
+    const model = monaco.editor.getModels()[0] as Monaco.editor.ITextModel;
+    await act(() => goTo(9)); // caught: the dashed underline with a hover
+    const hover = (): unknown => model.getAllDecorations().find((d) => d.options.inlineClassName === "exception-caught")?.options.hoverMessage;
+    await vi.waitFor(() => expect(hover()).toMatchObject({ value: expect.stringContaining("TypeError") }));
+    const { value } = hover() as { value: string };
+    const [open, ...rest] = value.split("\n");
+    const close = rest.pop();
+    const fence = open as string;
+    expect(fence).toMatch(/^`{3,}$/);
+    expect(close).toBe(fence);
+    expect(rest.join("\n")).toBe(TEXT);
+    const longest = Math.max(0, ...(TEXT.match(/`+/g) ?? []).map((run) => run.length));
+    expect(fence.length).toBeGreaterThan(longest);
+  });
+});
+
 describe("the same line number in two files keeps both markers (review sol4 minor 6)", () => {
   // The `exception` trace with its uncaught origin (step 15) moved to util.py:2, and the step 17 that propagates it to main.py:2.
   const NAME = "exception-two-files";

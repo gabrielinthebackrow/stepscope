@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, onTestFinished, test
 import i18n from "@/i18n";
 import { useApp } from "@/store";
 import { command } from "@/trace/client";
-import { resetApp, startFixtureRun } from "@/test-support";
+import { holdReplies, resetApp, startFixtureRun } from "@/test-support";
 import { BottomTabs } from "@/components/BottomTabs";
 import type { ProblemGroup } from "@/trace/types";
 import { Problems } from "./Problems";
@@ -89,6 +89,47 @@ describe("traceback detail (F38, N6)", () => {
     fireEvent.click(row(container, UNCAUGHT));
     await vi.waitFor(() => expect(useApp.getState().error).toBe("unknown run"));
     expect(block(container)).toBeNull();
+  });
+});
+
+describe("traceback detail: partial text, stale error, no clipboard (PR1)", () => {
+  test("a traceback read while the run is live is read again at done", async () => {
+    const b = await startFixtureRun("exception", { live: true });
+    const { container } = render(<Problems />);
+    await vi.waitFor(() => expect(container.querySelectorAll("[data-origin]")).toHaveLength(2));
+    fireEvent.click(row(container, UNCAUGHT));
+    await vi.waitFor(() => expect(block(container)).not.toBeNull());
+    const asked = (): number => b.log.filter((c) => c.cmd === "get_traceback").length;
+    expect(asked()).toBe(1);
+
+    await act(async () => b.emit({ t: "done", status: "exception", steps: b.trace.n }));
+    await vi.waitFor(() => expect(asked()).toBe(2));
+  });
+
+  test("a rejection for a row that is no longer selected is not reported", async () => {
+    const { container } = await open();
+    const h = holdReplies((c, a) => c === "get_traceback" && a.origin === UNCAUGHT);
+    fireEvent.click(row(container, UNCAUGHT));
+    await vi.waitFor(() => expect(h.held).toHaveLength(1));
+    fireEvent.click(row(container, CAUGHT));
+    await vi.waitFor(() => expect(block(container)?.textContent).toContain("line 6"));
+
+    await act(async () => h.held[0]?.fail());
+    expect(useApp.getState().error).toBeNull();
+    expect(block(container)?.textContent).toContain("line 6");
+  });
+
+  test("Copy without navigator.clipboard reports an error and throws nothing", async () => {
+    vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const { container, getByRole } = await open();
+    fireEvent.click(row(container, UNCAUGHT));
+    await vi.waitFor(() => expect(block(container)).not.toBeNull());
+
+    await act(async () => fireEvent.click(getByRole("button", { name: "Copy traceback" })));
+    expect(useApp.getState().error).toEqual(expect.any(String));
   });
 });
 

@@ -4392,3 +4392,21 @@ Minor findings:
 Candidates (outside the list):
 
 - It is not settled whether `time.sleep` fails during finalization on Windows in plain CPython or only under the tracer (for example through its signal or handle handling). If the tracer causes it, a student program that sleeps in a finalizer would behave differently in Stepscope on Windows. Rare edge case, outside NW1.
+
+## Step 8 lane 3 editor and panels: status and candidates
+
+Closed: ED1 (exception hover as a fenced block), ED2 (Shift+drag selection no longer jumps; 0-step run keeps line-number selection), ED3 (right or middle click on the glyph margin does not toggle), PR1 (traceback re-read at done, stale rejection ignored, missing clipboard reported), PK1 (Refresh pending state, log follows its end, failed Cancel reported).
+
+All points closed.
+
+Minor findings:
+
+- `src/editor/Editor.tsx:32` (`fenced`): `Math.max(0, ...runs)` passes every backtick run as an argument; a message with about 100k separate runs throws `RangeError: Maximum call stack size exceeded` inside the decoration effect (the tracer does not limit a plain str message). Rare; a `reduce` over the matches removes the limit.
+- `src/editor/Editor.tsx` comments out of date after ED2: near line 277 ("with a run, a line-number click is a jump ... Monaco must not select the line": the option is now `!locksEditor(run)`), near line 322 ("only if it left no selection": with Shift it is "only if the selection did not change"), near line 362 ("selectOnLineNumbers is off": not so for a 0-step run). No behavior impact: with 0 steps `cur` is null and no `find_step` is sent.
+- ED2 was checked on the fake editor only, not on real Monaco or e2e (no e2e spec covers Shift+click). Reading `mouseHandler.js` confirms Monaco applies a Shift+click selection before `emitMouseDown`, so a Shift+click without a drag still jumps "prev".
+- `src/panels/Packages.tsx:74-78`: the log follow does not handle a hidden tab as `Console.tsx:88-90,198` does (`followLater`). BottomTabs keeps panels mounted but hidden, so `scrollHeight` is 0 and lines that arrive while another tab is shown do not scroll. Back on the tab the log stays where it was until another line arrives. Cosmetic; adding `shown` to the effect deps would fix it. Not reproduced: the mock `pip_install` emits all lines at once.
+- `src/panels/Packages.tsx:106`: a `pip_cancel` rejection sets the error outcome, but the still-pending `pip_install` then overwrites it in `.then`/`.catch` (lines 63-70), so the error can vanish. The point only asks for the error state. Rust `pip_cancel` (`lib.rs:61`) always returns Ok, so only an IPC failure reaches this path.
+
+Candidates (outside the list):
+
+- The ED1 fence has no language tag, so Monaco colors the message as Python (`editorMarkdownCodeBlockRenderer.js:44-52`): one apostrophe in a message colors the rest as a string. An opening fence of ```text would show it uncolored; the ED1 acceptance check (`/^`{3,}$/` on the opening line) would need to change with it. Cosmetic.
