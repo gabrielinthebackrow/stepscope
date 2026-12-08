@@ -34,6 +34,13 @@ describe("stale texts in docs/", () => {
   });
 });
 
+// The updater test (A6) and the publication of 1.0.0 (A8) are done by hand from this page.
+describe("docs/release.md", () => {
+  test.each(["prepare-update-test.mjs", "check-version.mjs", "check-latest-json.mjs", "latest.json"])("mentions %s", (name) => {
+    expect(read("docs", "release.md")).toContain(name);
+  });
+});
+
 describe("contract comments", () => {
   test("src/trace/types.ts says install_update restarts the app", () => {
     const text = read("src", "trace", "types.ts");
