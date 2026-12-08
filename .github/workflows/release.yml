@@ -247,3 +247,35 @@ jobs:
           kill "$pid" 2>/dev/null || true
           if [ "$status" = 0 ]; then echo "ok: $marker"; fi
           exit "$status"
+
+  # latest.json of the draft (made by tauri-action from the build legs) must offer every platform with a signed
+  # URL (PRD criterion 10). A dry run then deletes its throwaway draft.
+  latest-json:
+    needs: build
+    # The skipped version job (dry run) would skip this job too: wait only for the build result.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Check latest.json of the draft
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; else tag="dry-run-$GITHUB_RUN_ID"; fi
+          gh release download "$tag" -p latest.json -D "$RUNNER_TEMP"
+          cat "$RUNNER_TEMP/latest.json"
+          node scripts/check-latest-json.mjs "$RUNNER_TEMP/latest.json"
+      - name: Delete the dry-run draft
+        if: ${{ !cancelled() && github.ref_type != 'tag' }}
+        run: |
+          tag="dry-run-$GITHUB_RUN_ID"
+          # A draft has no git tag yet: --cleanup-tag would fail with HTTP 422 after the delete.
+          gh release delete "$tag" --yes
+          if gh release view "$tag"; then echo "the draft is still there"; exit 1; fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag"; then echo "the tag is still there"; exit 1; fi
