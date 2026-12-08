@@ -130,12 +130,17 @@ jobs:
 
   # Each installer is installed and started on a stock runner of its own platform. It passes when the app is
   # still running and the environment marker (TDD 5.2) appears within 180 s, and fails on a loader error.
-  # The runners have a system Python, so "no Python installed" is a manual check.
+  # "No Python installed" (PRD criterion 9) is asserted in every log: the Linux smoke runs in a bare ubuntu:24.04
+  # container, and the Windows and macOS apps start with a PATH from which every folder holding a Python is removed.
   smoke-linux:
     needs: build
     # The skipped version job (dry run) would skip this job too: wait only for the build result.
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:24.04
+      # The same options as the build container: the WebKit sandbox needs to create namespaces.
+      options: --cap-add SYS_ADMIN --security-opt apparmor:unconfined
     steps:
       - uses: actions/download-artifact@v5
         with:
@@ -146,7 +151,10 @@ jobs:
           smoke() {
             data=$1; shift
             marker="$data/env/.stepscope-ready"
-            rm -rf "$data/env"
+            # Each run copies the bundled Python again: the deb run must not leave its copy to the AppImage run.
+            rm -rf "$data/env" "$data/runtime"
+            command -v python3 && exit 1
+            echo "no python3 on the PATH"
             "$@" 2> stderr.log &
             pid=$!
             for _ in $(seq 90); do
@@ -166,8 +174,9 @@ jobs:
             return "$status"
           }
           data="${XDG_DATA_HOME:-$HOME/.local/share}/io.github.gabrielinthebackrow.stepscope"
-          sudo apt-get update
-          sudo apt-get install -y xvfb "$(realpath "$(find installers -name '*.deb')")"
+          apt-get update
+          # No Recommends: those of libgtk-3-0 and libwebkit2gtk-4.1-0 pull python3 in, which the smoke must not have.
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb procps "$(realpath "$(find installers -name '*.deb')")"
           smoke "$data" xvfb-run -a stepscope
           appimage=$(realpath "$(find installers -name '*.AppImage')")
           chmod +x "$appimage"
@@ -194,7 +203,12 @@ jobs:
           dir="$LOCALAPPDATA/Stepscope"
           marker="$data/env/.stepscope-ready"
           "$(find installers -name '*-setup.exe')" /S
-          "$dir/stepscope.exe" 2> stderr.log &
+          # The runner has a Python: the app starts with a PATH from which every folder holding one is removed.
+          clean=$(printf '%s' "$PATH" | tr ':' '\n' | while read -r d; do
+            [ -e "$d/python.exe" ] || [ -e "$d/python3.exe" ] || echo "$d"
+          done | paste -sd: -)
+          PATH="$clean" "$BASH" -c 'command -v python3 && exit 1; command -v python && exit 1; echo "no Python on the PATH"'
+          PATH="$clean" "$dir/stepscope.exe" 2> stderr.log &
           pid=$!
           for _ in $(seq 90); do
             [ -f "$marker" ] && break
@@ -205,7 +219,7 @@ jobs:
           [ -f "$marker" ] || { echo "no ready marker: $marker"; status=1; }
           kill -0 "$pid" 2>/dev/null || { echo "the app is not running"; status=1; }
           tail -n 50 stderr.log
-          taskkill //F //IM stepscope.exe || true
+          taskkill /F /IM stepscope.exe
           sleep 2
           "$dir/uninstall.exe" /S "_?=$(cygpath -w "$dir")"
           [ ! -e "$dir/stepscope.exe" ] || { echo "the uninstaller left stepscope.exe"; status=1; }
@@ -235,7 +249,12 @@ jobs:
           mkdir "$RUNNER_TEMP/app"
           cp -R "$RUNNER_TEMP/dmg/Stepscope.app" "$RUNNER_TEMP/app/"
           hdiutil detach "$RUNNER_TEMP/dmg"
-          "$RUNNER_TEMP/app/Stepscope.app/Contents/MacOS/stepscope" 2> stderr.log &
+          # The runner has a Python: the app starts with a PATH from which every folder holding one is removed.
+          clean=$(printf '%s' "$PATH" | tr ':' '\n' | while read -r d; do
+            [ -e "$d/python" ] || [ -e "$d/python3" ] || echo "$d"
+          done | paste -sd: -)
+          PATH="$clean" "$BASH" -c 'command -v python3 && exit 1; command -v python && exit 1; echo "no Python on the PATH"'
+          PATH="$clean" "$RUNNER_TEMP/app/Stepscope.app/Contents/MacOS/stepscope" 2> stderr.log &
           pid=$!
           for _ in $(seq 90); do
             [ -f "$marker" ] && break

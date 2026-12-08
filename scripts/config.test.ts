@@ -20,6 +20,33 @@ describe("release configuration of the repository", () => {
     expect(run.status).toBe(0);
   });
 
+  describe("the release smoke (RL8)", () => {
+    const workflow = readFileSync(join(ROOT, ".github/workflows/release.yml"), "utf8");
+    /** The text of one top-level job of the workflow. */
+    const job = (name: string) => workflow.split(/^  (?=[a-z-]+:$)/m).find((j) => j.startsWith(`${name}:`)) ?? "";
+
+    test.each(["smoke-linux", "smoke-windows", "smoke-macos"])("%s asserts that no Python is on the PATH", (name) => {
+      expect(job(name)).toContain("command -v python3 && exit 1");
+    });
+
+    test("the Linux smoke runs in a bare ubuntu:24.04 container", () => {
+      expect(job("smoke-linux")).toMatch(/container:\s+image: ubuntu:24\.04/);
+    });
+
+    test("the Linux smoke installs without Recommends, which would pull python3 in", () => {
+      expect(job("smoke-linux")).toMatch(/apt-get install -y --no-install-recommends xvfb/);
+    });
+
+    test("every Linux smoke run starts without the env and the runtime copy", () => {
+      expect(job("smoke-linux")).toContain('rm -rf "$data/env" "$data/runtime"');
+    });
+
+    test("the Windows smoke kills the app with taskkill /F and does not hide a failure", () => {
+      expect(workflow).not.toContain("taskkill //");
+      expect(job("smoke-windows")).toMatch(/taskkill \/F \/IM stepscope\.exe\n/);
+    });
+  });
+
   test("the shared Tauri file has no bundle targets", () => {
     expect(readJson("src-tauri/tauri.conf.json").bundle).not.toHaveProperty("targets");
   });
