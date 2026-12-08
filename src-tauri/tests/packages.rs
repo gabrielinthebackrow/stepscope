@@ -152,6 +152,23 @@ async fn pip_list_names_pip_in_the_app_environment() {
 }
 
 #[tokio::test]
+async fn pip_list_ignores_the_variables_that_narrow_the_listing() {
+    let _env = PIP_ENV.lock().await;
+    let h = Harness::new();
+    // The environment exists before the variables are set, as `start_run` makes it.
+    h.runner.ensure_env().await.unwrap();
+    let elsewhere = h.dir.path().join("elsewhere");
+    for (name, value) in [
+        ("PIP_USER", "1".as_ref()),
+        ("PIP_PATH", elsewhere.as_os_str()),
+    ] {
+        let _var = EnvVar::set(name, value);
+        let list = h.runner.pip_list().await.unwrap();
+        assert!(list.iter().any(|p| p.name == "pip"), "{name}: {list:?}");
+    }
+}
+
+#[tokio::test]
 async fn pip_never_imports_modules_from_the_launch_folder() {
     let launch = common::LaunchFolder::new();
     let h = Harness::new();
@@ -203,11 +220,13 @@ async fn an_install_cannot_be_redirected_outside_the_environment() {
         ("PIP_PREFIX", target.as_os_str()),
         ("PIP_ROOT", target.as_os_str()),
         ("PIP_USER", "1".as_ref()),
+        ("PIP_PYTHON", "/other/python".as_ref()),
         ("PIP_CONFIG_FILE", conf.as_os_str()),
     ];
     let python = |args: &[&str]| {
         let out = Command::new(h.runner.app_python().as_os_str())
             .args(args)
+            .env_remove("PIP_PYTHON") // the check itself must reach the app environment
             .current_dir(h.dir.path())
             .output()
             .unwrap();
