@@ -23,6 +23,8 @@
 //   16. the Problems list of 5,002 groups mounts only the rows in view, and its last group is reached (S20).
 //   17. Next in the section control of a 3-d array moves no card, and four 50 x 20 arrays, one changing per step, keep a cached
 //       step within the N2 budget (W2).
+//   17b. text cells of an ndarray (a newline, a tab, nan beyond a number) are one visual line per row, their columns line up, and the
+//       cards beside them do not overlap (SV10).
 //   18. the install log of the Packages tab keeps its height beside a list of 7 packages in the default panel (U5).
 //   19. the current step exports as a standalone SVG that loads as an image, with every card and arrow, arrows unfilled, under
 //       600 KB (EX1); its PNG is the world size times the pixel ratio, at most 8,192 px on the longest side (EX2); at about 100% the
@@ -1482,6 +1484,41 @@ try {
     console.log(`     4 arrays of 50 x 20, one changing per step: p50 ${percentile(result.out, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms (step shown: ${result.step})`);
     check(result.step && result.section, "the steps advanced and the chosen section stayed");
     check(p95 < N2_MS, `N2: a cached step updates in under ${N2_MS} ms (p95) with four 50 x 20 arrays in view`);
+    await page.close();
+  }
+  // 17b. Text cells of an ndarray (SV10): a newline and a tab in a cell show as escapes, so every data row is one visual line, the
+  // cells of a numeric dtype that arrive as text (nan, a long integer) end in the column of their numbers, and the next card is clear.
+  {
+    const page = await openState(
+      browser,
+      served.url,
+      `const text = { k: "ndarray", shape: [2, 2], dtype: "<U13", preview: [["a\\nb\\nc\\nd\\ne\\nf\\ng", "c\\td\\nx\\ny\\nz\\nw"], ["e\\rf", "ghij"]] };
+       const floats = { k: "ndarray", shape: [3, 1], dtype: "float64", preview: [[100.5], ["nan"], [2.25]] };
+       const ints = { k: "ndarray", shape: [2, 1], dtype: "int64", preview: [[-9007199254740991], ["9007199254740993"]] };
+       const plain = { k: "ndarray", shape: [2, 2], dtype: "int64", preview: [[1, 2], [3, 4]] };
+       return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { t: { r: 1 }, f: { r: 2 }, i: { r: 3 }, p: { r: 4 } } }], heap: { "1": text, "2": floats, "3": ints, "4": plain } };`,
+    );
+    await page.setViewportSize({ width: 1000, height: 640 });
+    await fitToWindow(page);
+    const r = await page.evaluate(() => {
+      const rows = (oid) =>
+        [...document.querySelectorAll(`[data-oid="${oid}"] td.num`)].map((td) => {
+          const range = document.createRange();
+          range.selectNodeContents(td);
+          const lines = range.getClientRects().length;
+          range.setEnd(td.firstChild, td.textContent.trimEnd().length); // the padding is white space: the column ends at the last character
+          return { h: td.getBoundingClientRect().height, lines, right: range.getBoundingClientRect().right };
+        });
+      return { text: rows(1), floats: rows(2), ints: rows(3), plain: rows(4), cards: [...document.querySelectorAll("[data-oid]")].length };
+    });
+    const oneLine = r.text.concat(r.plain).every((x) => x.lines === 1 && Math.abs(x.h - r.plain[0].h) < 1);
+    const lined = (rows) => rows.length > 1 && rows.every((x) => Math.abs(x.right - rows[0].right) < 0.5);
+    const o = await page.evaluate(overlaps);
+    console.log(`     text, nan and long-integer arrays: ${r.cards} cards, ${o.n} overlaps; row heights ${r.text.map((x) => x.h.toFixed(1)).join("/")} (plain ${r.plain[0].h.toFixed(1)})`);
+    check(r.cards === 4 && r.text.length === 2, "the four arrays are shown with two rows in the text array");
+    check(oneLine, "each data row of a text array with a newline, a carriage return and a tab is one visual line");
+    check(lined(r.floats) && lined(r.ints), "nan and an integer beyond 2^53 end in the column of their number neighbours");
+    check(o.n === 0, "the cards of the text, nan and long-integer arrays do not overlap");
     await page.close();
   }
   // 19. The current step as a standalone SVG (EX1): src/viz/export.ts is bundled on its own (the app bundle does not expose it) and

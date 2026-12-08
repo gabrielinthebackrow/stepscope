@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { HeapObject, State, Value } from "@/trace/types";
 import { layout } from "./layout";
-import { BOX_MAX_W, estimate, pairColumns } from "./size";
+import { BOX_MAX_W, estimate, ndarrayRows, pairColumns } from "./size";
 
 const opaque = (n: number): HeapObject => ({
   k: "opaque",
@@ -65,6 +65,22 @@ describe("T1: the rank of an ndarray preview comes from its shape, never from it
   test("a 1-d array of three structured records is one row with no cut note", () => {
     const records = [[1, 2.5], [2, 3.5], [3, 4.5]];
     expect(estimate(nd([3], records)).h).toBe(estimate(nd([3], [1, 2, 3])).h);
+  });
+});
+
+describe("SV10: text cells of an ndarray are one line, and a payload of the wrong shape is no row", () => {
+  const nd = (preview: unknown): HeapObject => ({ k: "ndarray", shape: [1, 1], dtype: "<U4", preview }) as HeapObject;
+
+  test("a newline in a cell counts as its two-character escape, like the render shows it", () => {
+    expect(estimate(nd([["\n".repeat(30)]]))).toEqual(estimate(nd([["\\n".repeat(30)]])));
+  });
+
+  test("a section that is not made of rows has no row", () => {
+    expect(ndarrayRows([2, 2], [1, 2])).toEqual([]);
+    expect(ndarrayRows([2, 2], 5)).toEqual([]);
+    expect(ndarrayRows([2], 5)).toEqual([]);
+    expect(ndarrayRows([2, 2], [[1, 2], 3])).toEqual([[1, 2]]);
+    expect(() => estimate({ k: "ndarray", shape: [2, 2], dtype: "int64", preview: [1, 2] } as HeapObject)).not.toThrow();
   });
 });
 

@@ -18,7 +18,7 @@ import type {
 } from "@/trace/types";
 import { VizContext, type VizCtx } from "./context";
 import { attrChanged, entryChanged, itemChanged, same } from "./diff";
-import { BOX_FRAME, BOX_MAX_W, cellText, gridExtent, ndarrayCut, ndarrayRows, ndarrayWidths, pairColumns, sectionLabel, sectionTotal } from "./size";
+import { BOX_FRAME, BOX_MAX_W, cellText, gridExtent, isNumericDtype, ndarrayCut, ndarrayRows, ndarrayWidths, pairColumns, sectionLabel, sectionTotal } from "./size";
 import { CellView, ValueView } from "./values";
 
 function Head({ label, chips = [] }: { label: ReactNode; chips?: (string | number)[] }) {
@@ -108,18 +108,18 @@ function Dict({ obj, prev }: { obj: DictObject; prev?: DictObject }) {
   );
 }
 
-/** One row of a grid as a single text: cells padded to their column width (numbers to the right, text to the left), two spaces apart. */
-function rowText(row: Cell[], widths: number[], float: boolean): string {
+/** One row of a grid as a single text: cells padded to their column width (numbers to the right, text to the left), two spaces apart. A cell of a numeric dtype is a number even when it arrives as text. */
+function rowText(row: Cell[], widths: number[], float: boolean, numeric: boolean): string {
   return row
     .map((c, j) => {
       const s = cellText(c, float);
-      return typeof c === "number" ? s.padStart(widths[j] ?? 0) : s.padEnd(widths[j] ?? 0);
+      return numeric || typeof c === "number" ? s.padStart(widths[j] ?? 0) : s.padEnd(widths[j] ?? 0);
     })
     .join("  ");
 }
 
 /** `widths` are the column widths of every stored section (`ndarrayWidths`), the ones the size estimate assumes. */
-function Grid({ rows, shape, float, widths }: { rows: NdarrayObject["preview"]; shape: number[]; float: boolean; widths: number[] }) {
+function Grid({ rows, shape, float, numeric, widths }: { rows: NdarrayObject["preview"]; shape: number[]; float: boolean; numeric: boolean; widths: number[] }) {
   const { t } = useTranslation();
   const is2d = shape.length > 1;
   const table = ndarrayRows(shape, rows);
@@ -134,7 +134,7 @@ function Grid({ rows, shape, float, widths }: { rows: NdarrayObject["preview"]; 
           {table.map((r, i) => (
             <tr key={i}>
               {is2d && <th>{i}</th>}
-              <td className="num whitespace-pre">{rowText(r, widths, float)}</td>
+              <td className="num whitespace-pre">{rowText(r, widths, float, numeric)}</td>
             </tr>
           ))}
         </tbody>
@@ -165,7 +165,7 @@ function Ndarray({ obj, section, onSection }: { obj: NdarrayObject; section: num
         {obj.shape.length === 0 ? (
           <span className="viz-cell"><CellView cell={obj.preview} float={obj.dtype.startsWith("float")} /></span>
         ) : (
-          <Grid rows={stored[at] ?? obj.preview} shape={obj.shape} float={obj.dtype.startsWith("float")} widths={widths} />
+          <Grid rows={stored[at] ?? obj.preview} shape={obj.shape} float={obj.dtype.startsWith("float")} numeric={isNumericDtype(obj.dtype)} widths={widths} />
         )}
         {nav && (
           <div className="viz-more mt-1 flex items-center gap-2">

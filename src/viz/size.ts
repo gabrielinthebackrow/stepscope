@@ -152,12 +152,18 @@ function oneLine(label: string, chips: string[], body: string): Px {
   };
 }
 
-/** Text of a cell of an ndarray, dataframe or series preview. */
+/** Text of a cell of an ndarray, dataframe or series preview: one line, so the layout can count it (a text cell shows `\n`, `\r` and `\t` as escapes). */
 export function cellText(c: Cell, float: boolean): string {
   if (typeof c === "number" && float) return pyFloat(c);
   if (c === null) return "None";
   if (typeof c === "boolean") return c ? "True" : "False";
+  if (typeof c === "string") return c.replace(/[\n\r\t]/g, (ch) => (ch === "\n" ? "\\n" : ch === "\r" ? "\\r" : "\\t"));
   return typeof c === "object" ? JSON.stringify(c) : String(c);
+}
+
+/** Whether numpy calls the dtype a number (int, uint, float, complex): its cells align to the right even when they arrive as text (`nan`, `inf`, integers beyond 2^53). */
+export function isNumericDtype(dtype: string): boolean {
+  return /^(u?int|float|complex)/.test(dtype);
 }
 
 /**
@@ -166,7 +172,8 @@ export function cellText(c: Cell, float: boolean): string {
  */
 export function ndarrayRows(shape: number[], section: Cell): Cell[][] {
   if (shape.length === 0) return [];
-  return (shape.length === 1 ? [section] : section) as Cell[][];
+  const rows = shape.length === 1 ? [section] : section;
+  return Array.isArray(rows) ? rows.filter((r): r is Cell[] => Array.isArray(r)) : [];
 }
 
 /** The rows of every stored section of an ndarray (the preview, then `sections`). */
