@@ -122,3 +122,34 @@ fn an_unreadable_root_is_coded_with_the_path_and_the_os_reason() {
         );
     }
 }
+
+#[test]
+fn skips_every_hidden_folder_and_dist_packages() {
+    let dir = TempDir::new().unwrap();
+    for file in [
+        ".cache/a.py",
+        ".tox/b.py",
+        "src/.mypy_cache/e.py",
+        "lib/dist-packages/d.py",
+        "src/c.py",
+    ] {
+        touch(dir.path(), file);
+    }
+    assert_eq!(listed(dir.path()), (vec!["src/c.py".to_string()], false));
+}
+
+#[test]
+fn hidden_files_do_not_use_up_the_cap_that_the_visible_ones_need() {
+    let dir = TempDir::new().unwrap();
+    for i in 0..10 {
+        touch(dir.path(), &format!(".cache/h{i}.py"));
+    }
+    for file in ["main.py", "src/util.py"] {
+        touch(dir.path(), file);
+    }
+    let found = list_project_files_capped(dir.path(), 3).unwrap();
+    assert_eq!(
+        (found.files, found.truncated),
+        (["main.py", "src/util.py"].map(String::from).to_vec(), false)
+    );
+}

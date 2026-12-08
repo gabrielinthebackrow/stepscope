@@ -9,14 +9,14 @@ use crate::interpreters::coded;
 /// At most this many files are listed; more sets `truncated`.
 pub const MAX_FILES: usize = 5000;
 
-/// Folders skipped at any depth: the tracer's default exclusions (TDD 4.2), `.git` and `node_modules`.
-const SKIPPED: [&str; 7] = [
-    ".venv",
+/// Folders skipped at any depth, besides every folder whose name starts with `.` (`.venv`, `.git`,
+/// `.cache`, `.tox`, `.idea`, ...): the tracer's default exclusions (TDD 4.2) and `node_modules`.
+const SKIPPED: [&str; 6] = [
     "venv",
     "env",
     "site-packages",
+    "dist-packages",
     "__pycache__",
-    ".git",
     "node_modules",
 ];
 
@@ -66,7 +66,7 @@ pub fn list_project_files_capped(root: &Path, cap: usize) -> Result<ProjectFiles
             let Some(name) = entry.file_name().to_str().map(String::from) else {
                 continue; //NOTE: a name that is not UTF-8 cannot be sent as a string
             };
-            if kind.is_dir() && !SKIPPED.contains(&name.as_str()) {
+            if kind.is_dir() && !name.starts_with('.') && !SKIPPED.contains(&name.as_str()) {
                 todo.push((entry.path(), format!("{prefix}{name}/")));
             }
         }
