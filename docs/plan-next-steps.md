@@ -3633,3 +3633,13 @@ Minor findings and candidates:
 - `tracer/tests/test_stdio.py` `test_each_overlapping_input_request_carries_the_prompt_of_its_own_thread` takes about 10 s per Python version: at exit MainThread also reads `sys.stdin.buffer.closed` and waits in the 2-party barrier until `timeout=10`. Fix: wait only while fewer than two threads have arrived (`if len(seen) < 2:`) or skip `threading.main_thread()`.
 - `docs/known-issues.md` line 88 ("Threads share one `sys.stdin` buffer") is partly stale: `stdin.prompt` is now thread-local, and the rare test failure it blames on the shared buffer was the interleaved print plus the shared prompt. Keep only the deferred `Stdin._buf` sharing (the H6 note above asked for this update).
 - Evidence gap on FL1: the old code did not fail in 30 or 300 single-test runs under load, nor in 30 full-binary runs, nor with `sys.setswitchinterval(1e-6)`. The race showed once in 400 loaded runs; the barrier test (fails 3 of 3 before the fix) and the broken-routing check (fails 10 of 10) are the deterministic evidence.
+
+## Fix lane D: CI matrix: status and candidates
+
+Closed: CI2 (run 47969274824 green on all 18 `python` legs and `python-libs`; `ci.yml` needed no change).
+
+All points closed.
+
+Minor findings: none.
+
+Candidates (outside the list): none.
