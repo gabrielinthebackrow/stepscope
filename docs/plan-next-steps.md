@@ -4392,3 +4392,28 @@ Minor findings:
 Candidates (outside the list):
 
 - It is not settled whether `time.sleep` fails during finalization on Windows in plain CPython or only under the tracer (for example through its signal or handle handling). If the tracer causes it, a student program that sleeps in a finalizer would behave differently in Stepscope on Windows. Rare edge case, outside NW1.
+
+## Step 8 lane 9 E2E and performance: status and candidates
+
+Closed: PF1 (`src-tauri/tests/perf.rs`, release build, 971,144 steps), PF2 (`e2e/n2.spec.mjs`, N2 in the real app; `ci.yml` e2e step gets `STEPSCOPE_N2_SCALE: "3"`).
+
+Parked: PF3 on `wip/step8-lane9-PF3`, on a requirement conflict.
+- CONFLICT: the loose N4 budget of Q26 (the PRD 250 MB times 2, so 500 MB) is not a usable assertion on the real app. Idle memory in WebKitGTK measures about 500 MB (PSS 493-513 MB over several runs, RSS about 700 MB; web process 376 MB, app 116 MB, network process 20 MB), and the result flips between runs. N3 measured 0.85-0.96 s (under the PRD 2 s).
+- Proposed option: keep the PRD figure of 250 MB and the open finding, but set the CI default for N4 to 3x (750 MB): the only change is the default of `STEPSCOPE_N4_SCALE` in `e2e/startup.spec.mjs`, from 2 to 3. Or move the question to the A-list entry on N4.
+- The branch holds the spec, a `docs/manual-checks.md` section, a `docs/known-issues.md` entry, and `DBUS_SESSION_BUS_ADDRESS: "disabled:"` in `e2e/wdio.conf.mjs` (on this host the session bus stalls the start by about 30 s; not in the point's file list). Red at budget 0 was shown; green at N4 scale 3. The rest of the gate was not run.
+
+Skipped: E2E1 (needs PF3), E2E2 (needs E2E1).
+
+Minor findings:
+- The run command `cargo test --test perf -- --ignored --nocapture` (point PF1, user action A3, MC3's manual-checks text) is a debug build, which `perf.rs` refuses on purpose (the first `get_timeline` takes about 2.5 s in debug). The A3 and MC3 commands need `--release`; the header comment of `src-tauri/tests/perf.rs:3` should say so too (the README and the panic message already do).
+- `perf.rs` calls `trace::get_steps`, `find_step` and `get_timeline` directly (`:79`, `:147`, `:155`), not the `Run::query` and `Run::timeline` wrappers the commands use (`src-tauri/src/runner.rs:175`, `:209`), and passes `exception_done = true` (`:158`) although `fib.py` ends normally. The timing effect is negligible.
+- The keyframe-interval mutant (x100) is red through the structural keyframe-distance and batch-length asserts; by timing alone it is red only at scale 1 (worst window 456 ms against 600 ms at scale 6). The `get_steps`-from-step-0 mutant is red by timing and by the structural check.
+- PF2 `e2e/n2.spec.mjs`:
+  - It steps back with ArrowLeft from End, the point says ArrowRight (equivalent for cached steps).
+  - Its heap is heavier than the TDD 6.2 reference heap (instances also hold `next`, `prev`, `row`: about 2,400 arrows against about 620) so the mutant stands out; a failure at scale 1 on the reference PC (A3) does not prove the reference heap fails, and the header comment "the reference heap of TDD 6.2" is not accurate.
+  - The arrow retargets every second step (150 of 300), and the check `changed >= (STEPS * RUNS) / 3` is looser than the exact 150.
+  - The script timeout (100 s, `:74`) and mocha's 120 s limit (`wdio.conf.mjs:54`) are shorter than its comment ("minutes") says: on a slow engine (about 250 ms or more per step) the test times out before it prints the p95 numbers.
+  - The mutant `measure(reuse && false)` (`Viz.tsx:404`) is red only at scale 3 or lower (93 ms against 48 ms at scale 3; 76-89 ms against 96 ms at scale 6). The point names scale 3.
+
+Candidates (outside the list):
+- `n2.spec.mjs` fails on a very busy host (load about 66-85, scale 3: median p95 303 ms; load about 74: 157 ms, which also fails at scale 6). The N2-NOISE rule names only the browser-check lines: a line `N2 in the app: ... p95 ... is not under ...` from `n2.spec.mjs` should be treated the same way. Do not change the budget.
