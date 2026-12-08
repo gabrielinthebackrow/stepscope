@@ -37,6 +37,17 @@ describe.skipIf(process.platform !== "linux")("checkGlibc", () => {
     expect(checkGlibc(join(tmp, "tree"), `${major}.${minor}`).over).toEqual([]);
   });
 
+  test("a binary under a folder named GLIBC_9.99 is not reported as that version", () => {
+    mkdirSync(join(tmp, "tree", "GLIBC_9.99"));
+    copyFileSync("/bin/sh", join(tmp, "tree", "GLIBC_9.99", "sh"));
+    const [major, minor] = shNeeds();
+    expect(checkGlibc(join(tmp, "tree")).highest).toBe(`${major}.${minor}`);
+  });
+
+  test.each(["2,35", "2", "2.35.1", "", "x.y"])("a max of %j is refused instead of comparing NaN", (max) => {
+    expect(() => checkGlibc(join(tmp, "tree"), max)).toThrow(/x\.y/);
+  });
+
   test("the CLI exits 1 naming the file and version above --max, and 0 otherwise", () => {
     const [major, minor] = shNeeds();
     const script = join(import.meta.dirname, "check-glibc.mjs");

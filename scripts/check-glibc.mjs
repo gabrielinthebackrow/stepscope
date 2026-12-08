@@ -1,12 +1,15 @@
 // Reports the highest glibc version the ELF files of a tree need (PRD criterion 9): an installer built on a
 // newer distribution than the oldest supported one fails to load there ("version `GLIBC_2.44' not found").
 // Usage: node scripts/check-glibc.mjs <directory> [--max 2.35]
-// Runs `objdump -T` on every ELF file and takes the highest GLIBC_x.y (GLIBC_PRIVATE has no number: skipped).
+// Runs `objdump -T` on every ELF file and takes the highest (GLIBC_x.y) (GLIBC_PRIVATE has no number: skipped).
 // Exit 1 and a line "<file>: GLIBC_x.y" for each file above --max. Without --max it only reports.
 import { spawnSync } from "node:child_process";
 import { closeSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+/** A glibc version as given on the command line: `2.35`. */
+export const GLIBC_VERSION = /^\d+\.\d+$/;
 
 /** Milliseconds `objdump` may take for one file. */
 const OBJDUMP_TIMEOUT_MS = 60_000;
@@ -38,7 +41,8 @@ function glibcVersions(file) {
   if (run.status !== 0 && !run.stderr.includes("not a dynamic object")) {
     throw new Error(`objdump failed on ${file}: ${run.stderr.trim()}`);
   }
-  return [...run.stdout.matchAll(/GLIBC_(\d+)\.(\d+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+  // `(GLIBC_x.y)` is how a symbol line names its version; the header holds the file path, which may contain "GLIBC_9.99".
+  return [...run.stdout.matchAll(/\(GLIBC_(\d+)\.(\d+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
 }
 
 const compare = (a, b) => a[0] - b[0] || a[1] - b[1];
@@ -49,6 +53,7 @@ const format = ([major, minor]) => `${major}.${minor}`;
  * the files above `max` (`over`, each `{ file, version }`; empty without `max`). Throws when objdump fails.
  */
 export function checkGlibc(dir, max) {
+  if (max !== undefined && !GLIBC_VERSION.test(max)) throw new Error(`the glibc limit "${max}" is not x.y (for example 2.35)`);
   const limit = max === undefined ? undefined : max.split(".").map(Number);
   let highest;
   const over = [];
@@ -66,7 +71,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   const args = process.argv.slice(2);
   const flag = args.indexOf("--max");
   const max = flag < 0 ? undefined : args.splice(flag, 2)[1];
-  if (args.length !== 1 || (flag >= 0 && !/^\d+\.\d+$/.test(max ?? ""))) {
+  if (args.length !== 1 || (flag >= 0 && !GLIBC_VERSION.test(max ?? ""))) {
     console.error("usage: node scripts/check-glibc.mjs <directory> [--max 2.35]");
     process.exit(2);
   }

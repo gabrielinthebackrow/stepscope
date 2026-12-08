@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -307,6 +307,46 @@ if [ "$1" = "-c" ]; then echo "(3, 13)"; else echo '{"t":"done","status":"ok"}';
       expect(await main(bundle, join(tmp, "repo"), { platform: "darwin", mount: 400 })).toBe(true);
       expect(log).toHaveBeenCalledWith(expect.stringMatching(/FAIL .*Fake\.dmg: the mount timed out/));
     }, 10_000);
+
+    test("a detach that fails keeps the real verdict, warns, and leaves the still-mounted folder alone", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      const { bundle, calls } = dmgBundle(PYTHON_312, 'if [ "$1" = "detach" ]; then echo busy >&2; exit 1; fi');
+      expect(await main(bundle, join(tmp, "repo"), { platform: "darwin" })).toBe(true);
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/FAIL .*Fake\.dmg: bundled Python printed \(3, 12\)/));
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/^warn .*Fake\.dmg/));
+      // rmSync of a mounted volume can throw EBUSY: it is skipped (real mounts cannot be made here, so the folder is the witness).
+      const mount = readFileSync(calls, "utf8").match(/-mountpoint (\S+)/)?.[1] ?? "";
+      expect(existsSync(mount)).toBe(true);
+      rmSync(dirname(mount), { recursive: true, force: true });
+    });
+  });
+
+  describe("the command line", () => {
+    const script = join(import.meta.dirname, "check-bundle.mjs");
+
+    test.each([
+      ["an empty --expect", ["--expect", ""], /--expect/],
+      ["a --expect without a value", ["--expect"], /--expect/],
+      ["an unknown kind", ["--expect", "deb,zip"], /zip/],
+      ["an unknown flag", ["--expcet", "deb"], /--expcet/],
+      ["a --glibc-max that is not x.y", ["--glibc-max", "2,35"], /--glibc-max/],
+      ["a second directory", ["extra"], /extra/],
+    ])("%s exits 1 with a usage error before any check", (_name, args, message) => {
+      mkdirSync(join(tmp, "empty"));
+      const result = spawnSync("node", [script, join(tmp, "empty"), ...args], { encoding: "utf8" });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(message);
+      expect(result.stderr).not.toContain("no installer found");
+    });
+
+    test("valid arguments reach the checks", () => {
+      mkdirSync(join(tmp, "empty"));
+      const result = spawnSync("node", [script, join(tmp, "empty"), "--expect", "appimage,deb,rpm", "--glibc-max", "2.35"], {
+        encoding: "utf8",
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("no installer found");
+    });
   });
 
   test("started through a symlink, the script still runs and exits 1 when there is no installer", () => {

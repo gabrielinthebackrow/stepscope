@@ -7,6 +7,7 @@
 // Usage: node scripts/check-bundle.mjs [bundle directory] [--expect appimage,deb,rpm] [--glibc-max 2.35]
 // (default bundle: src-tauri/target/release/bundle).
 // --expect lists the installer kinds (bundle/<kind>/ folders) that must hold an installer: a missing kind is a FAIL line.
+// A bad argument (empty or unknown --expect kind, unknown flag, --glibc-max not x.y) exits 1 before any check.
 // --glibc-max: an AppImage whose ELF files need a newer glibc fails (scripts/check-glibc.mjs; default 2.35, Ubuntu 22.04).
 // - Linux installers (AppImage, deb, rpm): the bundled Python runs and traces a program.
 // - every installer also ships resources/THIRD-PARTY-NOTICES.md (PRD 9).
@@ -20,7 +21,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkGlibc } from "./check-glibc.mjs";
+import { checkGlibc, GLIBC_VERSION } from "./check-glibc.mjs";
 
 const MIB = 1024 * 1024;
 const BUDGET_MIB = { ".deb": 60, ".rpm": 60, ".msi": 60, ".exe": 60, ".dmg": 60, ".tar.gz": 60, ".AppImage": 160 };
@@ -30,6 +31,8 @@ const BUNDLE = join(ROOT, "src-tauri", "target", "release", "bundle");
 const TIMEOUTS_MS = { extract: 120_000, run: 30_000, mount: 30_000 };
 /** Oldest supported glibc: Ubuntu 22.04 (PRD criterion 9). */
 const GLIBC_MAX = "2.35";
+/** The folders of bundle/ that --expect may name. */
+const KINDS = ["appimage", "deb", "rpm", "msi", "nsis", "dmg"];
 const VERSION_CODE = "import sys; print(sys.version_info[:2])";
 
 /** Installers are files directly inside bundle/<kind>/. Subfolders are build intermediates. */
@@ -157,15 +160,24 @@ function checkContent(file, repoDir, timeouts, glibcMax, platform) {
     checkTracer(python, run, dir, timeouts.run);
     console.log(`     ${file}: bundled Python ${out}, tracer ok`);
   } finally {
-    // Detach before the scratch folder (which holds the mount point) is removed; a failed detach must not hide the verdict.
+    // Detach before the scratch folder (which holds the mount point) is removed; neither a failed detach nor a failed
+    // removal (EBUSY on a volume that is still mounted: skipped) may hide the verdict.
+    let detached = true;
     if (attached) {
       try {
         runBounded("the detach", timeouts.mount, "hdiutil", ["detach", "-force", mount], { stdio: "ignore" });
       } catch (e) {
+        detached = false;
         console.log(`warn ${file}: ${e.message}`);
       }
     }
-    rmSync(dir, { recursive: true, force: true });
+    if (detached) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch (e) {
+        console.log(`warn ${file}: could not remove ${dir}: ${e.message}`);
+      }
+    }
   }
 }
 
@@ -234,15 +246,38 @@ export async function main(bundle, repoDir, { expect = [], glibcMax = GLIBC_MAX,
   return failed;
 }
 
+/** `{ bundle, expect, glibcMax }` of the command line. Throws on anything it does not know: a typo must not turn a check off. */
+export function parseArgs(argv) {
+  const options = { bundle: BUNDLE, expect: [], glibcMax: GLIBC_MAX };
+  const positional = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--expect") {
+      options.expect = (argv[++i] ?? "").split(",");
+      const unknown = options.expect.filter((k) => !KINDS.includes(k));
+      if (unknown.length > 0) throw new Error(`--expect takes a comma-separated list of ${KINDS.join(", ")}; got "${unknown.join(",")}"`);
+    } else if (arg === "--glibc-max") {
+      options.glibcMax = argv[++i] ?? "";
+      if (!GLIBC_VERSION.test(options.glibcMax)) throw new Error(`--glibc-max takes x.y (for example 2.35); got "${options.glibcMax}"`);
+    } else if (arg.startsWith("--")) {
+      throw new Error(`unknown option ${arg}`);
+    } else {
+      positional.push(arg);
+    }
+  }
+  if (positional.length > 1) throw new Error(`more than one bundle directory: ${positional.join(", ")}`);
+  if (positional.length === 1) options.bundle = positional[0];
+  return options;
+}
+
 // realpath: a script started through a symlinked path must not skip the checks silently.
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const args = process.argv.slice(2);
-  /** Removes `--name value` from `args` and returns the value (undefined when the flag is absent). */
-  const take = (name) => {
-    const at = args.indexOf(name);
-    return at < 0 ? undefined : (args.splice(at, 2)[1] ?? "");
-  };
-  const expect = (take("--expect") ?? "").split(",").filter(Boolean);
-  const glibcMax = take("--glibc-max") ?? GLIBC_MAX;
-  process.exit((await main(args[0] ?? BUNDLE, join(ROOT, "tracer"), { expect, glibcMax })) ? 1 : 0);
+  let options;
+  try {
+    options = parseArgs(process.argv.slice(2));
+  } catch (e) {
+    console.error(`${e.message}\nusage: node scripts/check-bundle.mjs [bundle directory] [--expect appimage,deb,rpm] [--glibc-max 2.35]`);
+    process.exit(1);
+  }
+  process.exit((await main(options.bundle, join(ROOT, "tracer"), { expect: options.expect, glibcMax: options.glibcMax })) ? 1 : 0);
 }
