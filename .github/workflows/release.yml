@@ -279,7 +279,7 @@ jobs:
           exit "$status"
 
   # latest.json of the draft (made by tauri-action from the build legs) must offer every platform with a signed
-  # URL (PRD criterion 10). A dry run then deletes its throwaway draft.
+  # URL (PRD criterion 10). The cleanup job below deletes the throwaway draft of a dry run.
   latest-json:
     needs: build
     # The skipped version job (dry run) would skip this job too: wait only for the build result.
@@ -302,11 +302,33 @@ jobs:
           gh release download "$tag" -p latest.json -D "$RUNNER_TEMP"
           cat "$RUNNER_TEMP/latest.json"
           node scripts/check-latest-json.mjs "$RUNNER_TEMP/latest.json"
+
+  # A dry run deletes its throwaway draft whatever happened before: a failed or cancelled leg skips the jobs
+  # behind it, so this job waits for all of them and runs always. A tag never runs it.
+  cleanup:
+    needs: [build, latest-json, smoke-linux, smoke-macos, smoke-windows]
+    if: ${{ always() && github.ref_type != 'tag' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Delete the dry-run draft
-        if: ${{ !cancelled() && github.ref_type != 'tag' }}
         run: |
           tag="dry-run-$GITHUB_RUN_ID"
-          # A draft has no git tag yet: --cleanup-tag would fail with HTTP 422 after the delete.
-          gh release delete "$tag" --yes
+          if gh release view "$tag" > /dev/null 2> "$RUNNER_TEMP/view.err"; then
+            # A draft has no git tag yet: --cleanup-tag would fail with HTTP 422 after the delete.
+            gh release delete "$tag" --yes
+            echo "cleanup: deleted the draft $tag"
+          elif grep -q "release not found" "$RUNNER_TEMP/view.err"; then
+            echo "cleanup: no draft $tag to delete"
+          else
+            cat "$RUNNER_TEMP/view.err"
+            exit 1
+          fi
           if gh release view "$tag"; then echo "the draft is still there"; exit 1; fi
           if git ls-remote --exit-code --tags origin "refs/tags/$tag"; then echo "the tag is still there"; exit 1; fi

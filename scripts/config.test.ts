@@ -47,7 +47,7 @@ describe("release configuration of the repository", () => {
     });
   });
 
-  describe("the workflows (RL9)", () => {
+  describe("the workflows (RL9, RL10)", () => {
     const files = ["ci.yml", "native.yml", "release.yml"];
     const read = (file: string) => readFileSync(join(ROOT, ".github/workflows", file), "utf8");
     /** [name, text] of each job of a workflow file. */
@@ -70,6 +70,19 @@ describe("release configuration of the repository", () => {
       const uses = [...read("release.yml").matchAll(/^\s*(?:- )?uses: (\S+)/gm)].map((m) => m[1]);
       expect(uses.length).toBeGreaterThan(0);
       for (const action of uses) expect(action).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/);
+    });
+
+    test("a cleanup job runs always, not for a tag, after the jobs that use the draft, and deletes the dry-run draft (RL10)", () => {
+      const jobs = jobsOf("release.yml");
+      const cleanup = jobs.find(([name]) => name === "cleanup")?.[1] ?? "";
+      expect(cleanup).toContain("if: ${{ always() && github.ref_type != 'tag' }}");
+      expect(cleanup).toContain('gh release delete "$tag" --yes');
+      const needs = cleanup.match(/^    needs: \[(.*)\]$/m)?.[1].split(", ") ?? [];
+      // `version` is skipped on a dry run and builds nothing: the jobs that use the draft are the ones to wait for.
+      const users = jobs.map(([name]) => name).filter((name) => name !== "cleanup" && name !== "version");
+      expect(needs.sort()).toEqual(users.sort());
+      // Only the cleanup job deletes: a delete behind `needs.build.result == 'success'` is skipped by a failed leg.
+      for (const [name, text] of jobs) if (name !== "cleanup") expect(text, `job ${name}`).not.toContain("gh release delete");
     });
 
     test("the tauri-driver of the e2e job has a fixed version that is part of its cache key", () => {
