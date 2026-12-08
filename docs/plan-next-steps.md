@@ -4392,3 +4392,20 @@ Minor findings:
 Candidates (outside the list):
 
 - It is not settled whether `time.sleep` fails during finalization on Windows in plain CPython or only under the tracer (for example through its signal or handle handling). If the tracer causes it, a student program that sleeps in a finalizer would behave differently in Stepscope on Windows. Rare edge case, outside NW1.
+
+## Step 8 lane 2 controller: Run target and tabs: status and candidates
+
+Closed: NT1 (breakpoints counted only for open tabs; `jumpToLine` passes `ahead`), TW1 (`write()` closes the trace twin; new tests for `reloadTab` and the `refreshMeta` guard), SV3 (`Tab.vanished` mark; Run neither writes nor runs a marked buffer while its path is missing; `errors.entryMissing`), LA1 (trace tab stores the file name, the label is built in `TopBar`), ER1 (`translateError` uses a translation only when it is a string).
+
+All points closed.
+
+Minor findings:
+
+- `src/controller.ts` `run()` (about lines 635-643): the notice key depends on `tab.id === get().activeId`. If a trace tab is active and Run resolves to the marked buffer (pinned, or through `run.entryTab`), the user gets `errors.entryRenamed` ("Run again to run the active file"), which is false: Run again targets the same buffer. Nothing is written or run, so the guard holds. Possible fix: use `entryMissing` unless the buffer is still pinned and the active tab is a different real file tab.
+- `src/controller.test.tsx`, "a refresh of the files does not pull the user back...": it waits for the held `get_files` reply with a fixed `setTimeout(20)`. On a very loaded host it could check before the reply is applied and pass with the guard broken (the mutation run did fail as expected). A `vi.waitFor` on something observable would be sturdier.
+- `src/controller.test.tsx`, SV3 test: on the old code it fails only at the Run 1 message check, so the Run 2 checks (no write, no `start_run`, mark) are never reached without the fix. Moving the message check after those checks, or making Run 2 its own assertion, would make the test fail more completely.
+- TW1: `closeTraceTwin(id)` in `write()` (`src/controller.ts` about line 359) runs after every successful save, not only to a new path as the point words it. No behavior change: a save to the tab's own path has no twin left (`editTab` and `reloadTab` close it), and Save As of the entry tab discards the trace first.
+- LA1: `src/viz/Viz.tsx:144,461` builds the default export file name from the active tab name, so for a trace tab it is now `util.py-step-N.svg` instead of `util.py (trace)-step-N.svg`. Language-independent and consistent with ordinary tabs; no test covers it.
+- SV3 added `vanished?: boolean` to `Tab` in `src/store.ts`, a file the point did not list; the mark needs it.
+
+Candidates (outside the list): none.
