@@ -310,7 +310,9 @@ mod unix_access {
     #[test]
     fn another_users_writable_file_in_a_sticky_folder_is_saved_in_place() {
         if let Some(path) = std::env::var_os(AS_NOBODY) {
-            // SAFETY: plain setters in a process that has not started any thread of its own.
+            // SAFETY: setgroups gets length 0 and a null list, and the others take plain ids. The C library
+            // applies the change to every thread of the process (this one and the test harness thread), and
+            // this process runs only this test and starts no thread of its own.
             let dropped = unsafe {
                 libc::setgroups(0, std::ptr::null()) == 0
                     && libc::setgid(65534) == 0

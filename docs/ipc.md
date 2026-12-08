@@ -146,7 +146,6 @@ These types come straight from the tracer. Their field names and meaning are in 
 ## Differences from the TDD
 
 - The trace path has a per-process `<pid>` folder and startup cleanup spares live processes (TDD 4.7 and 5.3 say `runs/<run_id>.sqlite` and delete all leftovers).
-- `get_files` is added: `file_id` has no other source for the path or text of a file.
 - `find_step` takes one tagged `query` object, and step over and step out read the depth from `from`.
 - `get_calls` rows carry `child_count`, and `get_calls` returns `total`.
 - `get_output` has `offset` and `limit` (the TDD says "paginated"). `get_timeline` flags are named `exception`, `uncaught`, `output`, `call`.
@@ -154,7 +153,6 @@ These types come straight from the tracer. Their field names and meaning are in 
 - Module scope frames (State payload).
 - Tracer messages gain `id` on `input_request` and `input`, and the message `storage_error` (section Tracer control messages).
 - `get_timeline` has the optional `breakpoints` argument.
-- `get_problems` is added: the problem list as groups, without the megabytes of tracebacks of `get_exceptions`. `get_traceback` reads the traceback of one group. `locate_call` gives the path and page offsets of a call in the tree.
 
 ## Command rules to test in the Rust phase
 

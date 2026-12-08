@@ -2,7 +2,8 @@
 
 CI runs the end-to-end specs (`npm run e2e`, WebdriverIO and tauri-driver) on Linux only. Windows is checked by hand before each
 release (decision Q17), and macOS has no automated end-to-end at all (TDD 8). This list is what a tester follows: one section
-per spec in `e2e/`, with the steps and the expected result in plain English, then the macOS list and the update check.
+per spec in `e2e/` (except the two isolation specs, below), with the steps and the expected result in plain English, then the
+macOS list and the update check.
 
 Every spec opens its program from the Recent menu, because the specs cannot drive native dialogs. By hand, use "Open file"
 instead: save the program under your home folder, open it, and the steps are the same. Start each section from a freshly
@@ -48,7 +49,7 @@ a kept Python environment. There is nothing to do by hand for them.
 3. Press Stop.
 4. Expected: the status says "Stopped".
 5. Expected: no tracer process is left. On Windows open Task Manager and check that no `python.exe` of the app's
-   environment is running. On macOS and Linux run `ps aux | grep tracer`.
+   environment is running. On macOS and Linux run `pgrep -fl tracer`, which lists nothing.
 6. Go to the last step, then step back with Left, then go to the first step. The recorded steps can still be browsed.
 
 ### `export.spec.mjs`: export the current step
@@ -64,7 +65,8 @@ Needs `uv`, or any Python 3.13 venv with numpy and pandas.
 1. Make a venv with numpy and pandas (`uv venv --python 3.13`, then `uv pip install numpy pandas`), outside the app.
 2. Save `ac3.py` with an ndarray and a DataFrame, for example `import numpy as np`, `import pandas as pd`,
    `a = np.arange(6).reshape(2, 3)`, `df = pd.DataFrame({"x": [1, 2], "y": [1.5, 2.5]})`, and open it.
-3. In the interpreter menu choose "Custom path..." and type the path of the python of the venv.
+3. In the interpreter menu choose "Custom path..." and type the path of the python of the venv: `<venv>/bin/python` on
+   macOS and Linux, `<venv>\Scripts\python.exe` on Windows.
 4. Run and go to the last step.
 5. Expected: `a` is an ndarray card with the chips `(2, 3)` and `int64` and the cells 0 to 5; `df` is a DataFrame card with
    the columns `x` (`int64`) and `y` (`float64`).
@@ -158,13 +160,14 @@ Run on Apple Silicon and on Intel. The app is signed ad hoc: the first start nee
 2. Cmd+Q with an unsaved tab: open a file, type a character, press Cmd+Q (also try the Quit item of the app menu).
    Expected: the window shows the "Unsaved changes" dialog (Save all, Don't save, Cancel). Cancel keeps the app open with
    the text. Pressing Cmd+Q again and choosing Don't save quits.
-3. Dock Quit with an unsaved tab: repeat with a right-click on the Dock icon, then Quit. Expected: the same dialog. If the
-   app quits at once and loses the text, note it as a failure (a known limit, see `docs/known-issues.md`).
+3. Dock Quit with an unsaved tab: repeat with a right-click on the Dock icon, then Quit. The platform ends the app without the
+   close request, so the app quitting at once and losing the text is the expected result (TDD 5.3, and the known limit in
+   `docs/known-issues.md`). Note what happens; it is not a failure.
 4. A detached child and Stop: run this program (its child lives in its own session), then press Stop:
    ```python
    import subprocess, sys, time
    subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"], start_new_session=True)
    time.sleep(300)
    ```
-   Expected: within 1 second no `sleep` child of the program is left (`ps aux | grep "time.sleep(300)"`). Repeat by closing
+   Expected: within 1 second no `sleep` child of the program is left (`pgrep -fl 'time\.sleep\(300\)'` lists nothing). Repeat by closing
    the tab (Close) while the run is live.

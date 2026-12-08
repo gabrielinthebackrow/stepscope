@@ -23,7 +23,8 @@ impl Tree {
         imp::new(child, tag).map(Tree)
     }
 
-    /// Kills every process of the tree, including orphans of a process that already exited.
+    /// Kills every process of the tree that can still be found; see the limits above (on macOS an orphan
+    /// whose parent already exited survives).
     pub fn kill(&self) {
         imp::kill(&self.0);
     }
