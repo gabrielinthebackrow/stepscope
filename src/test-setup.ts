@@ -1,5 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
+import { load } from "@tauri-apps/plugin-store";
 import { afterEach, beforeEach, vi } from "vitest";
 
 // vitest has no globals, so Testing Library neither unmounts nor enables act() by itself.
@@ -25,7 +26,12 @@ vi.mock("@tauri-apps/plugin-store", () => {
   };
   return { load: vi.fn(async () => store) };
 });
-beforeEach(() => stored.clear());
+beforeEach(async () => {
+  stored.clear();
+  // The call counts of the spies start at 0 in each test (mockClear keeps their implementations).
+  for (const spy of Object.values(await load("settings.json"))) vi.mocked(spy as () => unknown).mockClear();
+  vi.mocked(load).mockClear();
+});
 vi.mock("@/fs", () => ({ readSourceFile: vi.fn(), writeTextFileAtomic: vi.fn() }));
 
 // jsdom has no canvas: a context that accepts every call (a test can replace it, see theme.test.ts).

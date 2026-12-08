@@ -161,6 +161,57 @@ describe("the values of the dialog", () => {
     expect(useApp.getState().primitives).toBe("inline");
   });
 
+  test("the first control has the focus when the dialog opens", async () => {
+    const { dialog } = await open();
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    expect(document.activeElement).toBe(within(dialog).getByRole("spinbutton", { name: "Step limit" }));
+  });
+
+  test("an invalid field is marked and points at its message", async () => {
+    const { user, dialog } = await open();
+    const limit = within(dialog).getByRole("spinbutton", { name: "Step limit" });
+    expect(limit).toHaveAttribute("aria-invalid", "false");
+    await user.clear(limit);
+    await user.type(limit, "-3");
+    expect(limit).toHaveAttribute("aria-invalid", "true");
+    expect(limit).toHaveAccessibleDescription("Use a whole number, 0 or more.");
+  });
+
+  test("a double click on Save writes the settings once", async () => {
+    const store = await load("settings.json");
+    let finish = (): void => undefined;
+    vi.mocked(store.save).mockImplementationOnce(() => new Promise<void>((done) => (finish = done)));
+    const { user, dialog } = await open();
+    await user.dblClick(within(dialog).getByRole("button", { name: "Save" }));
+    await act(async () => finish());
+    expect(store.save).toHaveBeenCalledTimes(1);
+  });
+
+  test("Save is disabled while the write is pending", async () => {
+    const store = await load("settings.json");
+    let finish = (): void => undefined;
+    vi.mocked(store.save).mockImplementationOnce(() => new Promise<void>((done) => (finish = done)));
+    const { user, dialog } = await open();
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    await act(async () => finish());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("Cancel during a pending save closes the dialog and the result is not applied", async () => {
+    const store = await load("settings.json");
+    let finish = (): void => undefined;
+    vi.mocked(store.save).mockImplementationOnce(() => new Promise<void>((done) => (finish = done)));
+    const { user, dialog } = await open();
+    await user.click(within(dialog).getByRole("checkbox", { name: "Simple values inside frames" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(useApp.getState().settingsOpen).toBe(false);
+    await act(async () => finish());
+    expect(useApp.getState().settingsOpen).toBe(false);
+    expect(useApp.getState().primitives).toBe("inline");
+  });
+
   test("a live run is not touched", async () => {
     const b = await startFixtureRun("recursion", { live: true });
     const { user, dialog } = await open();

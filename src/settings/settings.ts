@@ -43,6 +43,8 @@ export const PREVIEW_MAX = 10_000;
 
 export const isInt = (v: unknown, min: number, max: number): v is number => typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
 const isStr = (v: unknown): v is string => typeof v === "string";
+/** A stored path: a text that is not empty (an empty one, from a hand-edited file, is none). */
+const pathOrNull = (v: unknown): string | null => (isStr(v) && v !== "" ? v : null);
 const oneOf = <T extends string>(v: unknown, options: readonly T[]): v is T => options.includes(v as T);
 
 /** Settings from any stored value: a field that is missing or out of bounds takes its default. */
@@ -54,8 +56,8 @@ export function sanitize(raw: unknown): Settings {
     preview: isInt(r.preview, 1, PREVIEW_MAX) ? r.preview : D.preview,
     primitives: oneOf(r.primitives, ["inline", "heap"]) ? r.primitives : D.primitives,
     showStdlib: typeof r.showStdlib === "boolean" ? r.showStdlib : D.showStdlib,
-    interpreter: isStr(r.interpreter) ? r.interpreter : D.interpreter,
-    customInterpreter: isStr(r.customInterpreter) ? r.customInterpreter : D.customInterpreter,
+    interpreter: pathOrNull(r.interpreter),
+    customInterpreter: pathOrNull(r.customInterpreter),
     args: typeof r.args === "object" && r.args !== null && !Array.isArray(r.args) ? Object.fromEntries(Object.entries(r.args).filter(([, v]) => isStr(v))) : {},
     language: oneOf(r.language, ["system", "en", "it"]) ? r.language : D.language,
     theme: oneOf(r.theme, ["system", "light", "dark"]) ? r.theme : D.theme,

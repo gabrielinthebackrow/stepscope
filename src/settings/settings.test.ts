@@ -7,6 +7,12 @@ import { useApp } from "@/store";
 beforeEach(resetApp);
 
 describe("sanitize", () => {
+  it("an empty interpreter path is none", () => {
+    expect(sanitize({ interpreter: "" }).interpreter).toBeNull();
+    expect(sanitize({ customInterpreter: "" }).customInterpreter).toBeNull();
+    expect(sanitize({ interpreter: "/usr/bin/python3" }).interpreter).toBe("/usr/bin/python3");
+  });
+
   it("the app state starts from the defaults", () => {
     expect(useApp.getInitialState()).toMatchObject(DEFAULTS);
   });
