@@ -1,6 +1,7 @@
 // Syncs the tracer (run.py and stepscope_tracer, without caches) into
 // src-tauri/resources/tracer, where Tauri bundles it as a resource. Files that did not change
-// are left alone, so the build is not invalidated on every run.
+// are left alone, so the build is not invalidated on every run. THIRD-PARTY-NOTICES.md is copied
+// next to it (src-tauri/resources/THIRD-PARTY-NOTICES.md) for the same reason (PRD 9).
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,4 +39,7 @@ for (const file of wanted) {
   mkdirSync(dirname(dest), { recursive: true });
   writeFileSync(dest, data);
 }
+const notices = readFileSync(join(ROOT, "THIRD-PARTY-NOTICES.md"));
+const noticesOut = join(ROOT, "src-tauri", "resources", "THIRD-PARTY-NOTICES.md");
+if (!existsSync(noticesOut) || !readFileSync(noticesOut).equals(notices)) writeFileSync(noticesOut, notices);
 console.log(`tracer synced to ${OUT}`);

@@ -22,6 +22,8 @@ function put(root: string, files: Record<string, string>) {
   }
 }
 
+const NOTICES = { "THIRD-PARTY-NOTICES.md": "# Third-party notices\n" };
+
 describe("staleTracerFiles", () => {
   // The repository side follows scripts/prepare-resources.mjs: run.py and stepscope_tracer/**/*.py, no __pycache__.
   const repoFiles = { "run.py": "run", "stepscope_tracer/tracer.py": "new", "tests/test_x.py": "test", "conftest.py": "c" };
@@ -72,10 +74,11 @@ if [ "$1" = "-c" ]; then echo "(3, 13)"; else echo '{"t":"done","status":"ok"}';
 `;
 
   /** One package (a .tar.gz) per kind folder, with a stub Python, so the Linux content checks run end to end. */
-  function fakeBundle(tracer: Record<string, string>, python = STUB_PYTHON, kinds = ["pacman"]): string {
+  function fakeBundle(tracer: Record<string, string>, python = STUB_PYTHON, kinds = ["pacman"], notices = NOTICES): string {
     const stage = join(tmp, "stage");
     const resources = join(stage, "data", "usr", "lib", "Stepscope", "resources");
     put(join(resources, "tracer"), tracer);
+    put(resources, notices);
     put(join(resources, "python", "bin"), { python3: python });
     chmodSync(join(resources, "python", "bin", "python3"), 0o755);
     symlinkSync("python3", join(resources, "python", "bin", "python3.13"));
@@ -104,6 +107,20 @@ if [ "$1" = "-c" ]; then echo "(3, 13)"; else echo '{"t":"done","status":"ok"}';
     expect(log).toHaveBeenCalledWith(
       expect.stringContaining("the tracer differs from tracer/ in: stepscope_tracer/tracer.py"),
     );
+  });
+
+  test("an installer without THIRD-PARTY-NOTICES.md fails and names the file", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    put(join(tmp, "repo"), repoTracer);
+    expect(await main(fakeBundle(repoTracer, STUB_PYTHON, ["pacman"], {}), join(tmp, "repo"))).toBe(true);
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(/FAIL .*Fake\.tar\.gz: missing resources\/THIRD-PARTY-NOTICES\.md/));
+  });
+
+  test("an installer with the notices lists them in its log", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    put(join(tmp, "repo"), repoTracer);
+    expect(await main(fakeBundle(repoTracer), join(tmp, "repo"))).toBe(false);
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(/Fake\.tar\.gz: THIRD-PARTY-NOTICES\.md present$/));
   });
 
   describe("expected installer kinds", () => {
@@ -162,6 +179,7 @@ if [ "$1" = "-c" ]; then echo "(3, 13)"; else echo '{"t":"done","status":"ok"}';
     const root = join(tmp, "stage", "squashfs-root");
     const resources = join(root, "usr", "lib", "Stepscope", "resources");
     put(join(resources, "tracer"), repoTracer);
+    put(resources, NOTICES);
     put(join(resources, "python", "bin"), { python3: STUB_PYTHON });
     chmodSync(join(resources, "python", "bin", "python3"), 0o755);
     symlinkSync("python3", join(resources, "python", "bin", "python3.13"));
@@ -227,6 +245,7 @@ if [ "$1" = "-c" ]; then echo "(3, 13)"; else echo '{"t":"done","status":"ok"}';
       const stage = join(tmp, "stage");
       const resources = join(stage, "squashfs-root", "usr", "lib", "Stepscope", "resources");
       put(join(resources, "tracer"), repoTracer);
+      put(resources, NOTICES);
       put(join(resources, "python", "bin"), { python3: STUB_PYTHON });
       chmodSync(join(resources, "python", "bin", "python3"), 0o755);
       symlinkSync("python3", join(resources, "python", "bin", "python3.13"));
@@ -248,6 +267,7 @@ if [ "$1" = "-c" ]; then echo "(3, 13)"; else echo '{"t":"done","status":"ok"}';
     function dmgBundle(python: string, hdiutilBody = ""): { bundle: string; calls: string } {
       const app = join(tmp, "app", "Stepscope.app", "Contents", "Resources", "resources");
       put(join(app, "tracer"), repoTracer);
+      put(app, NOTICES);
       put(join(app, "python", "bin"), { python3: python });
       chmodSync(join(app, "python", "bin", "python3"), 0o755);
       symlinkSync("python3", join(app, "python", "bin", "python3.13"));
