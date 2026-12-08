@@ -1,8 +1,9 @@
 // Packages tab (F15): the packages installed in the Stepscope environment, read with `pip_list` the first time the tab is shown,
 // and a field to install more (`pip_install`, its output streamed to a log).
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { translateError } from "@/errors";
+import { cn } from "@/lib/utils";
 import { isLive, useApp } from "@/store";
 import { command, pipInstall } from "@/trace/client";
 import type { PipPackage } from "@/trace/types";
@@ -18,6 +19,7 @@ export function Packages() {
   const interpreter = useApp((s) => s.interpreter);
   const [packages, setPackages] = useState<PipPackage[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
   const busy = useApp((s) => isLive(s.run) || s.starting !== null);
   const [spec, setSpec] = useState("");
   const [installing, setInstalling] = useState(false);
@@ -26,9 +28,13 @@ export function Packages() {
   const asked = useRef(false);
   /** The newest request: an older reply that arrives later is dropped. */
   const newest = useRef(0);
+  const logEl = useRef<HTMLPreElement>(null);
+  /** The log follows its end while the user has not scrolled it up. */
+  const following = useRef(true);
 
   const load = (): void => {
     const mine = ++newest.current;
+    setLoading(true);
     command("pip_list", {})
       .then((r) => {
         if (mine !== newest.current) return;
@@ -37,7 +43,11 @@ export function Packages() {
       })
       .catch((e: unknown) => {
         if (mine !== newest.current) return;
+        setPackages(null); // the old table is not shown under the error
         setError(translateError(e));
+      })
+      .finally(() => {
+        if (mine === newest.current) setLoading(false);
       });
   };
 
@@ -47,6 +57,7 @@ export function Packages() {
     if (wanted === "" || installing || busy) return;
     setInstalling(true);
     setLog([]);
+    following.current = true;
     setOutcome(null);
     pipInstall(wanted, (ev) => setLog((l) => [...l, ev.text].slice(-LOG_LINES)))
       .then((r) => {
@@ -60,6 +71,12 @@ export function Packages() {
       .finally(() => setInstalling(false));
   };
 
+  // Measuring after the render and following the end before paint is the canonical use of a layout effect.
+  useLayoutEffect(() => {
+    const el = logEl.current;
+    if (el && following.current) el.scrollTop = el.scrollHeight;
+  }, [log]);
+
   useEffect(() => {
     if (!shown || asked.current) return;
     asked.current = true;
@@ -70,7 +87,7 @@ export function Packages() {
     <div data-testid="packages" className="flex h-full flex-col gap-2 overflow-auto p-3 text-[12px]">
       <div className="flex items-center gap-2">
         <h2 className="text-[12px] font-semibold">{t("packages.heading")}</h2>
-        <button type="button" className="rounded-md px-2 py-0.5 hover:bg-surface-2" onClick={load}>
+        <button type="button" className="rounded-md px-2 py-0.5 hover:bg-surface-2 disabled:opacity-50" disabled={loading} aria-busy={loading} onClick={load}>
           {t("packages.refresh")}
         </button>
       </div>
@@ -86,7 +103,7 @@ export function Packages() {
           {t("packages.install")}
         </button>
         {installing && (
-          <button type="button" className="rounded-md px-2 py-0.5 hover:bg-surface-2" onClick={() => void command("pip_cancel", {}).catch(() => undefined)}>
+          <button type="button" className="rounded-md px-2 py-0.5 hover:bg-surface-2" onClick={() => void command("pip_cancel", {}).catch((err: unknown) => setOutcome({ kind: "error", text: translateError(err) }))}>
             {t("packages.cancel")}
           </button>
         )}
@@ -100,7 +117,14 @@ export function Packages() {
           <p role="status">{outcome.text}</p>
         ))}
       {log.length > 0 && (
-        <pre data-testid="packages-log" className="max-h-40 shrink-0 overflow-auto rounded-md bg-surface-2 p-2 font-mono">
+        <pre
+          ref={logEl}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            following.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
+          }}
+          data-testid="packages-log"
+          className="max-h-40 shrink-0 overflow-auto rounded-md bg-surface-2 p-2 font-mono">
           {log.join("\n")}
         </pre>
       )}
@@ -115,7 +139,7 @@ export function Packages() {
         </p>
       )}
       {packages !== null && (
-        <table className="w-full max-w-md text-left font-mono">
+        <table className={cn("w-full max-w-md text-left font-mono", loading && "opacity-50")}>
           <thead>
             <tr>
               <th className="font-medium">{t("packages.name")}</th>
