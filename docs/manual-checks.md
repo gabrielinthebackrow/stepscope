@@ -71,6 +71,16 @@ Needs `uv`, or any Python 3.13 venv with numpy and pandas.
 6. Negative control: choose the Stepscope environment and run again.
 7. Expected: the run ends with `ModuleNotFoundError: No module named 'numpy'`.
 
+### `n2.spec.mjs`: a cached step in under 16 ms (N2)
+On the reference PC the spec is the check: run `npm run e2e -- --spec e2e/n2.spec.mjs` with `STEPSCOPE_N2_SCALE` unset (budget 16 ms),
+on Windows and on any other machine whose webview you want to know (the numbers are printed). By hand:
+1. Save and open a program that builds 20 lists of 30 instances of a class (each instance with attributes that point to its
+   neighbours and its list), then ends with a loop that sets a variable to another list at each pass. Run it.
+2. Press End, then Fit to window: all 621 objects are in view.
+3. Hold the left arrow key.
+4. Expected: the steps follow the key without a visible stall, the arrow of the variable moves at every second step, and the
+   timeline cursor keeps up with the key repeat.
+
 ## Top bar and updates
 
 ### `topbar.spec.mjs`: the top bar at 1000x640
