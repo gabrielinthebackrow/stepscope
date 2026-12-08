@@ -19,6 +19,8 @@ Get the file for your system from the Releases page of this repository.
 
 You do not need to install Python: Stepscope includes its own Python 3.13. It can also use the Python you already have.
 
+The licences of the fonts, the bundled Python and the other software inside Stepscope are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), which every installer also carries.
+
 The builds are not signed with a paid certificate, so Windows and macOS warn you the first time. The steps below get past the warning.
 
 ## Windows

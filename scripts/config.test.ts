@@ -20,6 +20,12 @@ describe("release configuration of the repository", () => {
     expect(run.status).toBe(0);
   });
 
+  test("the notices file names the licences and fonts that ship (PRD 9) and is bundled as a resource", () => {
+    const notices = readFileSync(join(ROOT, "THIRD-PARTY-NOTICES.md"), "utf8");
+    for (const word of ["OFL", "PSF", "Inter", "JetBrains Mono"]) expect(notices).toContain(word);
+    expect(readJson("src-tauri/tauri.conf.json").bundle.resources).toContain("resources/THIRD-PARTY-NOTICES.md");
+  });
+
   test("the shared Tauri file has no bundle targets", () => {
     expect(readJson("src-tauri/tauri.conf.json").bundle).not.toHaveProperty("targets");
   });

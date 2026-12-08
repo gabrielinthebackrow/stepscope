@@ -987,14 +987,18 @@ mod tests {
     }
 
     #[test]
-    fn the_bundle_ships_exactly_python_and_tracer_as_resources() {
+    fn the_bundle_ships_exactly_python_tracer_and_notices_as_resources() {
         let conf =
             std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tauri.conf.json"))
                 .unwrap();
         let conf: Value = serde_json::from_str(&conf).unwrap();
         assert_eq!(
             conf["bundle"]["resources"],
-            json!(["resources/python", "resources/tracer"])
+            json!([
+                "resources/python",
+                "resources/tracer",
+                "resources/THIRD-PARTY-NOTICES.md"
+            ])
         );
     }
 

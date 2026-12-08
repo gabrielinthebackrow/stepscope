@@ -9,6 +9,7 @@
 // --expect lists the installer kinds (bundle/<kind>/ folders) that must hold an installer: a missing kind is a FAIL line.
 // --glibc-max: an AppImage whose ELF files need a newer glibc fails (scripts/check-glibc.mjs; default 2.35, Ubuntu 22.04).
 // - Linux installers (AppImage, deb, rpm): the bundled Python runs and traces a program.
+// - every installer also ships resources/THIRD-PARTY-NOTICES.md (PRD 9).
 // - AppImage: from its read-only mount the Python creates a venv, and the bundle is not writable.
 // Every subprocess is bounded (extract 120 s, Python and tracer runs 30 s, mount 30 s): a timeout is a FAIL line.
 // - dmg on macOS: mounted read-only (hdiutil, detached at the end); the bundled Python and the tracer run from the mount.
@@ -140,6 +141,9 @@ function checkContent(file, repoDir, timeouts, glibcMax, platform) {
     const python = find(tree, windows ? "resources/python/python.exe" : "resources/python/bin/python3.13");
     const run = find(tree, "resources/tracer/run.py");
     if (!python || !run) throw new Error(`missing ${python ? "resources/tracer/run.py" : "the bundled Python"}`);
+    // PRD 9: the licence texts travel with the app (THIRD-PARTY-NOTICES.md, scripts/notices.mjs).
+    if (!find(tree, "resources/THIRD-PARTY-NOTICES.md")) throw new Error("missing resources/THIRD-PARTY-NOTICES.md");
+    console.log(`     ${file}: THIRD-PARTY-NOTICES.md present`);
     const stale = staleTracerFiles(dirname(run), repoDir);
     if (stale.length > 0) throw new Error(`the tracer differs from tracer/ in: ${stale.join(", ")}; rebuild the installer`);
     if (file.endsWith(".AppImage")) {
