@@ -4392,3 +4392,24 @@ Minor findings:
 Candidates (outside the list):
 
 - It is not settled whether `time.sleep` fails during finalization on Windows in plain CPython or only under the tracer (for example through its signal or handle handling). If the tracer causes it, a student program that sleeps in a finalizer would behave differently in Stepscope on Windows. Rare edge case, outside NW1.
+
+## Step 8 lane 6 Rust env and run: status and candidates
+
+Closed: EC6 (coded env errors with translated step names), PT1 (`pip-tmp/<pid>` swept at start, `PIP_PYTHON` cannot redirect an install), PJ1, SV12 (an alias of the app venv takes the venv lock), TS3 (env-sensitive tests moved to `tests/pip_environment.rs`), UX1 (5 s limits, hook order asserted).
+
+All points closed.
+
+Minor findings:
+
+- `src/errors.contract.test.ts`: nothing checks that the step names Rust sends (`env_failed("<step>", ..)` in `src-tauri/src/pyenv.rs`) exist in `codes.env_steps`. A new step without a key would show the raw `codes.env_steps.<step>`. A regex over the sources in the contract test would close it.
+- `src-tauri/src/pyenv.rs:252-257`: no test covers the `env_failed("probe")` branch "printed no version".
+- `docs/ipc.md`, `pip_install` paragraph: the last sentence ("`start_run` with the app interpreter rejects with `install_running` ... other interpreters are not affected") should also name `env/bin/python3` and other paths of the app venv.
+- `src-tauri/src/interpreters.rs`, `discover`, `app` future: the comment "The venv is its own prefix, which no other candidate can share" is misleading. The dedupe key is the python path; aliases are now removed by the `is_app_env` filter.
+- `src-tauri/tests/packages.rs`: no test runs an alias of the app venv and `pip_install` in the same Runner (only through `second_instance`). The alias path takes its lock after the probe (up to 5 s), so it is refused later than `env/bin/python`, with the same `install_running`.
+- `src-tauri/tests/pyenv.rs`: the TS3 test (`LaunchFolder::new()`) changes the process cwd while the other pyenv tests run in parallel, against the rule in `tests/common/mod.rs:40-44`. Harmless today; a future pyenv test running `-m pip` without `current_dir` could make it fail falsely.
+- `src-tauri/tests/pip_environment.rs:122-125`, `an_install_cannot_be_redirected_outside_the_environment`: the `target` folder is not emptied between cases, so after one leak every later case is also reported. Diagnostics only; each case is still caught by its own import check.
+
+Candidates (outside the list):
+
+- An inherited `PIP_PYTHON` still reaches other pip calls: `ensure_env` (`src-tauri/src/pyenv.rs` ~431-440, `python -I -m pip --version` through `python_command`/`clean_python_env`) and `pip_list`. `PIP_PYTHON=/other/python python -I -m pip --version` exits 1, so first start with that variable set probably cannot create the environment (`ensure_env` not run with it). Fix: drop it in `clean_python_env` and in `pip_list`.
+- `packages::pip_list` (`src-tauri/src/packages.rs:135-160`): with `PIP_QUIET=1` in the user's environment pip prints nothing, the JSON parse fails and the Packages panel shows an error. Fix: `env_remove("PIP_QUIET")` or pass `-v`. Not in known-issues.md.
