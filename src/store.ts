@@ -16,6 +16,8 @@ export interface Tab {
   rev: number;
   /** Text of the file as last read or written by the app, null for a file never saved. */
   disk: string | null;
+  /** Run found the file of this buffer gone (renamed or deleted outside the app): while it is missing Run neither writes nor runs the buffer. An explicit save clears it. */
+  vanished?: boolean;
   /** A read-only view of the source that the trace ran for `file_id`, opened by stepping into a file that has no tab (F3). Never saved, closed with the trace. */
   trace?: { file_id: number };
 }

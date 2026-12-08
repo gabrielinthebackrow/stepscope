@@ -2757,6 +2757,50 @@ describe("a pinned file renamed outside the app is neither recreated nor run (T3
   });
 });
 
+describe("a pinned file renamed outside the app while its tab is active (SV3)", () => {
+  const gone = "failed to open file at path: /p/util.py with error: No such file or directory (os error 2)";
+  const util = (dirty: boolean) => ({ id: "t1", path: "/p/util.py", name: "util.py", text: dirty ? "edited\n" : "u = 1\n", dirty, rev: 0, disk: "u = 1\n" });
+  const main = { id: "t2", path: "/p/main.py", name: "main.py", text: "x = 1\n", dirty: false, rev: 0, disk: "x = 1\n" };
+  const writesOf = (path: string) => vi.mocked(writeTextFileAtomic).mock.calls.filter(([p]) => p === path);
+
+  test.each([false, true])("every Run leaves the marked buffer alone until another tab is chosen or it is saved (dirty: %s)", async (dirty) => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [util(dirty), main], activeId: "t1", project: { root: "/p", entry: "/p/util.py" } });
+    vi.mocked(readSourceFile).mockReset().mockImplementation(async (p) => (p === "/p/main.py" ? main.text : Promise.reject(gone)));
+    vi.mocked(startRun).mockClear();
+    for (const n of [1, 2]) {
+      useApp.setState({ error: null });
+      await ctl.run();
+      expect(writeTextFileAtomic, `Run ${n}`).not.toHaveBeenCalled();
+      expect(startRun, `Run ${n}`).not.toHaveBeenCalled();
+      expect(useApp.getState().error, `Run ${n}`).toContain("/p/util.py");
+      expect(useApp.getState().error, `Run ${n}`).toContain("Save as");
+      expect(useApp.getState().starting).toBeNull();
+    }
+    expect(useApp.getState().project?.entry).toBeNull();
+    expect(useApp.getState().tabs.find((t) => t.id === "t1")).toMatchObject({ text: util(dirty).text, dirty, vanished: true });
+    // Another tab runs, and the old path is not recreated.
+    ctl.activateTab("t2");
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/p/main.py" });
+    expect(writesOf("/p/util.py")).toEqual([]);
+    // An explicit save writes the buffer and clears the mark.
+    expect(await ctl.saveTab("t1")).toBe("/p/util.py");
+    expect(writesOf("/p/util.py")).toHaveLength(1);
+    expect(useApp.getState().tabs.find((t) => t.id === "t1")?.vanished).toBeFalsy();
+  });
+
+  test("a marked buffer whose file is back runs again", async () => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [{ ...util(false), vanished: true }, main], activeId: "t1", project: { root: "/p", entry: null } });
+    vi.mocked(readSourceFile).mockReset().mockImplementation(async (p) => (p === "/p/main.py" ? main.text : "u = 1\n"));
+    vi.mocked(startRun).mockClear();
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/p/util.py" });
+    expect(useApp.getState().tabs.find((t) => t.id === "t1")?.vanished).toBeFalsy();
+  });
+});
+
 describe("saved tabs reopen at start (F45, SR2)", () => {
   const record = { version: 1, project: null, active: "/p/b.py", tabs: ["/p/a.py", "/p/gone.py", "/p/b.py"] };
   const seed = async (value: unknown): Promise<void> => void (await load("session.json")).set("session", value);
