@@ -1717,6 +1717,54 @@ describe("the traced source of a file that has no tab (F3, M4)", () => {
     expect(useApp.getState().activeId).toBe("t2");
   });
 
+  test("saving an untitled tab with the traced text as the traced path closes the trace tab and moves its breakpoints", async () => {
+    await started([{ id: "t2", path: null, name: "untitled.py", text: UTIL, dirty: true, rev: 1, disk: null }]);
+    await act(() => ctl.goTo(7)); // util.py: no tab has its path, so a trace tab opens
+    const traceId = traceTabs()[0]?.id ?? "";
+    ctl.toggleBreakpoint(traceId, 3);
+    vi.mocked(save).mockResolvedValueOnce("/project/util.py");
+    expect(await ctl.saveTab("t2")).toBe("/project/util.py");
+    expect(traceTabs()).toHaveLength(0);
+    expect(useApp.getState().tabs.find((t) => t.id === "t2")).toMatchObject({ path: "/project/util.py", dirty: false });
+    expect(useApp.getState().activeId).toBe("t2");
+    expect(useApp.getState().breakpoints[traceId]).toBeUndefined();
+    expect(ctl.breakpointLines()).toEqual([{ file_id: 1, line: 3 }]);
+  });
+
+  test("saving an untitled tab with another text keeps the trace tab", async () => {
+    await started([{ id: "t2", path: null, name: "untitled.py", text: UTIL + "# edited\n", dirty: true, rev: 1, disk: null }]);
+    await act(() => ctl.goTo(7));
+    vi.mocked(save).mockResolvedValueOnce("/project/util.py");
+    await ctl.saveTab("t2");
+    expect(traceTabs()).toHaveLength(1);
+  });
+
+  test("reloading a tab from disk with the traced text closes its trace tab and moves its breakpoints", async () => {
+    await started([{ id: "t2", path: "/project/util.py", name: "util.py", text: UTIL + "# edited\n", dirty: true, rev: 1, disk: UTIL }]);
+    await act(() => ctl.goTo(7)); // the tab has another text: a trace tab opens
+    const traceId = traceTabs()[0]?.id ?? "";
+    ctl.toggleBreakpoint(traceId, 3);
+    vi.mocked(readSourceFile).mockResolvedValue(UTIL);
+    await ctl.reloadTab("t2");
+    expect(traceTabs()).toHaveLength(0);
+    expect(useApp.getState().activeId).toBe("t2");
+    expect(useApp.getState().breakpoints[traceId]).toBeUndefined();
+    expect(ctl.breakpointLines()).toEqual([{ file_id: 1, line: 3 }]);
+  });
+
+  test("a refresh of the files does not pull the user back from a tab they chose, when the shown step's file was listed", async () => {
+    const b = await startFixtureRun("project", { live: true });
+    const util = { id: "t2", path: "/project/util.py", name: "util.py", text: UTIL, dirty: false, rev: 0, disk: UTIL };
+    useApp.setState({ tabs: [main, util] as never, activeId: "t1" });
+    const files = holdReplies((cmd) => cmd === "get_files");
+    b.emit({ t: "progress", steps: b.trace.n });
+    await vi.waitFor(() => expect(files.held).toHaveLength(1));
+    ctl.activateTab("t2"); // step 0 is in main.py, the user looks at util.py
+    files.release();
+    await new Promise((r) => setTimeout(r, 20)); // the reply is applied
+    expect(useApp.getState().activeId).toBe("t2");
+  });
+
   test("the breakpoints of a trace tab that was closed go with the trace", async () => {
     await started();
     await act(() => ctl.goTo(7));

@@ -355,6 +355,8 @@ async function write(id: string, forceDialog: boolean, overwrite: boolean, live:
     if (tab.path !== null && path !== tab.path) dropLaunchOf(id);
     // Clean only if no edit came after the text that was written.
     set((s) => ({ tabs: s.tabs.map((t) => (t.id === id ? { ...t, path, name: baseName(path), disk: text, dirty: t.rev !== rev } : t)) }));
+    // A tab saved with the traced text of a file is now the tab of that file (an untitled tab, or Save As).
+    closeTraceTwin(id);
     remember(path);
     return path;
   } catch (e) {
