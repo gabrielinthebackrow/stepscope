@@ -111,6 +111,15 @@ describe("read only (F6)", () => {
 });
 
 describe("breakpoints (F5)", () => {
+  test.each(["right", "middle"] as const)("a %s click on the glyph margin does not toggle a breakpoint, a left click does (ED3)", async (button) => {
+    useApp.setState({ tabs, activeId: "t1" });
+    await mount();
+    await act(async () => fake.click(3, TARGET.GUTTER_GLYPH_MARGIN, false, button));
+    expect(useApp.getState().breakpoints).toEqual({});
+    await act(async () => fake.click(3, TARGET.GUTTER_GLYPH_MARGIN));
+    expect(useApp.getState().breakpoints).toEqual({ t1: [3] });
+  });
+
   test("a click on the glyph margin toggles the breakpoint of the active tab only", async () => {
     useApp.setState({ tabs, activeId: "t2" });
     await mount();

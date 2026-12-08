@@ -327,11 +327,11 @@ export function EditorPane() {
               pressed = null;
               if (!line) return;
               const T = monaco.editor.MouseTargetType;
+              if (!e.event.leftButton) return;
               if (e.target.type === T.GUTTER_GLYPH_MARGIN) {
                 toggleBreakpoint(state.activeId, line);
               } else if (
                 state.run &&
-                e.event.leftButton &&
                 (e.target.type === T.GUTTER_LINE_NUMBERS || e.target.type === T.CONTENT_TEXT || e.target.type === T.CONTENT_EMPTY)
               ) {
                 pressed = { line, onNumber: e.target.type === T.GUTTER_LINE_NUMBERS, selection: editor.getSelection() };
