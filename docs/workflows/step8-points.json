@@ -1,0 +1,580 @@
+{
+  "lanes": {
+    "lane1": {
+      "name": "Step 8 lane 1 viz, export and top bar",
+      "branch": "step8-lane1",
+      "stage": 1,
+      "gate": "G_UI",
+      "points": [
+        {
+          "id": "SV10",
+          "title": "Text ndarray cells break the one-line rows and overlap the next card",
+          "body": "- **Source:** Sol 6-7 major 10 (W3), Chromium at 1000 x 640. Merges VZ1 (lane 1 minor: cells that arrive as strings align left). Lane 1.\n- **Current state:** W3 renders an ndarray row as one text node (`src/viz/objects.tsx:111-137`) and the layout reserves one line per row and counts a tab as one character, but newlines, carriage returns and tabs inside a string cell are rendered as such: a 2 x 2 Unicode array spanned y 205-371 and covered the next card (y 291-340). Also `:116` uses `padStart` only when `typeof c === \"number\"`; `nan`, `inf` and integers over 2^53 arrive as strings, so they pad at the end and break the column.\n- **What to do:** one cell formatter used by both the measure and the render that shows `\\n`, `\\r` and `\\t` as those escapes; right-align from `obj.dtype` (int, uint, float, complex) as well as from the cell type; an `Array.isArray` guard in `ndarrayRows` (`src/viz/size.ts:167-170` casts a section with no check; from UI1).\n- **Acceptance test:** browser-check (new check in the ndarray section): a text array with a newline and a tab next to another card: each data row is one visual line, the columns line up, the cards do not overlap. `Viz.test.tsx`: `\"a\\nb\"` renders as `a\\nb` text; an `int64` array with `\"9007199254740993\"` and a `float64` with `\"nan\"` end in the same column as their number neighbours; `size.test.ts`: `ndarrayRows([2,2], [1,2])` does not throw. The W3 timing and geometry checks stay green. All fail now.\n- **Area:** frontend viz.\n- **Files:** `src/viz/objects.tsx`, `src/viz/size.ts`, `src/viz/Viz.test.tsx`, `src/viz/size.test.ts`, `scripts/browser-check.mjs`.\n- **Depends on:** none (first in lane 1).",
+          "deps": []
+        },
+        {
+          "id": "EX5",
+          "title": "The exported image clips text, and export errors reach the banner raw",
+          "body": "- **Source:** lane 2 findings; scouts step8 EX5 and minorsA EX1 (merged).\n- **Current state:** `src/viz/export.ts:60-67` `dataUrl` never checks `response.ok`, so a failed font fetch embeds the error body as a font (`grep \"\\.ok\" export.ts` finds nothing); `export.ts:131-132` awaits `renderSvg` in `renderPng` outside the `try`, so its failure shows the raw text instead of `errors.exportFailed`; `FACE_URL` (`:49-50`) matches `.woff2` URLs only, so faces that Vite inlined as `data:font/woff2` are skipped (cyrillic-ext and vietnamese fall back to another font); the `sheet.cssRules` loop (`:87`) has no guard for a `SecurityError`. Lane 2 measured that in the SVG the monospace advance is 7.13-7.2 px against 7.0 live, so `\"point\"` appears as `\"poin` and `moved(self, dx)` wraps out of its card.\n- **What to do:** skip a font whose response is not ok; move `renderSvg` into the `try`; keep `data:` faces as they are; wrap the `cssRules` read in a `try`; fix the text width in the clone (for example `white-space: nowrap` and the same `font-kerning` and `letter-spacing` as the page; the exact property is found by the pixel check below).\n- **Acceptance test:** `export.test.ts`: `fetch` stubbed to reject makes `renderPng` reject with `errors.exportFailed`; a 404 does not embed a font; a `data:font/woff2` face stays in the CSS. browser-check 19b: the clone of a card with `\"point\"` and `moved(self, dx)` has `scrollWidth <= clientWidth` and the PNG has dark text pixels on that card (also covers the 19b/19c blank-canvas weakness: add a check that pixels were drawn). All fail now.\n- **Area:** frontend viz, export.\n- **Files:** `src/viz/export.ts`, `src/viz/export.test.ts`, `scripts/browser-check.mjs`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "EX6",
+          "title": "The export file name uses the step at click time, and the capture can wait for ever",
+          "body": "- **Source:** lane 2 minors; scout minorsA EX2.\n- **Current state:** `src/viz/Viz.tsx:457-461` builds the name from `snap.meta.idx` at the click; the capture runs after the save dialog returns, so during Play the name can say step 3 and the image show step 40. `Viz.tsx:202` waits for two `requestAnimationFrame` with no time limit: a hidden window leaves `exporting` true for ever.\n- **What to do:** stop playback when an export starts, and read the step at capture time. Give the frame wait a time limit (about 1 s) and restore the view after it.\n- **Acceptance test:** `Viz.test.tsx`: with playback on, the name given to the save function equals the step that is rendered; with `requestAnimationFrame` stubbed to never call back, `exporting` returns to false within the limit. Both fail now.\n- **Area:** frontend viz.\n- **Files:** `src/viz/Viz.tsx`, `src/viz/Viz.test.tsx`.\n- **Depends on:** EX5.",
+          "deps": [
+            "EX5"
+          ]
+        },
+        {
+          "id": "BC1",
+          "title": "The browser-check zoom checks no longer test Fit, and the script prints no pass line",
+          "body": "- **Source:** lane 17 (H16) and lane 21 minors; scout minorsB BC1.\n- **Current state:** the small-variable zoom checks (`scripts/browser-check.mjs:909`, counts 5 to 60) and the tree and list checks from `:1056` call `openState` and read `o.zoom` without `fitToWindow` (the checks at `:203`, `:300`, `:1442` do call it). The first view is now `max(fit, 30%)`, so they test the 30% floor, not Fit (TDD 336 attributes it to Fit). The script prints only \"N check(s) failed\" (`:1618`).\n- **What to do:** call `fitToWindow(page)` before those checks; print one summary line when all pass.\n- **Acceptance test:** temporarily set `FIRST_VIEW_MIN_ZOOM` / Fit's minimum to 1.0 in a scratch copy: the zoom checks fail (they pass now). The summary line appears on a green run.\n- **Area:** frontend scripts.\n- **Files:** `scripts/browser-check.mjs`.\n- **Depends on:** EX5.",
+          "deps": [
+            "EX5"
+          ]
+        },
+        {
+          "id": "IN1",
+          "title": "ArrowDown on the interpreter selector may run its action options",
+          "body": "- **Source:** step 5 lane 3 candidate (U2); scout older IN1. Not reproduced by the scout.\n- **Current state:** `src/components/InterpreterSelect.tsx:36-40` is a native `<select>` whose last two options, \"Custom path...\" and \"Refresh\", are actions handled in `onChange`. Lane 3 reported that in Chromium ArrowDown on a closed select fires `change` for each option it passes, so arrowing down opens the path dialog.\n- **What to do:** first a browser-check section (Chromium): focus the select, press ArrowDown 5 times. If it reproduces, apply Q32. If it does not, drop the point and add a line to `docs/manual-checks.md` for WebView2 (lane 10).\n- **Acceptance test:** browser-check new section: after ArrowDown x5 the path dialog is not open and the interpreter did not change to an action value; `InterpreterSelect.test.tsx`: the two actions are buttons that call the same handlers. Fails now if reproduced.\n- **Area:** frontend top bar.\n- **Files:** `src/components/InterpreterSelect.tsx`, its test, `scripts/browser-check.mjs`, i18n if a label is needed.\n- **Depends on:** BC1 (same script).",
+          "deps": [
+            "BC1"
+          ]
+        },
+        {
+          "id": "SV15",
+          "title": "At 1000 x 640 the editor tab strip can shrink to 0 px",
+          "body": "- **Source:** Sol 6-7 minor 5 (regression), Chromium. Lane 1.\n- **Current state:** with the Italian pause status, a long custom interpreter path and the update badge, `src/components/TopBar.tsx:91-97,154-178` and `src/components/InterpreterSelect.tsx:29-35` take the whole width and the tab strip measured 0 px: no file tab can be seen or clicked.\n- **What to do:** a minimum width for the scrollable tab strip; the interpreter control truncates its label (full path in the title and accessible name) and the status compacts at narrow widths.\n- **Acceptance test:** browser-check (new section) at 1000 x 640, Italian, paused, a long custom path, the badge seeded, two files: the tab strip is at least 120 px wide, a click switches tabs, Save, Recent and Settings are visible. Fails now.\n- **Area:** frontend top bar.\n- **Files:** `src/components/TopBar.tsx`, `src/components/InterpreterSelect.tsx`, `scripts/browser-check.mjs`.\n- **Depends on:** IN1 (same component and script).",
+          "deps": [
+            "IN1"
+          ]
+        }
+      ]
+    },
+    "lane2": {
+      "name": "Step 8 lane 2 controller: Run target and tabs",
+      "branch": "step8-lane2",
+      "stage": 1,
+      "gate": "G_UI",
+      "points": [
+        {
+          "id": "NT1",
+          "title": "Notices after a closed tab and during a live run are false",
+          "body": "- **Source:** lane 13 minor and candidate; scouts minorsA NB1/NB2, minorsB NT1, step8 NT1.\n- **Current state:** `removeTab` (`src/controller.ts:117-128`) does not drop `breakpoints[id]`, and `jumpBreakpoint` (`:912`) reads `Object.values(get().breakpoints)`: after closing a.py (which had a breakpoint) F8 says \"No later breakpoint hit\" instead of \"No breakpoints set\". `jumpToLine` (`:920-923`) calls `findAndGo` without `ahead` (LG5 fixed F8 and step out, `:884`), so a click during a live run on a line that has no later traced run says \"No later run of this line\", which can be false.\n- **What to do:** count only the breakpoints of tabs in `get().tabs`; pass `ahead = direction === \"next\"` in `jumpToLine`.\n- **Acceptance test:** `controller.test.tsx`: (1) breakpoint in a.py, close a.py, run main.py, F8: notice `noBreakpoints`; (2) live run, line click with no later traced run: notice `notYet`. Both fail now.\n- **Area:** frontend controller.\n- **Files:** `src/controller.ts`, `src/controller.test.tsx`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "TW1",
+          "title": "Save As does not close the trace twin",
+          "body": "- **Source:** lane 3 candidate; scout minorsA TW1.\n- **Current state:** `write()` (`src/controller.ts:324-`) never calls `closeTraceTwin`; only `editTab` (`:139`), `reloadTab` (`:397`) and `:190` do. Saving an untitled tab with the traced text as `/project/util.py` during or after a run leaves both tabs, and the breakpoints stay on the trace tab (Q20).\n- **What to do:** call `closeTraceTwin(id)` after a successful save to a new path. Add the missing test for `reloadTab` + `closeTraceTwin` and for the `refreshMeta` guard (`:426`).\n- **Acceptance test:** `controller.test.tsx`: save the untitled tab with the traced text as the traced path: the trace tab closes and its breakpoints move. A reload of a tab with the traced text does the same. The first fails now (the second is a new test and must pass; mutate `reloadTab` to prove it can fail).\n- **Area:** frontend controller.\n- **Files:** `src/controller.ts`, `src/controller.test.tsx`.\n- **Depends on:** NT1.",
+          "deps": [
+            "NT1"
+          ]
+        },
+        {
+          "id": "SV3",
+          "title": "The second Run recreates and runs a pinned file that was renamed outside the app",
+          "body": "- **Source:** Sol 6-7 major 3 (T3), real Linux app. Lane 2.\n- **Current state:** T3 unpins a missing pinned file on the first Run (`src/controller.ts:544-557`), but when that file is still the active tab, the next Run takes the active tab as the target, saves its buffer to the old path (`:629-640`) and runs it: the console printed \"executed old module\". The tests start with another tab active (`controller.test.tsx:2673`).\n- **What to do:** mark a buffer whose file vanished when Run unpinned it; while its path is missing, Run neither writes nor runs it and shows a notice asking to pick another tab or to save the buffer with Save or Save As (an explicit save clears the mark).\n- **Acceptance test:** `controller.test.tsx`, clean and dirty buffer: pin `module.py` with it active, make it missing, Run twice: no `write_file` and no `start_run` for the old path; selecting `main.py` and Run runs it without recreating `module.py`; Save on the marked buffer writes it and clears the mark. Fails now.\n- **Area:** frontend controller.\n- **Files:** `src/controller.ts`, `src/controller.test.tsx`, `src/i18n/*.json` (the notice).\n- **Depends on:** TW1 (same functions).",
+          "deps": [
+            "TW1"
+          ]
+        },
+        {
+          "id": "LA1",
+          "title": "A trace tab keeps the language it was named in",
+          "body": "- **Source:** lane 5 candidate (LG1); scout minorsA LG-A.\n- **Current state:** `src/controller.ts:798` stores `i18n.t(\"top.traceTab\", ...)` as the tab `name`. The Settings dialog switches the language live (`SettingsDialog.tsx:73`), so the label stays in the old language until the tab is recreated.\n- **What to do:** store the file name and build the label when the tab is drawn.\n- **Acceptance test:** `controller.test.tsx` or the tab bar test: with a trace tab open, switch to Italian: the label is Italian. Fails now.\n- **Area:** frontend controller and tab bar.\n- **Files:** `src/controller.ts`, the tab bar component, tests.\n- **Depends on:** NT1.",
+          "deps": [
+            "NT1"
+          ]
+        },
+        {
+          "id": "ER1",
+          "title": "`translateError` can return a raw key or an object",
+          "body": "- **Source:** lane 12 minor; scout minorsA ER1.\n- **Current state:** `src/errors.ts:35-39`: a group key such as `codes.package_spec_invalid` with a missing or non-string `reason` passes `i18n.exists`, and `i18n.t` returns an object or the raw key.\n- **What to do:** resolve the value and call `t` only when it is a string; otherwise use `message`.\n- **Acceptance test:** `errors.test.ts`: `translateError('{\"code\":\"package_spec_invalid\",\"params\":{},\"message\":\"x\"}')` returns `\"x\"`. Fails now.\n- **Area:** frontend errors.\n- **Files:** `src/errors.ts`, `src/errors.test.ts`.\n- **Depends on:** none.",
+          "deps": []
+        }
+      ]
+    },
+    "lane3": {
+      "name": "Step 8 lane 3 editor and panels",
+      "branch": "step8-lane3",
+      "stage": 1,
+      "gate": "G_UI",
+      "points": [
+        {
+          "id": "ED1",
+          "title": "An exception hover is rendered as Markdown",
+          "body": "- **Source:** step 4 lane 4 minor (E2); scout older ED1.\n- **Current state:** `src/editor/Editor.tsx:252` gives `hoverMessage: { value: hereText ?? t(\"editor.exception\") }`. Monaco renders `value` as Markdown, so `Point.__init__()` shows as bold `init` and `*`, `_` and backticks in a message are lost.\n- **What to do:** put the text in a fenced block that its own content cannot close (a fence longer than any run of backticks in the text), or escape it.\n- **Acceptance test:** `Editor.monaco.test.tsx`: with `hereText = \"TypeError: Point.__init__() takes 2 args *x* `y`\"` the rendered Markdown of the hover (use `marked`-free check: the value is a fence whose body equals the text, and no run of backticks in the text is at least as long as the fence). Fails now.\n- **Area:** frontend editor.\n- **Files:** `src/editor/Editor.tsx`, its test.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "ED2",
+          "title": "A Shift+drag that selects text still jumps, and a run with 0 steps leaves line-number selection off",
+          "body": "- **Source:** step 4 lane 4 minors (E5); scout older ED2.\n- **Current state:** `src/editor/Editor.tsx:356` skips the selection check whenever Shift is held, so a Shift+drag that selects code during a run ends in `jumpToLine(..., \"prev\")`; `:271` `selectOnLineNumbers: !run` stays false after a run with 0 steps (a syntax error) although the editor is editable again.\n- **What to do:** record the selection at mouse-down and jump on a Shift press only if the selection did not change during the press; use `!locksEditor(run)` for `selectOnLineNumbers`.\n- **Acceptance test:** `Editor.test.tsx` (fake editor): mouse-down, selection grows with Shift held, mouse-up: no `find_step`; Shift+click with the selection unchanged still goes \"prev\"; after a run with 0 steps `selectOnLineNumbers` is true. First and third fail now.\n- **Area:** frontend editor.\n- **Files:** `src/editor/Editor.tsx`, `src/editor/Editor.test.tsx`.\n- **Depends on:** ED1.",
+          "deps": [
+            "ED1"
+          ]
+        },
+        {
+          "id": "ED3",
+          "title": "A right or middle click on the glyph margin toggles a breakpoint",
+          "body": "- **Source:** lane 17 candidate; scout minorsB NT2. H11 fixed only the jump branch.\n- **Current state:** `Editor.tsx:323-324` `GUTTER_GLYPH_MARGIN` toggles with no button check; the jump branch checks `e.event.leftButton` (`:327`).\n- **What to do:** require `e.event.leftButton` for the toggle.\n- **Acceptance test:** `Editor.test.tsx`: a mouse-down with `leftButton` false on the glyph margin does not call `toggleBreakpoint`. Fails now.\n- **Area:** frontend editor.\n- **Files:** `src/editor/Editor.tsx`, its test.\n- **Depends on:** ED2.",
+          "deps": [
+            "ED2"
+          ]
+        },
+        {
+          "id": "PR1",
+          "title": "Problems: a partial traceback after the run, a stale error, and no clipboard",
+          "body": "- **Source:** step 4 lanes 3 and 5 minors (N6); scout older PR1.\n- **Current state (`src/panels/Problems.tsx`):** the traceback effect (`:80-89`) depends on `[runId, origin]` only and `get_traceback` returns the last readable row, so a row selected during a live run keeps its partial text after `done`; `:85` `.catch((e) => reportFor(runId, e))` ignores `stale`, so a late rejection for row A sets the global error after the user moved to row B; `:165` `navigator.clipboard.writeText(...)` throws synchronously when `navigator.clipboard` is undefined, before `.catch(report)` is attached.\n- **What to do:** add the run status to the effect deps; ignore a stale rejection; call `report` when `navigator.clipboard?.writeText` is missing.\n- **Acceptance test:** `Problems.test.tsx`, three tests: (1) select a row while `running`, switch to `done`: a second `get_traceback` call; (2) reject the request of row A after selecting B: `error` stays null; (3) `navigator.clipboard` undefined, click Copy: the error is reported, nothing uncaught. All fail now.\n- **Area:** frontend panels.\n- **Files:** `src/panels/Problems.tsx`, `src/panels/Problems.test.tsx`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "PK1",
+          "title": "Packages: no pending state, the log does not follow, a failed Cancel is silent",
+          "body": "- **Source:** step 5 lane 8 minors (U4, U5), \"Not in this run\"; scout older PK1.\n- **Current state (`src/panels/Packages.tsx`):** `:30-42` shows nothing while `pip_list` is in flight (on the first launch that waits for the environment; a Refresh click gives no sign; after a failed refresh the old table stays under the error); `:103` the log `<pre className=\"max-h-40 overflow-auto\">` does not scroll to the bottom; `:89` Cancel drops a `pip_cancel` rejection with `.catch(() => undefined)`.\n- **What to do:** a `loading` flag (Refresh disabled and `aria-busy`, a stale table dimmed or cleared on error); `scrollTop = scrollHeight` on a log change when the log was at the bottom, as `Console.tsx` does; a `pip_cancel` rejection goes to the error state.\n- **Acceptance test:** `Packages.test.tsx`: with `pip_list` held pending Refresh is disabled or `aria-busy`; with 30 log lines `scrollTop` equals `scrollHeight - clientHeight` (stubbed); `pip_cancel` rejecting shows an alert. All fail now.\n- **Area:** frontend panels.\n- **Files:** `src/panels/Packages.tsx`, its test, i18n only if a string is needed.\n- **Depends on:** none.",
+          "deps": []
+        }
+      ]
+    },
+    "lane4": {
+      "name": "Step 8 lane 4 shell and update dialog",
+      "branch": "step8-lane4",
+      "stage": 1,
+      "gate": "G_UI",
+      "points": [
+        {
+          "id": "UI1",
+          "title": "One render error blanks the whole window",
+          "body": "- **Source:** lane 1 candidate (T1 symptom); scouts step8 UI1, minorsA VZ2.\n- **Current state:** `grep -rn \"ErrorBoundary\\|componentDidCatch\" src` finds nothing (checked 8/12). (The unchecked section cast in `ndarrayRows`, `src/viz/size.ts:167-170`, is fixed by SV10, which owns `size.ts`.) A render error in one card (a payload shape the tracer did not foresee) unmounts the editor and the timeline, as T1 did.\n- **What to do:** Q31: a small `ErrorBoundary` component around `<Viz/>` and around each bottom panel, with a translated message and Retry (resets on the next step), logging the error.\n- **Acceptance test:** `App.test.tsx` or `ErrorBoundary.test.tsx`: a child that throws, next to the real editor and timeline, leaves both mounted and shows the fallback with Retry. Fails now.\n- **Area:** frontend shell.\n- **Files:** new `src/components/ErrorBoundary.tsx`, `src/App.tsx`, tests, `src/i18n/*.json`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "NT3",
+          "title": "The error banner scrolls but cannot take keyboard focus",
+          "body": "- **Source:** lane 16 candidate; scout minorsB NT3.\n- **Current state:** `src/App.tsx:105` `<span className=\"max-h-20 min-w-0 flex-1 overflow-y-auto ...\">{error}</span>` has no `tabIndex`.\n- **What to do:** `tabIndex={0}`.\n- **Acceptance test:** `App.test.tsx`: with an error, the banner text element has `tabindex=\"0\"`; `e2e/banner.spec.mjs` checks it takes focus (not run in the lane gate; the G_E2E run of lane 9 covers it after the merge).\n- **Area:** frontend shell.\n- **Files:** `src/App.tsx`, `src/App.test.tsx`, `e2e/banner.spec.mjs`.\n- **Depends on:** UI1 (same file).",
+          "deps": [
+            "UI1"
+          ]
+        },
+        {
+          "id": "UD1",
+          "title": "The update dialog shows the raw Markdown of the changelog",
+          "body": "- **Source:** lane 17 candidate (UP7); scout minorsB UD1; Q30. Every student who updates sees it.\n- **Current state:** `src/components/UpdateDialog.tsx:42` renders `{info.notes}` in a `whitespace-pre-wrap` paragraph; `scripts/release-notes.mjs` passes the 1.0.0 section of `CHANGELOG.md` unchanged, which has `### Added` and backticks.\n- **What to do:** for display only, remove heading marks and backticks and turn `- ` into a bullet; the Markdown body stays on GitHub.\n- **Acceptance test:** `UpdateDialog.test.tsx`: notes `\"### Added\\n\\n- Use `x`\"` show no `###` and no backtick, and show a bullet. Fails now.\n- **Area:** frontend update.\n- **Files:** `src/components/UpdateDialog.tsx`, its test.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "UD2",
+          "title": "The update dialog gives no focus while a tab is dirty, and the page behind it is not inert",
+          "body": "- **Source:** fix lane B minors (UP7, UP8); scout minorsB UD2.\n- **Current state:** `UpdateDialog.tsx:54` has an `autoFocus` button that is `disabled` while `unsaved`, so nothing gets focus; the dialog is TopBar state, so the `inert` of `App.tsx:63-64,100` does not include it, and `Modal.tsx:2` says the page is inert.\n- **What to do:** autofocus \"Later\" while Install is disabled; include the update dialog's open state in the `dialog` condition of `App.tsx`.\n- **Acceptance test:** `UpdateDialog.test.tsx` / `App.test.tsx`: with a dirty tab `document.activeElement` is inside the dialog on open (it is `body` now); with the dialog open the workspace container has `inert`.\n- **Area:** frontend update, shell.\n- **Files:** `src/components/UpdateDialog.tsx`, `src/App.tsx`, `src/components/Modal.tsx`, tests.\n- **Depends on:** UD1, NT3.",
+          "deps": [
+            "UD1",
+            "NT3"
+          ]
+        },
+        {
+          "id": "SV14",
+          "title": "The release notes cannot be scrolled with the keyboard",
+          "body": "- **Source:** Sol 6-7 minor 4 (UP7, N9), real WebKit. Lane 4.\n- **Current state:** the notes (`src/components/UpdateDialog.tsx:42`) are a scroll area without `tabIndex`, and the focus trap of `src/components/Modal.tsx:34-42` cycles buttons and inputs only: Tab, Page Down and ArrowDown left notes 1,296 px high in a 192 px box at the top.\n- **What to do:** a named, focusable notes region (`tabIndex={0}`, `aria-label`) that the trap includes.\n- **Acceptance test:** `UpdateDialog.test.tsx` / `Modal.test.tsx`: Tab from the dialog start reaches the notes region, then Later and Install, and wraps inside the dialog. Fails now. The developer checks Page Down once in WebKit (the E2E harness) and quotes it.\n- **Area:** frontend update.\n- **Files:** `src/components/UpdateDialog.tsx`, `src/components/Modal.tsx`, tests.\n- **Depends on:** UD2.",
+          "deps": [
+            "UD2"
+          ]
+        }
+      ]
+    },
+    "lane5": {
+      "name": "Step 8 lane 5 settings and i18n tests",
+      "branch": "step8-lane5",
+      "stage": 1,
+      "gate": "G_UI_RUST",
+      "points": [
+        {
+          "id": "VR1",
+          "title": "The app never shows its own version",
+          "body": "- **Source:** PRD criterion 10; scout gaps REL2; Q24.\n- **Current state:** nothing reads the app version (`grep getVersion\\|package_info` finds only the \"Quit\" label, `src-tauri/src/lib.rs:353`); the window title is a fixed \"Stepscope\"; `en.json:272` shows only the new version in the update dialog. `docs/manual-checks.md:98` (\"the version is now `0.0.2`\") and `:9` (\"note the app version\") have nothing in the app to read, on AppImage, deb and rpm too. `core:default` already allows `getVersion` (`src-tauri/capabilities/default.json`).\n- **What to do:** `Stepscope <version>` at the bottom of the Settings dialog; key `app.version` in both catalogs. (Q24 also names the update dialog; that line is left out here because lane 4 owns `UpdateDialog.tsx`: if you want it, say so and it is added to UD1.)\n- **Acceptance test:** `SettingsDialog.test.tsx` with `@tauri-apps/api/app` `getVersion` mocked to `\"1.0.0\"`: the dialog shows `1.0.0`. Fails now.\n- **Area:** frontend settings.\n- **Files:** `src/components/SettingsDialog.tsx`, `src/i18n/*.json`, tests.\n- **Depends on:** none. Only the Settings dialog changes in this lane (lane 4 owns `UpdateDialog.tsx`); the Settings line is enough for criterion 10.",
+          "deps": []
+        },
+        {
+          "id": "SD1",
+          "title": "Settings dialog: double Save, Cancel during a save, no initial focus",
+          "body": "- **Source:** lane 4 minors; scout minorsA ST-A and ST-B (merged).\n- **Current state:** `src/components/SettingsDialog.tsx:161` disables Save only for invalid fields; `submit` (`:66-75`) awaits `saveSettings` and then calls `useApp.setState` even after Cancel or Esc; there is no `autoFocus`, `aria-invalid` or pending guard. `sanitize` (`src/settings/settings.ts:57-58`) accepts `\"\"` for `interpreter` and `customInterpreter`, so a hand-edited file skips the fallback.\n- **What to do:** a `pending` flag that disables Save and drops the result after close; focus on the first control; `aria-invalid` and `aria-describedby` on invalid inputs; treat `\"\"` as null in `sanitize`; clear the plugin-store spies in `beforeEach` (`src/test-setup.ts`).\n- **Acceptance test:** `SettingsDialog.test.tsx`: a double click on Save calls `saveSettings` once; Cancel during a pending save leaves `settingsOpen` false and does not apply the patch; `document.activeElement` is inside the dialog on open. `settings.test.ts`: `sanitize({interpreter: \"\"})` gives null. All fail now.\n- **Area:** frontend settings.\n- **Files:** `src/components/SettingsDialog.tsx`, `src/settings/settings.ts`, `src/test-setup.ts`, tests.\n- **Depends on:** VR1.",
+          "deps": [
+            "VR1"
+          ]
+        },
+        {
+          "id": "SV16",
+          "title": "A long file name pushes the arguments field out of the Settings dialog",
+          "body": "- **Source:** Sol 6-7 minor 6 (ST4), Playwright at 1000 x 640. Lane 5.\n- **Current state:** `src/components/SettingsDialog.tsx:94-98` puts the label beside the input and does not let it wrap: a 70-character name gave a 518 px label and an 18 px input outside the dialog.\n- **What to do:** the label above the input, the file name wrapping (`break-all`).\n- **Acceptance test:** `SettingsDialog.test.tsx`: the label and the input are in a column layout and the name has the wrap class; browser-check (settings section) at 1000 x 640 with that name: the input is at least 200 px wide and inside the dialog. Fails now.\n- **Area:** frontend settings.\n- **Files:** `src/components/SettingsDialog.tsx`, its test, `scripts/browser-check.mjs`.\n- **Depends on:** SD1.",
+          "deps": [
+            "SD1"
+          ]
+        },
+        {
+          "id": "SV13",
+          "title": "One bad argument line in the settings file blocks Run and Save",
+          "body": "- **Source:** Sol 6-7 minor 3 (ST1), real `settings.json`. Lane 5.\n- **Current state:** `sanitize` (`src/settings/settings.ts:49-62`) keeps any string in `args`; a line with an unclosed quote makes Run show the raw \"unclosed double quote\" (`src/controller.ts:665-672`) and the dialog opens with Save disabled.\n- **What to do:** in `sanitize`, drop each `args` entry that `splitArgs` rejects, keeping the others and the other settings.\n- **Acceptance test:** `settings.test.ts` / `controller.test.tsx`: a store with one unclosed-quote line and one valid quoted line: the first file runs with `args: []`, the second with its words; Save is enabled. Fails now.\n- **Area:** frontend settings.\n- **Files:** `src/settings/settings.ts`, tests.\n- **Depends on:** SV16.",
+          "deps": [
+            "SV16"
+          ]
+        },
+        {
+          "id": "SV2",
+          "title": "A second window undoes the settings saved by the first",
+          "body": "- **Source:** Sol 6-7 major 2 (ST1), two real Linux instances. Lane 5.\n- **Current state:** `storage()` (`src/settings/settings.ts:98-107`) keeps one plugin-store handle per process for the life of the app; `saveSettings` (`:138-141`) writes its whole cached copy. Two windows share `settings.json`: B changing only its interpreter rewrote A's saved theme and arguments, and B quitting with no change did the same, because plugin-store 2.5.1 saves every loaded store on `RunEvent::Exit` (registered at `src-tauri/src/lib.rs:251`) even with `autoSave: false`.\n- **What to do:** a save is a read-merge-write against the file on disk that writes only the fields of the patch, under a cross-process lock (a small Rust command with a lock file in the app data folder is the simplest sound way; the developer may keep the plugin if it offers the same). No loaded store stays open after a load or a save, so the exit save cannot write a stale copy. The session file keeps one writer per close (the last window closed wins), as today.\n- **Acceptance test:** a Rust or `settings.test.ts` test with two independent handles on one file: A saves theme and arguments, B saves only the interpreter, a fresh load has all three; B loaded before A's save and then \"exits\" (the plugin's exit save, or its equivalent) leaves A's values. Fails now. The developer also runs the two-window case once in the real app under Xvfb and quotes it.\n- **Area:** frontend settings, Rust.\n- **Files:** `src/settings/settings.ts`, `src-tauri/src/lib.rs` (and a new small module if a command is added), tests.\n- **Depends on:** SV13 (same file).",
+          "deps": [
+            "SV13"
+          ]
+        },
+        {
+          "id": "TS2",
+          "title": "i18n and contract tests that pass with a missing key",
+          "body": "- **Source:** lane 19 minors (LG6, H18) and lane 5 minors; scouts minorsB LG1, minorsA test weaknesses.\n- **Current state:** `src/panels/CallTree.tsx:311,331` choose a key by ternary (`callTree.collapse` or `expand`, `callTree.interrupted` or `running`); `src/i18n/i18n.test.ts` has no match for `callTree` and the literal scan skips ternaries, so deleting those keys from both catalogs passes every test; `i18n.test.ts:158` `looksLikeKey` needs a dot, so a top-level key (`appName`, `TopBar.tsx:67`) is not seen; plural keys with one form pass; `src/trace/tables.contract.test.ts:209` matches `` `name[`(] `` on any row, so a command mentioned in another row passes; `src/timeline/draw.test.ts` (S13) test 1 passes with a clamp-only `draw.ts`; the `formatCount` counter has no assertion in `Timeline.test.tsx`.\n- **What to do:** a family test for the ternary keys (scan the literals inside `t(...)`, ternary branches included); match the first cell of the row; require both plural forms; assert `cursor[0] - red.x >= 2` in `draw.test.ts`; one assertion on the counter text.\n- **Acceptance test (mutations, each green now and red after):** delete `callTree.expand` from both catalogs; delete the row of `get_exceptions_at` but keep its mention in another row; remove the `other` form of a plural; make `draw.ts` clamp only.\n- **Area:** frontend tests.\n- **Files:** `src/i18n/i18n.test.ts`, `src/trace/tables.contract.test.ts`, `src/timeline/draw.test.ts`, `src/timeline/Timeline.test.tsx`.\n- **Depends on:** none.",
+          "deps": []
+        }
+      ]
+    },
+    "lane6": {
+      "name": "Step 8 lane 6 Rust env and run",
+      "branch": "step8-lane6",
+      "stage": 1,
+      "gate": "G_UI_RUST",
+      "points": [
+        {
+          "id": "EC6",
+          "title": "First-Run errors that are still plain English",
+          "body": "- **Source:** lane 18 candidate; PRD criterion 8 lists \"preparazione dell'ambiente alla prima esecuzione non riuscita\"; scouts step8 EC6 and minorsB EN1.\n- **Current state:** `src-tauri/src/pyenv.rs:244-254` calls the probe of the bundled Python with step `None`, so `run_checked` (`:136-147`) returns `cannot probe the bundled Python: ...` as plain text; `:256` `\"the bundled Python printed no version\"`; `:331` and `:372` `cannot create <data>`. `env_failed` (`:119-127`) exists only for `copy`, `venv`, `ensurepip` and `lock`. A student on a Mac before the Gatekeeper approval, or with a read-only data folder, gets raw English in an Italian UI.\n- **What to do:** add the steps `probe` and `data` to `env_failed`, map the three sites, add the two step names to `en.json` and `it.json` (`codes.env_failed`, `en.json:222`).\n- **Acceptance test:** `src-tauri/tests/pyenv.rs`: `ensure_until` with a non-existent bundled python and with a `data` path under a file give JSON with `code: env_failed` and `params.step` `probe` and `data`; `src/errors.test.ts` translates both. Fails now (plain strings).\n- **Area:** Rust env, i18n.\n- **Files:** `src-tauri/src/pyenv.rs`, `src-tauri/tests/pyenv.rs`, `src/i18n/en.json`, `it.json`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "PT1",
+          "title": "`pip-tmp/<pid>` is never swept at start, and `PIP_PYTHON` redirects an install",
+          "body": "- **Source:** lane 7 minor (T18) and candidate; scouts step8 PT1, minorsA PIP1.\n- **Current state:** `src-tauri/src/lib.rs:288` calls `runner::cleanup_stale(&runs_dir)` only; `pip_tmp_dir` is `runner.rs:872-875`, so a crash or a locked file on Windows leaves it for ever, and the \"left for the next start\" warning of `delete_with_retry` is false for it. `DESTINATION_VARS` (`src-tauri/src/packages.rs:191`) has four entries and lacks `PIP_PYTHON`: an inherited one sends an install to another interpreter while pip reports success (pip >= 22.3).\n- **What to do:** also call `cleanup_stale(&data_dir.join(\"pip-tmp\"))` at start; add `PIP_PYTHON` to `DESTINATION_VARS`; `pip_list` also drops `PIP_USER` and `PIP_PATH`.\n- **Acceptance test:** `src-tauri/tests/runner.rs`: a dead-pid folder under `<data>/pip-tmp` is gone after setup; `src-tauri/tests/packages.rs`: an install with `PIP_PYTHON=/other/python` in the environment still lands in the app venv, and `pip_list` with `PIP_USER=1` still lists the packages. All fail now.\n- **Area:** Rust pip.\n- **Files:** `src-tauri/src/lib.rs`, `src-tauri/src/packages.rs`, `src-tauri/tests/runner.rs`, `src-tauri/tests/packages.rs`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "PJ1",
+          "title": "Opening a large folder walks every hidden tool folder, and `dist-packages` is listed",
+          "body": "- **Source:** step 4 lane 1 (R6) and CI side run minor 4; scouts older PJ1, minorsB TR1; Q29 for the TDD sentence.\n- **Current state:** `src-tauri/src/project.rs:13-21` `SKIPPED` has `.venv`, `venv`, `env`, `site-packages`, `__pycache__`, `.git`, `node_modules` only; `MAX_FILES = 5000` (`:10`) limits the returned `.py` files, not the walk. `.cache`, `.local`, `.tox`, `.mypy_cache` and `.idea` are walked in full, and a dot-folder sorts first, so the 5,000 files that survive the cap can all come from them and cut the student's own. The tracer excludes `dist-packages` (`tracer.py:91`) but the list does not.\n- **What to do:** skip every folder whose name starts with `.` (this covers `.cache`, `.local`, `.tox`, `.mypy_cache`, `.idea`) and `dist-packages`; write the same list in `docs/ipc.md:58` and `src/trace/types.ts:523`.\n- **Acceptance test:** `src-tauri/tests/project.rs`: a tree with `.cache/a.py`, `.tox/b.py`, `lib/dist-packages/d.py` and `src/c.py` lists only `src/c.py`; a tree with more hidden `.py` files than the cap keeps the visible ones. Fails now.\n- **Area:** Rust project.\n- **Files:** `src-tauri/src/project.rs`, `src-tauri/tests/project.rs`, `docs/ipc.md`, `src/trace/types.ts`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "SV12",
+          "title": "Running the app venv through `env/bin/python3` skips the venv lock",
+          "body": "- **Source:** Sol 6-7 minor 2 (T2), two real Runners sharing the data folder. Lane 6.\n- **Current state:** the shared lock is chosen by executable path (`src-tauri/src/runner.rs:914-919,942-946`). Discovery (`src-tauri/src/interpreters.rs:278-289`) can list the app venv a second time as `env/bin/python3` when its `bin` is on PATH; a run with that entry does not take the lock, so pip in a second window installed a wheel while the program ran in the same venv.\n- **What to do:** for a non-default interpreter, compare its probed `sys.prefix` with the app venv and take the same lock when they match (the default keeps its fast path); drop the app venv from discovery by prefix, without rewriting any path.\n- **Acceptance test:** `src-tauri/tests/runner.rs` / `packages.rs`: with `env/bin/python3` running, `pip_install` refuses, and in the other order the run waits or refuses as for `env/bin/python`; a separate user venv still runs during pip; discovery with the venv `bin` on PATH lists it once. Fails now.\n- **Area:** Rust runner, interpreters.\n- **Files:** `src-tauri/src/runner.rs`, `src-tauri/src/interpreters.rs`, tests.\n- **Depends on:** PJ1 (lane order only).",
+          "deps": [
+            "PJ1"
+          ]
+        },
+        {
+          "id": "TS3",
+          "title": "Rust tests that pass without their fix or break each other",
+          "body": "- **Source:** lane 7 minors (T8, T9) and lane 19 candidate; scouts minorsA, minorsB PK1.\n- **Current state:** `repairing_an_environment_without_pip_ignores_the_launch_folder` (`src-tauri/tests/pyenv.rs`) builds the venv with the bundled Python, so `ensure` runs `-m venv --upgrade`, which installs pip itself; `ensurepip` is never reached and only the marker assertion fails on the old code. `LaunchFolder` (`tests/common/mod.rs`) changes the working directory and `an_install_cannot_be_redirected_outside_the_environment` (`tests/packages.rs`) sets `PIP_TARGET`, `PIP_PREFIX`, `PIP_ROOT`, `PIP_USER` and `PIP_CONFIG_FILE` for the whole process while other tests run in parallel (a false failure, never a false pass). Only `PIP_TARGET` and `PIP_CONFIG_FILE` were run against the old code. `tests/packages.rs:386-395` clears inherited `PIP_*` only in `hang_pip`, so three tests fail with `PIP_QUIET=1` or `PIP_FIND_LINKS` in the environment.\n- **What to do:** rebuild the T8 setup: run `ensure` once, delete the `pip*` folders from purelib and `env/.stepscope-ready`, run `ensure` again inside `LaunchFolder`; a shared mutex (or a test binary of its own) for the tests that change the cwd or the process environment; clear inherited `PIP_*` in the shared setup (`tests/common`); run the five redirect cases against the old code once and say so.\n- **Acceptance test:** the T8 test fails on the old `pyenv.rs` with `No module named pip`; `PIP_QUIET=1 PIP_FIND_LINKS=/nonexistent cargo test --test packages` passes (it fails now).\n- **Area:** Rust tests.\n- **Files:** `src-tauri/tests/pyenv.rs`, `src-tauri/tests/packages.rs`, `src-tauri/tests/common/mod.rs`.\n- **Depends on:** PT1.",
+          "deps": [
+            "PT1"
+          ]
+        },
+        {
+          "id": "UX1",
+          "title": "Updater tests that hang or pass when they should fail",
+          "body": "- **Source:** fix lane B and updater side run minors; scout minorsB UT1 (Rust half). Renamed from UT1, which is a steps 6-7 id; it moved after TS3 so that lane 12 writes its updater tests with the time limits in place.\n- **Current state:** `src-tauri/tests/updater.rs:62-75` `updater()` sets no timeout and `silent_server` (`:224`) accepts and never replies, so the two refusal tests hang instead of failing without the fix; `serve_package` (`:141`) calls `accept()` twice and can hang; `an_unreachable_server_is_an_error` binds port 0, drops the listener and expects a failure (another process can take the port); `the_before_exit_hook_...` (`:317-327`) asserts `run_ended` only after `hook()` returns, so a hook that cleans up first still passes; a doc line is misplaced above `enum Busy` (`runner.rs:535-536`).\n- **What to do:** `.timeout(5 s)` on the `updater()` builder; assert `run_ended` inside the cleanup closure; a refused port that stays held for the test; fix the doc line.\n- **Acceptance test (mutations):** remove the fix behind a refusal test: it fails within 5 s instead of hanging; swap the hook order (cleanup before `shutdown`): the hook test goes red (green now).\n- **Area:** Rust tests.\n- **Files:** `src-tauri/tests/updater.rs`, `src-tauri/src/runner.rs`.\n- **Depends on:** TS3 (lane order).",
+          "deps": [
+            "TS3"
+          ]
+        }
+      ]
+    },
+    "lane7": {
+      "name": "Step 8 lane 7 tracer",
+      "branch": "step8-lane7",
+      "stage": 1,
+      "gate": "G_RUST_PY_FULL",
+      "points": [
+        {
+          "id": "TR1",
+          "title": "A valid generator program crashes the tracer on Python 3.11",
+          "body": "- **Source:** Phase B / step 5 lane 6 candidate (edge cases); reproduced by the scout \"older\" and again by me on 8/12 (`~/.local/bin/python3.11`); the scout \"step8\" could not reproduce it (another patch version or program).\n- **Current state:** this program ends with status `error` after 24 steps, `IndexError: list index out of range` at `tracer/stepscope_tracer/tracer.py:532` (`if self.stack[-1].frame is not frame:` in `local_trace`); 3.9, 3.10, 3.12, 3.13 and 3.14 run it (`ok`, 26-28 steps):\n  ```python\n  def inner():\n      try:\n          x = yield 1\n          yield x\n      except KeyError:\n          return 9\n  def outer():\n      r = yield from inner()\n      yield r\n  g = outer(); next(g); g.send(4)\n  print(g.throw(KeyError))\n  ```\n- **What to do:** in `local_trace`, an empty stack or a frame that is not the top means \"not one of ours\": return quietly, as the other frame-mismatch paths do.\n- **Acceptance test:** `tracer/tests/test_exceptions.py`: the program above gives `done.status == \"ok\"` and `9` in the output. Red on 3.11 (CI2 runs it), green on the other versions. The developer runs it on 3.11 and quotes the red run.\n- **Area:** tracer.\n- **Files:** `tracer/stepscope_tracer/tracer.py`, `tracer/tests/test_exceptions.py`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "SV9",
+          "title": "On Python 3.14 an `atexit` callback adds steps after the uncaught exception",
+          "body": "- **Source:** Sol 6-7 major 9 (regression of CIb2), real uv CPython 3.14 and the real Rust backend. Lane 7.\n- **Current state:** after an uncaught exception from a deep recursion, the `sys.monitoring` callback that CIb2 re-arms (`tracer/stepscope_tracer/tracer.py:579-601`) is still registered when `tracer/run.py:103-114` runs the traceback and interpreter cleanup, so an `atexit` callback adds steps after the final uncaught step (769 steps, the uncaught event at 765). The Rust backend then reports no uncaught timeline bucket and `Problems.uncaught = null`. Before CIb2 (`3b1b100`) the trace ended at 765.\n- **What to do:** one teardown path for normal return, `SystemExit` and an exception that disables and unregisters the monitoring callback (and `settrace`) as soon as `exec` returns, before the traceback and the cleanup; `atexit` output stays captured.\n- **Acceptance test:** `tracer/tests/test_exceptions.py` (3.14 only): a depth-150 recursion raising `ValueError` with an `atexit` print: the last event is the uncaught exception (`4`) and the print is in the output; a Rust test (`src-tauri/tests/trace.rs`) on that trace has an uncaught timeline bucket and a non-null final Problems group. The CIb2 small-stack recovery test stays green. Fails now on 3.14.\n- **Area:** tracer, Rust trace tests.\n- **Files:** `tracer/stepscope_tracer/tracer.py`, `tracer/run.py`, `tracer/tests/test_exceptions.py`, `src-tauri/tests/trace.rs`.\n- **Depends on:** TR1 (same file).",
+          "deps": [
+            "TR1"
+          ]
+        },
+        {
+          "id": "SI1",
+          "title": "A `for` over a class iterator leaves caught `StopIteration` rows",
+          "body": "- **Source:** lane 20 candidate; scout minorsB; measured again on 8/12; Q27.\n- **Current state:** a class with `__iter__` returning `self` and a `__next__` that raises `StopIteration`, used in two `for` loops (3 and 2 items), gives four rows (`StopIteration`, caught) on 3.11 and 3.13. Generators and `ends_iteration` (`tracer.py:105`) are handled; this case is not, and `docs/known-issues.md` has no entry.\n- **What to do:** Q27: do not record the `StopIteration` that a `for` loop (or `async for` with `StopAsyncIteration`) receives from a class iterator; one raised and caught by the student's own `try` stays. If it cannot be done soundly in two rounds: park the point and write the known-issues entry.\n- **Acceptance test:** `tracer/tests/test_exceptions.py`: the program above has no exception rows; a program with `try: next(it) except StopIteration:` has one, caught. Fails now (4 rows). Run on 3.9, 3.11, 3.13 and 3.14.\n- **Area:** tracer.\n- **Files:** `tracer/stepscope_tracer/tracer.py`, `tracer/tests/test_exceptions.py`, `docs/known-issues.md` (only if parked).\n- **Depends on:** TR1.",
+          "deps": [
+            "TR1"
+          ]
+        },
+        {
+          "id": "SV17",
+          "title": "After `clear()` on an `OrderedDict`, an object past the preview stays alive",
+          "body": "- **Source:** Sol 6-7 minor 7 (H4), real CPython 3.13. Merges the H4 part of TS1 (the `freed_at` assertion is too loose). Lane 7.\n- **Current state:** shrink detection (`tracer/stepscope_tracer/encoder.py:263-286,298-318`) depends on the fingerprint, which is not collected for list and dict subclasses: a `TemporaryDirectory` after the first 150 entries of an `OrderedDict` still existed after `clear()` under the tracer (plain dict, list and deque are freed). The H4 test (`tracer/tests/test_encoder.py`) only checks the free happens before the run ends.\n- **What to do:** keep the previous shown length of supported mutable containers apart from the fingerprint cache, read with the built-in length (`dict.__len__`, `list.__len__`), not a subclass hook; budget and cooldown unchanged.\n- **Acceptance test:** `test_encoder.py`: with an `OrderedDict` and a `list` subclass, the object is freed at the first observation after `clear()` (`freed_at <= clear_step + 2`). Fails now (the `OrderedDict` case; tighten the assertion first and show the plain dict case still green).\n- **Area:** tracer.\n- **Files:** `tracer/stepscope_tracer/encoder.py`, `tracer/tests/test_encoder.py`.\n- **Depends on:** SV9 (lane order).",
+          "deps": [
+            "SV9"
+          ]
+        },
+        {
+          "id": "TS1",
+          "title": "Tracer tests that are too loose",
+          "body": "- **Source:** lanes 2 and 6 minors; scout minorsA test weaknesses.\n- **Current state:** (the loose H4 `freed_at` assertion moved to SV17) the H1 test (`tracer/tests/test_stdio.py`) compares the concatenation of rows, not each step's own text; `test_recursion.py:90` loops only `range(1, 30)`, so the branch `mark = limit - 50 if limit > 200` (`tracer.py:412`) has no test.\n- **What to do:** compare each step's own text; add limits 250 and 1000.\n- **Acceptance test (mutations):** move text between steps of one output: the H1 test goes red; set the mark to `limit - 40`: the recursion test goes red on a leg where the limit applies. All green now.\n- **Area:** tracer tests.\n- **Files:** `tracer/tests/test_stdio.py`, `tracer/tests/test_recursion.py`.\n- **Depends on:** SV17 (lane order).",
+          "deps": [
+            "SV17"
+          ]
+        }
+      ]
+    },
+    "lane8": {
+      "name": "Step 8 lane 8 CI and release",
+      "branch": "step8-lane8",
+      "stage": 1,
+      "gate": "G_FE_RUST",
+      "points": [
+        {
+          "id": "NO1",
+          "title": "No third-party notices ship with the app",
+          "body": "- **Source:** PRD 9; scout gaps REL1; Q25.\n- **Current state:** `LICENSE` is the project's MIT text only; no `THIRD-PARTY*`, `NOTICE*` or `licenses/` file is tracked (`ls` of the root, 8/12). `tauri.conf.json:25-29` bundles `resources/python` and `resources/tracer` only. `src/main.tsx:3-6` bundles Inter and JetBrains Mono from `@fontsource` (SIL OFL 1.1, which requires the licence text to travel with the fonts); `scripts/fetch-python.mjs:25` bundles python-build-standalone `install_only_stripped` (CPython under the PSF licence plus OpenSSL, SQLite, zlib and others).\n- **What to do:** `THIRD-PARTY-NOTICES.md` as in Q25 (the table is generated by a script from `cargo metadata` and `package-lock.json`, runtime packages only); ship it through `bundle.resources` or `scripts/prepare-resources.mjs`; a README line; `scripts/check-bundle.mjs` fails an installer without it. The developer lists any package whose licence is not permissive (MPL, LGPL, GPL) and CONFLICTs on it.\n- **Acceptance test:** `scripts/check-bundle.test.ts`: a fake installer without the notices file fails; `scripts/config.test.ts`: the file exists and names \"OFL\", \"PSF\", \"Inter\" and \"JetBrains Mono\". Both fail now. The dry run shows the line in each installer log.\n- **Area:** release.\n- **Files:** `THIRD-PARTY-NOTICES.md`, new `scripts/notices.mjs`, `src-tauri/tauri.conf.json`, `scripts/prepare-resources.mjs`, `scripts/check-bundle.mjs`, tests, `README.md` (one line).\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "RL8",
+          "title": "The release smoke does not prove \"no Python installed\", and it reuses the deb's Python copy",
+          "body": "- **Source:** lane 22 minors; PRD criterion 9; scouts step8 RL8/RL9, minorsB RL1/RL2.\n- **Current state:** `.github/workflows/release.yml:131-133` says \"The runners have a system Python, so 'no Python installed' is a manual check\". `smoke()` (`:146-152`) removes only `$data/env`, so `$data/runtime/<version>/python` from the deb run stays and `pyenv::copy_runtime` skips the copy for the AppImage run: a broken stdlib in the AppImage would still pass. `:208` `taskkill //F //IM stepscope.exe || true` logged `Invalid argument/option - '//F'` in the dry run, hidden by `|| true`.\n- **What to do:** run the Linux smoke in a bare `ubuntu:24.04` container (no `python3`; install xvfb and the deb with apt) and add `command -v python3 && exit 1`; on Windows and macOS assert that `where python` / `command -v python3` fail, or start with a PATH without Python; `rm -rf \"$data/env\" \"$data/runtime\"` in `smoke()`; `taskkill /F /IM stepscope.exe` without `|| true`.\n- **Acceptance test:** `scripts/config.test.ts`: the workflow contains the assertion, removes `runtime`, and has no `taskkill //`. Fails now. The dry run shows the assertion line in each log.\n- **Area:** release workflow.\n- **Files:** `.github/workflows/release.yml`, `scripts/config.test.ts`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "RL9",
+          "title": "Workflows have no timeouts, and the signing workflow pins actions by tag",
+          "body": "- **Source:** lane 21 minors; scout minorsB RL3; Q28.\n- **Current state:** `ci.yml` has no `timeout-minutes` at all (`grep` found none in the three workflows); `release.yml:83` (`dtolnay/rust-toolchain@stable`) and `:102` (`tauri-apps/tauri-action@action-v1.0.0`) are pinned by tag in the file that holds `TAURI_SIGNING_PRIVATE_KEY` (`:104-105`); `native.yml:31` too; the tauri-driver cache key of the `e2e` job is a fixed `-v1` (`ci.yml:117`).\n- **What to do:** `timeout-minutes` on every job; Q28: SHA pins with the tag in a comment in `release.yml`; the version of `tauri-driver` in the cache key.\n- **Acceptance test:** `scripts/config.test.ts`: every job of the three files has `timeout-minutes`; every `uses:` of `release.yml` ends in 40 hex characters. Fail now. `ci.yml` stays green on the run branch.\n- **Area:** CI.\n- **Files:** `.github/workflows/*.yml`, `scripts/config.test.ts`.\n- **Depends on:** RL8.",
+          "deps": [
+            "RL8"
+          ]
+        },
+        {
+          "id": "RL10",
+          "title": "A failed dry-run build leaves its draft release behind",
+          "body": "- **Source:** fix lane B minor; scout minorsB RL4.\n- **Current state:** the delete step (`release.yml:276-281`) sits behind `needs.build.result == 'success'`, so a failed leg skips it.\n- **What to do:** a separate cleanup job with `if: always() && github.ref_type != 'tag'` that deletes the `dry-run-` draft.\n- **Acceptance test:** `scripts/config.test.ts`: a job with `if: always()` deletes the draft and does not run for a tag. Fails now. The dry run shows the cleanup line.\n- **Area:** release workflow.\n- **Files:** `.github/workflows/release.yml`, `scripts/config.test.ts`.\n- **Depends on:** RL9.",
+          "deps": [
+            "RL9"
+          ]
+        },
+        {
+          "id": "RL11",
+          "title": "Release scripts accept bad arguments and then pass",
+          "body": "- **Source:** lane 10 minors (BS3, BS4, BS5) and lane 21 minor; scouts minorsA RL1, minorsB RL5. Fails open, so a typo in the workflow turns a check off.\n- **Current state:** `scripts/check-bundle.mjs:241` `expect = (take(\"--expect\") ?? \"\").split(\",\").filter(Boolean)` turns a missing or empty `--expect` into `[]` and unknown flags are ignored; `:242` `--glibc-max` is passed unchecked and `checkGlibc` (`scripts/check-glibc.mjs:51-52`) does `max.split(\".\").map(Number)`, so `2,35` gives NaN and the check passes; `glibcVersions` (`:41`) runs `/GLIBC_(\\d+)\\.(\\d+)/g` over the whole objdump output, including the header with the file path; `:159-164` a failed `hdiutil detach` is only logged and the `rmSync` of the still-mounted volume can throw and hide the verdict.\n- **What to do:** reject an empty `--expect`, an unknown kind and any other `--` flag; assert `/^\\d+\\.\\d+$/` in `checkGlibc`; match `\\(GLIBC_(\\d+)\\.(\\d+)`; wrap the `rmSync` in its own `try` with a warning and skip it when the detach failed.\n- **Acceptance test:** `scripts/check-bundle.test.ts`, `check-glibc.test.ts`: `--expect` (empty) and `--glibc-max 2,35` exit 1; a binary under a folder named `GLIBC_9.99` is not reported as that version; a stub `hdiutil` whose detach fails keeps the real verdict. All fail now.\n- **Area:** release scripts.\n- **Files:** `scripts/check-bundle.mjs`, `scripts/check-glibc.mjs`, their tests.\n- **Depends on:** NO1.",
+          "deps": [
+            "NO1"
+          ]
+        },
+        {
+          "id": "SV18",
+          "title": "The updater test tags cannot pass the release notes step",
+          "body": "- **Source:** Sol 6-7 minor 8 (UT1 of steps 6-7). Lane 8. Needed before A6.\n- **Current state:** `scripts/prepare-update-test.mjs:26-44` sets the version, endpoint and key, but `CHANGELOG.md` keeps only `## 1.0.0`, so the tag workflow's notes step (`.github/workflows/release.yml:86-95`, `release-notes.mjs`) exits 1 for `v0.0.1` and `v0.0.2`; the dry run skips that step.\n- **What to do:** the script adds a short non-empty `## <version>` section for the scratch version, leaving `## 1.0.0` as it is.\n- **Acceptance test:** `scripts/prepare-update-test.test.ts`: after preparing a scratch copy for 0.0.1 and then 0.0.2, both `check-version.mjs v<version>` and `release-notes.mjs v<version>` exit 0, and the 1.0.0 section is unchanged. Fails now.\n- **Area:** release scripts.\n- **Files:** `scripts/prepare-update-test.mjs`, its test.\n- **Depends on:** RL11 (lane order).",
+          "deps": [
+            "RL11"
+          ]
+        }
+      ]
+    },
+    "lane9": {
+      "name": "Step 8 lane 9 E2E and performance",
+      "branch": "step8-lane9",
+      "stage": 1,
+      "gate": "G_E2E",
+      "points": [
+        {
+          "id": "PF1",
+          "title": "N1 and criterion 1 are not measured through the real commands",
+          "body": "- **Source:** TDD 8 \"Prestazioni\"; PRD N1 and criterion 1; scouts step8 PF1, gaps PERF1; known-issues \"No benchmark in the repo\".\n- **Current state:** `scripts/bench/run_bench.py` times only the tracer (N5). The largest Rust trace test is the 200,000-child one (`src-tauri/tests/trace.rs:871-891`, bound 2 s, `get_calls` only). The 3M-step timings in known-issues come from a test that was not kept. Nothing traces 500k or 1M steps and times `get_steps`, `find_step` and `get_timeline`.\n- **What to do:** an `#[ignore]` Rust test (`src-tauri/tests/perf.rs`) that traces `scripts/bench/fib.py` (971,144 steps, about 50-60 s here) with the bundled tracer, then times `get_steps` at 200 random windows plus step 0 and the last step, `find_step` (breakpoint and step over) and the first `get_timeline`; each maximum under 100 ms times `STEPSCOPE_N2_SCALE`; it prints the numbers. Run with `cargo test --test perf -- --ignored --nocapture`. The orchestrator runs it once after the merge and A3 runs it on the reference PC.\n- **Acceptance test:** the test; it must go red on a mutant that multiplies the keyframe interval by 100, or a `get_steps` that scans from step 0 (the developer runs both mutants and quotes the numbers).\n- **Area:** Rust performance.\n- **Files:** `src-tauri/tests/perf.rs`, `scripts/bench/` (a README line).\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "PF2",
+          "title": "N2 is measured in Chromium only",
+          "body": "- **Source:** known-issues \"N2 is measured in Chromium only\"; scout step8 PF2.\n- **Current state:** N2 is measured only by `scripts/browser-check.mjs` (headless Chromium); `tauri-driver` runs on Linux CI (`ci.yml:93-122`).\n- **What to do:** `e2e/n2.spec.mjs`: a program that builds the 621-object heap of TDD 6.2 and retargets a variable in a loop; ArrowRight dispatched in the page as browser-check does; p95 over 100 cached steps; budget `16 * STEPSCOPE_N2_SCALE` (CI scale 3, `ci.yml:88-91`); the numbers are printed.\n- **Acceptance test:** the spec; a mutant that makes `measure(false)` always run (`Viz.tsx:404`) must push it over the budget. Fails before (no spec).\n- **Area:** E2E.\n- **Files:** `e2e/n2.spec.mjs`, `docs/manual-checks.md`, `scripts/manual-checks.test.ts`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "PF3",
+          "title": "N3 (start under 2 s) and N4 (idle RAM under 250 MB) are not measured anywhere",
+          "body": "- **Source:** PRD N3, N4; scouts step8 PF3, gaps PERF2; Q26.\n- **Current state:** no test or script (`grep` for rss, startup, idle in `scripts/` and `e2e/` finds nothing). First-run environment preparation (about 110 MB copy and the venv) is excluded from any timing.\n- **What to do:** `e2e/startup.spec.mjs` (Linux): time from launching the binary to the first heading on a warm second start; once idle, the sum of PSS (or RSS) of the app process and its WebKit children from `/proc`; print both numbers; assert the loose budgets of Q26 with the CI scale. A number over the PRD figure is reported in the point's result, not hidden.\n- **Acceptance test:** the spec; red when the budget is set to 0 (shown once); the printed numbers are quoted.\n- **Area:** E2E.\n- **Files:** `e2e/startup.spec.mjs`, `docs/manual-checks.md`, `scripts/manual-checks.test.ts`.\n- **Depends on:** none.",
+          "deps": []
+        },
+        {
+          "id": "E2E1",
+          "title": "Criteria 6 and 7 in the real window, and a CSP violation listener",
+          "body": "- **Source:** TDD 8; known-issues:28 (\"the webview reports no CSP violation\"); scout step8 E2E1.\n- **Current state:** the specs are `main-flow, save-file, stop-loop, export, numpy-venv, topbar, banner, input, problems-layout, prompt-keyboard, packages, isolation-a, isolation-b`. None covers an uncaught `IndexError` marked on the timeline, underlined and shown with its traceback (criterion 6), or two variables on one list and `b = a.copy()` (criterion 7) in the window; no spec records `securitypolicyviolation` (CSP at `tauri.conf.json:23`).\n- **What to do:** `e2e/criteria.spec.mjs`: criterion 7 (two arrows to one card, then two cards), criterion 6 (timeline marker, editor decoration, traceback in Problems); a listener installed at start that collects `securitypolicyviolation` events and the spec asserts none.\n- **Acceptance test:** the spec; a mutant that removes the underline decoration, or one that breaks the CSP (for example `worker-src 'self'` without `blob:`), turns it red (both mutants run once and quoted).\n- **Area:** E2E.\n- **Files:** `e2e/criteria.spec.mjs`, `docs/manual-checks.md`, `scripts/manual-checks.test.ts`.\n- **Depends on:** PF3.",
+          "deps": [
+            "PF3"
+          ]
+        },
+        {
+          "id": "E2E2",
+          "title": "Criterion 4 (two modules that import each other) in the window",
+          "body": "- **Source:** scout step8 E2E2; covered today by `src-tauri/tests/runner.rs:927-930` and `src/App.test.tsx:1289`, not through the window (a folder cannot be opened without a native dialog).\n- **What to do:** `e2e/project.spec.mjs`: the spec writes a `session.json` (`{project:{root,entry},tabs:[]}`, `src/session.ts:8-41`) into the scratch config folder in `before`, calls `browser.reloadSession()`, runs, and checks frames in both files.\n- **Acceptance test:** the spec; fails before (no spec); red when one of the two files does not import the other.\n- **Area:** E2E.\n- **Files:** `e2e/project.spec.mjs`, `docs/manual-checks.md`, `scripts/manual-checks.test.ts`.\n- **Depends on:** E2E1.",
+          "deps": [
+            "E2E1"
+          ]
+        }
+      ]
+    },
+    "lane11": {
+      "name": "Step 8 lane 11 session restore",
+      "branch": "step8-lane11",
+      "stage": 1,
+      "gate": "G_UI",
+      "points": [
+        {
+          "id": "SF1",
+          "title": "The session is lost when the window closes within 300 ms of a change",
+          "body": "- **Source:** lane 4 candidate (SR1); scout minorsA SR1; the code has a NOTE for it (`src/session.ts:72`).\n- **Current state:** the write of the session is debounced by 300 ms and the close handler (`controller.ts:420-428`) does not flush it.\n- **What to do:** flush the pending write on close request.\n- **Acceptance test:** `session.test.ts` / `controller.test.tsx`: change the tabs, fire the close handler at once, the store holds the new set. Fails now.\n- **Area:** frontend session.\n- **Files:** `src/session.ts`, `src/controller.ts`, tests.\n- **Depends on:** none. Lane 11 (first point), beside lane 2: it touches the close handler of `controller.ts`, not the functions of lane 2.",
+          "deps": []
+        },
+        {
+          "id": "SV4",
+          "title": "Run during session restore runs the wrong file in single-file mode",
+          "body": "- **Source:** Sol 6-7 major 4 (SR3), Playwright with the project listing held. Lane 11.\n- **Current state:** restore (`src/controller.ts:66-87`) publishes the tabs before the project listing returns; Run (`:581-599`) is live meanwhile, so it sent `start_run` for the visible `exercise.py` with `single_file: true` instead of the pinned `main.py`. `src/App.tsx:75-82` starts the restore without a gate.\n- **What to do:** publish tabs, active tab, project and pin in one state update at the end of the restore, and refuse Run in the controller (button and Ctrl/Cmd+Enter) until restore has finished or failed.\n- **Acceptance test:** `controller.test.tsx` / `App.test.tsx`: with `list_project_files` held, neither the button nor Ctrl+Enter sends `start_run`; after release, Run starts `main.py` in project mode. Fails now.\n- **Area:** frontend session.\n- **Files:** `src/controller.ts`, `src/App.tsx`, tests.\n- **Depends on:** SF1.",
+          "deps": [
+            "SF1"
+          ]
+        },
+        {
+          "id": "SV8",
+          "title": "An unreadable pinned file is restored as the pin, so Run fails",
+          "body": "- **Source:** Sol 6-7 major 8 (SR3), real Linux app after a restart. Lane 11.\n- **Current state:** restore skips a tab outside `$HOME` (approved limit), but restores its pin because the Rust listing (`list_project_files`) found it (`src/controller.ts:72-83`); Run (`:600-610`) then fails on the fs scope error for the pin instead of running the readable active file.\n- **What to do:** restore the pin only after a read allowed in this launch succeeded (reuse the tab read; for a pin with no tab, check it without opening a tab); count an unreadable pin once in the existing skip notice.\n- **Acceptance test:** `controller.test.tsx`: a session whose pin is outside the scope plus a readable active file: one skip in the notice, no pin, Run starts the active file. Fails now.\n- **Area:** frontend session.\n- **Files:** `src/controller.ts`, `src/controller.test.tsx`.\n- **Depends on:** SV4.",
+          "deps": [
+            "SV4"
+          ]
+        }
+      ]
+    },
+    "lane10": {
+      "name": "Step 8 lane 10 docs",
+      "branch": "step8-lane10",
+      "stage": 2,
+      "gate": "FE only",
+      "points": [
+        {
+          "id": "SV19",
+          "title": "README for a 1.0.0 page, with the glibc minimum",
+          "body": "- **Source:** Sol 6-7 minor 9 (DOC1). Merges DC1 (scouts gaps REL3, step8 DOC4, minorsB DOC1). Lane 10.\n- **Current state:** `README.md:16-18` offers the AppImage for \"any distribution\" while the release workflow bounds it at glibc 2.35 (dry run 47981846517; TDD 7); the FUSE fallback does not change that. Also `README.md:5` \"Status: in development.\"; the `.rpm` row names Fedora and openSUSE (`:18`) but the install line gives only `dnf` (`:53`); \"the Releases page of this repository\" has no link; `CHANGELOG.md:5` `## 1.0.0` has no date and `scripts/readme.test.ts:25` requires the exact line `## 1.0.0` while `scripts/release-notes.mjs:20` accepts a dated heading.\n- **What to do:** \"glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later)\" beside the Linux downloads, apart from the FUSE note; a status line for a release; a link to `https://github.com/gabrielinthebackrow/stepscope/releases/latest`; `zypper install ./Stepscope*.rpm` (or drop openSUSE); a README line for the notices (if NO1 did not add it); the test accepts `## 1.0.0 - <date>`. The date is set at publication (A8).\n- **Acceptance test:** `scripts/readme.test.ts`: the README names the same glibc minimum as `--glibc-max` in `release.yml`; no `/in development/i`; a `releases/latest` link; every distro in the rpm row has an install line; a fixture heading `## 1.0.0 - 2026-12-01` passes. Fails now.\n- **Area:** docs.\n- **Files:** `README.md`, `scripts/readme.test.ts`.\n- **Depends on:** NO1.",
+          "deps": [
+            "NO1"
+          ]
+        },
+        {
+          "id": "SV20",
+          "title": "Stale texts in docs, comments and the IPC contract",
+          "body": "- **Source:** Sol 6-7 minor 10 (H18). Merges DC2 (lanes 17, 19, 20, 24 and fix lane A, CI side run; scouts step8 DOC4, gaps DOC1 and MAN2, minorsB DOC2 and TR2). Lane 10.\n- **Current state:** `src/trace/types.ts:529` says `install_update` does not restart the app, the opposite of Rust (`src-tauri/src/lib.rs:279-281`) and `docs/ipc.md:64`. `docs/known-issues.md:28` \"No end-to-end check of the window... Planned\" (the suite and the job exist, `ci.yml:93`); `:49` and `:53` \"belongs to the E2E suite (TDD 10 step 8)\"; `:58` and `:144` say the bundle checks have no time limit and Linux builds a pacman package (the checks are bounded; the targets are AppImage, deb, rpm); `:73` \"not part of CI (there is none yet)\" and `:97` \"No CI job is defined yet\"; \"No benchmark in the repo\" (see PF1); `:88` blames the shared `sys.stdin` buffer for what FL1 fixed (keep only the deferred `Stdin._buf` sharing); `:129` \"sleep 300 children\" (the test uses Python loops); `:152` \"no backup can be kept beside the file because the folder is read-only\" (true only for the read-only case); `docs/ipc.md:145,153` list `get_files` and `get_problems` as \"added\" though TDD 5.1 has them (`TDD.md:250,255`); `docs/manual-checks.md:51,159` use `ps aux | grep` (lists the grep itself), the `numpy-venv` step 3 lacks the Windows path `<venv>\\Scripts\\python.exe`, `:150-156` the Dock Quit step calls an immediate quit a failure while TDD 5.3 and known-issues:48 make it the expected result, `:11` says `isolation-a` and `isolation-b` in one sentence, not sections; `src-tauri/src/tree.rs:26` `Tree::kill` still says it kills orphans of an exited process (false on macOS; `known-issues.md:41` is right); `src-tauri/tests/atomic_write.rs:313` SAFETY comment; the lane 21 status section says Q17 is \"not applied\". Missing entries: on 3.12.0-3.12.9 the loop variable of a module-level or class-level comprehension never shows in the frame (`LOCALS_WRITE_BACK_BUG`, `tracer.py:81,306-309`); a 3.14 program that calls `sys.monitoring.use_tool_id(4, ...)` collides with `WATCH_TOOL = 4` (`tracer.py:88,585-587`).\n- **What to do:** fix those lines, keeping the real coverage gaps; add the two entries, and the class-iterator entry if SI1 was parked.\n- **Acceptance test:** `scripts/docs.test.ts`: the phrases \"there is none yet\", \"No CI job is defined\", \"Planned with WebdriverIO\", \"sleep 300\", \"pacman\" and `| grep ` are absent from `docs/`; `manual-checks.md` contains `Scripts\\python.exe`; known-issues mentions `LOCALS_WRITE_BACK_BUG`; `src/trace/types.ts` describes `install_update` as restarting. Fails now.\n- **Area:** docs, contract comments.\n- **Files:** `docs/known-issues.md`, `docs/ipc.md`, `docs/manual-checks.md`, `src/trace/types.ts` (comment), `src-tauri/src/tree.rs` (comment), `src-tauri/tests/atomic_write.rs` (comment), `scripts/docs.test.ts`.\n- **Depends on:** SV19.",
+          "deps": [
+            "SV19"
+          ]
+        },
+        {
+          "id": "MC3",
+          "title": "Written procedures for the acceptance criteria, performance and native checks",
+          "body": "- **Source:** scouts step8 DOC5 (i, ii, v), gaps MAN1, PERF2, LIB1; TDD 8.\n- **Current state:** `docs/manual-checks.md` has one section per spec, the macOS section and a 6-line update check (`:93-100`). It never mentions a machine without Python, Windows 11, Ubuntu 24.04 or \"criterion 9\"; there is no list for criteria 1, 4, 6, 7, 8 on a clean machine, none for N3, N4, N6; the native checks that CI cannot reach are missing (conda activation on Windows, `py -0p`, the WindowsApps alias, the macOS `/usr/bin/python3` installer prompt, the AppImage mounted twice, Gatekeeper on a quarantined download, Copy in Problems in each webview, ArrowDown on the interpreter select in WebView2 if IN1 was dropped); there is no manual check for a real library (torch or scikit-learn: a card with the type and expandable attributes; matplotlib already works).\n- **What to do:** sections \"Acceptance criteria\" (per OS; criterion 9 with the uninstall check; SmartScreen and Open Anyway; the number of Stepscope shown in Settings, VR1), \"Performance on the reference PC\" (the A3 commands: `npm ci`, `STEPSCOPE_N2_SCALE=1 npm run browser-check`, `python scripts/bench/run_bench.py`, `cargo test --test perf -- --ignored --nocapture`, the PF3 numbers, Task Manager and Activity Monitor lines for N3 and N4), \"Native checks\", \"Libraries\", and a results table (OS, version, check, pass or fail). The update check section gains two lines: on Windows, Install with a second Stepscope window open is refused with \"Close the other Stepscope windows first\" and the second window keeps its text (SV1, Q33); on Linux without FUSE, an AppImage started with `--appimage-extract-and-run` comes back as the new version after Install (SV7).\n- **Acceptance test:** `scripts/manual-checks.test.ts` requires those headings, \"criterion 1\" to \"criterion 10\" named, \"Windows 11\", \"Ubuntu 24.04\", \"without Python\", \"startup\" and \"RAM\". Fails now.\n- **Area:** docs.\n- **Files:** `docs/manual-checks.md`, `scripts/manual-checks.test.ts`.\n- **Depends on:** SV20, lane 9, VR1, PF1, PF3.",
+          "deps": [
+            "SV20",
+            "VR1",
+            "PF1",
+            "PF3"
+          ]
+        },
+        {
+          "id": "RD1",
+          "title": "`docs/release.md` for the updater test and the publication",
+          "body": "- **Source:** scouts step8 DOC5 (iii, iv); A6, A8.\n- **Current state:** only the header of `scripts/prepare-update-test.mjs:1-5` describes the updater test; nothing describes the steps of A8.\n- **What to do:** `docs/release.md`: (A6) `tauri signer generate`, the throwaway public repository, its secrets, `node scripts/prepare-update-test.mjs <checkout> 0.0.1 <owner/repo> <pubkey>`, tags `v0.0.1` then `v0.0.2`, publishing the draft, the check lines of `manual-checks.md`; (A8) `node scripts/check-version.mjs v1.0.0`, tag `v1.0.0`, a green `release.yml`, publish the draft, check `latest.json` with `scripts/check-latest-json.mjs`, set the date in `CHANGELOG.md`, delete leftover dry-run drafts and `gh-run/` and `release-dry-run/` branches.\n- **Acceptance test:** `scripts/docs.test.ts`: `docs/release.md` mentions `prepare-update-test.mjs`, `check-version.mjs`, `check-latest-json.mjs` and `latest.json`. Fails now.\n- **Area:** docs.\n- **Files:** `docs/release.md`, `scripts/docs.test.ts`.\n- **Depends on:** MC3.",
+          "deps": [
+            "MC3"
+          ]
+        },
+        {
+          "id": "DC3",
+          "title": "Two one-line corrections of the TDD (only if Q29 is approved)",
+          "body": "- **Source:** Q29; scout minorsB TR1.\n- **Current state:** `docs/TDD.md:94` names five default exclusions; the tracer has six.\n- **What to do:** add `dist-packages` to that sentence. Nothing else in the TDD or PRD changes.\n- **Acceptance test:** `scripts/docs.test.ts`: the TDD sentence contains `dist-packages`. Fails now.\n- **Area:** docs.\n- **Files:** `docs/TDD.md`, `scripts/docs.test.ts`.\n- **Depends on:** SV20.",
+          "deps": [
+            "SV20"
+          ]
+        }
+      ]
+    },
+    "lane12": {
+      "name": "Step 8 lane 12 updater flow",
+      "branch": "step8-lane12",
+      "stage": 2,
+      "gate": "G_UI_RUST",
+      "points": [
+        {
+          "id": "UG1",
+          "title": "`install_update` accepts deb and rpm installs and two calls at once",
+          "body": "- **Source:** updater side run candidates; scouts step8 UP9, minorsB RS1 (renamed from RS1, which is a steps 6-7 id). Lane 12.\n- **Current state:** `update::install_update` (`src-tauri/src/update.rs:93-125`) and the command (`lib.rs:269-282`) never call `installable()` (`update.rs:54-58`); only the dialog (`UpdateDialog.tsx:53-54`) keeps deb and rpm away from the plugin's pkexec installer. There is no in-flight flag, and `busy()` does not report an update (the `//NOTE:` at `update.rs:89-90`).\n- **What to do:** reject with a coded error when `!installable()` (a seam for the bundle type so the branch is testable); an `AtomicBool` guard that returns `install_running`; `busy()` reports an update in progress so `pip_install` and `start_run` refuse.\n- **Acceptance test:** `src-tauri/tests/updater.rs`: `install_update` on a Deb bundle type is refused; two concurrent calls: the second is rejected; with an update running `pip_install` and `start_run` refuse. All fail now.\n- **Area:** Rust updater.\n- **Files:** `src-tauri/src/update.rs`, `src-tauri/src/runner.rs`, `src-tauri/src/lib.rs`, `src-tauri/tests/updater.rs`, i18n for the new code.\n- **Depends on:** stage 1 merged (UX1 gives `tests/updater.rs` its time limits).",
+          "deps": [
+            "UX1"
+          ]
+        },
+        {
+          "id": "SV11",
+          "title": "Install downloads a newer version than the one the student confirmed",
+          "body": "- **Source:** Sol 6-7 minor 1 and section 4 (Q12), installed WebView with a feed changed between opening and confirming. Lane 12.\n- **Current state:** the dialog shows the version of the check at start, but `install_update` (`src-tauri/src/update.rs:111-117`) checks the manifest again and installs what it finds now: the dialog said 1.0.1 and the app downloaded `/1.0.2.AppImage` (only a deliberately wrong signature stopped it).\n- **What to do:** keep the candidate of the check at start and install that one; if a new manifest read is needed and its version differs, do not download: return the new offer so the dialog shows it for a new confirmation.\n- **Acceptance test:** `src-tauri/tests/updater.rs`: the feed moves from 1.0.1 to 1.0.2 after the check: the 1.0.2 package is never requested on the old confirmation and the result names 1.0.2; `UpdateDialog.test.tsx`: the dialog then shows 1.0.2 and its notes. Fails now.\n- **Area:** Rust updater, frontend update.\n- **Files:** `src-tauri/src/update.rs`, `src-tauri/tests/updater.rs`, `src/components/UpdateDialog.tsx`, its test.\n- **Depends on:** UG1.",
+          "deps": [
+            "UG1"
+          ]
+        },
+        {
+          "id": "SV5",
+          "title": "A stalled update download locks the window behind the dialog",
+          "body": "- **Source:** Sol 6-7 major 5 (UP7), a real AppImage against a server that stops after one byte. Lane 12.\n- **Current state:** `update::install_update` (`src-tauri/src/update.rs:93-119`) and the updater client set no connect or read deadline (the pinned reqwest 0.13.5 has none by default); while the promise is pending the dialog disables Later and ignores Esc (`src/components/UpdateDialog.tsx:39-54`). After 12 s the dialog still said \"Installing\", with no way out but quitting.\n- **What to do:** a connect deadline (15 s) and a download idle deadline (no byte for 30 s; no short total limit, a slow healthy download must finish), and a separate bound for the manifest request; a timeout maps to the translated `update_failed`, which re-enables Later and Install.\n- **Acceptance test:** `src-tauri/tests/updater.rs` with the deadlines injected short (a seam): a server that sends the headers and one byte and holds makes `install_update` fail with `update_failed` within the deadline and leaves the old executable unchanged; `UpdateDialog.test.tsx`: after that rejection Later and Install are enabled. Fails now (hangs; UX1 gives the test its own time limit).\n- **Area:** Rust updater, frontend update.\n- **Files:** `src-tauri/src/update.rs`, `src-tauri/tests/updater.rs`, `src/components/UpdateDialog.tsx`, its test.\n- **Depends on:** SV11.",
+          "deps": [
+            "SV11"
+          ]
+        },
+        {
+          "id": "SV6",
+          "title": "An update found after the first render is never offered (PRD criterion 10)",
+          "body": "- **Source:** Sol 6-7 major 6 (UP3/UP7), confirmed by three areas; a real AppImage with the manifest held 8 s. Merges UT2 (the once-only check is untested). Lane 12.\n- **Current state:** `loadUpdateStatus` (`src/update.ts:15-20`) asks once (the `asked` guard) and takes `null` as final, but `get_update_status` (`src-tauri/src/lib.rs:249-252`) returns the cache, which is `null` until `check_at_start` (`:301-306`, `update.rs:23-51`) finishes. The window asked at once, got `null`, the cache then held 1.0.1, and the badge never appeared. `UpdateDialog.test.tsx:33-39` uses `rerender`, which never re-runs a `[]` effect, so deleting the `asked` guard leaves every test green; `:128` `vi.unstubAllGlobals()` is the last line of a test body.\n- **What to do:** `update::Status` has Checking and Done states; `get_update_status` awaits the check of this launch when it is still running (it is bounded by SV5's manifest deadline) and returns its result (null for no update, failure or timeout; null at once in debug builds, where no check runs). One network check per launch stays. In the frontend test, call `loadUpdateStatus()` twice and assert one `check`; move the unstub to `afterEach`.\n- **Acceptance test:** `src-tauri/tests/updater.rs`: with the manifest held, `get_update_status` called before the release returns 1.0.1 after it, and the server saw one manifest request; a held failure returns null. `UpdateDialog.test.tsx`: a held status resolves to an update and the badge appears without a reload; mutation: delete the `asked` guard, the test goes red. All fail now (or are green on the mutant now).\n- **Area:** Rust updater, frontend update.\n- **Files:** `src-tauri/src/update.rs`, `src-tauri/src/lib.rs`, `src/update.ts`, `src-tauri/tests/updater.rs`, `src/components/UpdateDialog.test.tsx`.\n- **Depends on:** SV5 (the manifest deadline bounds the wait).",
+          "deps": [
+            "SV5"
+          ]
+        },
+        {
+          "id": "SV7",
+          "title": "An AppImage started with `--appimage-extract-and-run` installs the update but does not restart",
+          "body": "- **Source:** Sol 6-7 major 7 (UP5), a signed 1.0.0 to 1.0.1 update with FUSE disabled. Lane 12.\n- **Current state:** the README offers the flag for machines without FUSE (`README.md:49`). The AppImage runtime strips it before starting Stepscope, and the restart (`src-tauri/src/lib.rs:280`, `request_restart`) launches the outer AppImage with the arguments Stepscope got, so the new copy tries to mount, logs `fuse: mount failed: Invalid argument`, and nothing starts. The new file is installed.\n- **What to do:** when the app runs extracted (detect it reliably, for example from `APPDIR` and `APPIMAGE` and the runtime's extraction folder; the developer checks the type-2 runtime source), relaunch the outer AppImage in extraction mode (the runtime also reads `APPIMAGE_EXTRACT_AND_RUN=1`; verify), still after the runner shutdown of the before-exit hook.\n- **Acceptance test:** a Rust unit test of the relaunch command: in extraction mode it carries the extraction switch, otherwise not; it is built only after the hook ran. Fails now. The orchestrator repeats Sol's packaged check once after the merge (two locally built AppImages 1.0.0 and 1.0.1, a local HTTPS feed, FUSE disabled with `unshare`; 1.0.1 comes up), and A6 includes the no-FUSE line.\n- **Area:** Rust updater.\n- **Files:** `src-tauri/src/update.rs`, `src-tauri/src/lib.rs`, tests.\n- **Depends on:** SV6.",
+          "deps": [
+            "SV6"
+          ]
+        },
+        {
+          "id": "SV1",
+          "title": "An update started from one window force-closes another Stepscope window on Windows",
+          "body": "- **Source:** Sol 6-7 major 1 (UP8/Q13), code review of the pinned Tauri NSIS template; Q33. Lane 12.\n- **Current state:** Q13's guard (`src/components/UpdateDialog.tsx:16,54`) and the before-exit hook (`src-tauri/src/lib.rs:269-279`) cover only the window that starts the update. The updater runs the NSIS installer in passive mode (`/P /UPDATE`); its `CheckIfAppIsRunning` (`nsis/includes/process.nsh:48-55` in the pinned Tauri bundler) skips the prompt in passive mode and calls `RmShutdown(RmForceShutdown)` on every process that uses the installed `stepscope.exe`. A second window with unsaved text is killed. The Windows dry run never has a second instance.\n- **What to do:** Q33: on Windows, before the download, `install_update` lists the other processes whose executable is the running one (excluding its own pid); if there is one, it refuses with a coded error (`update_other_instances`, translated: \"Close the other Stepscope windows first\"). The dialog shows it like `update_failed` and Later and Install stay usable. Linux and macOS are unchanged (the other process keeps its old copy).\n- **Acceptance test:** `src-tauri/tests/updater.rs`: with an injected process list holding another pid with the same executable, `install_update` returns `update_other_instances` and never downloads (the test server records no request); with only its own pid it proceeds. On `windows-2025` through `native.yml` (`gh-run/step8-lane12`): a test that copies a helper executable, starts it twice and sees the detection report the other pid. `src/errors.test.ts` translates the code. All fail now. A6 on Windows repeats it by hand with two windows (`docs/manual-checks.md`, MC3).\n- **Area:** Rust updater, i18n.\n- **Files:** `src-tauri/src/update.rs`, `src-tauri/src/lib.rs`, `src-tauri/tests/updater.rs`, `src/i18n/en.json`, `it.json`, `src/errors.test.ts`.\n- **Depends on:** SV7 (same command).",
+          "deps": [
+            "SV7"
+          ]
+        }
+      ]
+    }
+  },
+  "mergeOrder": [
+    "lane8",
+    "lane7",
+    "lane6",
+    "lane4",
+    "lane5",
+    "lane2",
+    "lane11",
+    "lane3",
+    "lane1",
+    "lane9",
+    "lane12",
+    "lane10"
+  ]
+}
