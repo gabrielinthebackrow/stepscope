@@ -4561,3 +4561,16 @@ Minor findings:
 
 Candidates (outside the list):
 - `n2.spec.mjs` fails on a very busy host (load about 66-85, scale 3: median p95 303 ms; load about 74: 157 ms, which also fails at scale 6). The N2-NOISE rule names only the browser-check lines: a line `N2 in the app: ... p95 ... is not under ...` from `n2.spec.mjs` should be treated the same way. Do not change the budget.
+
+## Step 8 lane 10 docs: status and candidates
+
+Closed: SV20 (stale texts in docs, comments and the IPC contract; `scripts/docs.test.ts`), RD1 (`docs/release.md` for the A6 updater test and the A8 publication), DC3 (`dist-packages` in TDD 4.2, Q29).
+
+All points closed.
+
+Minor findings:
+- `docs/known-issues.md`, the entry "A 3.14 program that uses `sys.monitoring` tool id 4 collides with the tracer", is worded wrongly. `Tracer._watch` (`tracer.py:618-629`) takes the id only while the stack is 100 or more frames deep (`REARM_DEPTH`, `tracer.py:672-673`), and `_restart` frees it at the next function start below that depth (`tracer.py:635-639`). Measured on 3.14.10 with the test harness: `use_tool_id(4, ...)` at module level works, and the same call 150 calls deep raises `ValueError tool 4 is already in use`. The entry also omits the reverse case: a program that already holds id 4 makes `_watch` return on `ValueError`, so the C stack overflow guard is off for that run. Fix the wording only; no code change.
+- `docs/release.md` A6 step 4 does not list what `scripts/prepare-update-test.mjs` needs: Node and npm, Rust, and a cached cargo registry (`npm install --package-lock-only` and `cargo update -p stepscope --offline`, `prepare-update-test.mjs:40-41`). With an empty `CARGO_HOME` it fails with `no matching package named flate2 found ... offline mode`. Add a prerequisites line (Node 22, Rust stable, `cargo fetch` in `src-tauri/` or `npm ci` first).
+- `docs/release.md` A6 step 4 says the tag fails at the notes step without a `## 0.0.1` section in `CHANGELOG.md`, but not what to do when it is missing, and step 6 says only "as above". SV18 was not done in lane 8 (needs RL11), so the section is always missing. Tell the tester to add a short non-empty `## <version>` section before each commit (`release-notes.mjs` exits 1 on an empty one), until SV18 lands.
+
+Candidates (outside the list): none.
