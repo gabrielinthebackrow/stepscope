@@ -222,7 +222,7 @@ const points = L8.points.filter((p) => p.id === "UP6").map((p) => ({ ...p, deps:
 return await withWorktree("s67u6", async ({ path }) => {
   phase("Setup");
   const s = await shell(`${PATHS}; git fetch -q origin && git reset -q --hard origin/${BRANCH} && git branch -f ${BRANCH} HEAD && mkdir -p .pi && printf '%s\\n' "$SETTINGS" > .pi/settings.json && test -z "$(git status --porcelain)" && npm ci --silent --no-audit --no-fund >/dev/null && git log --oneline -1 && git rev-parse HEAD`, { timeoutMs: 1800000, env: { SETTINGS } });
-  if (s.exitCode !== 0) return { setupFailed: s.stdout + s.stderr };
+  if (s.exitCode !== 0) throw new Error("setup failed: " + s.stdout + s.stderr);
   const [head, sha] = s.stdout.trim().split("\n");
   log(`worktree ${path} at ${head}`);
   const dev = agent.create({ name: "s67u6-dev", role: "developer" });

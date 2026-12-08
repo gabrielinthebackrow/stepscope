@@ -224,7 +224,7 @@ const FOLLOW_SCHEMA = { type: "object", required: ["failures"], properties: { fa
 return await withWorktree("s67c", async ({ path }) => {
   phase("Setup");
   const s = await prepare(BASE, `git branch -f ${BRANCH} HEAD &&`);
-  if (s.exitCode !== 0) return { setupFailed: s.stdout + s.stderr };
+  if (s.exitCode !== 0) throw new Error("setup failed: " + s.stdout + s.stderr);
   const [head, sha] = s.stdout.trim().split("\n");
   await shell(`${PATHS}; git push -q -f origin HEAD:refs/heads/${BRANCH}`);
   const W = (args && args.wips) || {};

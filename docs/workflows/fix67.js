@@ -295,21 +295,32 @@ closed.add("LT1");
 const fullGate = () => `${G_UI_RUST} && ${PY_FULL} && ${RUFF} tracer scripts e2e && npm run e2e`;
 const SETTINGS = JSON.stringify({ shellCommandPrefix: ENV_LINE });
 const prepare = (base, branchCmd) => shell(`${PATHS}; git fetch -q origin && git reset -q --hard ${base} && ${branchCmd} mkdir -p .pi && printf '%s\\n' "$SETTINGS" > .pi/settings.json && test -z "$(git status --porcelain)" && npm ci --silent --no-audit --no-fund >/dev/null && git log --oneline -1 && git rev-parse HEAD`, { timeoutMs: 1800000, env: { SETTINGS } });
-let mdev = null;
-const inMerge = (fn) => withWorktree("s67m", async ({ path }) => {
-  if (!mdev) {
+// A merge developer per parallel branch: an agent handle may only be used in the scope that created it (run e9f76c93
+// failed on that when lane A reused the handle lane B's branch created). agent.create needs literal names.
+const MDEV_NEW = {
+  a: () => agent.create({ name: "fix67-merge-a-dev", role: "developer" }),
+  b: () => agent.create({ name: "fix67-merge-b-dev", role: "developer" }),
+  c: () => agent.create({ name: "fix67-merge-c-dev", role: "developer" }),
+  d: () => agent.create({ name: "fix67-merge-d-dev", role: "developer" }),
+  top: () => agent.create({ name: "fix67-merge-dev", role: "developer" }),
+};
+const MDEV = {};
+let mergeReady = false;
+const inMerge = (h, fn) => withWorktree("s67m", async ({ path }) => {
+  if (!mergeReady) {
     const s = await prepare(INT, "");
     if (s.exitCode !== 0) return { merged: false, why: "merge worktree setup: " + s.stdout + s.stderr };
-    mdev = agent.create({ name: "fix67-merge-dev", role: "developer" });
+    mergeReady = true;
   }
-  return fn(path);
+  if (!MDEV[h]) MDEV[h] = MDEV_NEW[h]();
+  return fn(path, MDEV[h]);
 });
 // One merge at a time in the merge worktree (merges come from several parallel tasks).
 let mergeBusy = false;
 const mergeWaiters = [];
-async function serialMerge(fn) {
+async function serialMerge(h, fn) {
   if (mergeBusy) await new Promise((resolve) => mergeWaiters.push(resolve)); else mergeBusy = true;
-  try { return await inMerge(fn); } finally { const next = mergeWaiters.shift(); if (next) next(); else mergeBusy = false; }
+  try { return await inMerge(h, fn); } finally { const next = mergeWaiters.shift(); if (next) next(); else mergeBusy = false; }
 }
 
 const P = {};
@@ -364,30 +375,47 @@ async function runFix(k, path) {
   return runPhase({ ...l, dir: path, ctx: contextFor(path), gate: `${changedChecks(sha)} && ${l.gate}` }, DEV[k]());
 }
 const asLane = (k) => ({ key: LANES[k].key, branch: LANES[k].branch, e2e: false });
-const mergeFix = (k, r) => r.done.length ? serialMerge((path) => mergeLane(asLane(k), path, mdev, r.done)) : Promise.resolve({ lane: LANES[k].key, merged: false, why: "no closed points" });
+const mergeFix = async (k, r) => {
+  if (await isIn(`origin/${LANES[k].branch}`)) return { lane: LANES[k].key, merged: true, points: r.done, note: "already in " + INT };
+  return r.done.length ? serialMerge(k, (path, md) => mergeLane(asLane(k), path, md, r.done)) : { lane: LANES[k].key, merged: false, why: "no closed points" };
+};
+// Relaunch: a branch already merged into step67 is skipped; a lane whose branch has its status commit is not run again.
+const isIn = async (ref) => (await shell(`git fetch -q origin && git rev-parse -q --verify ${ref} >/dev/null && git merge-base --is-ancestor ${ref} ${INT}`)).exitCode === 0;
+async function laneOrRun(k, wt) {
+  const l = LANES[k];
+  const g = await shell(`git fetch -q origin && git log --format=%s main..origin/${l.branch} 2>/dev/null`);
+  const subj = g.stdout.split("\n");
+  if (subj.some((x) => x.startsWith(`${l.name}: status, minors`))) {
+    const done = l.points.map((p) => p.id).filter((id) => subj.some((x) => x.startsWith(id + ":")));
+    log(`${l.name}: finished before the relaunch, kept ${done.join(", ")}`);
+    return { done, parked: [], skipped: [], gateOk: true, kept: true };
+  }
+  return withWorktree(wt, ({ path }) => runFix(k, path));
+}
 
-const setup = await shell(`cd ${REPO} && git fetch -q origin && test -z "$(git status --porcelain)" && test "$(git rev-parse --abbrev-ref HEAD)" = main && test "$(git rev-parse main)" = "$(git rev-parse origin/main)" && git branch -f ${INT} main && git log --oneline -1`);
-if (setup.exitCode !== 0) return { setupFailed: "REPO must be clean on main = origin/main: " + setup.stdout + setup.stderr };
+const RELAUNCH = !!(args && args.relaunch);
+const setup = await shell(`cd ${REPO} && git fetch -q origin && test -z "$(git status --porcelain)" && test "$(git rev-parse --abbrev-ref HEAD)" = main && test "$(git rev-parse main)" = "$(git rev-parse origin/main)" && ${RELAUNCH ? `git branch -f ${INT} origin/${INT} && git merge-base --is-ancestor main ${INT}` : `git branch -f ${INT} main`} && git log --oneline -1`);
+if (setup.exitCode !== 0) throw new Error("REPO must be clean on main = origin/main: " + setup.stdout + setup.stderr);
 const CI_RUN = (args && args.ciRun) || "";
 
 phase("Fix lanes");
 const res = await parallel("fix lanes", {
   a: async () => {
-    const r = await withWorktree("fix67-a", ({ path }) => runFix("a", path));
+    const r = await laneOrRun("a", "fix67-a");
     const m = await mergeFix("a", r);
     // Lane 17 (H10, H11, H16, DOC1, DOC2) after FL1: its merge was rolled back on the flaky runner test.
     const l17 = R.lanes.lane17;
-    const m17 = await serialMerge((path) => mergeLane({ key: "lane17", branch: `origin/${l17.branch}`, e2e: false }, path, mdev, l17.points.map((p) => p.id)));
+    const m17 = (await isIn(`origin/${l17.branch}`)) ? { lane: "lane17", merged: true, note: "already in " + INT } : await serialMerge("a", (path, md) => mergeLane({ key: "lane17", branch: `origin/${l17.branch}`, e2e: false }, path, md, l17.points.map((p) => p.id)));
     return { lane: r, merges: [m, m17] };
   },
   b: async () => {
-    const mu = await serialMerge((path) => mergeLane({ key: "step67u", branch: "origin/step67u", e2e: false }, path, mdev, ["UP1", "UP2", "UP3", "UP4", "UP6"]));
+    const mu = (await isIn("origin/step67u")) ? { lane: "step67u", merged: true, note: "already in " + INT } : await serialMerge("b", (path, md) => mergeLane({ key: "step67u", branch: "origin/step67u", e2e: false }, path, md, ["UP1", "UP2", "UP3", "UP4", "UP6"]));
     if (!mu.merged) return { merges: [mu], lane: "not run: step67u not merged" };
-    const r = await withWorktree("fix67-b", ({ path }) => runFix("b", path));
+    const r = await laneOrRun("b", "fix67-b");
     return { lane: r, merges: [mu, await mergeFix("b", r)] };
   },
   c: async () => {
-    const r = await withWorktree("fix67-c", ({ path }) => runFix("c", path));
+    const r = await laneOrRun("c", "fix67-c");
     return { lane: r, merges: [await mergeFix("c", r)] };
   },
   d: async () => {
@@ -397,9 +425,9 @@ const res = await parallel("fix lanes", {
     const subj = await shell(`git fetch -q origin && git log --no-merges --format=%s origin/wip/step67-lane21-CI2..origin/step67c | sed 's/:.*//'`);
     const ids = subj.stdout.split("\n").filter((x) => /^C[A-Za-z0-9]+$|^DP$/.test(x));
     if (!ids.length) return { merges: [{ lane: "step67c", merged: false, why: "no closed points on step67c" }], lane: "not run" };
-    const mc = await serialMerge((path) => mergeLane({ key: "step67c", branch: "origin/step67c", e2e: false }, path, mdev, ids));
+    const mc = (await isIn("origin/step67c")) ? { lane: "step67c", merged: true, note: "already in " + INT } : await serialMerge("d", (path, md) => mergeLane({ key: "step67c", branch: "origin/step67c", e2e: false }, path, md, ids));
     if (!mc.merged) return { merges: [mc], lane: "not run: step67c not merged" };
-    const r = await withWorktree("fix67-d", ({ path }) => runFix("d", path));
+    const r = await laneOrRun("d", "fix67-d");
     return { lane: r, merges: [mc, await mergeFix("d", r)] };
   },
 });
@@ -407,13 +435,13 @@ await tellCoordinator("Steps 6-7 fix lane: lanes and merges done", JSON.stringif
 
 phase("Release dry run");
 const DRY_SCHEMA = { type: "object", required: ["runId", "items"], properties: { runId: { type: "string" }, items: { type: "array", items: { type: "object", required: ["point", "ok", "evidence"], properties: { point: { type: "string" }, ok: { type: "boolean" }, evidence: { type: "string" } }, additionalProperties: false } } }, additionalProperties: false };
-const dryRun = await serialMerge((path) => agent(prompt("{ctx}\n\nFinal release dry run of the merged {int} branch (docs/plan-next-steps.md, Steps 6 and 7, Execution plan, 'Post-merge release dry run'). Do not edit files. Push the current HEAD of {dir} with git push -f origin HEAD:refs/heads/release-dry-run/{int}, cancel the CI and native runs that push also starts, follow the release.yml run (gh run list --branch release-dry-run/{int}, gh run watch <id> --exit-status), then check in the logs and in the dry-run draft: RC2 no msi on Windows; RC3 Info.plist minimum system version 12.0; RC4 Signature=adhoc and the codesign --verify --deep --strict exit 0 on both Mac legs; BS6 the bundled Python line on both Mac legs; UP6 the .sig files next to the -setup.exe, the .AppImage and the .app.tar.gz; RL7 the latest.json check green (the four platforms with URL and signature); RL4 the four smoke legs green. If smoke-macos (macos-15, arm64) is not acquired by a runner (GitHub capacity), rerun that job once (gh run rerun <id> --job <job id>); if it is still not acquired, record it with the GitHub message and go on (no more reruns). Afterwards delete the dry-run draft release and the branch release-dry-run/{int}, and also the leftovers draft dry-run-47640828734 and branch release-dry-run/step67-lane22 if they still exist. Report one item per check with ok and the quoted evidence.", { ctx: contextFor(path), int: INT, dir: path }), { role: "reviewer", outputSchema: DRY_SCHEMA }));
+const dryRun = await serialMerge("top", (path) => agent(prompt("{ctx}\n\nFinal release dry run of the merged {int} branch (docs/plan-next-steps.md, Steps 6 and 7, Execution plan, 'Post-merge release dry run'). Do not edit files. Push the current HEAD of {dir} with git push -f origin HEAD:refs/heads/release-dry-run/{int}, cancel the CI and native runs that push also starts, follow the release.yml run (gh run list --branch release-dry-run/{int}, gh run watch <id> --exit-status), then check in the logs and in the dry-run draft: RC2 no msi on Windows; RC3 Info.plist minimum system version 12.0; RC4 Signature=adhoc and the codesign --verify --deep --strict exit 0 on both Mac legs; BS6 the bundled Python line on both Mac legs; UP6 the .sig files next to the -setup.exe, the .AppImage and the .app.tar.gz; RL7 the latest.json check green (the four platforms with URL and signature); RL4 the four smoke legs green. If smoke-macos (macos-15, arm64) is not acquired by a runner (GitHub capacity), rerun that job once (gh run rerun <id> --job <job id>); if it is still not acquired, record it with the GitHub message and go on (no more reruns). Afterwards delete the dry-run draft release and the branch release-dry-run/{int}, and also the leftovers draft dry-run-47640828734 and branch release-dry-run/step67-lane22 if they still exist. Report one item per check with ok and the quoted evidence.", { ctx: contextFor(path), int: INT, dir: path }), { role: "reviewer", outputSchema: DRY_SCHEMA }));
 const bad = (dryRun.items || []).filter((i) => !i.ok);
 await tellCoordinator("Steps 6-7 fix lane: final release dry run", `Run ${dryRun.runId}: ${bad.length ? "findings:\n" + list(bad.map((i) => `${i.point}: ${i.evidence}`)) : "all checks ok"}`);
 
 // The real N2 check: the browser-check timings at the 16 ms requirement (scale 1), 5 runs, in the merge worktree.
 phase("N2 check at scale 1");
-const n2 = await serialMerge((path) => shell(`${env(path)}; npm run build >/dev/null 2>&1; for i in 1 2 3 4 5; do STEPSCOPE_N2_SCALE=1 npm run browser-check > ${WORK}/n2-run$i.log 2>&1; echo "run $i exit $?"; grep -iE 'N2|cached step|ms' ${WORK}/n2-run$i.log | grep -iE 'fail|ok|ms' | tail -6; done; uptime`, { timeoutMs: 7200000 }));
+const n2 = await serialMerge("top", (path) => shell(`${env(path)}; npm run build >/dev/null 2>&1; for i in 1 2 3 4 5; do STEPSCOPE_N2_SCALE=1 npm run browser-check > ${WORK}/n2-run$i.log 2>&1; echo "run $i exit $?"; grep -iE 'N2|cached step|ms' ${WORK}/n2-run$i.log | grep -iE 'fail|ok|ms' | tail -6; done; uptime`, { timeoutMs: 7200000 }));
 log(n2.stdout.slice(-4000));
 await tellCoordinator("Steps 6-7 fix lane: N2 check at scale 1", n2.stdout.slice(-5000));
 
