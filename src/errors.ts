@@ -35,5 +35,7 @@ export function translateError(e: unknown): string {
   const { code, params, message } = coded;
   const keys = typeof params.reason === "string" ? [`codes.${code}.${params.reason}`] : [`codes.${code}`];
   const key = keys.find((k) => i18n.exists(k));
-  return key ? i18n.t(key, params as Record<string, string>) : (message ?? text);
+  // A group of keys (`codes.package_spec_invalid` without a usable reason) is an object, not a sentence: the message then.
+  const sentence: unknown = key ? i18n.t(key, { ...(params as Record<string, string>), returnObjects: true }) : undefined;
+  return typeof sentence === "string" ? sentence : (message ?? text);
 }
