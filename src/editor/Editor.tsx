@@ -27,6 +27,13 @@ interface Problem {
   text: string | null;
 }
 
+/** A Markdown code fence around `text`, longer than any run of backticks in it, so the text shows as written and cannot close the fence. */
+function fenced(text: string): string {
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  return `${fence}\n${text}\n${fence}`;
+}
+
 function ReadOnlyBanner() {
   const { t } = useTranslation();
   const warn = useApp((s) => s.editWarning);
@@ -249,7 +256,7 @@ export function EditorPane() {
     if (caughtLine !== null && caughtLine <= model.getLineCount()) {
       list.push({
         range: new m.monaco.Range(caughtLine, model.getLineFirstNonWhitespaceColumn(caughtLine) || 1, caughtLine, model.getLineMaxColumn(caughtLine)),
-        options: { inlineClassName: "exception-caught", hoverMessage: { value: hereText ?? t("editor.exception") } },
+        options: { inlineClassName: "exception-caught", hoverMessage: { value: fenced(hereText ?? t("editor.exception")) } },
       });
     }
     caughtDecorations.current = m.editor.createDecorationsCollection(list);
