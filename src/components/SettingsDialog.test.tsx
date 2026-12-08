@@ -15,6 +15,7 @@ import { useApp, type Tab } from "@/store";
 import { resetApp, startFixtureRun } from "@/test-support";
 
 vi.mock("@monaco-editor/react", async () => (await import("@/test-monaco")).monacoReactMock);
+vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn(async () => "1.0.0") }));
 
 beforeAll(() => {
   vi.stubGlobal(
@@ -32,6 +33,14 @@ beforeAll(() => {
 beforeEach(() => {
   resetApp();
   stopPlay();
+});
+
+test("the dialog ends with the app version", async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(screen.getByRole("button", { name: "Settings" }));
+  const dialog = screen.getByRole("dialog", { name: "Settings" });
+  expect(await within(dialog).findByText("Stepscope 1.0.0")).toBeInTheDocument();
 });
 
 test("the gear button opens the settings dialog, the workspace is inert, Esc closes it", async () => {

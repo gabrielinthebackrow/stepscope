@@ -1,5 +1,8 @@
 {
   "appName": "Stepscope",
+  "app": {
+    "version": "Stepscope {{version}}"
+  },
   "errors": {
     "needsTauri": "File dialogs and saving are only available in the desktop app.",
     "entryGone": "The entry file {{path}} no longer exists, so it is unpinned. Run again to run the active file.",

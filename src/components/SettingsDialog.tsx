@@ -1,6 +1,7 @@
 // Settings dialog (F42, step 6 Q1): opened by the gear button; Save applies from the next Run, Cancel and Esc change nothing.
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { getVersion } from "@tauri-apps/api/app";
 import { Modal } from "@/components/Modal";
 import { setEditorFontSize } from "@/editor/font";
 import { setLanguage } from "@/i18n";
@@ -42,6 +43,14 @@ function Form() {
   const [theme, setTheme] = useState(start.theme);
   const [fontSize, setFontSize] = useState(String(start.editorFontSize));
   const [failed, setFailed] = useState(false);
+  const [version, setVersion] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    getVersion().then((v) => live && setVersion(v), () => undefined); // outside Tauri (browser) there is no version to show
+    return () => {
+      live = false;
+    };
+  }, []);
 
   const limitOk = noLimit || isInt(count(limit), 0, LIMIT_MAX);
   const previewOk = isInt(count(preview), 1, PREVIEW_MAX);
@@ -160,6 +169,7 @@ function Form() {
           <button type="button" className="btn" onClick={close}>{t("settings.cancel")}</button>
           <button type="submit" className="btn btn-primary" disabled={!limitOk || !previewOk || !argsOk || !fontOk}>{t("settings.save")}</button>
         </div>
+        {version !== null && <p className="mt-3 text-[11px] text-muted">{t("app.version", { version })}</p>}
       </form>
     </Modal>
   );
