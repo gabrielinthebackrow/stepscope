@@ -104,7 +104,7 @@ describe("a programmatic text update belongs to no tab (review frontend#1, criti
     expect(textOf("t1")).toBe(A);
     expect(textOf(blank)).toBe("");
     expect(textOf("t3")).toBe(B);
-    expect(requestQuit()).toBe(true);
+    expect(await requestQuit()).toBe(true);
   });
 
   test("a tab read from a file with a byte order mark and shown read-only stays clean", async () => {
@@ -120,7 +120,7 @@ describe("a programmatic text update belongs to no tab (review frontend#1, criti
     await vi.waitFor(() => expect(monaco.editor.getEditors()[0]?.getModel()?.uri.toString()).toBe(monaco.Uri.parse("t3").toString()));
     expect(dirty()).toEqual([]);
     expect(textOf("t3")).toBe(B);
-    expect(requestQuit()).toBe(true);
+    expect(await requestQuit()).toBe(true);
   });
 
   test("a real edit dirties only its own tab", async () => {

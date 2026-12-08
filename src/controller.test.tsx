@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { load } from "@tauri-apps/plugin-store";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
@@ -17,7 +18,7 @@ import { fixtures } from "./trace/fixtures";
 import { backendFor, holdReplies, resetApp, startFixtureRun, type Backend } from "./test-support";
 import { sha256Hex } from "@/lib/sha256";
 import { resumeRun, sendEof, submitInput } from "./runIo";
-import { stopSession } from "./session";
+import { startSession, stopSession } from "./session";
 
 // Real hashing unless a test holds it.
 vi.mock("@/lib/sha256", async (orig) => ({ sha256Hex: vi.fn((await orig<typeof import("@/lib/sha256")>()).sha256Hex) }));
@@ -1638,7 +1639,7 @@ describe("the traced source of a file that has no tab (F3, M4)", () => {
     ctl.editTab(tab?.id ?? "", UTIL);
     ctl.editTab(tab?.id ?? "", UTIL + "# typed\n");
     expect(traceTabs()[0]).toMatchObject({ text: UTIL, dirty: false, rev: 0 });
-    expect(ctl.requestQuit()).toBe(true);
+    expect(await ctl.requestQuit()).toBe(true);
     expect(useApp.getState().quitting).toBe(false);
   });
 
@@ -2761,6 +2762,26 @@ describe("saved tabs reopen at start (F45, SR2)", () => {
     expect(await stored()).toEqual(rec);
   });
 
+  test("a close request right after a change of the tabs stores the new set (SF1)", async () => {
+    vi.useFakeTimers();
+    startSession();
+    useApp.setState({ tabs: [{ id: "n", path: "/p/n.py", name: "n.py", text: "", dirty: false, rev: 0, disk: "" }], activeId: "n" });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(await stored()).toBeUndefined();
+    expect(await ctl.requestQuit()).toBe(true);
+    expect(await stored()).toEqual({ version: 1, project: null, active: "/p/n.py", tabs: ["/p/n.py"] });
+  });
+
+  test("quitting after Save all stores the new set too (SF1)", async () => {
+    vi.useFakeTimers();
+    startSession();
+    useApp.setState({ tabs: [{ id: "n", path: "/p/n.py", name: "n.py", text: "", dirty: false, rev: 0, disk: "" }], activeId: "n" });
+    await vi.advanceTimersByTimeAsync(10);
+    await ctl.quit();
+    expect(await stored()).toEqual({ version: 1, project: null, active: "/p/n.py", tabs: ["/p/n.py"] });
+    expect(getCurrentWindow().destroy).toHaveBeenCalled();
+  });
+
   describe("the project folder and the pinned entry (SR3)", () => {
     const withProject = { version: 1, project: { root: "/p", entry: "/p/main.py" }, active: "/p/main.py", tabs: ["/p/main.py"] };
     const listing = (answer: () => Promise<unknown>): void => {
@@ -2793,6 +2814,72 @@ describe("saved tabs reopen at start (F45, SR2)", () => {
       listing(() => Promise.reject("failed to read folder"));
       await ctl.initTabs();
       expect(useApp.getState().error).toMatch(/^2 saved files /);
+    });
+
+    test("a pin that cannot be read in this launch is not restored, counts once, and Run starts the active file (SV8)", async () => {
+      backendFor("recursion");
+      await seed({ version: 1, project: { root: "/p", entry: "/p/main.py" }, active: "/p/a.py", tabs: ["/p/a.py"] });
+      // main.py is listed by Rust but outside the scope of this launch: the read is refused
+      vi.mocked(readSourceFile).mockImplementation(async (p: string) => {
+        if (p === "/p/a.py") return "a = 1";
+        throw new Error(`forbidden path: ${p}`);
+      });
+      const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: unknown) => Promise<unknown>;
+      vi.mocked(command).mockImplementation(((cmd: string, args: unknown) =>
+        cmd === "list_project_files" ? Promise.resolve({ files: ["a.py", "main.py"], truncated: false }) : impl(cmd, args)) as never);
+      await ctl.initTabs();
+      expect(useApp.getState().error).toMatch(/^1 saved file /);
+      expect(useApp.getState().project).toEqual({ root: "/p", entry: null });
+      await ctl.run();
+      expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/p/a.py", root: "/p", single_file: false });
+      expect(useApp.getState().error).toBeNull();
+    });
+
+    test("a pinned file that was a saved tab and cannot be read is counted once, not twice (SV8)", async () => {
+      await seed({ version: 1, project: { root: "/p", entry: "/p/main.py" }, active: "/p/a.py", tabs: ["/p/a.py", "/p/main.py"] });
+      disk({ "/p/a.py": "a = 1" });
+      listing(async () => ({ files: ["a.py", "main.py"], truncated: false }));
+      await ctl.initTabs();
+      expect(useApp.getState().error).toMatch(/^1 saved file /);
+      expect(useApp.getState().project).toEqual({ root: "/p", entry: null });
+    });
+
+    test("a readable pin without a saved tab stays pinned and opens no tab (SV8)", async () => {
+      await seed({ version: 1, project: { root: "/p", entry: "/p/main.py" }, active: "/p/a.py", tabs: ["/p/a.py"] });
+      disk({ "/p/a.py": "a = 1", "/p/main.py": "x = 1" });
+      listing(async () => ({ files: ["a.py", "main.py"], truncated: false }));
+      await ctl.initTabs();
+      expect(useApp.getState().project).toEqual({ root: "/p", entry: "/p/main.py" });
+      expect(useApp.getState().tabs.map((t) => t.path)).toEqual(["/p/a.py"]);
+      expect(useApp.getState().error).toBeNull();
+    });
+
+    test("Run is refused while the restore waits for the folder; then the pinned file runs in project mode (SV4)", async () => {
+      backendFor("recursion");
+      const record = { version: 1, project: { root: "/p", entry: "/p/main.py" }, active: "/p/exercise.py", tabs: ["/p/exercise.py", "/p/main.py"] };
+      await seed(record);
+      disk({ "/p/exercise.py": "e = 1", "/p/main.py": "x = 1" });
+      let listed = (): void => undefined;
+      let asked = 0;
+      const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: unknown) => Promise<unknown>;
+      vi.mocked(command).mockImplementation(((cmd: string, args: unknown) =>
+        cmd === "list_project_files"
+          ? new Promise((resolve) => {
+              asked++;
+              listed = () => resolve({ files: ["main.py", "exercise.py"], truncated: false });
+            })
+          : impl(cmd, args)) as never);
+      const restored = ctl.initTabs();
+      await vi.waitFor(() => expect(asked).toBe(1));
+      expect(useApp.getState().tabs).toEqual([]); // nothing is published before the end of the restore
+      await ctl.run();
+      expect(startRun).not.toHaveBeenCalled();
+      expect(useApp.getState().starting).toBeNull();
+      listed();
+      await restored;
+      expect(useApp.getState().project).toEqual({ root: "/p", entry: "/p/main.py" });
+      await ctl.run();
+      expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/p/main.py", root: "/p", single_file: false });
     });
 
     test("an entry that is no longer in the folder is unpinned, the project stays", async () => {

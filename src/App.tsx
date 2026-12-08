@@ -66,8 +66,8 @@ export default function App() {
   // Closing the window with unsaved tabs asks first.
   useEffect(() => {
     if (!inTauri) return;
-    const off = getCurrentWindow().onCloseRequested((e) => {
-      if (!ctl.requestQuit()) e.preventDefault();
+    const off = getCurrentWindow().onCloseRequested(async (e) => {
+      if (!(await ctl.requestQuit())) e.preventDefault();
     });
     return () => void off.then((f) => f());
   }, []);

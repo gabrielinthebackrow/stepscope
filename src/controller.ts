@@ -7,7 +7,7 @@ import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { sha256Hex } from "@/lib/sha256";
 import { translateError } from "@/errors";
 import { DEFAULTS, LIMIT_MAX, isInt, splitArgs } from "@/settings/settings";
-import { readSession, startSession } from "@/session";
+import { flushSession, readSession, startSession } from "@/session";
 import { withInputRequest, withProgress } from "@/runIo";
 import { command, inTauri, isMock, startRun } from "@/trace/client";
 import type { Snapshot } from "@/trace/reconstruct";
@@ -57,6 +57,8 @@ let starting: Promise<void> | null = null;
 
 /** The tabs at start: the saved ones of the last session under Tauri (F45), else the sample. Starts the session record when it is done. */
 export function initTabs(): Promise<void> {
+  // Tabs that exist already (a test, or a restore that finished) need no restore, and Run is not held for it.
+  if (get().tabs.length > 0) return Promise.resolve();
   // StrictMode runs the effect twice: both calls share one restore.
   return (starting ??= restoreTabs().finally(() => {
     starting = null;
@@ -64,27 +66,44 @@ export function initTabs(): Promise<void> {
 }
 
 async function restoreTabs(): Promise<void> {
-  if (get().tabs.length > 0) return;
   const recent = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]") as string[];
   set({ recent });
   const session = inTauri ? await readSession().catch(() => null) : null;
   let skipped = 0;
-  for (const path of session?.tabs ?? []) {
+  const tabs: Tab[] = [];
+  for (const path of new Set(session?.tabs)) {
     // The same read as an open, but the recent files stay as they are.
-    await load(path, undefined, false).catch(() => void skipped++);
-  }
-  // The folder is only listed here (no dialog): a folder that cannot be read is no project, and the pinned entry stays only if it is still in it.
-  if (session?.project) {
-    const { root, entry } = session.project;
     try {
-      const { files } = await command("list_project_files", { root });
-      set({ project: { root, entry: entry !== null && files.some((f) => projectPath(root, f) === entry) ? entry : null } });
+      const text = await readSourceFile(path);
+      tabs.push({ id: newId(), path, name: baseName(path), text, dirty: false, rev: 0, disk: text });
     } catch {
       skipped++;
     }
   }
-  const active = get().tabs.find((t) => t.path === session?.active) ?? get().tabs[0];
-  if (active) set({ activeId: active.id });
+  // The folder is only listed here (no dialog): a folder that cannot be read is no project, and the pinned entry stays only if it is still in it
+  // and can be read in this launch (Rust lists files outside the scope of the app too; Run would fail on them, SV8).
+  let project: AppState["project"] | undefined;
+  if (session?.project) {
+    const { root, entry } = session.project;
+    try {
+      const { files } = await command("list_project_files", { root });
+      let pin = entry !== null && files.some((f) => projectPath(root, f) === entry) ? entry : null;
+      if (pin !== null && !tabs.some((t) => t.path === pin)) {
+        // No tab read it: a saved tab that failed is counted already, else the file is checked without opening a tab.
+        const unreadable = session.tabs.includes(pin) || (await readSourceFile(pin).then(() => false, () => true));
+        if (unreadable) {
+          if (!session.tabs.includes(pin)) skipped++;
+          pin = null;
+        }
+      }
+      project = { root, entry: pin };
+    } catch {
+      skipped++;
+    }
+  }
+  // Tabs, active tab and project are published together, once: Run is refused until then (see `run`).
+  const active = tabs.find((t) => t.path === session?.active) ?? tabs[0];
+  if (active) set({ tabs, activeId: active.id, ...(project && { project }) });
   else {
     let tab: Tab = { id: newId(), path: null, name: "untitled.py", text: SAMPLE, dirty: false, rev: 0, disk: null };
     if (import.meta.env.DEV && isMock) {
@@ -92,7 +111,7 @@ async function restoreTabs(): Promise<void> {
       const file = (await loadDevFixture()).files[0];
       if (file) tab = { ...tab, path: file.path, name: baseName(file.path), text: file.source, disk: file.source };
     }
-    set({ tabs: [tab], activeId: tab.id });
+    set({ tabs: [tab], activeId: tab.id, ...(project && { project }) });
   }
   if (skipped > 0) report(i18n.t("errors.sessionSkipped", { count: skipped }));
   // The record starts only now: the empty state before the restore never replaces it.
@@ -416,6 +435,7 @@ export async function saveAllAndQuit(): Promise<void> {
 }
 
 export async function quit(): Promise<void> {
+  await flushSession();
   try {
     await getCurrentWindow().destroy();
   } catch (e) {
@@ -423,8 +443,9 @@ export async function quit(): Promise<void> {
   }
 }
 
-/** The window asks to close: true if it may, false after opening the dialog for the unsaved tabs. */
-export function requestQuit(): boolean {
+/** The window asks to close: true if it may, false after opening the dialog for the unsaved tabs. The session record is written first (SF1). */
+export async function requestQuit(): Promise<boolean> {
+  await flushSession();
   if (!get().tabs.some((t) => t.dirty)) return true;
   set({ quitting: true });
   return false;
@@ -579,6 +600,8 @@ async function prepareProject(entryId: string, entry: string, live: () => boolea
 }
 
 export async function run(): Promise<void> {
+  // The restore of the last session has not published its tabs and project yet: Run would take the wrong file or mode (SV4).
+  if (starting !== null) return;
   // The entry is the file pinned in the project, else the active tab (Q12). A pinned file whose tab was closed is opened again;
   // if it cannot be read the run stops with the error, it does not run another file.
   const pin = get().project?.entry;
