@@ -601,10 +601,11 @@ async fn an_install_right_after_done_waits_for_the_process_to_exit() {
     // first. The interpreter finalizes after `done`: the `__del__` of an object kept in
     // `sys.modules` (it keeps what it needs as defaults, the modules are torn down by then)
     // holds the process for 1 s after `done`. (One kept as a global of the program is not freed
-    // while the control pipe is open.)
+    // while the control pipe is open.) It waits by spinning on the clock: on Windows
+    // `time.sleep` fails with "The handle is invalid" during finalization.
     let marker = h.dir.path().join("exit-finished");
     let source = format!(
-        "import sys, time\nclass Slow:\n    def __del__(self, sleep=time.sleep, open=open):\n        sleep(1)\n        open({:?}, 'w').write('x')\nsys.modules['slow'] = Slow()\n",
+        "import sys, time\nclass Slow:\n    def __del__(self, clock=time.monotonic, open=open):\n        end = clock() + 1\n        while clock() < end:\n            pass\n        open({:?}, 'w').write('x')\nsys.modules['slow'] = Slow()\n",
         marker.to_string_lossy()
     );
     let mut cfg = h.config(&source);
