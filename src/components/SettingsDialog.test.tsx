@@ -235,6 +235,15 @@ describe("the arguments of the file that Run would run (F10)", () => {
     return { user, dialog: screen.getByRole("dialog", { name: "Settings" }) };
   }
 
+  test("the label is above the input and the file name wraps anywhere", async () => {
+    useApp.setState({ tabs: [tab("t1", "/p/main.py")], activeId: "t1" });
+    const { dialog } = await open();
+    const label = within(dialog).getByText("Arguments for main.py");
+    expect(label).toHaveClass("break-all");
+    expect(label.parentElement).toHaveClass("flex-col");
+    expect(label.parentElement).toContainElement(within(dialog).getByRole("textbox", { name: "Arguments for main.py" }));
+  });
+
   test("the active file's arguments are typed and saved under its path", async () => {
     useApp.setState({ tabs: [tab("t1", "/p/main.py")], activeId: "t1" });
     const { user, dialog } = await open();

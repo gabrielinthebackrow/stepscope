@@ -114,9 +114,9 @@ function Form() {
           <p className="mb-2 text-[11px] text-muted">{t("settings.limitHint")}</p>
           {!limitOk && <p id="settings-limit-error" className="mb-2 text-[11px] text-danger" role="alert">{t("settings.limitInvalid")}</p>}
           {path !== null && (
-            <div className="mb-2 flex items-center gap-2 text-[12px]">
-              <label htmlFor="settings-args" className="shrink-0">{t("settings.args", { name: baseName(path) })}</label>
-              <input id="settings-args" spellCheck={false} aria-invalid={!argsOk} aria-describedby={argsOk ? undefined : "settings-args-error"} className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 font-mono text-[12px]" value={argLine} onChange={(e) => setArgLine(e.target.value)} />
+            <div className="mb-2 flex flex-col gap-1 text-[12px]">
+              <label htmlFor="settings-args" className="break-all">{t("settings.args", { name: baseName(path) })}</label>
+              <input id="settings-args" spellCheck={false} aria-invalid={!argsOk} aria-describedby={argsOk ? undefined : "settings-args-error"} className="h-8 w-full rounded-md border border-border bg-background px-2 font-mono text-[12px]" value={argLine} onChange={(e) => setArgLine(e.target.value)} />
             </div>
           )}
           {!argsOk && <p id="settings-args-error" className="mb-2 text-[11px] text-danger" role="alert">{t("settings.argsInvalid")}</p>}
