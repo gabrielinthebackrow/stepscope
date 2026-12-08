@@ -32,7 +32,8 @@ export function Modal({ onCancel, labelledBy, role = "alertdialog", className, c
         e.preventDefault();
         onCancel();
       } else if (e.key === "Tab" && box.current) {
-        const items = [...box.current.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)")];
+        // A scroll area with tabindex="0" (the release notes) is a stop too: the keyboard scrolls it.
+        const items = [...box.current.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), [tabindex="0"]')];
         const first = items[0];
         const last = items.at(-1);
         const at = document.activeElement;

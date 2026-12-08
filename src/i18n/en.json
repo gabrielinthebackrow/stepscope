@@ -277,6 +277,7 @@
     "installing": "Installing the update...",
     "install": "Install and restart",
     "later": "Later",
+    "notes": "Release notes",
     "saveFirst": "Save your files first",
     "manual": "This install cannot update itself. Download the new version from:",
     "copy": "Copy"

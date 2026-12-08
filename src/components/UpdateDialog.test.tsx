@@ -40,6 +40,27 @@ test("the notes show without Markdown marks: no heading marks, no backticks, a b
   expect(notes.textContent).not.toMatch(/#|`|- /);
 });
 
+test("Tab reaches the notes region, then Later and Install, and wraps inside the dialog (both ways)", async () => {
+  const user = userEvent.setup();
+  backend(() => ({ ...INFO, notes: "Long notes" }));
+  render(<TopBar />);
+  await user.click(await screen.findByRole("button", { name: "Update available" }));
+  const notes = within(dialog()).getByRole("region", { name: "Release notes" });
+  const later = within(dialog()).getByRole("button", { name: "Later" });
+  const install = within(dialog()).getByRole("button", { name: "Install and restart" });
+  expect(install).toHaveFocus();
+  await user.tab();
+  expect(notes).toHaveFocus();
+  await user.tab();
+  expect(later).toHaveFocus();
+  await user.tab();
+  expect(install).toHaveFocus();
+  await user.tab();
+  expect(notes).toHaveFocus();
+  await user.tab({ shift: true });
+  expect(install).toHaveFocus();
+});
+
 test("a known update shows the badge, and the status is asked once", async () => {
   const calls = backend(() => INFO);
   const { rerender } = render(<TopBar />);

@@ -42,7 +42,11 @@ export function UpdateDialog({ info, onLater }: { info: UpdateInfo; onLater: () 
   return (
     <Modal onCancel={installing ? () => undefined : onLater} role="dialog" labelledBy="update-title" className="popover w-96 p-4">
       <h2 id="update-title" className="mb-1 text-[13px] font-semibold">{t("update.title", { version: info.version })}</h2>
-      {info.notes && <p className="mb-3 max-h-48 overflow-y-auto whitespace-pre-wrap text-[12px] text-muted">{plainNotes(info.notes)}</p>}
+      {info.notes && (
+        <div role="region" aria-label={t("update.notes")} tabIndex={0} className="mb-3 max-h-48 overflow-y-auto whitespace-pre-wrap text-[12px] text-muted">
+          {plainNotes(info.notes)}
+        </div>
+      )}
       {!info.installable && (
         <p className="mb-3 text-[12px]">
           {t("update.manual")} <span className="font-mono [overflow-wrap:anywhere]">{RELEASE_PAGE}</span>
