@@ -942,7 +942,13 @@ impl Runner {
         let env = if Path::new(&cfg.interpreter) == self.app_python {
             self.ensure_env().await
         } else {
-            interpreters::require(Path::new(&cfg.interpreter), Path::new(&cfg.root)).await?;
+            let probe =
+                interpreters::require(Path::new(&cfg.interpreter), Path::new(&cfg.root)).await?;
+            // The app venv found by another path (`env/bin/python3`) is the same environment:
+            // it takes the same use lock as a run with `app_python`.
+            if interpreters::is_app_env(&probe.prefix, &self.app_python) {
+                using = Some(pyenv::use_env(&self.data_dir, false)?);
+            }
             Ok(())
         };
         // The environment can take a while: shutdown, a cancel or a newer start may have come in the meantime.

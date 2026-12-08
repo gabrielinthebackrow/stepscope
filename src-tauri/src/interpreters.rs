@@ -84,9 +84,9 @@ pub async fn probe(path: &Path, cwd: Option<&Path>) -> Res<Probe> {
 }
 
 /// The checks of `start_run` for an interpreter that is not the app one, probed from `cwd` (the
-/// root of the run). The errors are `coded`:
+/// root of the run) and its probe. The errors are `coded`:
 /// `interpreter_not_found`, `interpreter_timeout`, `interpreter_unusable` and `interpreter_too_old`.
-pub async fn require(path: &Path, cwd: &Path) -> Res<()> {
+pub async fn require(path: &Path, cwd: &Path) -> Res<Probe> {
     let shown = path.display().to_string();
     if !path.exists() {
         let message = format!("interpreter not found: {shown}");
@@ -125,7 +125,19 @@ pub async fn require(path: &Path, cwd: &Path) -> Res<()> {
         });
         return Err(coded("interpreter_too_old", params, &message));
     }
-    Ok(())
+    Ok(probe)
+}
+
+/// Whether `prefix` (the `sys.prefix` of a probe) is the app venv of `app_python`, whatever path
+/// the interpreter was found by (`env/bin/python3` is `env/bin/python`).
+pub fn is_app_env(prefix: &str, app_python: &Path) -> bool {
+    let Some(env) = app_python.parent().and_then(Path::parent) else {
+        return false;
+    };
+    match (Path::new(prefix).canonicalize(), env.canonicalize()) {
+        (Ok(prefix), Ok(env)) => prefix == env,
+        _ => false,
+    }
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -271,7 +283,8 @@ async fn probe_all(
 /// The interpreters to offer, first the app environment (`app_python`, with the version of the
 /// bundled Python it is made from: it is listed while the environment is still being prepared),
 /// then PATH, `py -0p`, the project's `.venv` and `venv`, and conda. Every candidate is probed;
-/// one with the same `(sys.prefix, version)` as an earlier one is dropped.
+/// one with the same `(sys.prefix, version)` as an earlier one is dropped, and so is any other
+/// path of the app environment (by its `sys.prefix`).
 pub async fn discover(app_python: &Path, bundled: &Path, found: &Discovery) -> Vec<Interpreter> {
     // A root that is not a folder (yet) is not a working directory: the probes run where the app is.
     let cwd = found.root.as_deref().filter(|r| r.is_dir());
@@ -324,13 +337,9 @@ pub async fn discover(app_python: &Path, bundled: &Path, found: &Discovery) -> V
 
     let mut seen = vec![];
     let mut list = vec![];
-    for (interpreter, prefix) in app
-        .into_iter()
-        .chain(on_path)
-        .chain(py)
-        .chain(project)
-        .chain(conda)
-    {
+    let others = on_path.into_iter().chain(py).chain(project).chain(conda);
+    let others = others.filter(|(_, prefix)| !is_app_env(prefix, app_python));
+    for (interpreter, prefix) in app.into_iter().chain(others) {
         let key = (prefix, interpreter.version);
         if !seen.contains(&key) {
             seen.push(key);

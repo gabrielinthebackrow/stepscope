@@ -638,3 +638,67 @@ async fn an_install_right_after_done_waits_for_the_process_to_exit() {
     assert_eq!(result.status, PipStatus::Failed, "{result:?}");
     assert!(marker.exists(), "the install did not wait for the exit");
 }
+
+/// The app venv under another name: `env/bin/python3`, as PATH discovery can list it (a Windows
+/// venv has only `Scripts\python.exe`, so the tests that use it are for Unix).
+#[cfg(unix)]
+fn app_venv_alias(h: &Harness) -> String {
+    let alias = h.runner.app_python().with_file_name("python3");
+    assert!(alias.exists(), "{alias:?}");
+    alias.to_string_lossy().into_owned()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_run_through_another_path_of_the_app_venv_is_a_run_with_the_app_venv() {
+    let h = Harness::new();
+    h.runner.ensure_env().await.unwrap();
+    // The run is in another app instance, so only the use lock on the data folder can refuse.
+    let b = second_instance(&h);
+    let mut cfg = endless(&h, false);
+    cfg.interpreter = app_venv_alias(&h);
+    let id = b.start(cfg, |_| {}).await.unwrap();
+
+    let refused = h.runner.pip_install("x", |_| {}).await.unwrap_err();
+    assert_eq!(code_of(&refused), "run_active", "{refused}");
+
+    b.close(id).await.unwrap();
+    *h.runner.pip_env.lock().unwrap() = vec![("PIP_NO_INDEX".into(), "1".into())];
+    let done = once_released("run_active", || h.runner.pip_install("not-there", |_| {})).await;
+    assert_eq!(done.status, PipStatus::Failed, "{done:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn no_run_through_another_path_of_the_app_venv_during_an_install() {
+    let h = Harness::new();
+    let hung = hang_pip(&h).await;
+    let install = h.runner.pip_install("slow-one", |_| {});
+    let during = async {
+        pip_pid(&hung).await;
+        let mut cfg = endless(&h, false);
+        cfg.interpreter = app_venv_alias(&h);
+        let b = second_instance(&h);
+        let refused = b.start(cfg, |_| {}).await.unwrap_err();
+        assert_eq!(code_of(&refused), "install_running", "{refused}");
+        // A venv of the user is another environment: it runs during the install.
+        let user = h.dir.path().join("user-venv");
+        let made = Command::new(common::python())
+            .args(["-m", "venv", "--without-pip"])
+            .arg(&user)
+            .env_remove("PYTHONHOME")
+            .env_remove("PYTHONPATH")
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let mut cfg = endless(&h, false);
+        cfg.interpreter = stepscope_lib::pyenv::venv_python(&user)
+            .to_string_lossy()
+            .into_owned();
+        let id = b.start(cfg, |_| {}).await.unwrap();
+        b.close(id).await.unwrap();
+        h.runner.pip_cancel();
+    };
+    let (result, ()) = tokio::join!(install, during);
+    assert_eq!(result.unwrap().status, PipStatus::Cancelled);
+}
