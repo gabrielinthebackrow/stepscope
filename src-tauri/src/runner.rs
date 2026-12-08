@@ -532,7 +532,6 @@ async fn delete_with_retry(path: &Path, delete: impl Fn(&Path) -> std::io::Resul
 /// A spawned pip: its process, its tree and its temporary folder.
 type PipSpawn = (tokio::process::Child, Arc<Tree>, PathBuf);
 
-/// The shutdown flag and the current run change together, under one lock.
 /// What `Runner::busy` found going on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Busy {
@@ -540,6 +539,7 @@ pub enum Busy {
     Install,
 }
 
+/// The shutdown flag and the current run change together, under one lock.
 struct Lifecycle {
     shutdown: bool,
     current: Option<(u64, Arc<Run>)>,

@@ -1,12 +1,12 @@
 //! The update check against a local manifest server, signed with the test-only key of
 //! `tests/fixtures/updater` (never the release key).
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use stepscope_lib::tree::process_alive;
@@ -27,13 +27,37 @@ const SIGNATURE: &str = include_str!("fixtures/updater/Stepscope-test.AppImage.s
 /// The version `tauri::test` gives the mock app.
 const CURRENT: &str = "0.1.0";
 
+/// How long a test server waits for the client and the updater waits for the server: a call that
+/// is never answered fails the test instead of hanging it.
+const LIMIT: Duration = Duration::from_secs(5);
+
+/// The next connection to `listener`; panics (so `join` of the server thread fails the test)
+/// when none comes within `LIMIT`.
+fn accept(listener: &TcpListener) -> TcpStream {
+    listener.set_nonblocking(true).unwrap();
+    let end = Instant::now() + LIMIT;
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false).unwrap();
+                stream.set_read_timeout(Some(LIMIT)).unwrap();
+                return stream;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => panic!("no connection within {LIMIT:?}: {e}"),
+        }
+    }
+}
+
 /// Answers one request to `/latest.json` with `status` and `body`, then ends.
 fn serve(status: &str, body: String) -> (Url, JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/latest.json", listener.local_addr().unwrap());
     let status = status.to_string();
     let thread = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
+        let mut stream = accept(&listener);
         let mut request = [0u8; 4096];
         let n = stream.read(&mut request).unwrap();
         let reply = format!(
@@ -75,6 +99,7 @@ fn updater(endpoint: Url, executable: &Path) -> Updater {
         .endpoints(vec![endpoint])
         .unwrap()
         .pubkey(PUBKEY.trim())
+        .timeout(LIMIT)
         .executable_path(executable)
         .build()
         .unwrap()
@@ -111,11 +136,13 @@ async fn the_current_version_is_not_an_update() {
 
 #[tokio::test]
 async fn an_unreachable_server_is_an_error() {
-    let url = {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        format!("http://{}/latest.json", listener.local_addr().unwrap())
-    };
+    // A port that is bound but not listening refuses connections, and no other process can take
+    // it while the socket is held.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let url = format!("http://{}/latest.json", socket.local_addr().unwrap());
     assert!(check(url.parse().unwrap()).await.is_err());
+    drop(socket);
 }
 
 /// The `plugins.updater` section of tauri.conf.json is required: without it the plugin gets a null
@@ -143,7 +170,7 @@ fn serve_package(served: Vec<u8>) -> (Url, JoinHandle<()>) {
     let address = listener.local_addr().unwrap();
     let thread = std::thread::spawn(move || {
         for _ in 0..2 {
-            let (mut stream, _) = listener.accept().unwrap();
+            let mut stream = accept(&listener);
             let mut request = [0u8; 4096];
             let n = stream.read(&mut request).unwrap();
             let body = if request[..n].starts_with(b"GET /latest.json") {
@@ -319,7 +346,9 @@ async fn the_before_exit_hook_ends_the_run_then_cleans_up_once() {
     let pid = live_run(&h).await;
     let cleanups = Arc::new(AtomicUsize::new(0));
     let counted = cleanups.clone();
-    let hook = before_exit_hook(&h.runner, move || {
+    let hook = before_exit_hook(&h.runner, || {
+        // The run is over by the time the cleanup starts, not only after the hook returns.
+        assert!(run_ended(&h, pid), "the cleanup came before the run ended");
         counted.fetch_add(1, Ordering::SeqCst);
     });
     hook();
