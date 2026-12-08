@@ -78,4 +78,11 @@ describe("the banner of a refused interpreter", () => {
     assert.ok(m.bannerScrollWidth <= m.bannerClientWidth, "the banner does not overflow sideways");
     assert.ok(m.inside && m.inWindow, "the last segment of the path is not fully inside the banner and the window");
   });
+
+  it("takes keyboard focus on its text, so a long reason can be scrolled", async () => {
+    const text = await $(`${BANNER} span`);
+    await text.click();
+    const focused = await browser.execute((selector) => document.activeElement === document.querySelector(selector).querySelector("span"), BANNER);
+    assert.ok(focused, "the banner text does not take focus");
+  });
 });

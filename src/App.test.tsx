@@ -1286,6 +1286,15 @@ describe("file tree sidebar (M2)", () => {
   });
 });
 
+test("the error banner text takes keyboard focus, so a long reason can be scrolled", () => {
+  useApp.setState({ error: "a long reason" });
+  render(<App />);
+  const text = screen.getByText("a long reason");
+  expect(text).toHaveAttribute("tabindex", "0");
+  text.focus();
+  expect(text).toHaveFocus();
+});
+
 describe("two modules that import each other (PRD criterion 4, M6)", () => {
   // The trace is the real tracer's run of a.py and b.py (fixtures/traces/mutual_imports.json, scripts/gen_fixtures.py); the Rust
   // side of the same program is `two_modules_that_import_each_other_run_as_a_project` in src-tauri/tests/runner.rs.
