@@ -497,3 +497,54 @@ async fn a_failed_venv_is_the_coded_error_env_failed_with_the_step() {
     let detail = error["params"]["detail"].as_str().unwrap();
     assert!(detail.contains("venv exploded"), "detail: {detail}");
 }
+
+fn env_failed_step(error: &str) -> String {
+    let error: serde_json::Value = serde_json::from_str(error)
+        .unwrap_or_else(|_| panic!("the error is not coded JSON: {error}"));
+    assert_eq!(error["code"], "env_failed");
+    assert!(error["params"]["detail"].is_string());
+    error["params"]["step"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn a_bundled_python_that_cannot_start_is_env_failed_with_the_step_probe() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("no-such-python");
+    let (_keep, stop) = tokio::sync::watch::channel(false);
+
+    let error = pyenv::ensure_until(&missing, &dir.path().join("data"), stop)
+        .await
+        .unwrap_err();
+
+    assert_eq!(env_failed_step(&error), "probe");
+}
+
+#[tokio::test]
+async fn a_data_folder_that_cannot_be_made_is_env_failed_with_the_step_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a-file");
+    std::fs::write(&file, "").unwrap();
+    let (_keep, stop) = tokio::sync::watch::channel(false);
+
+    // A path under a regular file: the folder cannot be created, whatever the permissions.
+    let error = pyenv::ensure_until(
+        &pyenv::bundled_python(&common::resources()),
+        &file.join("data"),
+        stop,
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(env_failed_step(&error), "data");
+}
+
+#[test]
+fn use_env_in_a_data_folder_that_cannot_be_made_is_env_failed_with_the_step_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a-file");
+    std::fs::write(&file, "").unwrap();
+
+    let error = pyenv::use_env(&file.join("data"), false).unwrap_err();
+
+    assert_eq!(env_failed_step(&error), "data");
+}
