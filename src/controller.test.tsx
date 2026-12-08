@@ -5,7 +5,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { load } from "@tauri-apps/plugin-store";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import * as ctl from "./controller";
 import i18n from "./i18n";
 import { Packages } from "./panels/Packages";
@@ -1592,7 +1592,7 @@ describe("the traced source of a file that has no tab (F3, M4)", () => {
     await started();
     await act(() => ctl.goTo(7)); // util.py, line 2
     const [tab] = traceTabs();
-    expect(tab).toMatchObject({ path: null, name: "util.py (trace)", text: UTIL, dirty: false, trace: { file_id: 1 } });
+    expect(tab).toMatchObject({ path: null, name: "util.py", text: UTIL, dirty: false, trace: { file_id: 1 } });
     expect(useApp.getState().activeId).toBe(tab?.id);
     await act(() => ctl.goTo(9)); // back in main.py
     expect(useApp.getState().activeId).toBe("t1");
@@ -1819,6 +1819,17 @@ describe("the traced source of a file that has no tab (F3, M4)", () => {
     await act(async () => screen.getByRole("button", { name: "Close tab" }).click());
     expect(traceTabs()).toHaveLength(0);
     expect(useApp.getState().activeId).toBe("t1");
+  });
+
+  test("the label of a trace tab follows the language when it is switched", async () => {
+    onTestFinished(() => void i18n.changeLanguage("en"));
+    await started();
+    render(<TopBar />);
+    await act(() => ctl.goTo(7));
+    expect(screen.getByRole("tab", { name: /util\.py \(trace\)/ })).toBeInTheDocument();
+    await act(() => i18n.changeLanguage("it"));
+    expect(screen.getByRole("tab", { name: /util\.py \(traccia\)/ })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /\(trace\)/ })).toBeNull();
   });
 
   test("closing the entry tab drops the trace and its trace tabs with it; the last tab of its own cannot be closed", async () => {

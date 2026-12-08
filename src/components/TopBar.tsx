@@ -109,7 +109,7 @@ export function TopBar() {
             onClick={() => activateTab(tb.id)}
           >
             <FileCode2 size={13} className={tb.id === activeId ? "text-accent" : ""} />
-            <span className={cn(tb.trace && "italic")}>{tb.name}</span>
+            <span className={cn(tb.trace && "italic")}>{tb.trace ? t("top.traceTab", { name: tb.name }) : tb.name}</span>
             {tb.dirty && <span className="size-1.5 rounded-full bg-muted" title={t("top.unsaved")} />}
             {(tb.trace || tabs.some((x) => x.id !== tb.id && !x.trace)) && (
               <button

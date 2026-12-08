@@ -804,7 +804,7 @@ function tabShowing(fileId: number): string | undefined {
     // One id per file of the trace: the breakpoints of a closed trace tab are there again when a step enters the file once more.
     id: `trace-${fileId}`,
     path: null,
-    name: i18n.t("top.traceTab", { name: baseName(file.path) }),
+    name: baseName(file.path), // the label (`top.traceTab`) is built when the tab is drawn, so it follows the language
     text: plain(file.source),
     dirty: false,
     rev: 0,
