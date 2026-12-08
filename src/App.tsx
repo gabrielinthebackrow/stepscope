@@ -6,6 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { BottomTabs } from "@/components/BottomTabs";
 import { CloseDialog } from "@/components/CloseDialog";
 import { ConflictDialog } from "@/components/ConflictDialog";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { FileTree } from "@/components/FileTree";
 import { GoToDialog } from "@/components/GoToDialog";
 import { InterpreterDialog } from "@/components/InterpreterDialog";
@@ -59,6 +60,7 @@ export default function App() {
   const { t } = useTranslation();
   const error = useApp((s) => s.error);
   const hasProject = useApp((s) => s.project !== null);
+  const cur = useApp((s) => s.cur);
   const root = useApp((s) => s.project?.root); // a new project starts the sidebar over (its folders are open again)
   // A conflict counts only if its tab exists: the dialog renders nothing otherwise, and the workspace would stay inert.
   const dialog = useApp((s) => s.closing !== null || s.goToOpen || s.interpreterOpen || s.settingsOpen || s.tabs.some((t) => t.id === s.conflict) || s.quitting);
@@ -124,7 +126,9 @@ export default function App() {
               </Panel>
               <Separators />
               <Panel id="panel-viz" minSize="25%">
-                <Viz />
+                <ErrorBoundary resetKey={cur}>
+                  <Viz />
+                </ErrorBoundary>
               </Panel>
             </Group>
           </Panel>

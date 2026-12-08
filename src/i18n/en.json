@@ -25,6 +25,10 @@
     "close": "Close tab",
     "dismiss": "Dismiss"
   },
+  "errorBoundary": {
+    "message": "This panel could not be shown.",
+    "retry": "Retry"
+  },
   "closeDialog": {
     "title": "Unsaved changes",
     "message": "{{name}} has unsaved changes. Save them before closing?",

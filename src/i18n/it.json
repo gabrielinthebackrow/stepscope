@@ -25,6 +25,10 @@
     "close": "Chiudi scheda",
     "dismiss": "Chiudi"
   },
+  "errorBoundary": {
+    "message": "Impossibile mostrare questo pannello.",
+    "retry": "Riprova"
+  },
   "closeDialog": {
     "title": "Modifiche non salvate",
     "message": "{{name}} ha modifiche non salvate. Salvarle prima di chiudere?",
