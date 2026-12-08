@@ -41,6 +41,14 @@ describe("docs/release.md", () => {
   });
 });
 
+// TDD 4.2 lists the default exclusions of the tracer (`DEFAULT_EXCLUDES`).
+describe("docs/TDD.md", () => {
+  test("the default exclusions include dist-packages", () => {
+    const line = read("docs", "TDD.md").split("\n").find((l) => l.includes("Le esclusioni predefinite")) ?? "";
+    expect(line).toContain("dist-packages");
+  });
+});
+
 describe("contract comments", () => {
   test("src/trace/types.ts says install_update restarts the app", () => {
     const text = read("src", "trace", "types.ts");
