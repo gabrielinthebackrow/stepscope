@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { open as pick, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { load } from "@tauri-apps/plugin-store";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "./i18n";
@@ -636,6 +637,36 @@ describe("modal dialogs own the keyboard (review frontend#10)", () => {
   });
 });
 
+describe("Run during the restore of the last session (SV4)", () => {
+  test("neither the button nor Ctrl+Enter starts a run while the folder is being listed; then the pinned file runs in project mode", async () => {
+    backendFor("recursion");
+    const store = await load("session.json");
+    store.set("session", { version: 1, project: { root: "/p", entry: "/p/main.py" }, active: "/p/exercise.py", tabs: ["/p/exercise.py", "/p/main.py"] });
+    vi.mocked(readSourceFile).mockImplementation(async (path: string) => (path === "/p/exercise.py" ? "e = 1" : "x = 1"));
+    const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: unknown) => Promise<unknown>;
+    let listed = (): void => undefined;
+    let asked = 0;
+    vi.mocked(command).mockImplementation(((cmd: string, args: unknown) =>
+      cmd === "list_project_files"
+        ? new Promise((resolve) => {
+            asked++;
+            listed = () => resolve({ files: ["main.py", "exercise.py"], truncated: false });
+          })
+        : impl(cmd, args)) as never);
+    render(<App />);
+    await vi.waitFor(() => expect(asked).toBe(1));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /Run/ })));
+    await act(async () => fireEvent.keyDown(document.body, { key: "Enter", ctrlKey: true }));
+    await act(async () => new Promise((r) => setTimeout(r, 50))); // a launch would reach start_run in this time
+    expect(startRun).not.toHaveBeenCalled();
+    await act(async () => listed());
+    await vi.waitFor(() => expect(useApp.getState().project).toEqual({ root: "/p", entry: "/p/main.py" }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /Run/ })));
+    await vi.waitFor(() => expect(startRun).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/p/main.py", root: "/p", single_file: false });
+  });
+});
+
 describe("closing the window with unsaved tabs (review integration#2)", () => {
   const closeRequest = async (): Promise<{ preventDefault: ReturnType<typeof vi.fn> }> => {
     const handler = vi.mocked(getCurrentWindow().onCloseRequested).mock.calls.at(-1)?.[0] as unknown as (e: unknown) => Promise<void>;
@@ -1254,6 +1285,7 @@ describe("file tree sidebar (M2)", () => {
     useApp.setState({ project: { root: "/proj", entry: "/proj/gone.py" } });
     vi.mocked(readSourceFile).mockRejectedValue("Permission denied (os error 13)"); // a missing file unpins instead (F2, controller.test.tsx)
     render(<App />);
+    await vi.waitFor(() => expect(useApp.getState().tabs).toHaveLength(1)); // Run is refused until the restore has published the sample tab (SV4)
     await act(async () => run());
     expect(startRun).not.toHaveBeenCalled();
     expect(await screen.findByRole("alert")).toHaveTextContent("Permission denied");

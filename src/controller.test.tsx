@@ -2816,6 +2816,34 @@ describe("saved tabs reopen at start (F45, SR2)", () => {
       expect(useApp.getState().error).toMatch(/^2 saved files /);
     });
 
+    test("Run is refused while the restore waits for the folder; then the pinned file runs in project mode (SV4)", async () => {
+      backendFor("recursion");
+      const record = { version: 1, project: { root: "/p", entry: "/p/main.py" }, active: "/p/exercise.py", tabs: ["/p/exercise.py", "/p/main.py"] };
+      await seed(record);
+      disk({ "/p/exercise.py": "e = 1", "/p/main.py": "x = 1" });
+      let listed = (): void => undefined;
+      let asked = 0;
+      const impl = vi.mocked(command).getMockImplementation() as (cmd: string, args: unknown) => Promise<unknown>;
+      vi.mocked(command).mockImplementation(((cmd: string, args: unknown) =>
+        cmd === "list_project_files"
+          ? new Promise((resolve) => {
+              asked++;
+              listed = () => resolve({ files: ["main.py", "exercise.py"], truncated: false });
+            })
+          : impl(cmd, args)) as never);
+      const restored = ctl.initTabs();
+      await vi.waitFor(() => expect(asked).toBe(1));
+      expect(useApp.getState().tabs).toEqual([]); // nothing is published before the end of the restore
+      await ctl.run();
+      expect(startRun).not.toHaveBeenCalled();
+      expect(useApp.getState().starting).toBeNull();
+      listed();
+      await restored;
+      expect(useApp.getState().project).toEqual({ root: "/p", entry: "/p/main.py" });
+      await ctl.run();
+      expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/p/main.py", root: "/p", single_file: false });
+    });
+
     test("an entry that is no longer in the folder is unpinned, the project stays", async () => {
       await seed(withProject);
       disk({ "/p/main.py": "x = 1" });
