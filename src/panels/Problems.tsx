@@ -77,16 +77,22 @@ export function Problems() {
   }, [runId, status, steps]);
 
   const origin = selected && selected.runId === runId ? selected.origin : null;
+  // `status` is a dependency: a traceback read while the run is live can be partial, it is read again at `done`.
   useEffect(() => {
     if (runId === undefined || origin === null) return;
     let stale = false;
     command("get_traceback", { runId, origin })
       .then((text) => !stale && setShown({ runId, origin, text }))
-      .catch((e) => reportFor(runId, e));
+      .catch((e) => !stale && reportFor(runId, e));
     return () => {
       stale = true;
     };
-  }, [runId, origin]);
+  }, [runId, origin, status]);
+
+  const copy = (text: string): void => {
+    if (!navigator.clipboard?.writeText) return report(t("errors.noClipboard"));
+    navigator.clipboard.writeText(text).catch(report);
+  };
 
   const mine = list && list.runId === runId ? list : null;
   // Not caught first (the final uncaught group can be on a page that is not loaded yet), the others in the order they were raised.
@@ -162,7 +168,7 @@ export function Problems() {
               <button
                 type="button"
                 className="shrink-0 rounded border border-border px-2 py-0.5"
-                onClick={() => void navigator.clipboard.writeText(detail.text ?? "").catch(report)}
+                onClick={() => copy(detail.text ?? "")}
               >
                 {t("problems.copy")}
               </button>
