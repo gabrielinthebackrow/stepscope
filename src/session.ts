@@ -31,7 +31,7 @@ function sessionOf(s: AppState): Session | null {
 
 /** The recorded session, or null when there is none or it is not a version 1 record (a record of a newer app is left alone). */
 export async function readSession(): Promise<Session | null> {
-  const r = await file.get(KEY);
+  const r = (await file.read())[KEY];
   if (typeof r !== "object" || r === null) return null;
   const { version, tabs, active, project } = r as Record<string, unknown>;
   if (version !== 1 || !Array.isArray(tabs) || !tabs.every((p) => typeof p === "string")) return null;
@@ -47,9 +47,7 @@ export async function readSession(): Promise<Session | null> {
 /** Writes the current session; with nothing to restore the record is removed, so an old one does not come back. */
 export async function saveSession(): Promise<void> {
   const session = sessionOf(useApp.getState());
-  if (session) await file.set(KEY, session);
-  else await file.remove(KEY);
-  await file.save();
+  await (session ? file.update({ [KEY]: session }) : file.update({}, [KEY]));
 }
 
 let stopCurrent: (() => void) | null = null;
@@ -69,7 +67,7 @@ export function startSession(): () => void {
     if (now === last) return;
     last = now;
     clearTimeout(timer);
-    // NOTE: a change in the last 300 ms before the window closes is lost: the session is a convenience, not data.
+    // NOTE: closing the window writes the session at once (controller `recordSession`), so the last 300 ms are not lost there.
     timer = setTimeout(() => void saveSession().catch((e: unknown) => console.error("session not saved", e)), DEBOUNCE_MS);
   });
   const stop = (): void => {

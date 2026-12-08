@@ -257,6 +257,8 @@ Con `--limit 0` non c'e' soglia.
 | `get_app_interpreter()` | Percorso assoluto del Python dell'ambiente dell'app, l'interprete predefinito di `RunConfig.interpreter` |
 | `list_project_files(root)` | File `.py` della cartella di progetto per la barra laterale: percorsi relativi ordinati, cartelle di ambienti e `.git` escluse, al massimo 5000 |
 | `write_text_file_atomic(path, text)` | Salvataggio di un file dell'editor: file temporaneo sincronizzato e rename; un errore lascia il file com'era |
+| `kv_read(name)` | I campi di `settings.json` o `session.json` (cartella dati dell'app), letti dal file in quel momento; un file mancante o che non e' un oggetto JSON e' vuoto |
+| `kv_update(name, set, remove)` | Toglie i campi di `remove` e imposta quelli di `set` nel file com'e' sul disco, con un lock esclusivo su `<name>.json.lock` e sostituzione intera del file: due finestre non si annullano le modifiche, e chiudere non scrive nulla |
 | `get_update_status()` | Esito dell'unica verifica di aggiornamento all'avvio (solo build installate, mai in debug): le informazioni sulla versione nuova o `null` |
 | `install_update()` | Scarica l'aggiornamento, ne verifica la firma e lo installa. Rifiutato con `run_active` o `install_running` se c'e' un run o un'installazione di pacchetti, con `update_failed` se il download o la firma falliscono |
 | `list_interpreters(root)` | Interprete dell'app, PATH (`python3`, `python`, `py -0p` su Windows), `.venv`/`venv` di `root` (cartella assoluta del progetto, o `null`), ambienti conda (`conda env list --json`) |
@@ -319,7 +321,7 @@ La lettura del database avviene su un pool di connessioni in sola lettura (WAL p
   - Console: si uniscono solo chunk contigui (indici consecutivi). Una pagina non ancora arrivata nella finestra e' una riga "Caricamento" (`gap`): il testo prima e dopo non viene unito.
   - Console: non si dispone mai l'intero flusso (un elemento alto milioni di righe supera il limite di scorrimento del browser, circa 33 milioni di px in Chromium). Si mostra una finestra di 25 pagine da 200 chunk (5.000 chunk: un output ordinario di mille `print` sta intero e la barra di scorrimento raggiunge ogni riga) che scorre sul flusso quando l'utente arriva a un bordo, tenendo ferma la riga sotto il bordo superiore; la pagina oltre ciascun bordo e' caricata in anticipo. La cache delle pagine ha un budget di 4 milioni di caratteri (le pagine vicine alla finestra non si tolgono). Se la finestra non riempie il pannello (righe corte fatte di molti chunk, `print(c, end='')`) non puo' scorrere e nessun evento di scorrimento la sposterebbe: cresce di una pagina alla volta, quando la pagina accanto e' arrivata, finche' non supera l'altezza del pannello.
   - Console: una pagina letta a un passo successivo contiene anche output del futuro. Si mostrano solo i chunk con `step <= upto` del passo attuale subito, e finche' il conteggio non e' arrivato e non c'e' nulla da mostrare compare "Caricamento".
-- **`settings/`**: finestra delle impostazioni salvate con `tauri-plugin-store`, ripristino della sessione (F45).
+- **`settings/`**: finestra delle impostazioni salvate nella cartella dati con `kv_read`/`kv_update`, ripristino della sessione (F45).
 - **`i18n/`**: `en.json` e `it.json`.
 
 ### 6.2 Layout della visualizzazione

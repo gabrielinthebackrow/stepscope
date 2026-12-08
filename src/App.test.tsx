@@ -7,8 +7,10 @@ import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "./i18n";
 import App from "./App";
 import { TopBar } from "./components/TopBar";
+import { loadSettings } from "./settings/settings";
 import { closeTab, editTab, goTo, openFolder, run, stopPlay, toggleBreakpoint } from "./controller";
 import { useApp, type Tab } from "./store";
+import { files, updates } from "./test-kv";
 import { fake } from "./test-monaco";
 import { backendFor, holdReplies, resetApp, startFixtureRun, type Backend } from "./test-support";
 import { command, startRun } from "./trace/client";
@@ -649,6 +651,51 @@ describe("closing the window with unsaved tabs (review integration#2)", () => {
     useApp.setState({ tabs: [{ ...dirtyTab, dirty: false }], activeId: "d" });
     render(<App />);
     expect((await closeRequest()).preventDefault).not.toHaveBeenCalled();
+  });
+
+  test("the window that closes writes its own session, whatever another window recorded since (the last window closed wins)", async () => {
+    useApp.setState({ tabs: [{ ...dirtyTab, dirty: false }], activeId: "d" });
+    render(<App />);
+    const other = { version: 1, project: null, active: "/p/y.py", tabs: ["/p/y.py"] };
+    files.set("session", { session: other }); // the other window recorded its tabs after this one did
+    await closeRequest();
+    expect(files.get("session")?.session).toEqual({ version: 1, project: null, active: "/p/d.py", tabs: ["/p/d.py"] });
+  });
+
+  // B loaded the settings, A saved others, B closes: B must not put its copy back (the store plugin's exit save did).
+  test("a window that closes writes no setting, whatever it loaded before another window saved", async () => {
+    await loadSettings();
+    useApp.setState({ tabs: [{ ...dirtyTab, dirty: false }], activeId: "d" });
+    render(<App />);
+    files.set("settings", { theme: "dark", args: { "/p/a.py": "1 2" } });
+    await closeRequest();
+    expect(files.get("settings")).toEqual({ theme: "dark", args: { "/p/a.py": "1 2" } });
+    expect(updates.filter((u) => u.name === "settings")).toEqual([]);
+  });
+
+  test("Don't save writes no setting either", async () => {
+    await loadSettings();
+    useApp.setState({ tabs: [dirtyTab], activeId: "d" });
+    render(<App />);
+    files.set("settings", { theme: "dark" });
+    await closeRequest();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Don't save" })));
+    expect(getCurrentWindow().destroy).toHaveBeenCalled();
+    expect(updates.filter((u) => u.name === "settings")).toEqual([]);
+    expect(files.get("settings")).toEqual({ theme: "dark" });
+  });
+
+  test("Don't save writes the session before the window is destroyed", async () => {
+    useApp.setState({ tabs: [dirtyTab], activeId: "d" });
+    render(<App />);
+    await closeRequest();
+    files.set("session", { session: { version: 1, project: null, active: "/p/y.py", tabs: ["/p/y.py"] } });
+    vi.mocked(getCurrentWindow().destroy).mockImplementationOnce(async () => {
+      expect(files.get("session")?.session).toMatchObject({ tabs: ["/p/d.py"] });
+    });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Don't save" })));
+    expect(getCurrentWindow().destroy).toHaveBeenCalled();
+    expect(files.get("session")?.session).toMatchObject({ tabs: ["/p/d.py"] });
   });
 
   test("with an unsaved tab the close is held and the dialog lists it; Cancel keeps the window", async () => {

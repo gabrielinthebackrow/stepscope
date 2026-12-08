@@ -7,7 +7,7 @@ import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { sha256Hex } from "@/lib/sha256";
 import { translateError } from "@/errors";
 import { DEFAULTS, LIMIT_MAX, isInt, splitArgs } from "@/settings/settings";
-import { readSession, startSession } from "@/session";
+import { readSession, saveSession, startSession } from "@/session";
 import { withInputRequest, withProgress } from "@/runIo";
 import { command, inTauri, isMock, startRun } from "@/trace/client";
 import type { Snapshot } from "@/trace/reconstruct";
@@ -415,8 +415,14 @@ export async function saveAllAndQuit(): Promise<void> {
   if (gen === closeGen && !get().tabs.some((t) => t.dirty)) await quit();
 }
 
+/** The window is closing: its session is the one the next start restores (the last window closed wins), so it is written now, not left to the 300 ms record. */
+export async function recordSession(): Promise<void> {
+  await saveSession().catch((e: unknown) => console.error("session not saved", e));
+}
+
 export async function quit(): Promise<void> {
   try {
+    await recordSession();
     await getCurrentWindow().destroy();
   } catch (e) {
     report(e);

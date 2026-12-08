@@ -254,6 +254,8 @@ export function createMockBackend(): Backend {
     install_update: async () => null,
     list_project_files: () => Promise.reject("list_project_files is not available in the dev mock"),
     write_text_file_atomic: () => Promise.reject("write_text_file_atomic is not available in the dev mock"),
+    kv_read: () => Promise.reject("kv_read is not available in the dev mock"),
+    kv_update: () => Promise.reject("kv_update is not available in the dev mock"),
   };
 
   // Calls per command, for scripts/browser-check.mjs.

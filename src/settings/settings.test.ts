@@ -1,8 +1,8 @@
-import { load } from "@tauri-apps/plugin-store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULTS, loadSettings, sanitize, saveSettings, splitArgs } from "@/settings/settings";
 import { resetApp } from "@/test-support";
 import { useApp } from "@/store";
+import { coreMock, files, updates } from "@/test-kv";
 
 beforeEach(resetApp);
 
@@ -57,17 +57,22 @@ describe("sanitize", () => {
 });
 
 describe("persistence in Tauri", () => {
-  it("saveSettings sets each key of the patch and saves", async () => {
-    const store = await load("settings.json");
-    await saveSettings({ limit: 500 });
-    expect(store.set).toHaveBeenCalledWith("limit", 500);
-    expect(store.save).toHaveBeenCalledTimes(1);
+  it("saveSettings sends the fields of the patch in one update", async () => {
+    await saveSettings({ limit: 500, theme: "dark" });
+    expect(updates).toEqual([{ name: "settings", set: { limit: 500, theme: "dark" }, remove: [] }]);
+  });
+
+  it("a save sends only its own fields and reads nothing: the merge into the file is Rust's (tests/kv.rs)", async () => {
+    await loadSettings(); // this window loads
+    files.set("settings", { theme: "dark", args: { "/p/a.py": "1 2" } }); // another window saves
+    vi.mocked(coreMock.invoke).mockClear();
+    await saveSettings({ interpreter: "/usr/bin/python3" });
+    expect(vi.mocked(coreMock.invoke).mock.calls).toEqual([["kv_update", { name: "settings", set: { interpreter: "/usr/bin/python3" }, remove: [] }]]);
+    expect(files.get("settings")).toEqual({ theme: "dark", args: { "/p/a.py": "1 2" }, interpreter: "/usr/bin/python3" });
   });
 
   it("loadSettings puts the stored values in the app store", async () => {
-    const store = await load("settings.json");
-    await store.set("limit", 500);
-    await store.set("preview", -1);
+    files.set("settings", { limit: 500, preview: -1 });
     await loadSettings();
     expect(useApp.getState().limit).toBe(500);
     expect(useApp.getState().preview).toBe(DEFAULTS.preview);
@@ -92,25 +97,21 @@ describe("storage outside Tauri", () => {
 
   it("keeps the values in localStorage under stepscope.settings", async () => {
     const s = await browserStorage();
-    await s.set("limit", 7);
-    await s.save();
+    await s.update({ limit: 7 });
     expect(JSON.parse(localStorage.getItem("stepscope.settings") ?? "{}")).toEqual({ limit: 7 });
-    expect(await s.get("limit")).toBe(7);
-    expect(await s.get("none")).toBeUndefined();
+    expect(await s.read()).toEqual({ limit: 7 });
   });
 
-  it("remove deletes one key and keeps the others", async () => {
+  it("an update changes the named fields and keeps the others", async () => {
     const s = await browserStorage();
-    await s.set("a", 1);
-    await s.set("b", 2);
-    await s.remove("a");
-    expect(await s.get("a")).toBeUndefined();
-    expect(await s.get("b")).toBe(2);
+    await s.update({ a: 1, b: 2, c: 3 });
+    await s.update({ b: 4 }, ["a"]);
+    expect(await s.read()).toEqual({ b: 4, c: 3 });
   });
 
   it("a corrupt localStorage entry reads as empty", async () => {
     localStorage.setItem("stepscope.settings", "{oops");
-    expect(await (await browserStorage()).get("limit")).toBeUndefined();
+    expect(await (await browserStorage()).read()).toEqual({});
   });
 });
 

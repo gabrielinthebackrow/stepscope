@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { load } from "@tauri-apps/plugin-store";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import "@/i18n";
 import en from "@/i18n/en.json";
@@ -13,6 +12,7 @@ import { applyTheme } from "@/theme";
 import App from "@/App";
 import { stopPlay } from "@/controller";
 import { useApp, type Tab } from "@/store";
+import { beforeNextUpdate, files, updates } from "@/test-kv";
 import { resetApp, startFixtureRun } from "@/test-support";
 
 vi.mock("@monaco-editor/react", async () => (await import("@/test-monaco")).monacoReactMock);
@@ -108,7 +108,7 @@ describe("the values of the dialog", () => {
     await user.type(limit, "250");
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(useApp.getState().limit).toBe(250);
-    expect((await load("settings.json")).set).toHaveBeenCalledWith("limit", 250);
+    expect(files.get("settings")).toMatchObject({ limit: 250 });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -140,9 +140,7 @@ describe("the values of the dialog", () => {
     await user.click(within(dialog).getByRole("checkbox", { name: "Show imported modules and builtins" }));
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(useApp.getState()).toMatchObject({ primitives: "heap", showStdlib: true });
-    const store = await load("settings.json");
-    expect(store.set).toHaveBeenCalledWith("primitives", "heap");
-    expect(store.set).toHaveBeenCalledWith("showStdlib", true);
+    expect(files.get("settings")).toMatchObject({ primitives: "heap", showStdlib: true });
   });
 
   test("Cancel changes nothing", async () => {
@@ -150,11 +148,11 @@ describe("the values of the dialog", () => {
     await user.click(within(dialog).getByRole("checkbox", { name: "Simple values inside frames" }));
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(useApp.getState().primitives).toBe("inline");
-    expect((await load("settings.json")).set).not.toHaveBeenCalled();
+    expect(updates).toEqual([]);
   });
 
   test("a failed write keeps the dialog open with a message and the old values", async () => {
-    vi.mocked((await load("settings.json")).save).mockRejectedValueOnce(new Error("disk full"));
+    beforeNextUpdate(() => Promise.reject(new Error("disk full")));
     const { user, dialog } = await open();
     await user.click(within(dialog).getByRole("checkbox", { name: "Simple values inside frames" }));
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -179,19 +177,17 @@ describe("the values of the dialog", () => {
   });
 
   test("a double click on Save writes the settings once", async () => {
-    const store = await load("settings.json");
     let finish = (): void => undefined;
-    vi.mocked(store.save).mockImplementationOnce(() => new Promise<void>((done) => (finish = done)));
+    beforeNextUpdate(() => new Promise<void>((done) => (finish = done)));
     const { user, dialog } = await open();
     await user.dblClick(within(dialog).getByRole("button", { name: "Save" }));
     await act(async () => finish());
-    expect(store.save).toHaveBeenCalledTimes(1);
+    expect(updates).toHaveLength(1);
   });
 
   test("Save is disabled while the write is pending", async () => {
-    const store = await load("settings.json");
     let finish = (): void => undefined;
-    vi.mocked(store.save).mockImplementationOnce(() => new Promise<void>((done) => (finish = done)));
+    beforeNextUpdate(() => new Promise<void>((done) => (finish = done)));
     const { user, dialog } = await open();
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
@@ -200,9 +196,8 @@ describe("the values of the dialog", () => {
   });
 
   test("Cancel during a pending save closes the dialog and the result is not applied", async () => {
-    const store = await load("settings.json");
     let finish = (): void => undefined;
-    vi.mocked(store.save).mockImplementationOnce(() => new Promise<void>((done) => (finish = done)));
+    beforeNextUpdate(() => new Promise<void>((done) => (finish = done)));
     const { user, dialog } = await open();
     await user.click(within(dialog).getByRole("checkbox", { name: "Simple values inside frames" }));
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -246,7 +241,7 @@ describe("the arguments of the file that Run would run (F10)", () => {
   });
 
   test("a stored line with an unclosed quote does not disable Save", async () => {
-    await (await load("settings.json")).set("args", { "/p/main.py": 'x "y' });
+    files.set("settings", { args: { "/p/main.py": 'x "y' } });
     await loadSettings();
     useApp.setState({ tabs: [tab("t1", "/p/main.py")], activeId: "t1" });
     const { dialog } = await open();
@@ -260,7 +255,7 @@ describe("the arguments of the file that Run would run (F10)", () => {
     await user.type(within(dialog).getByRole("textbox", { name: "Arguments for main.py" }), "1 2");
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(useApp.getState().args).toEqual({ "/p/main.py": "1 2" });
-    expect((await load("settings.json")).set).toHaveBeenCalledWith("args", { "/p/main.py": "1 2" });
+    expect(files.get("settings")).toMatchObject({ args: { "/p/main.py": "1 2" } });
   });
 
   test("the saved arguments come back, and other files keep theirs", async () => {
@@ -329,7 +324,7 @@ describe("the language (F40), theme and font size (F41)", () => {
     expect(screen.getByRole("button", { name: /Esegui/ })).toBeInTheDocument();
     expect(document.documentElement.lang).toBe("it");
     expect(useApp.getState().language).toBe("it");
-    expect((await load("settings.json")).set).toHaveBeenCalledWith("language", "it");
+    expect(files.get("settings")).toMatchObject({ language: "it" });
   });
 
   test("Dark and a font size of 16 are applied at once and stored", async () => {
@@ -349,9 +344,7 @@ describe("the language (F40), theme and font size (F41)", () => {
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
     expect(useEditorFont.getState().editorFontSize).toBe(16);
     expect(useApp.getState()).toMatchObject({ theme: "dark", editorFontSize: 16 });
-    const store = await load("settings.json");
-    expect(store.set).toHaveBeenCalledWith("theme", "dark");
-    expect(store.set).toHaveBeenCalledWith("editorFontSize", 16);
+    expect(files.get("settings")).toMatchObject({ theme: "dark", editorFontSize: 16 });
   });
 
   test("a font size outside 10 to 24 disables Save with a message", async () => {
@@ -384,10 +377,7 @@ describe("the language (F40), theme and font size (F41)", () => {
   test("a saved language, theme and font size are applied before the first render", async () => {
     vi.spyOn(navigator, "language", "get").mockReturnValue("it-IT");
     act(() => setLanguage("system"));
-    const store = await load("settings.json");
-    await store.set("language", "en");
-    await store.set("theme", "dark");
-    await store.set("editorFontSize", 16);
+    files.set("settings", { language: "en", theme: "dark", editorFontSize: 16 });
     let atFirstRender: { theme: string | null; font: number } | undefined;
     document.body.innerHTML = '<div id="root"></div>';
     vi.doMock("@/monaco", () => ({}));

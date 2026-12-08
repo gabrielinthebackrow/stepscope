@@ -1,7 +1,7 @@
-import { load } from "@tauri-apps/plugin-store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { saveSession, startSession } from "@/session";
 import { useApp, type Tab } from "@/store";
+import { files, updates } from "@/test-kv";
 import { resetApp } from "@/test-support";
 
 const tab = (id: string, path: string | null, extra: Partial<Tab> = {}): Tab => ({
@@ -15,7 +15,7 @@ const tab = (id: string, path: string | null, extra: Partial<Tab> = {}): Tab => 
   ...extra,
 });
 
-const record = async (): Promise<unknown> => (await load("session.json")).get("session");
+const record = async (): Promise<unknown> => files.get("session")?.session;
 const settle = async (): Promise<void> => void (await vi.advanceTimersByTimeAsync(1000));
 
 let stop = (): void => undefined;
@@ -34,27 +34,25 @@ describe("the session record (F45)", () => {
     useApp.setState({ tabs: [tab("a", "/p/a.py"), tab("b", "/p/b.py")], activeId: "b", project: { root: "/p", entry: "/p/a.py" } });
     await settle();
     expect(await record()).toEqual({ version: 1, project: { root: "/p", entry: "/p/a.py" }, active: "/p/b.py", tabs: ["/p/a.py", "/p/b.py"] });
-    expect((await load("session.json")).save).toHaveBeenCalled();
+    expect(updates).toHaveLength(1);
   });
 
   it("writes once after a burst of changes", async () => {
-    const store = await load("session.json");
     useApp.setState({ tabs: [tab("a", "/p/a.py")], activeId: "a" });
     useApp.setState({ tabs: [tab("a", "/p/a.py"), tab("b", "/p/b.py")], activeId: "b" });
     await vi.advanceTimersByTimeAsync(100);
-    expect(store.set).not.toHaveBeenCalled();
+    expect(updates).toEqual([]);
     await settle();
-    expect(store.set).toHaveBeenCalledTimes(1);
+    expect(updates).toHaveLength(1);
   });
 
   it("an edit that changes no path writes nothing", async () => {
     useApp.setState({ tabs: [tab("a", "/p/a.py")], activeId: "a" });
     await settle();
-    const store = await load("session.json");
-    vi.mocked(store.set).mockClear();
+    updates.length = 0;
     useApp.setState({ tabs: [tab("a", "/p/a.py", { text: "x = 1", dirty: true, rev: 1 })] });
     await settle();
-    expect(store.set).not.toHaveBeenCalled();
+    expect(updates).toEqual([]);
   });
 
   it("with only the sample tab the key is absent", async () => {
