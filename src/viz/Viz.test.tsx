@@ -210,6 +210,30 @@ describe("numpy and pandas (F27, F28, F29)", () => {
     }
   });
 
+  describe("text cells of an ndarray (SV10)", () => {
+    const array = (shape: number[], dtype: string, preview: unknown): State => ({
+      frames: [frame({})],
+      heap: { "1": { k: "ndarray", shape, dtype, preview } as HeapObject },
+    });
+    const rows = (state: State): string[] => [...box(showState(state).container, 1).querySelectorAll("td.num")].map((c) => c.textContent ?? "");
+
+    test("newline, carriage return and tab in a cell show as their escapes", () => {
+      expect(rows(array([1, 3], "<U3", [["a\nb", "c\rd", "e\tf"]]))).toEqual(["a\\nb  c\\rd  e\\tf"]);
+    });
+
+    test("an int64 cell beyond 2^53 that arrives as a string ends in the column of its number neighbour", () => {
+      expect(rows(array([2, 1], "int64", [[-9007199254740991], ["9007199254740993"]]))).toEqual(["-9007199254740991", " 9007199254740993"]);
+    });
+
+    test("a float64 nan that arrives as a string ends in the column of its number neighbour", () => {
+      expect(rows(array([3, 1], "float64", [[100.5], ["nan"], ["inf"]]))).toEqual(["100.5", "  nan", "  inf"]);
+    });
+
+    test("a text array stays left-aligned", () => {
+      expect(rows(array([2, 1], "<U3", [["abc"], ["d"]]))).toEqual(["abc", "d  "]);
+    });
+  });
+
   test("dataframe: column headers with their own dtype", () => {
     const state = fixtureState("libs", 9);
     const { container } = showState(state);
