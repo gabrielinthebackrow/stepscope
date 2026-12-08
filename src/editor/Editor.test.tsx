@@ -239,6 +239,32 @@ describe("jump to a line (F21)", () => {
     expect(fake.options.selectOnLineNumbers).not.toBe(false);
   });
 
+  test("after a run with 0 steps (a syntax error) the editor is editable again and a line number selects the line (ED2)", async () => {
+    const run = { id: 1, files: [], steps: 0, raw: "", inputs: [], status: "done", done: null, entryTab: "t1", source: "" } as RunInfo;
+    useApp.setState({ tabs, activeId: "t1", run });
+    await mount();
+    expect(fake.options.readOnly).toBe(false);
+    expect(fake.options.selectOnLineNumbers).not.toBe(false);
+  });
+
+  test("a Shift+drag that grows the selection does not jump, a Shift+click that leaves it as it was still goes to the previous (ED2)", async () => {
+    const b = await startFixtureRun("recursion");
+    await mount();
+    await act(() => goTo(8));
+    const finds = (): number => b.log.filter((l) => l.cmd === "find_step").length;
+    const before = finds();
+    await act(async () => fake.down(4, TARGET.CONTENT_TEXT, true));
+    fake.select(); // the drag extends the selection while Shift is held
+    await act(async () => fake.up(6, TARGET.CONTENT_TEXT, true));
+    await act(async () => undefined);
+    expect(finds()).toBe(before);
+    expect(useApp.getState().cur).toBe(8);
+    // a selection left from before the press is not the press's: Shift+click still jumps
+    await act(async () => fake.click(4, TARGET.CONTENT_TEXT, true));
+    await vi.waitFor(() => expect(finds()).toBe(before + 1));
+    expect(b.log.findLast((l) => l.cmd === "find_step")?.args.query).toMatchObject({ direction: "prev", line: 4 });
+  });
+
   test.each(["right", "middle"] as const)("a %s click does not jump, a left click still does (H11)", async (button) => {
     const b = await startFixtureRun("recursion");
     await mount();
