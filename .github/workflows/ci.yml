@@ -16,6 +16,7 @@ concurrency:
 jobs:
   frontend:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -40,6 +41,7 @@ jobs:
 
   rust:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -68,6 +70,7 @@ jobs:
 
   lint-python:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7
@@ -77,6 +80,7 @@ jobs:
 
   browser-check:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -92,6 +96,10 @@ jobs:
 
   e2e:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # The cached binary and the installed one are the same version: bump it here, the cache key follows.
+      TAURI_DRIVER_VERSION: "2.2.0"
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -114,15 +122,16 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cargo/bin/tauri-driver
-          key: tauri-driver-${{ runner.os }}-v1
+          key: tauri-driver-${{ runner.os }}-${{ env.TAURI_DRIVER_VERSION }}
       - if: steps.tauri-driver.outputs.cache-hit != 'true'
-        run: cargo install tauri-driver --locked
+        run: cargo install tauri-driver --locked --version "$TAURI_DRIVER_VERSION"
       - run: npm ci
       - run: node scripts/fetch-python.mjs && node scripts/prepare-resources.mjs
       - run: npm run e2e
 
   python:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -137,6 +146,7 @@ jobs:
 
   python-libs:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7

@@ -47,6 +47,39 @@ describe("release configuration of the repository", () => {
     });
   });
 
+  describe("the workflows (RL9)", () => {
+    const files = ["ci.yml", "native.yml", "release.yml"];
+    const read = (file: string) => readFileSync(join(ROOT, ".github/workflows", file), "utf8");
+    /** [name, text] of each job of a workflow file. */
+    const jobsOf = (file: string) =>
+      read(file)
+        .split(/^jobs:\n/m)[1]
+        .split(/^(?=  [a-z][a-z0-9-]*:$)/m)
+        .filter((text) => /^  [a-z][a-z0-9-]*:\n/.test(text))
+        .map((text) => [text.split(":")[0].trim(), text] as const);
+
+    test.each(files)("every job of %s has timeout-minutes", (file) => {
+      const jobs = jobsOf(file);
+      expect(jobs.length).toBeGreaterThan(0);
+      for (const [name, text] of jobs) {
+        expect(text, `job ${name}`).toMatch(/^    timeout-minutes: \d+$/m);
+      }
+    });
+
+    test("every action of release.yml, which holds the signing key, is pinned by a 40 character commit SHA (Q28)", () => {
+      const uses = [...read("release.yml").matchAll(/^\s*(?:- )?uses: (\S+)/gm)].map((m) => m[1]);
+      expect(uses.length).toBeGreaterThan(0);
+      for (const action of uses) expect(action).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/);
+    });
+
+    test("the tauri-driver of the e2e job has a fixed version that is part of its cache key", () => {
+      const e2e = jobsOf("ci.yml").find(([name]) => name === "e2e")?.[1] ?? "";
+      expect(e2e).toMatch(/^ {6}TAURI_DRIVER_VERSION: "\d+\.\d+\.\d+"$/m);
+      expect(e2e).toMatch(/key: tauri-driver-.*\$\{\{ env\.TAURI_DRIVER_VERSION \}\}/);
+      expect(e2e).toContain('cargo install tauri-driver --locked --version "$TAURI_DRIVER_VERSION"');
+    });
+  });
+
   test("the shared Tauri file has no bundle targets", () => {
     expect(readJson("src-tauri/tauri.conf.json").bundle).not.toHaveProperty("targets");
   });

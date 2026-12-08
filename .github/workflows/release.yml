@@ -1,5 +1,6 @@
 # Release (TDD 7). A `v*` tag builds the installers into a draft release; you publish the draft by hand.
 # A push to release-dry-run/** is a dry run: same build, into a throwaway draft named dry-run-<run id>.
+# This file holds the signing key: every action is pinned by commit SHA, with its tag in a comment.
 name: release
 
 on:
@@ -16,9 +17,10 @@ jobs:
   version:
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
       - run: node scripts/check-version.mjs "$GITHUB_REF_NAME"
@@ -29,6 +31,7 @@ jobs:
     if: ${{ !cancelled() && needs.version.result != 'failure' }}
     name: build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     container:
       image: ${{ matrix.container }}
       # FUSE for the AppImage mount check of check-bundle.mjs.
@@ -76,11 +79,14 @@ jobs:
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y git curl wget file ca-certificates build-essential pkg-config \
             libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev libxdo-dev patchelf rpm cpio libarchive-tools fuse libfuse2
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          # The action takes the toolchain from its ref, which is a SHA here.
+          toolchain: stable
       - run: npm ci
       - run: node scripts/fetch-python.mjs
       - name: Release tag and notes
@@ -99,7 +105,7 @@ jobs:
             echo "$notes"
             echo "RELEASE_NOTES_EOF"
           } >> "$GITHUB_OUTPUT"
-      - uses: tauri-apps/tauri-action@action-v1.0.0
+      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -122,7 +128,7 @@ jobs:
           # Both legs are ad hoc signed (RC4): a failed verification fails the leg and its exit code is in the log.
           codesign --verify --deep --strict "$app"
           echo "codesign verify exit $?"
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
           name: installers-${{ matrix.os }}
           path: ${{ matrix.installers }}
@@ -137,12 +143,13 @@ jobs:
     # The skipped version job (dry run) would skip this job too: wait only for the build result.
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     container:
       image: ubuntu:24.04
       # The same options as the build container: the WebKit sandbox needs to create namespaces.
       options: --cap-add SYS_ADMIN --security-opt apparmor:unconfined
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
           name: installers-ubuntu-24.04
           path: installers
@@ -187,11 +194,12 @@ jobs:
     # The skipped version job (dry run) would skip this job too: wait only for the build result.
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: windows-2025
+    timeout-minutes: 10
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
           name: installers-windows-2025
           path: installers
@@ -236,8 +244,9 @@ jobs:
         os: [macos-15, macos-15-intel]
     name: smoke-macos (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
           name: installers-${{ matrix.os }}
           path: installers
@@ -276,14 +285,15 @@ jobs:
     # The skipped version job (dry run) would skip this job too: wait only for the build result.
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
       - name: Check latest.json of the draft
