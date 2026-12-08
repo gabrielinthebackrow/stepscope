@@ -4392,3 +4392,23 @@ Minor findings:
 Candidates (outside the list):
 
 - It is not settled whether `time.sleep` fails during finalization on Windows in plain CPython or only under the tracer (for example through its signal or handle handling). If the tracer causes it, a student program that sleeps in a finalizer would behave differently in Stepscope on Windows. Rare edge case, outside NW1.
+
+## Step 8 lane 8 CI and release: status and candidates
+
+Closed: RL8 (smoke without Python, runtime copy removed per run; dry run 48062501037 green with the "no Python" line in every smoke log), RL9 (`timeout-minutes` on every job, SHA pins in `release.yml`, tauri-driver version in the cache key; `ci.yml` run 48071113135 green), RL10 (`cleanup` job; dry run 48108980221 showed `cleanup: deleted the draft`).
+
+Parked: NO1 on `wip/step8-lane8-NO1` on a requirement conflict. CONFLICT: five Rust crates that ship in the app are licensed MPL-2.0 (not permissive): `option-ext` (via `dirs-sys`, `dirs`, `tauri-plugin-updater`) and `cssparser`, `cssparser-macros`, `dtoa-short`, `selectors` (via `dom_query`, `tauri-utils`, `tauri`). All are unmodified transitive dependencies of Tauri and cannot be dropped. No GPL or LGPL package is linked without a permissive alternative (dual-licensed crates such as `r-efi`, MIT OR Apache-2.0 OR LGPL-2.1-or-later, can be used under MIT); the npm side only has `(MPL-2.0 OR Apache-2.0)` among non-dev packages. Proposed option: accept MPL-2.0 for these crates (file-level copyleft, compatible with an MIT app that uses them unmodified); `THIRD-PARTY-NOTICES.md` already names the five and links the licence text. The alternative is dropping the Tauri and updater features that pull them in. NO1 is otherwise implemented and its gate passed: new `THIRD-PARTY-NOTICES.md`, `scripts/notices.mjs`, `scripts/notices.test.ts`; changed `src-tauri/tauri.conf.json`, `scripts/prepare-resources.mjs`, `scripts/check-bundle.mjs` (fails an installer without the file and logs `THIRD-PARTY-NOTICES.md present`), `scripts/check-bundle.test.ts`, `scripts/config.test.ts`, `README.md`, `.gitignore`, `src-tauri/src/lib.rs` (resources test). The three acceptance tests failed before and pass after. No release dry run was made for it and no real installer was built, so the per-installer log line is not yet confirmed.
+
+Skipped: RL11 (needs NO1); SV18 (needs RL11).
+
+Minor findings:
+
+- `scripts/config.test.ts` `jobsOf` (describe "the workflows (RL9, RL10)") finds jobs with `^  [a-z][a-z0-9-]*:$`: a later job named with an underscore or a capital would be skipped silently and the timeout check would still pass. Compare the count with the job headers, or widen the regex.
+- `.github/workflows/release.yml`, `cleanup`: the "no draft" branch greps the English text `release not found` of the gh CLI. A different wording in a later gh version fails the job (safe, but red). That branch has not run yet: the failed-leg run had a draft to delete, and no run showed the cleanup line after a fully green build.
+- `.github/workflows/release.yml`, `smoke-linux`: the container is installed with `--no-install-recommends`, so it has no `ca-certificates` and the log shows `update check failed: builder error`, which a normal desktop would not show. A comment or `ca-certificates` on the apt line (it does not bring `python3` back) would avoid the confusion.
+- `.github/workflows/ci.yml`, `e2e`: the versioned `actions/cache` for tauri-driver is redundant, because `Swatinem/rust-cache` already restores `~/.cargo/bin` (job log: `Cache not found` then `Ignored package tauri-driver v2.2.0 is already installed`), so `cargo install` has not been tried on a cold runner. The pin is still correct; the duplicate caching existed before.
+- The RL8 and RL10 tests only check the workflow text; only dry runs prove behavior. `smoke-macos` starts the app with a PATH without `/usr/bin` (the Command Line Tools `python3` shim lives there), which no real Mac has; run 48062501037 passed on both macOS legs and no bare-name command was found in `src-tauri/src`, so it is only a risk of a false failure.
+
+Candidates (outside the list):
+
+- None. (The Linux smoke container has no `/dev/fuse`, `libfuse2` or D-Bus session; the AppImage run passed with `--appimage-extract-and-run`.)
