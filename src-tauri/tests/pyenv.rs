@@ -153,17 +153,21 @@ async fn environment_without_pip_gets_pip_and_keeps_packages() {
 
 #[tokio::test]
 async fn repairing_an_environment_without_pip_ignores_the_launch_folder() {
-    let launch = common::LaunchFolder::new();
     let dir = tempfile::tempdir().unwrap();
-    let env = dir.path().join("env");
     let bundled = pyenv::bundled_python(&common::resources());
-    let made = Command::new(&bundled)
-        .args(["-m", "venv", "--without-pip"])
-        .arg(&env)
-        .status()
-        .unwrap();
-    assert!(made.success());
+    // A ready environment, then what a damaged one looks like: no pip and no ready marker, so
+    // `ensure` finds `-m pip` failing and has to reach `ensurepip`.
+    let python = pyenv::ensure(&bundled, dir.path()).await.unwrap();
+    let site = purelib(&python);
+    for entry in std::fs::read_dir(&site).unwrap().flatten() {
+        if entry.file_name().to_string_lossy().starts_with("pip") {
+            let path = entry.path();
+            std::fs::remove_dir_all(&path).unwrap();
+        }
+    }
+    std::fs::remove_file(dir.path().join("env").join(".stepscope-ready")).unwrap();
 
+    let launch = common::LaunchFolder::new().await;
     let python = pyenv::ensure(&bundled, dir.path()).await.unwrap();
     // Run in the data folder, not in the launch folder that holds the fake pip.py.
     let pip = Command::new(&python)

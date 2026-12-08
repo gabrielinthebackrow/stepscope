@@ -1,10 +1,12 @@
 //! Shared helpers: a runner that uses the real tracer and the bundled Python.
 #![allow(dead_code)]
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
+use stepscope_lib::packages::PipEvent;
 use stepscope_lib::pyenv;
 use stepscope_lib::runner::{Run, RunConfig, RunEvent, Runner};
 use tempfile::TempDir;
@@ -28,20 +30,32 @@ pub fn python() -> PathBuf {
 
 /// Makes the working directory of the test process a "launch folder" with a `pip.py` that writes
 /// the marker `pip-ran` in its own working directory and fakes a successful pip. Restores the
-/// working directory when dropped. Use it in one test per test binary: the directory is global.
+/// working directory when dropped. The directory is global to the process, so the folder holds
+/// `PROCESS_STATE` until it is dropped.
 pub struct LaunchFolder {
     dir: TempDir,
     previous: PathBuf,
+    _state: tokio::sync::MutexGuard<'static, ()>,
 }
 
+/// Taken by every test that changes the working directory or the environment of the test
+/// process, so two of them never overlap. The other tests of a binary still run beside them:
+/// a test that sets such state belongs in a test binary of its own.
+pub static PROCESS_STATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 impl LaunchFolder {
-    pub fn new() -> Self {
+    pub async fn new() -> Self {
+        let state = PROCESS_STATE.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let fake = "open('pip-ran', 'w').write('x')\nprint('[{\"name\": \"fake-pip\", \"version\": \"0\"}]')\n";
         std::fs::write(dir.path().join("pip.py"), fake).unwrap();
         let previous = std::env::current_dir().unwrap();
         std::env::set_current_dir(dir.path()).unwrap();
-        LaunchFolder { dir, previous }
+        LaunchFolder {
+            dir,
+            previous,
+            _state: state,
+        }
     }
 
     /// True when the `pip.py` of the folder was run.
@@ -132,6 +146,9 @@ impl Harness {
     }
 
     fn build(dir: TempDir, tracer: PathBuf) -> Self {
+        // Before any test of the binary sets a `PIP_*` variable (they build their harness first).
+        static CLEAN_PIP_ENV: Once = Once::new();
+        CLEAN_PIP_ENV.call_once(clear_inherited_pip_settings);
         std::fs::create_dir(dir.path().join("proj")).unwrap();
         let runner = Runner::new(
             dir.path().join("runs"),
@@ -223,4 +240,54 @@ pub fn fake_tracer(dir: &std::path::Path, body: &str) -> PathBuf {
     let path = dir.join("fake.py");
     std::fs::write(&path, script).unwrap();
     path
+}
+
+/// Removes every `PIP_*` setting that the test process inherited (`PIP_QUIET`, `PIP_FIND_LINKS`,
+/// `PIP_USER`, ...): pip reads them in the processes that the app starts, which would change what
+/// the tests see.
+fn clear_inherited_pip_settings() {
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("PIP_") {
+            std::env::remove_var(name);
+        }
+    }
+}
+
+const BUILD_WHEEL: &str = r#"
+import sys, zipfile
+files = {
+    'stepscope_probe.py': 'VALUE = 42\n',
+    'stepscope_probe-1.0.dist-info/METADATA': 'Metadata-Version: 2.1\nName: stepscope-probe\nVersion: 1.0\n',
+    'stepscope_probe-1.0.dist-info/WHEEL': 'Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n',
+}
+record = ''.join(f'{name},,\n' for name in files) + 'stepscope_probe-1.0.dist-info/RECORD,,\n'
+files['stepscope_probe-1.0.dist-info/RECORD'] = record
+with zipfile.ZipFile(sys.argv[1], 'w') as z:
+    for name, text in files.items():
+        z.writestr(name, text)
+"#;
+
+/// A folder with `stepscope_probe-1.0-py3-none-any.whl`, and the pip variables that make pip use only it.
+pub fn offline_index(dir: &Path) -> Vec<(String, String)> {
+    let links = dir.join("links");
+    std::fs::create_dir(&links).unwrap();
+    let built = Command::new(python())
+        .args(["-c", BUILD_WHEEL])
+        .arg(links.join("stepscope_probe-1.0-py3-none-any.whl"))
+        .env_remove("PYTHONHOME")
+        .env_remove("PYTHONPATH")
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let var = |k: &str, v: &Path| (k.to_string(), v.to_string_lossy().into_owned());
+    vec![
+        ("PIP_NO_INDEX".into(), "1".into()),
+        var("PIP_FIND_LINKS", &links),
+        var("PIP_CACHE_DIR", &dir.join("pip-cache")),
+    ]
+}
+
+pub fn lines_into(lines: &Arc<Mutex<Vec<String>>>) -> impl Fn(PipEvent) + Send + Sync + 'static {
+    let lines = lines.clone();
+    move |PipEvent::Line { text }| lines.lock().unwrap().push(text)
 }
