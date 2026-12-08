@@ -52,9 +52,9 @@ export function UpdateDialog({ info, onLater }: { info: UpdateInfo; onLater: () 
       {installing && <p className="mb-3 text-[12px]">{t("update.installing")}</p>}
       {error && <p role="alert" className="mb-3 text-[12px] text-danger [overflow-wrap:anywhere]">{error}</p>}
       <div className="flex justify-end gap-2">
-        <button className="btn" disabled={installing} onClick={onLater}>{t("update.later")}</button>
+        <button className="btn" autoFocus={info.installable && unsaved} disabled={installing} onClick={onLater}>{t("update.later")}</button>
         {info.installable ? (
-          <button className="btn btn-primary" autoFocus disabled={installing || unsaved} onClick={() => void install()}>{t("update.install")}</button>
+          <button className="btn btn-primary" autoFocus={!unsaved} disabled={installing || unsaved} onClick={() => void install()}>{t("update.install")}</button>
         ) : (
           <button className="btn btn-primary" autoFocus onClick={() => void copy()}>{t("update.copy")}</button>
         )}

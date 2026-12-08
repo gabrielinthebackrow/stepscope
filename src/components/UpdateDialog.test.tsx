@@ -123,6 +123,23 @@ test("a tab with unsaved changes disables Install and shows the hint; saving ena
   expect(within(dialog()).queryByText("Save your files first")).toBeNull();
 });
 
+test("with a tab with unsaved changes the focus goes to Later when the dialog opens", async () => {
+  const user = userEvent.setup();
+  backend(() => INFO);
+  useApp.setState({ tabs: [tab(true)], activeId: "t1" });
+  render(<TopBar />);
+  await user.click(await screen.findByRole("button", { name: "Update available" }));
+  expect(within(dialog()).getByRole("button", { name: "Later" })).toHaveFocus();
+});
+
+test("without unsaved changes the focus goes to Install and restart", async () => {
+  const user = userEvent.setup();
+  backend(() => INFO);
+  render(<TopBar />);
+  await user.click(await screen.findByRole("button", { name: "Update available" }));
+  expect(within(dialog()).getByRole("button", { name: "Install and restart" })).toHaveFocus();
+});
+
 test("a deb or rpm install shows the release address and Copy instead of Install", async () => {
   const user = userEvent.setup();
   const calls = backend(() => ({ ...INFO, installable: false }));

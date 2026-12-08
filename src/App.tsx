@@ -63,7 +63,7 @@ export default function App() {
   const cur = useApp((s) => s.cur);
   const root = useApp((s) => s.project?.root); // a new project starts the sidebar over (its folders are open again)
   // A conflict counts only if its tab exists: the dialog renders nothing otherwise, and the workspace would stay inert.
-  const dialog = useApp((s) => s.closing !== null || s.goToOpen || s.interpreterOpen || s.settingsOpen || s.tabs.some((t) => t.id === s.conflict) || s.quitting);
+  const dialog = useApp((s) => s.closing !== null || s.goToOpen || s.updateOpen || s.interpreterOpen || s.settingsOpen || s.tabs.some((t) => t.id === s.conflict) || s.quitting);
 
   // Closing the window with unsaved tabs asks first.
   useEffect(() => {

@@ -1,6 +1,7 @@
 // Top bar: file tabs, open/save/recent, Run/Stop, settings placeholder (PRD 8.1).
 import { Download, FileCode2, FolderOpen, FolderTree, History, Play, Plus, Save, Settings, Square, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { activateTab, newTab, openFile, openFolder, openRecent, requestClose, run, saveTab, stop } from "@/controller";
 import { InterpreterSelect } from "@/components/InterpreterSelect";
@@ -56,7 +57,8 @@ function RecentMenu() {
 function UpdateBadge() {
   const { t } = useTranslation();
   const info = useUpdate((s) => s.info);
-  const [open, setOpen] = useState(false);
+  const open = useApp((s) => s.updateOpen);
+  const setOpen = (updateOpen: boolean): void => useApp.setState({ updateOpen });
   if (!info) return null;
   return (
     <>
@@ -64,7 +66,8 @@ function UpdateBadge() {
         <Download size={13} />
         {t("update.badge")}
       </button>
-      {open && <UpdateDialog info={info} onLater={() => setOpen(false)} />}
+      {/* Outside the top bar: the workspace around it is inert while the dialog is open (App.tsx). */}
+      {open && createPortal(<UpdateDialog info={info} onLater={() => setOpen(false)} />, document.body)}
     </>
   );
 }

@@ -12,6 +12,7 @@ import { useApp, type Tab } from "./store";
 import { fake } from "./test-monaco";
 import { backendFor, holdReplies, resetApp, startFixtureRun, type Backend } from "./test-support";
 import { command, startRun } from "./trace/client";
+import { useUpdate } from "./update";
 
 vi.mock("@monaco-editor/react", async () => (await import("@/test-monaco")).monacoReactMock);
 
@@ -1293,6 +1294,19 @@ test("the error banner text takes keyboard focus, so a long reason can be scroll
   expect(text).toHaveAttribute("tabindex", "0");
   text.focus();
   expect(text).toHaveFocus();
+});
+
+test("the update dialog makes the workspace inert and is not inside it", async () => {
+  useUpdate.setState({ info: { version: "1.0.1", notes: "", date: "2026-12-01T10:00:00Z", installable: true }, asked: true });
+  const { container } = render(<App />);
+  expect(container.querySelector("[inert]")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Update available" }));
+  const dialog = screen.getByRole("dialog", { name: "Version 1.0.1 is available" });
+  expect(container.querySelector("[inert]")).not.toBeNull();
+  expect(dialog.closest("[inert]")).toBeNull();
+  await userEvent.click(within(dialog).getByRole("button", { name: "Later" }));
+  expect(container.querySelector("[inert]")).toBeNull();
+  useUpdate.setState(useUpdate.getInitialState(), true);
 });
 
 describe("two modules that import each other (PRD criterion 4, M6)", () => {
