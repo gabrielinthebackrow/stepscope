@@ -471,7 +471,8 @@ def test_a_long_write_is_split_into_rows_of_at_most_row_chars(trace_run):
     assert r.done["status"] == "ok", r.stderr
     out = r.trace().output()
     assert all(len(text) <= ROW_CHARS for _, _, text in out)
-    assert "".join(text for _, _, text in out) == "x" * (1 << 20) + "\n" + "\u00e9" * 40000
+    # Each step holds the text of its own print, whole and in order.
+    assert ["".join(texts) for texts in rows_by_step(r).values()] == ["x" * (1 << 20) + "\n", "\u00e9" * 40000]
     # Rows of one step and stream stay in order and fill the bound before a new row starts.
     for texts in rows_by_step(r).values():
         assert all(len(t) == ROW_CHARS for t in texts[:-1])

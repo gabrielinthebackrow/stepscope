@@ -107,6 +107,31 @@ def test_lowering_the_limit_below_the_current_depth_is_refused_as_natively(tmp_p
     assert "refused" in out and out.endswith("5\n")
 
 
+def test_the_depth_that_refuses_a_new_limit_of_250_and_1000_is_the_native_one(tmp_path, trace_run):
+    # Python 3.9.0 to 3.9.9 refuse from limit - 50 when the limit is above 200 (3/4 of it below), the
+    # others from the limit itself: the first refused depth, near each of them, must be the native one.
+    out = same_as_native(tmp_path, trace_run, {"main.py": """
+        import sys
+        sys.setrecursionlimit(5000)
+        def first_refusal(limit):
+            found = []
+            def down(depth):
+                if depth >= limit - 60 and not found:
+                    try:
+                        sys.setrecursionlimit(limit)
+                    except RecursionError:
+                        found.append(depth)
+                    else:
+                        sys.setrecursionlimit(5000)
+                if depth < limit + 5 and not found:
+                    down(depth + 1)
+            down(1)
+            return found
+        print(first_refusal(250), first_refusal(1000), sys.getrecursionlimit())
+    """})
+    assert out.endswith(" 5000\n") and out.count("[") == 2 and "[]" not in out  # both limits were refused
+
+
 def test_validation_errors_are_those_of_the_interpreter(tmp_path, trace_run):
     same_as_native(tmp_path, trace_run, {"main.py": """
         import sys
