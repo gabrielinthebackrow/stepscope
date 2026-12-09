@@ -4671,3 +4671,23 @@ Candidates (outside the list):
 
 Candidates (outside the list):
 - `docs/known-issues.md:28` ("No end-to-end check of the window") is out of date after the WebdriverIO specs and E2E1, apart from the load-time CSP gap above. The docs lane (MC3/RD1) should update it; it is not in the file list of E2E1.
+
+## Fix 8 lane E: docs and scripts: status and candidates
+
+Closed: MC3 (`docs/manual-checks.md`: acceptance criteria, performance on the reference PC, native checks, libraries, results table, the SV1 and SV7 update lines), PF4 (`--release` on every `--test perf` command, with a `scripts/docs.test.ts` check), RD2 (prerequisites of the A6 updater test in `docs/release.md`, the tool id 4 entry of `docs/known-issues.md`), TMP1 (README "Development" note on temp space and `TMPDIR`), ST8 (the status sections of step 8 lanes 1 and 11).
+
+All points closed.
+
+Minor findings:
+- `docs/manual-checks.md`, "Performance on the reference PC" step 3: `STEPSCOPE_N2_SCALE=1 npm run browser-check` fails on the fresh checkout the section asks for, because `npm ci` installs only playwright-core and `scripts/browser-check.mjs` needs a Chromium headless shell (`chromePath()`, `:54-60`). CI installs it with `npx playwright-core install --with-deps --only-shell chromium` (`.github/workflows/ci.yml:91`); add that command after `npm ci`.
+- `docs/manual-checks.md`, performance step 4: "with the bundled Python 3.13" is not what `scripts/bench/run_bench.py` does (`:21-30`): it times the system `python3` and the Python that `uv python find 3.13` returns, and applies the 10,000 steps/s bound only to the "uv 3.13" rows (`:17`, `:74`). Tell the tester to read those rows or the exit code.
+- `docs/manual-checks.md`, "Native checks" item 8 (ArrowDown on the interpreter select in WebView2) is still conditional on IN1 having been dropped. IN1 was not dropped (Q32 was applied: the two buttons), so the select no longer holds "Custom path..." and "Refresh" as options (the review on fix8-e read `InterpreterSelect.tsx:48-49` and found them; check which tree is meant) and the condition cannot be settled by a tester. State whether the check applies and drop the condition.
+- `docs/manual-checks.md`, "Results": no Ubuntu 24.04 row for the ordinary update (criterion 10, AppImage with FUSE), only "Update without FUSE"; A6 asks for Linux (AppImage) and Windows. Add the row.
+- `docs/manual-checks.md`, "Acceptance criteria" intro: `env PATH=/nonexistent stepscope` cannot find the binary (the lookup uses the replaced PATH). Give the full path (`/usr/bin/stepscope` or `./Stepscope*.AppImage`).
+- `scripts/docs.test.ts` (PF4 check): a line passes if `--release` is anywhere on it, so a prose line that quotes the old command and says `--release` elsewhere (`docs/plan-next-steps.md`, the FL-PF1 note) hides a stale command. A tighter pattern matches the command itself, for example `/cargo test(?![^`'\n]*--release)[^`'\n]*--test perf/`.
+- `docs/known-issues.md`, the `sys.monitoring` tool id 4 entry: "the C stack overflow guard is off for that run" says more than the code does. `Tracer._on_call` (`tracer.py:681`) calls `_watch()` again on every call at depth >= `REARM_DEPTH` while `watching` is False, so the guard is off only while the program holds id 4. The text copies `docs/plan-next-steps.md` ("Step 8 PF3 side run").
+- `README.md:67`: `TMPDIR=/var/tmp/stepscope cargo test` names a folder that may not exist, and `tempfile::tempdir()` returns NotFound then. Add `mkdir -p /var/tmp/stepscope &&` before it (a plain `mkdir` as root gives 0755, which the uid-65534 sticky-folder test can traverse).
+- `docs/plan-next-steps.md`, the first bullet of "Step 8 lane 1 ... status and candidates" (ST8): it says `CellView` now calls `cellText` in `src/viz/values.tsx` and then that it still draws the raw text. The `values.tsx` change was in a review snapshot and is not in the merged code (`CellView`, `values.tsx:45-51`). Suggested wording: the dataframe and series estimate counts `\n`, `\r` and `\t` as 2 characters (`cellText`) while `CellView` draws the raw text, so the estimate can only be wider; a 0-d text ndarray is not escaped and its estimate has a fixed `[8]` width and 0 rows.
+
+Candidates (outside the list):
+- `scripts/docs.test.ts` reads every path of `git ls-files` with `readFileSync`: in a working copy with a tracked file deleted and not committed, the PF4 test fails with ENOENT instead of a clear message. All 324 tracked files exist now and CI checkouts are not affected.
