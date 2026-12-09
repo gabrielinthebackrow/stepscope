@@ -670,12 +670,14 @@ export async function run(): Promise<void> {
       if (tab.path !== null && (tab.vanished || tab.path === pinned) && (await isGone(tab.path))) {
         if (live()) {
           const path = tab.path;
+          // Unpinning means the next Run takes the active tab: the advice to run again holds only if that is another file tab.
+          const next = activeTab(get());
+          const runsNext = pinned === path && next !== undefined && !next.trace && next.id !== tab.id;
           set((st) => ({
             ...(st.project?.entry === path ? { project: { ...st.project, entry: null } } : {}),
             tabs: st.tabs.map((t) => (t.id === tab.id ? { ...t, vanished: true } : t)),
           }));
-          // The active tab runs next: the advice to run it again would be false for this one.
-          report(i18n.t(tab.id === get().activeId ? "errors.entryMissing" : "errors.entryRenamed", { path }));
+          report(i18n.t(runsNext ? "errors.entryRenamed" : "errors.entryMissing", { path }));
         }
         return;
       }
