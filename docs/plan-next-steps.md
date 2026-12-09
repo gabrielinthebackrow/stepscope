@@ -4630,3 +4630,19 @@ Candidates (outside the list):
 
 Candidates (outside the list):
 - `docs/known-issues.md:28` ("No end-to-end check of the window") is out of date after the WebdriverIO specs and E2E1, apart from the load-time CSP gap above. The docs lane (MC3/RD1) should update it; it is not in the file list of E2E1.
+
+## Fix 8 lane C: controller and settings: status and candidates
+
+Closed: SF2 (a tab created, opened or typed into while the session restore runs is kept: `restoreTabs` publishes with one functional `set`), SD3 (Save sends only the fields changed from `start` and one args entry; `kv_update` takes an optional `merge` applied per key by `kv::update_merging`; a save that ends after Cancel/Esc is still applied to the store), RN1 (a vanished run target gives `errors.entryMissing` unless it was pinned and the active tab is another real file tab).
+
+All points closed.
+
+Minor findings:
+
+- `src/components/SettingsDialog.tsx` `submit`, final `useApp.setState`: a save that resolves late always sets `settingsOpen: false`. If the user cancels during the save and reopens Settings before it ends, the reopened dialog is closed under them, and it showed the old values (`start` was read before the patch reached the store). The window is one `settings.json` write. Possible fix: a mounted flag, so `settingsOpen: false` is set only while this dialog is open, and the patch is applied in every case.
+- `src-tauri/tests/kv.rs` (SD3): the new Rust tests fail without the fix only because `update_merging` does not exist (no compile). The end-to-end revert is shown by the dialog test "a window that loaded earlier does not revert what another window saved (SD3)" against the in-memory kv mock. The two-window case was not rerun under Xvfb.
+- `src/controller.test.tsx` (RN1): only the pinned route is covered. A marked buffer that is not pinned and is reached through `run.entryTab` while a trace tab is active goes through the same condition (`pinned !== path`, so `entryMissing`) but has no test.
+
+Candidates (outside the list):
+
+- `src/controller.ts` `restoreTabs` (`...(project && { project })`) and `openFolder` (about line 249): if the user picks a folder with Open Folder while the restore runs, the restore publishes the saved project over it. Possible fix: keep `s.project` when it changed during the restore. Same narrow startup window as SF2.
