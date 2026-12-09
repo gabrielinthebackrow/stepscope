@@ -4561,3 +4561,16 @@ Minor findings:
 
 Candidates (outside the list):
 - `n2.spec.mjs` fails on a very busy host (load about 66-85, scale 3: median p95 303 ms; load about 74: 157 ms, which also fails at scale 6). The N2-NOISE rule names only the browser-check lines: a line `N2 in the app: ... p95 ... is not under ...` from `n2.spec.mjs` should be treated the same way. Do not change the budget.
+
+## Step 8 NO1 side run: status and candidates
+
+Closed: SV19 (README for 1.0.0 with the glibc minimum), ET1 (`src/viz/export.test.tsx`: 40 lists of 20 items instead of 400 of 60; 2.75 s idle and 4.55 s with 16 burners, from 14.1 s and 23.7 s). All points closed.
+
+Minor findings:
+- SV19, `scripts/readme.test.ts`: the dated-heading tests ("a heading with the publication date is the 1.0.0 section too (A8)" and the malformed-date case) only exercise `section100`, a helper defined in the test file. They are fixtures, not before/after tests, and they do not run `scripts/release-notes.mjs` (which already accepts dated headings). The real CHANGELOG test goes through the same helper, so it does accept `## 1.0.0 - <date>`.
+- SV19, `README.md:5`: "Status: version 1.0.0, the first release." goes stale at 1.0.1 and no test catches it (the test only rejects `/in development/`). A version-free line (for example "Status: released; see the latest release") would not. Cosmetic.
+- ET1: under a harsher load (vitest at nice 10 against 16 burners at nice 0) the new file takes 13.1 s (16.2 s wall), above the 10 s target but far under the 30 s timeout; before the fix both export-mode tests timed out at 87 s in that setup. That setup is not the one the point names.
+
+Candidates (outside the list):
+
+- None.
