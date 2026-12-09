@@ -4561,3 +4561,18 @@ Minor findings:
 
 Candidates (outside the list):
 - `n2.spec.mjs` fails on a very busy host (load about 66-85, scale 3: median p95 303 ms; load about 74: 157 ms, which also fails at scale 6). The N2-NOISE rule names only the browser-check lines: a line `N2 in the app: ... p95 ... is not under ...` from `n2.spec.mjs` should be treated the same way. Do not change the budget.
+
+## Step 8 PF3 side run: status and candidates
+
+Closed: PF3 (`e2e/startup.spec.mjs`, N3 and N4 on Linux; the `DBUS_SESSION_BUS_ADDRESS: "disabled:"` line in `e2e/wdio.conf.mjs` is harness-only and was approved by the coordinator, so the commit names it), E2E1 (`e2e/criteria.spec.mjs`, criteria 6 and 7 and the CSP listener), E2E2 (`e2e/project.spec.mjs`, criterion 4).
+
+All points closed.
+
+Minor findings:
+- N4 measures about 500 MB PSS (about 700 MB RSS) in WebKitGTK against the PRD 250 MB (release build: 501 MB; N3 about 0.85-0.9 s). The CI budgets are the PRD figures times 3 (6000 ms, 750 MB); the known-issues entry stays and the Q26 decision on the PRD figure is still the user's (open item of the checklist).
+- `e2e/startup.spec.mjs`: `memory()` skips a process whose `/proc` files it cannot read, so an unreadable WebKit child would make the PSS total too low (not the case as root or as the CI user; the per-process line in the log shows what was counted). `processStart()` assumes 100 clock ticks per second. The header comment and `docs/manual-checks.md` say "a debug build", but `STEPSCOPE_E2E_APP` can point to a release binary.
+- `e2e/criteria.spec.mjs:72-85`: the CSP listener exists only after the page has loaded, so a break of `script-src`, `style-src`, `font-src` or `connect-src` at load time stays green. Only `worker-src` is covered, through the spec's own blob and same-origin worker probes. The app's Monaco worker is a same-origin file (`src/monaco.ts:7-11`), so the "without `blob:`" mutant is red because of the probe, not because the app needs `blob:`. WebKitGTK WebDriver has no preload hook.
+- `docs/manual-checks.md`, section `project.spec.mjs`, step 4: the frames are listed as `a`, `ping`, `b`, `pong`; the real nesting starts with `b`: `b`, `pong`, `a`, `ping`, ... (the deepest step shows `["b","pong","a","ping","pong","ping"]`). The wording should be corrected.
+
+Candidates (outside the list):
+- `docs/known-issues.md:28` ("No end-to-end check of the window") is out of date after the WebdriverIO specs and E2E1, apart from the load-time CSP gap above. The docs lane (MC3/RD1) should update it; it is not in the file list of E2E1.
