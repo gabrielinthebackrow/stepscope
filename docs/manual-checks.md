@@ -81,6 +81,19 @@ on Windows and on any other machine whose webview you want to know (the numbers 
 4. Expected: the steps follow the key without a visible stall, the arrow of the variable moves at every second step, and the
    timeline cursor keeps up with the key repeat.
 
+### `startup.spec.mjs`: start time and idle memory (N3, N4)
+The spec measures both on Linux (WebKitGTK, a debug build) and prints the numbers; the PRD figures (2 s, 250 MB) are checked on
+the reference PC and on Windows and macOS by hand, with the release build, after the environment of Stepscope exists (run any
+program once, then quit).
+1. Quit the app. Start it again and time it from the click on its icon (or `stepscope` in a terminal) to the moment the top bar
+   with Run is on screen.
+2. Expected: under 2 seconds.
+3. Leave it alone for 5 seconds, with no run and one empty tab.
+4. Read the memory of the app and its web view: Task Manager (Details, add the Stepscope and WebView2 processes, working set or
+   private bytes) on Windows, Activity Monitor (Memory, Stepscope and its WebKit processes) on macOS.
+5. Expected: under 250 MB in total. A higher number is a finding to report, not a failure of the release by itself (decision Q26).
+   The spec asserts the PRD figures times a loose scale for a shared CI runner (3 for both, so 2 s x 3 and 250 MB x 3). With the spec: `STEPSCOPE_N3_SCALE=1 STEPSCOPE_N4_SCALE=1 npm run e2e -- --spec e2e/startup.spec.mjs` applies the PRD figures.
+
 ## Top bar and updates
 
 ### `topbar.spec.mjs`: the top bar at 1000x640
