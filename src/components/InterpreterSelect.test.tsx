@@ -28,14 +28,17 @@ function choose(label: string): void {
   const option = [...select().options].find((o) => o.text === label);
   fireEvent.change(select(), { target: { value: option?.value } });
 }
-const chooseCustom = (): void => choose("Custom path...");
+const chooseCustom = (): void => void fireEvent.click(screen.getByRole("button", { name: "Custom path..." }));
+const refresh = (): void => void fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
 const type = (value: string): void => void fireEvent.change(field(), { target: { value } });
 
 describe("the interpreter selector (F14)", () => {
-  test("shows the Stepscope environment selected, and offers the custom path and Refresh", () => {
+  test("shows the Stepscope environment selected; the custom path and Refresh are buttons, not options (ArrowDown on a select runs the options it passes)", () => {
     mount();
     expect(select()).toHaveDisplayValue("Stepscope (Python 3.13)");
-    expect([...select().options].map((o) => o.text)).toEqual(["Stepscope (Python 3.13)", "Custom path...", "Refresh"]);
+    expect([...select().options].map((o) => o.text)).toEqual(["Stepscope (Python 3.13)"]);
+    expect(screen.getByRole("button", { name: "Custom path..." })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -43,7 +46,7 @@ describe("the interpreter selector (F14)", () => {
     const b = backendFor("recursion");
     useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: "x" }], activeId: "t1" });
     mount();
-    choose("Custom path...");
+    chooseCustom();
     expect(screen.getByRole("dialog", { name: "Custom Python interpreter" })).toBeInTheDocument();
     type(PATH);
     fireEvent.click(okButton());
@@ -68,13 +71,13 @@ describe("the interpreter selector (F14)", () => {
   test("Esc and Cancel keep the old choice", () => {
     useApp.setState({ interpreter: PATH });
     mount();
-    choose("Custom path...");
+    chooseCustom();
     expect(field()).toHaveValue(PATH);
     type("/other/python");
     fireEvent.keyDown(document.body, { key: "Escape", cancelable: true });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(useApp.getState().interpreter).toBe(PATH);
-    choose("Custom path...");
+    chooseCustom();
     expect(field()).toHaveValue(PATH); // a new dialog starts from the current choice, not the abandoned text
     type("/other/python");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -161,8 +164,6 @@ describe("the detected interpreters (U3)", () => {
       "Stepscope (Python 3.13)",
       "project: /p/.venv/bin/python (Python 3.12.4)",
       "conda: /opt/conda/envs/ds/bin/python (Python 3.11.9)",
-      "Custom path...",
-      "Refresh",
     ]);
     choose("project: /p/.venv/bin/python (Python 3.12.4)");
     expect(useApp.getState().interpreter).toBe(VENV.path);
@@ -171,7 +172,7 @@ describe("the detected interpreters (U3)", () => {
     expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ interpreter: VENV.path });
     await focus();
     expect(calls(b)).toHaveLength(1);
-    choose("Refresh");
+    refresh();
     await act(async () => undefined);
     expect(calls(b)).toHaveLength(2);
     expect(useApp.getState().interpreter).toBe(VENV.path); // Refresh is an action, not a choice
@@ -186,10 +187,10 @@ describe("the detected interpreters (U3)", () => {
     await focus();
     expect(labels()[0]).toBe("Stepscope (Python 3.13)");
     listing(b, () => [{ ...APP, version: [3, 14, 0] }]);
-    choose("Refresh");
+    refresh();
     await act(async () => undefined);
     expect(labels()[0]).toBe("Stepscope (Python 3.14)");
-    expect(labels()).toHaveLength(3);
+    expect(labels()).toHaveLength(1);
   });
 
   test("without a project the root is the folder of the active file, else null", async () => {
@@ -199,7 +200,7 @@ describe("the detected interpreters (U3)", () => {
     await focus();
     expect(calls(b)[0]?.args).toEqual({ root: null });
     useApp.setState({ tabs: [{ id: "t1", path: "/w/sub/a.py", name: "a.py", text: "x", dirty: false, rev: 0, disk: "x" }], activeId: "t1" });
-    choose("Refresh");
+    refresh();
     await act(async () => undefined);
     expect(calls(b)[1]?.args).toEqual({ root: "/w/sub" });
   });
@@ -214,11 +215,11 @@ describe("the detected interpreters (U3)", () => {
     mount();
     await focus();
     expect(useApp.getState().error).toBe("root must be absolute");
-    expect(labels()).toEqual(["Stepscope (Python 3.13)", "Custom path...", "Refresh"]);
+    expect(labels()).toEqual(["Stepscope (Python 3.13)"]);
     fail = false;
     await focus();
     expect(calls(b)).toHaveLength(2);
-    expect(labels()).toHaveLength(4);
+    expect(labels()).toHaveLength(2);
   });
 
   test("a chosen path that is not in the list stays as the custom entry", async () => {
@@ -227,7 +228,7 @@ describe("the detected interpreters (U3)", () => {
     useApp.setState({ interpreter: PATH });
     mount();
     await focus();
-    expect(labels()).toEqual(["Stepscope (Python 3.13)", "project: /p/.venv/bin/python (Python 3.12.4)", PATH, "Custom path...", "Refresh"]);
+    expect(labels()).toEqual(["Stepscope (Python 3.13)", "project: /p/.venv/bin/python (Python 3.12.4)", PATH]);
     expect(select()).toHaveDisplayValue(PATH);
   });
 });
@@ -235,7 +236,7 @@ describe("the detected interpreters (U3)", () => {
 describe("the choice is remembered across restarts (F42)", () => {
   test("a custom path is stored with the last custom path, and the Stepscope entry stores null", async () => {
     mount();
-    choose("Custom path...");
+    chooseCustom();
     type(PATH);
     fireEvent.click(okButton());
     await vi.waitFor(() => expect(updates).toHaveLength(1));

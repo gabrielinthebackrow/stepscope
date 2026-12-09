@@ -70,7 +70,7 @@ describe("numpy and pandas from a user venv (criterion 3)", () => {
   });
 
   it("chooses the venv python as a custom path", async () => {
-    await selector().selectByVisibleText("Custom path...");
+    await $('button[aria-label="Custom path..."]').click();
     const field = await $('[aria-label="Absolute path of the python executable"]');
     await field.waitForDisplayed({ timeout: 10_000 });
     await field.setValue(python);

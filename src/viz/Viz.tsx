@@ -2,7 +2,7 @@
 import { Maximize, ZoomIn, ZoomOut } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { report } from "@/controller";
+import { report, stopPlay } from "@/controller";
 import { activeTab, useApp } from "@/store";
 import type { HeapObject, State } from "@/trace/types";
 import { VizContext, type VizCtx } from "./context";
@@ -30,6 +30,8 @@ const MAX_ZOOM = 2.5;
 /** The first view of a run opens at the fit zoom, but at 30% at least (Q19). */
 const FIRST_VIEW_MIN_ZOOM = 0.3;
 const PAD = 32;
+/** How long an export waits for the two frames that render the cards and measure the arrows (a hidden window gives none): then the export goes on without them. */
+const FRAME_LIMIT_MS = 1000;
 const GRID = 22;
 /** Left edge of the object area in the world: the frame column (w-64) and the gap-24 after it. */
 const HEAP_X = 256 + 96;
@@ -197,13 +199,21 @@ export function Viz() {
     }
     return out;
   }, [range, slots, heap]);
-  // Two frames: the render of all the cards, then the measure of the arrows that follows it.
+  // Two frames: the render of all the cards, then the measure of the arrows that follows it. A hidden window gives no frame: after
+  // FRAME_LIMIT_MS the world is captured as it is (React has rendered the cards without frames) and the view comes back below.
   const exportWorld = useCallback<WorldExport>(async (render) => {
-    const frame = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => done()));
     setExporting(true);
     try {
-      await frame();
-      await frame();
+      const frames = new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+      let timer: number | undefined;
+      const limit = new Promise<void>((done) => {
+        timer = window.setTimeout(done, FRAME_LIMIT_MS);
+      });
+      try {
+        await Promise.race([frames, limit]);
+      } finally {
+        clearTimeout(timer);
+      }
       if (!world.current) throw new Error("no world");
       return await render(world.current);
     } finally {
@@ -455,10 +465,12 @@ export function Viz() {
   };
 
   const saveAs = async (kind: ExportKind): Promise<void> => {
-    if (!snap) return;
+    stopPlay(); // the step of the name is the step of the image: playback does not move on while the dialog is open
+    const now = useApp.getState().snap; // not `snap` of the render of the click: a step may have been shown since
+    if (!now) return;
     setSaving(kind);
     try {
-      await saveWorld(kind, `${tabName}-step-${snap.meta.idx + 1}.${kind}`);
+      await saveWorld(kind, `${tabName}-step-${now.meta.idx + 1}.${kind}`);
     } catch (e) {
       report(e instanceof Error && e.message === EXPORT_FAILED ? new Error(t(EXPORT_FAILED)) : e);
     } finally {

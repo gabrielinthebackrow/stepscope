@@ -37,7 +37,7 @@ describe("the banner of a refused interpreter", () => {
     await $('[aria-label="Recent files"]').click();
     await $('[role="menuitem"]').click();
     await waitFor(async () => (await $('header [role="tab"][aria-selected="true"]').getText()) === "ok.py", "ok.py did not open");
-    await $('select[aria-label="Python interpreter"]').selectByVisibleText("Custom path...");
+    await $('button[aria-label="Custom path..."]').click();
     const field = await $('[aria-label="Absolute path of the python executable"]');
     await field.waitForDisplayed({ timeout: 10_000 });
     await field.setValue(MISSING);

@@ -44,8 +44,6 @@ test("the top bar shows the app name and the primary actions from the i18n catal
 });
 
 describe("the interpreter selector in the top bar (F14)", () => {
-  const customValue = (): string => [...screen.getByRole<HTMLSelectElement>("combobox", { name: "Python interpreter" }).options].find((o) => o.text === "Custom path...")?.value ?? "";
-
   test("the selector is left of Run and shows the Stepscope environment", () => {
     render(<TopBar />);
     const select = screen.getByRole("combobox", { name: "Python interpreter" });
@@ -59,7 +57,7 @@ describe("the interpreter selector in the top bar (F14)", () => {
     const { container } = render(<App />);
     expect(container.querySelector("[inert]")).toBeNull();
     const select = screen.getByRole("combobox", { name: "Python interpreter" });
-    fireEvent.change(select, { target: { value: customValue() } });
+    fireEvent.click(screen.getByRole("button", { name: "Custom path..." }));
     expect(container.querySelector("[inert]")).not.toBeNull();
     expect(screen.getByRole("dialog", { name: "Custom Python interpreter" })).toBeInTheDocument();
     fireEvent.change(screen.getByRole("textbox", { name: "Absolute path of the python executable" }), { target: { value: "/home/u/venv/bin/python" } });
@@ -69,7 +67,7 @@ describe("the interpreter selector in the top bar (F14)", () => {
     await act(async () => run());
     expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ interpreter: "/home/u/venv/bin/python" });
     expect(b.log.some((l) => l.cmd === "get_app_interpreter")).toBe(false);
-    fireEvent.change(select, { target: { value: customValue() } });
+    fireEvent.click(screen.getByRole("button", { name: "Custom path..." }));
     fireEvent.keyDown(document.body, { key: "Escape", cancelable: true });
     expect(container.querySelector("[inert]")).toBeNull();
     expect(useApp.getState().interpreter).toBe("/home/u/venv/bin/python");

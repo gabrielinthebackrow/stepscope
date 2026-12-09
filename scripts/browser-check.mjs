@@ -32,8 +32,12 @@
 //       text of the cards fits their clone in the standalone SVG, and the PNG shows dark text on them (EX5).
 //   20. a 70-character file name wraps above the arguments field of the Settings dialog at 1000 x 640: the field stays at least
 //       200 px wide and inside the dialog (SV16).
+//   21. At 1000 x 640 in Italian, paused, with a long custom interpreter path, the update badge and two files, the tab strip of the top
+//       bar is at least 120 px wide, a click on a tab switches it, and Save, Recent and Settings are in view (SV15).
 //   22. the PNG in Playwright's WebKit has no unpainted pixel and no strip of shadow color at the edges of the cards (EX7); skipped
 //       when WebKit is not installed.
+//   23. ArrowDown on the closed interpreter selector, five times, opens no dialog and leaves the interpreter on the Stepscope
+//       environment: "Custom path..." and "Refresh" are not options it passes (IN1).
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -49,7 +53,9 @@ import { median, percentile } from "./stats.mjs";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff": "font/woff", ".woff2": "font/woff2", ".json": "application/json" };
 const failures = [];
+let checks = 0;
 const check = (ok, what) => {
+  checks++;
   console.log(`${ok ? "ok  " : "FAIL"} ${what}`);
   if (!ok) failures.push(what);
 };
@@ -84,6 +90,13 @@ const overlaps = () => {
     }
   }
   return { n, zoom: document.querySelector(".font-mono.w-10")?.textContent, cards: cards.length };
+};
+
+/** Page function: how many cards there are and how many lie inside the viewport of the heap (what Fit puts them in). */
+const insideViewport = () => {
+  const vp = document.querySelector(".dot-grid").getBoundingClientRect();
+  const cards = [...document.querySelectorAll("[data-oid]")].map((c) => c.getBoundingClientRect());
+  return { cards: cards.length, inside: cards.filter((c) => c.left >= vp.left - 1 && c.right <= vp.right + 1 && c.top >= vp.top - 1 && c.bottom <= vp.bottom + 1).length };
 };
 
 /** A page whose only step has this state (the fixture `class_instances` is replaced). */
@@ -870,7 +883,9 @@ try {
        vars.s = { r: 13 }; heap["13"] = { k: "list", items: Array.from({ length: 6 }, () => ({ v: "word ".repeat(30) })), len: 6 };
        return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars }], heap };`,
     );
+    await fitToWindow(page);
     const o = await page.evaluate(overlaps);
+    const fitted = await page.evaluate(insideViewport);
     const shown = await page.evaluate(() => ({
       cells: document.querySelectorAll('[data-oid="11"] .viz-cell').length,
       rows: document.querySelectorAll('[data-oid="12"] tr').length,
@@ -880,6 +895,7 @@ try {
     check(shown.cells === 100 && shown.rows === 15 && shown.scrolls === 0, "cards show their whole content (the first 100 items, every dict row), none scrolls inside");
     check(o.n === 0, "no two cards overlap");
     check(Number.parseInt(o.zoom, 10) >= 40, "Fit leaves the ordinary heap at a readable zoom (at least 40%)");
+    check(fitted.inside === fitted.cards, `Fit puts the whole ordinary heap in the window (${fitted.inside} of ${fitted.cards} cards)`);
     await page.close();
   }
   // 6. A handful of small variables: a readable zoom, and no arrow runs over a card that is not its own.
@@ -921,10 +937,13 @@ try {
        const vars = Object.fromEntries(names.map((n, i) => [n, { r: i + 1 }]));
        return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars }], heap };`,
     );
+    await fitToWindow(page);
     const o = await page.evaluate(overlaps);
+    const fitted = await page.evaluate(insideViewport);
     const crossings = await page.evaluate(crossingsOf);
     console.log(`     ${count} small variables: ${o.cards} cards at ${o.zoom}, ${crossings.arrows} arrows, ${crossings.n} cross a card`);
     check(Number.parseInt(o.zoom, 10) >= least, `Fit leaves ${count} small variables at a readable zoom (at least ${least}%)`);
+    check(fitted.inside === fitted.cards, `Fit puts all ${count} small variables in the window (${fitted.inside} of ${fitted.cards} cards)`);
     check(crossings.arrows === count && crossings.n === 0, `no arrow of ${count} small variables runs over a card that is not its own`);
     await page.close();
   }
@@ -991,10 +1010,13 @@ try {
     ["a binary tree of depth 4", treeJs(4), 15, null, 55],
   ]) {
     const page = await openState(browser, served.url, js);
+    await fitToWindow(page);
     const o = await page.evaluate(overlaps);
+    const fitted = await page.evaluate(insideViewport);
     const crossings = await page.evaluate(crossingsOf);
     console.log(`     ${what}: ${o.cards} cards at ${o.zoom}, ${crossings.arrows} arrows, ${crossings.n} cross a card`);
     check(o.n === 0, `no two cards of ${what} overlap`);
+    check(fitted.inside === fitted.cards, `Fit puts all the cards of ${what} in the window (${fitted.inside} of ${fitted.cards})`);
     if (what.startsWith("a list of 3")) {
       // Items of a sequence share the list's row: an orthogonal route would run through the cards between (TDD 6.2).
       const d = await page.evaluate(() => [...document.querySelectorAll("path.arrow")].map((p) => p.getAttribute("d")));
@@ -1758,6 +1780,76 @@ try {
     await page.close();
   }
 
+  // 21. The top bar at its narrowest content (SV15): the Italian pause status, a long custom interpreter path, the update badge
+  // and two files must leave room for the tabs, and the file commands and Settings must stay in view.
+  {
+    const longPath = `/home/studente/progetti/corso-di-programmazione/esercizi/venv-con-un-nome-molto-lungo/bin/python3.13`;
+    const page = await browser.newPage({ viewport: { width: 1000, height: 640 }, locale: "it-IT" });
+    page.on("pageerror", (e) => console.log("page error:", e.message));
+    await page.addInitScript((path) => {
+      localStorage.setItem("stepscope.settings", JSON.stringify({ language: "it", interpreter: path, customInterpreter: path }));
+      Object.defineProperty(Object.prototype, "onmessage", {
+        configurable: true,
+        set(v) {
+          window.__onEvent = v;
+          Object.defineProperty(this, "onmessage", { value: v, writable: true, configurable: true, enumerable: true });
+        },
+      });
+    }, longPath);
+    // The dev mock knows no update: it answers one here, so that the badge is shown.
+    await page.route(/\/assets\/mock-[^/]*\.js$/, async (route) => {
+      const original = await (await route.fetch()).text();
+      const seeded = original.replace("get_update_status:async()=>null", 'get_update_status:async()=>({version:"9.9.9",notes:null,date:null,installable:true})');
+      route.fulfill({ contentType: "text/javascript", body: seeded });
+    });
+    await page.goto(`${served.url}/?fixture=recursion`);
+    await page.getByRole("button", { name: /^Esegui/ }).first().click();
+    await page.waitForFunction(() => document.querySelector('[aria-label="Timeline"]') !== null);
+    await page.waitForTimeout(1500);
+    await page.evaluate(() => window.__onEvent({ t: "limit_reached", steps: 5 }));
+    await page.getByRole("button", { name: "Nuovo file" }).click();
+    await page.waitForTimeout(300);
+    const first = page.locator('header [role="tab"]').first();
+    await first.click({ timeout: 3000 }).catch(() => undefined); // a tab that is covered or has no width cannot be clicked
+    await page.waitForTimeout(200);
+    const r = await page.evaluate(() => {
+      const strip = document.querySelector('[role="tablist"]').getBoundingClientRect();
+      const inView = (name) => {
+        const b = document.querySelector(`header [aria-label="${name}"]`)?.getBoundingClientRect();
+        return b !== undefined && b.width > 0 && b.left >= 0 && b.right <= window.innerWidth;
+      };
+      const badge = [...document.querySelectorAll("header button")].find((b) => b.textContent.includes("Aggiornamento"));
+      const status = [...document.querySelectorAll("header span")].find((s) => s.textContent.includes("In pausa"));
+      return {
+        strip: strip.width,
+        tabs: document.querySelectorAll('header [role="tab"]').length,
+        selected: [...document.querySelectorAll('header [role="tab"]')].findIndex((t) => t.getAttribute("aria-selected") === "true"),
+        save: inView("Salva"),
+        recent: inView("File recenti"),
+        settings: inView("Impostazioni"),
+        badge: badge !== undefined,
+        paused: status !== undefined,
+        path: document.querySelector('select[aria-label="Interprete Python"]')?.title,
+        scrollW: document.documentElement.scrollWidth,
+      };
+    });
+    console.log(`     1000 x 640, Italian: tab strip ${Math.round(r.strip)} px, ${r.tabs} tabs, Save ${r.save}, Recent ${r.recent}, Settings ${r.settings}, badge ${r.badge}, paused ${r.paused}`);
+    check(r.badge && r.paused && r.path === longPath && r.tabs === 2, "the Italian pause status, the update badge, the long interpreter path and two tabs are all there");
+    check(r.strip >= 120, `the tab strip is at least 120 px wide (${Math.round(r.strip)} px)`);
+    check(r.selected === 0, "a click on the first tab selects it");
+    check(r.save && r.recent && r.settings, "Save, Recent and Settings are in view");
+    // With room to spare the status shows in full: it compacts only when the bar is short of width.
+    await page.setViewportSize({ width: 1920, height: 1000 });
+    await page.waitForTimeout(200);
+    const wide = await page.evaluate(() => {
+      const pill = [...document.querySelectorAll("header span")].find((s) => s.textContent.includes("In pausa"));
+      return { shown: pill.clientWidth, needed: pill.scrollWidth };
+    });
+    console.log(`     1920 x 1000, Italian, paused: the status needs ${wide.needed} px and has ${wide.shown} px`);
+    check(wide.needed <= wide.shown, "at 1920 px the pause status is not cut short");
+    await page.close();
+  }
+
   // 22. The PNG in WebKit (EX7), the engine of the app on Linux and macOS: every pixel is painted (the margin around the world is the
   // background, not transparent) and the edges of the cards have no strip of shadow color. Skipped when Playwright's WebKit is not installed.
   {
@@ -1812,6 +1904,23 @@ try {
       }
     }
   }
+  // 23. The interpreter selector (IN1): Chromium fires `change` for each option that ArrowDown passes on a closed select, so an
+  // action among the options ("Custom path...", "Refresh") would run while the user only moves through the list.
+  {
+    const page = await open(browser, served.url, "recursion");
+    const select = page.getByRole("combobox", { name: "Python interpreter" });
+    await select.focus();
+    for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowDown");
+    await page.waitForTimeout(200);
+    const r = await page.evaluate(() => {
+      const el = document.querySelector('select[aria-label="Python interpreter"]');
+      return { dialogs: document.querySelectorAll('[role="dialog"]').length, shown: el.options[el.selectedIndex]?.text, options: el.options.length };
+    });
+    console.log(`     ArrowDown x5 on the interpreter selector: ${r.dialogs} dialog(s), shows "${r.shown}" (${r.options} options)`);
+    check(r.dialogs === 0, "ArrowDown x5 on the interpreter selector does not open the path dialog");
+    check(r.shown?.startsWith("Stepscope"), `the selector still shows the Stepscope environment (${r.shown})`);
+    await page.close();
+  }
 } finally {
   await browser?.close();
   server?.close();
@@ -1821,3 +1930,4 @@ if (failures.length > 0) {
   console.error(`${failures.length} check(s) failed`);
   process.exit(1);
 }
+console.log(`all ${checks} checks passed`);

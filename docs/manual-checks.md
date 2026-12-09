@@ -66,8 +66,8 @@ Needs `uv`, or any Python 3.13 venv with numpy and pandas.
 1. Make a venv with numpy and pandas (`uv venv --python 3.13`, then `uv pip install numpy pandas`), outside the app.
 2. Save `ac3.py` with an ndarray and a DataFrame, for example `import numpy as np`, `import pandas as pd`,
    `a = np.arange(6).reshape(2, 3)`, `df = pd.DataFrame({"x": [1, 2], "y": [1.5, 2.5]})`, and open it.
-3. In the interpreter menu choose "Custom path..." and type the path of the python of the venv: `<venv>/bin/python` on
-   macOS and Linux, `<venv>\Scripts\python.exe` on Windows.
+3. Press the "Custom path..." button beside the interpreter menu and type the path of the python of the venv: `<venv>/bin/python`
+   on macOS and Linux, `<venv>\Scripts\python.exe` on Windows.
 4. Run and go to the last step.
 5. Expected: `a` is an ndarray card with the chips `(2, 3)` and `int64` and the cells 0 to 5; `df` is a DataFrame card with
    the columns `x` (`int64`) and `y` (`float64`).
@@ -156,7 +156,7 @@ entry, and starts the app again. By hand, use "Open folder".
 
 ### `banner.spec.mjs`: the banner of a refused interpreter
 1. Make the window 1000x640. Open a program that prints `1`.
-2. In the interpreter menu choose "Custom path..." and type a path of 200 characters that does not exist, for example
+2. Press the "Custom path..." button beside the interpreter menu and type a path of 200 characters that does not exist, for example
    `/nonexistent/` followed by a long run of `x` and ending in `/final-segment-python`. Press OK.
 3. Press Run.
 4. Expected: a banner shows the whole text of the refusal; nothing is cut at the right edge, the banner does not scroll

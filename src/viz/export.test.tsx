@@ -177,6 +177,31 @@ describe("the PNG and SVG buttons (F39)", () => {
     await vi.waitFor(() => expect(screen.getByRole("button", { name: "SVG" })).toBeEnabled());
   });
 
+  test("during playback the file is named after the step that is rendered, and playback stops", async () => {
+    // A playback that moves one step every 10 ms while `playing` is set, as the controller does.
+    const timer = setInterval(() => {
+      const { playing, snap } = useApp.getState();
+      if (playing && snap) useApp.setState({ snap: { ...snap, meta: { ...snap.meta, idx: snap.meta.idx + 1 } } as Snapshot, cur: snap.meta.idx + 1 });
+    }, 10);
+    try {
+      vi.mocked(save).mockImplementation(() => new Promise((r) => setTimeout(() => r("/h/a.svg"), 80))); // the dialog is open for a while
+      let rendered = -1;
+      vi.mocked(toSvg).mockImplementationOnce(async () => {
+        rendered = useApp.getState().snap?.meta.idx ?? -1;
+        return "data:image/svg+xml;charset=utf-8,<svg/>";
+      });
+      show();
+      useApp.setState({ playing: true });
+      click("SVG");
+      await vi.waitFor(() => expect(writeTextFile).toHaveBeenCalledTimes(1));
+      const name = (vi.mocked(save).mock.calls[0]?.[0] as { defaultPath: string }).defaultPath;
+      expect(name).toBe(`prog.py-step-${rendered + 1}.svg`);
+      expect(useApp.getState().playing).toBe(false);
+    } finally {
+      clearInterval(timer);
+    }
+  });
+
   test("both buttons are busy while the file is made", async () => {
     let release: (path: string) => void = () => undefined;
     vi.mocked(save).mockReturnValue(new Promise((r) => (release = r)));
@@ -205,6 +230,29 @@ describe("the exported SVG in WebKit (EX7)", () => {
     expect(svg).toContain(`style="box-shadow: none; color: red"`);
     expect(svg).toContain(ring);
     expect(svg).toMatch(/^<svg [^>]*><rect width="100%" height="100%" fill="#f5f6f8"\/><foreignObject>/);
+  });
+});
+
+describe("a frame that never comes (EX6)", () => {
+  test("the export goes on after about a second, and the view comes back", async () => {
+    const s = { meta: { idx: 0 }, state } as unknown as Snapshot;
+    useApp.setState({ snap: s, prev: null, run: { id: 1, files: [] } as never, cur: 0 });
+    const { container } = render(<Viz />);
+    await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
+    const before = cards(container);
+    const frames = vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0); // a hidden window never calls back
+    const hung = new Promise<string>((r) => setTimeout(() => r("still waiting"), 2500));
+    const outcome = exporting(async (world) => `rendered ${cards(world)}`).then(
+      (r) => r,
+      (e: Error) => e.message,
+    );
+    try {
+      expect(await Promise.race([outcome, hung])).toBe(`rendered ${SIZE}`);
+    } finally {
+      frames.mockRestore();
+    }
+    await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
+    expect(cards(container)).toBe(before);
   });
 });
 

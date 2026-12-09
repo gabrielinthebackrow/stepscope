@@ -62,7 +62,7 @@ function UpdateBadge() {
   if (!info) return null;
   return (
     <>
-      <button className="btn" onClick={() => setOpen(true)}>
+      <button className="btn shrink-0 whitespace-nowrap" onClick={() => setOpen(true)}>
         <Download size={13} />
         {t("update.badge")}
       </button>
@@ -88,6 +88,7 @@ export function TopBar() {
   const runTitle = `${target ? t("top.runFile", { name: target }) : t("top.run")} (Ctrl+Enter)`;
   const status = run_?.status ?? (starting ? "preparing" : undefined);
   const done = run_?.done;
+  const statusText = status === "done" && done ? t(`status.done.${done.status}`) : status ? t(`status.${status}`) : "";
   useEffect(() => void loadUpdateStatus(), []);
 
   return (
@@ -97,7 +98,7 @@ export function TopBar() {
         {t("appName")}
       </div>
 
-      <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto" role="tablist">
+      <div className="flex min-w-[120px] flex-1 items-center gap-0.5 overflow-x-auto" role="tablist">
         {tabs.map((tb) => (
           <div
             key={tb.id}
@@ -156,14 +157,15 @@ export function TopBar() {
 
       {status && (
         <span
+          title={statusText}
           className={cn(
-            "rounded-full border px-2 py-0.5 text-[11px] font-medium",
+            "min-w-0 shrink truncate rounded-full border px-2 py-0.5 text-[11px] font-medium",
             done?.status === "exception" || done?.status === "syntax_error"
               ? "border-danger/40 bg-danger-soft text-danger"
               : "border-border text-muted",
           )}
         >
-          {status === "done" && done ? t(`status.done.${done.status}`) : t(`status.${status}`)}
+          {statusText}
         </span>
       )}
       <InterpreterSelect />
