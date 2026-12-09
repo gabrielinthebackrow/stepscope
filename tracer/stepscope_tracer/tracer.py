@@ -638,6 +638,15 @@ class Tracer:
             sys.monitoring.set_events(WATCH_TOOL, 0)
             sys.monitoring.free_tool_id(WATCH_TOOL)
 
+    def stop_tracing(self):
+        """The program is over: no more steps, whatever runs next (atexit callbacks, cleanup)."""
+        self.rearm = False
+        sys.settrace(None)
+        if self.watching:
+            self.watching = False
+            sys.monitoring.set_events(WATCH_TOOL, 0)
+            sys.monitoring.free_tool_id(WATCH_TOOL)
+
     def _profile(self, frame, event, arg):
         """3.11: count the builtin functions that run (c_levels). While armed: turn tracing back on."""
         if COUNT_C_CALLS and event == "c_call":

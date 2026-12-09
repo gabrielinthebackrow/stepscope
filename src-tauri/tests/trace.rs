@@ -903,6 +903,45 @@ async fn a_run_with_only_caught_exceptions_has_no_uncaught_problem() {
     );
 }
 
+/// A CPython 3.14 from uv, or None (the test is skipped): the bundled Python is 3.13.
+fn python_3_14() -> Option<String> {
+    let out = std::process::Command::new("uv")
+        .args(["python", "find", "3.14"])
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+#[tokio::test]
+async fn an_atexit_callback_after_an_uncaught_deep_recursion_leaves_the_uncaught_step_last() {
+    let Some(python) = python_3_14() else {
+        eprintln!("skipped: no CPython 3.14 (uv python find 3.14)");
+        return;
+    };
+    let h = Harness::new();
+    let source = "import atexit\natexit.register(lambda: print('bye'))\n\
+                  def down(n):\n    if n == 0:\n        raise ValueError('bottom')\n    down(n - 1)\ndown(150)\n";
+    let mut cfg = h.config(source);
+    cfg.interpreter = python;
+    let (id, mut events) = h.start(cfg).await;
+    events.done().await;
+    let run = h.runner.get(id).unwrap();
+    let n = run.readable();
+    let steps = all_steps(&run.db, n);
+    assert_eq!(steps.last().unwrap()["event"], 4, "{} steps", steps.len());
+    let t = trace::get_timeline(&run.db, n, true, 1000, None, &mut Default::default()).unwrap();
+    let buckets = serde_json::to_value(t).unwrap()["buckets"].clone();
+    assert!(buckets
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| b["uncaught"] == true));
+    let p = serde_json::to_value(trace::get_problems(&run.db, n, 0, 10).unwrap()).unwrap();
+    assert_ne!(p["uncaught"], Value::Null, "{p}");
+}
+
 #[tokio::test]
 async fn exception_lookup_by_step_is_bounded_whatever_the_history() {
     let h = Harness::new();

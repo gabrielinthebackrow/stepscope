@@ -1031,3 +1031,20 @@ def test_an_async_for_over_a_class_async_iterator_leaves_no_exception_rows(trace
     """)
     assert r.done["status"] == "ok", r.stderr
     assert r.trace().exceptions() == []
+
+
+@pytest.mark.skipif(sys.version_info < (3, 14), reason="the monitoring guard that re-arms tracing is 3.14+")
+def test_an_atexit_callback_adds_no_step_after_the_uncaught_exception_of_a_deep_recursion(trace_run):
+    r = trace_run("""
+        import atexit
+        atexit.register(lambda: print("bye"))
+        def down(n):
+            if n == 0:
+                raise ValueError("bottom")
+            down(n - 1)
+        down(150)
+    """)
+    assert r.done["status"] == "exception", r.stderr
+    t = r.trace()
+    assert t.rows()[-1]["event"] == 4
+    assert [o[2] for o in t.output() if o[1] == 1] == ["bye\n"]

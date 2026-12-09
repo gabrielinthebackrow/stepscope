@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import os
+import sys
 import types
 
 RUN_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "run.py")
@@ -55,6 +56,9 @@ def test_the_stored_source_is_the_bytes_that_were_compiled(tmp_path, monkeypatch
         def global_trace(self, frame, event, arg):
             return None
 
+        def stop_tracing(self):
+            sys.settrace(None)
+
         def finish(self, status, **extra):
             self.statuses.append(status)
 
@@ -68,7 +72,6 @@ def test_the_stored_source_is_the_bytes_that_were_compiled(tmp_path, monkeypatch
     monkeypatch.setattr(builtins, "compile", compile_then_replace)
     opts = types.SimpleNamespace(entry=str(entry), entry_sha256=VERIFIED_SHA, single_file=True)
     stub = Stub()
-    import sys
     saved = sys.modules["__main__"], sys.gettrace()
     try:
         run_py.run(stub, opts)
