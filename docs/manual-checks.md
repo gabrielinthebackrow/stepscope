@@ -297,7 +297,7 @@ E2E); here every scale is 1. Do it on a fresh checkout, with Rust, Node 22, `uv`
    `get_steps` 1.8 ms, step over the first call 35 ms, first `get_timeline` 81 ms.
 6. N3 startup and N4 RAM, with the spec on Linux: `STEPSCOPE_N3_SCALE=1 STEPSCOPE_N4_SCALE=1 npm run e2e -- --spec e2e/startup.spec.mjs`
    (prints both numbers). On the development server WebKitGTK measured start under 1 s and about 500 MB of RAM (known-issues,
-   "N4 is over 250 MB").
+   "N4 on Linux is about 500 MB"; the PRD states that figure for Linux).
 7. N3 and N4 with the release build, by hand, on Windows and macOS (the steps are in `startup.spec.mjs` above): startup from the
    click on the icon to the top bar, under 2 seconds; RAM after 5 idle seconds, Task Manager (Details, the Stepscope and WebView2
    processes, private bytes) on Windows and Activity Monitor (Memory, Stepscope and its WebKit processes) on macOS, total under

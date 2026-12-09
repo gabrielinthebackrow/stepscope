@@ -2726,6 +2726,8 @@ Common to the lane: the local tests are in `scripts/config.test.ts` (created by 
 
 ### Decisions (approved by the user on 8/12: Q24-Q33 as recommended; A9: the current icons stay)
 
+N4 (decided by the user on 9/12, option A, after PF3): the PRD N4 figure of 250 MB idle RAM applies to Windows and macOS and is checked on the reference PC (A3). For Linux the PRD states that the system WebKitGTK engine brings idle memory to about 500 MB (measured PSS 493-513 MB, WebKitWebProcess about 376 MB). The CI budget stays 750 MB (`STEPSCOPE_N4_SCALE=3`). PRD section 7 and `docs/known-issues.md` say so; the TDD has no N4 text.
+
 Numbers continue after Q23 of steps 6-7 (Q33 comes from the Sol 6-7 verification), so the plan has no two decisions with one number. The recommended option is first.
 
 - Q24 App version (criterion 10): the Settings dialog ends with a line `Stepscope 1.0.0` (the update dialog already shows the new version). Alternatives: the version in the window title (changes every screenshot and the E2E title checks); a text in the top bar (no room at 1000 px).
@@ -3425,7 +3427,7 @@ Done already: A1 (updater public key, `tauri.conf.json:29`) and A2 (secrets `TAU
 - [ ] **Cmd+Q and Dock Quit on a Mac**: the macOS section of `docs/manual-checks.md` (with an unsaved tab, a detached child, Stop). An immediate quit with an unsaved tab is the expected result (TDD 5.3), not a failure (SV20 corrects the text).
 - [ ] **Gatekeeper on a quarantined download** (a Mac, `Native checks`): download the dmg from the dry-run draft with a browser, open it, check the "Open Anyway" steps of the README.
 - [ ] **A8 Publish 1.0.0**: `docs/release.md`: `check-version`, tag `v1.0.0`, green `release.yml`, publish the draft after A3, A6, A7 are green, check `latest.json`, set the date in `CHANGELOG.md` and the README status, delete leftover dry-run drafts (`gh release list` showed none on 8/12) and the stale branches (`gh api repos/gabrielinthebackrow/stepscope/branches --paginate` lists 78, of which 5 are `gh-run/` or `release-dry-run/`).
-- [ ] **If PF3 reports N4 over 250 MB in WebKitGTK:** decide: keep the PRD figure for Windows and macOS only, raise it, or investigate (Q26).
+- [x] **If PF3 reports N4 over 250 MB in WebKitGTK:** decide: keep the PRD figure for Windows and macOS only, raise it, or investigate (Q26). Answered 9/12 (option A): the PRD 250 MB applies to Windows and macOS (reference PC, A3); for Linux the PRD states about 500 MB (WebKitGTK); the CI budget stays 750 MB.
 
 ## Graph layout: status and open items
 

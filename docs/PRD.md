@@ -120,7 +120,7 @@ Thonny offre stepping e vista heap in locale, ma con un'interfaccia datata e sen
 | N1 | Navigazione a un passo qualsiasi, traccia da 1M passi | < 100 ms |
 | N2 | Avanzamento di un passo con frecce o tastiera | < 16 ms per passo gia' in cache |
 | N3 | Avvio dell'app | < 2 s |
-| N4 | RAM dell'app a riposo | < 250 MB |
+| N4 | RAM dell'app a riposo | < 250 MB su Windows e macOS (verificato sul PC di riferimento). Su Linux il motore di sistema WebKitGTK porta da solo la memoria a riposo a circa 500 MB (misurati 493-513 MB di PSS in totale, di cui circa 376 MB nel processo WebKitWebProcess): e' il valore atteso su Linux, e in CI il limite e' 750 MB |
 | N5 | Velocita' di tracciamento, programma con poche decine di oggetti | >= 10.000 passi/s con il Python incluso (3.13); sugli interpreti piu' vecchi (3.9-3.11) best effort |
 | N6 | Stop | processo terminato entro 1 s |
 | N7 | Dimensione dell'installer | circa 40-60 MB (include Python) per gli installer che usano il webview di sistema (deb, rpm, msi, nsis, dmg); l'AppImage include anche GTK e WebKit e ha un budget di 160 MB. Verifica: `npm run check-bundle` dopo `tauri build` (controlla anche che Python 3.13 sia nel pacchetto e che i file del tracer siano identici, per SHA-256, a quelli di `tracer/`) |
