@@ -1,4 +1,4 @@
-// Settings dialog (F42, step 6 Q1): opened by the gear button; Save applies from the next Run, Cancel and Esc change nothing.
+// Settings dialog (F42, step 6 Q1): opened by the gear button; Save applies from the next Run, Cancel and Esc change nothing (a Save already sent is still applied when it ends). Save sends only the fields the dialog changed (SD3).
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { getVersion } from "@tauri-apps/api/app";
@@ -37,13 +37,8 @@ function Form() {
   const [failed, setFailed] = useState(false);
   const [pending, setPending] = useState(false);
   const form = useRef<HTMLFormElement>(null);
-  const open = useRef(true); // false once the dialog is closed: a save that ends later changes nothing
   useEffect(() => {
-    open.current = true;
     form.current?.querySelector<HTMLElement>("input:not(:disabled)")?.focus();
-    return () => {
-      open.current = false;
-    };
   }, []);
   const [version, setVersion] = useState<string | null>(null);
   useEffect(() => {
@@ -62,7 +57,8 @@ function Form() {
   const submit = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
     if (pending || !limitOk || !previewOk || !argsOk || !fontOk) return;
-    const patch: Partial<Settings> = {
+    // Only what differs from the settings the dialog opened with: another window may have saved the rest since its load (SD3).
+    const all: Omit<Settings, "args" | "interpreter" | "customInterpreter"> = {
       limit: noLimit ? 0 : count(limit),
       preview: count(preview),
       primitives: simple ? "inline" : "heap",
@@ -71,22 +67,25 @@ function Form() {
       theme,
       editorFontSize: count(fontSize),
     };
-    if (path !== null) {
-      const others = Object.fromEntries(Object.entries(start.args).filter(([p]) => p !== path));
-      patch.args = argLine.trim() === "" ? others : { ...others, [path]: argLine.trim() };
-    }
+    const patch: Partial<typeof all> = Object.fromEntries(Object.entries(all).filter(([k, v]) => v !== start[k as keyof typeof all]));
+    const line = argLine.trim();
+    const args: Record<string, string> = path !== null && line !== (start.args[path] ?? "") ? { [path]: line } : {};
     setPending(true);
     try {
-      await saveSettings(patch);
+      await saveSettings(patch, args);
     } catch {
       setPending(false);
       return setFailed(true); // the file was not written: the state and the dialog stay as they were
     }
-    if (!open.current) return; // Cancel or Esc came first: the dialog is closed and the patch is not applied
-    useApp.setState({ ...patch, settingsOpen: false });
-    setLanguage(language);
-    applyTheme(theme);
-    setEditorFontSize(count(fontSize));
+    // Applied also when Cancel or Esc came first: the file has the patch, so the state must too.
+    useApp.setState((s) => ({
+      ...patch,
+      ...(path !== null && path in args && { args: Object.fromEntries(Object.entries({ ...s.args, [path]: line }).filter(([, l]) => l !== "")) }),
+      settingsOpen: false,
+    }));
+    if (patch.language !== undefined) setLanguage(patch.language);
+    if (patch.theme !== undefined) applyTheme(patch.theme);
+    if (patch.editorFontSize !== undefined) setEditorFontSize(patch.editorFontSize);
   };
 
   return (

@@ -527,7 +527,7 @@ export interface Commands {
   /** The fields of `settings.json` or `session.json` (`name`: `settings` or `session`) in the app data folder, read from the file now; `{}` when it is missing or not a JSON object. */
   kv_read: { args: { name: string }; result: Record<string, unknown> };
   /** Removes the fields in `remove`, then sets the fields of `set`, in the file as it is on disk, under a lock (src-tauri/src/kv.rs): only those fields change. */
-  kv_update: { args: { name: string; set: Record<string, unknown>; remove: string[] }; result: null };
+  kv_update: { args: { name: string; set: Record<string, unknown>; remove: string[]; merge?: Record<string, Record<string, unknown>> }; result: null };
   /** The update the check at start found, or `null`: no update, no check yet (debug builds never check), or a check that failed. */
   get_update_status: { args: Record<never, never>; result: UpdateInfo | null };
   /** Downloads the update the user confirmed, checks its signature and replaces the app (`null`). When the manifest now offers another version, nothing is downloaded and that offer is returned (it also replaces the one `get_update_status` gives) for a new confirmation. After a successful install (`null`) it ends the run and restarts the app (on Windows the plugin exits the app itself). Rejects with the coded `update_not_installable` on a deb or rpm install, with `update_other_instances` on Windows while another Stepscope window is open, with `run_active` or `install_running` while a run is live or starting, pip is installing or another update is running (nothing is downloaded), and with `update_failed {detail}` when the download, the signature check or the install fails. */

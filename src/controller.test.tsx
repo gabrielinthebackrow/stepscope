@@ -2817,6 +2817,19 @@ describe("a pinned file renamed outside the app while its tab is active (SV3)", 
     expect(useApp.getState().tabs.find((t) => t.id === "t1")?.vanished).toBeFalsy();
   });
 
+  test("a trace tab is active and the pinned file vanished: the message is entryMissing, not the advice to run again (RN1)", async () => {
+    backendFor("recursion");
+    const trace = { id: "t3", path: null, name: "util.py", text: "u = 1\n", dirty: false, rev: 0, disk: null, trace: { file_id: 1 } };
+    useApp.setState({ tabs: [util(false), main, trace], activeId: "t3", project: { root: "/p", entry: "/p/util.py" } });
+    vi.mocked(readSourceFile).mockReset().mockImplementation(async (p) => (p === "/p/main.py" ? main.text : Promise.reject(gone)));
+    vi.mocked(startRun).mockClear();
+    await ctl.run();
+    expect(startRun).not.toHaveBeenCalled();
+    expect(useApp.getState().error).toContain("Save as"); // errors.entryMissing
+    expect(useApp.getState().error).not.toContain("Run again"); // errors.entryRenamed
+    expect(useApp.getState().tabs.find((t) => t.id === "t1")?.vanished).toBe(true);
+  });
+
   test("a marked buffer whose file is back runs again", async () => {
     backendFor("recursion");
     useApp.setState({ tabs: [{ ...util(false), vanished: true }, main], activeId: "t1", project: { root: "/p", entry: null } });
@@ -3020,6 +3033,37 @@ describe("saved tabs reopen at start (F45, SR2)", () => {
       expect(useApp.getState().project).toEqual({ root: "/p", entry: "/p/main.py" });
       await ctl.run();
       expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/p/main.py", root: "/p", single_file: false });
+    });
+
+    test("a tab created and typed into while the restore runs is kept after it (SF2)", async () => {
+      await seed(withProject);
+      disk({ "/p/main.py": "x = 1" });
+      let release = (): void => undefined;
+      listing(() => new Promise((resolve) => (release = () => resolve({ files: ["main.py"], truncated: false }))));
+      const restored = ctl.initTabs();
+      await vi.waitFor(() => expect(listed()).toBe(1));
+      ctl.newTab();
+      const typed = useApp.getState().activeId;
+      ctl.editTab(typed, "typed");
+      release();
+      await restored;
+      const { tabs, activeId } = useApp.getState();
+      expect(tabs.map((t) => [t.path, t.text])).toEqual([["/p/main.py", "x = 1"], [null, "typed"]]);
+      expect(activeId).toBe(typed);
+      expect(useApp.getState().project).toEqual({ root: "/p", entry: "/p/main.py" });
+    });
+
+    test("a file opened while the restore runs is not opened twice by it (SF2)", async () => {
+      await seed(withProject);
+      disk({ "/p/main.py": "x = 1" });
+      let release = (): void => undefined;
+      listing(() => new Promise((resolve) => (release = () => resolve({ files: ["main.py"], truncated: false }))));
+      const restored = ctl.initTabs();
+      await vi.waitFor(() => expect(listed()).toBe(1));
+      useApp.setState({ tabs: [{ id: "u", path: "/p/main.py", name: "main.py", text: "edited", dirty: true, rev: 1, disk: "x = 1" }], activeId: "u" });
+      release();
+      await restored;
+      expect(useApp.getState().tabs.map((t) => [t.path, t.text])).toEqual([["/p/main.py", "edited"]]);
     });
 
     test("an entry that is no longer in the folder is unpinned, the project stays", async () => {

@@ -40,6 +40,26 @@ pub fn read(dir: &Path, name: &str) -> io::Result<Record> {
 /// Removes the fields in `remove`, then sets the fields of `set`, in the file as it is now. The
 /// other fields are kept as they are, whoever wrote them.
 pub fn update(dir: &Path, name: &str, set: Record, remove: &[String]) -> io::Result<()> {
+    update_merging(dir, name, set, remove, &Record::new())
+}
+
+/// `update`, then for each field of `merge` (an object of entries) sets its entries one by one into
+/// the object stored under that field, as the file is now: the other entries stay, an entry that is
+/// `null` is removed, and a field that is missing or not an object starts anew. This is how a window
+/// saves the arguments of one file without replacing the lines another window saved for the others.
+pub fn update_merging(
+    dir: &Path,
+    name: &str,
+    set: Record,
+    remove: &[String],
+    merge: &Record,
+) -> io::Result<()> {
+    if merge.values().any(|entries| !entries.is_object()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a merged field is an object of entries",
+        ));
+    }
     let target = file(dir, name)?;
     fs::create_dir_all(dir)?;
     // The lock lives as long as `lock`: the OS drops it with the file, also when the process dies.
@@ -54,6 +74,20 @@ pub fn update(dir: &Path, name: &str, set: Record, remove: &[String]) -> io::Res
         record.remove(key);
     }
     record.extend(set);
+    for (field, entries) in merge {
+        let mut stored = match record.remove(field) {
+            Some(Value::Object(stored)) => stored,
+            _ => Record::new(),
+        };
+        for (key, value) in entries.as_object().into_iter().flatten() {
+            if value.is_null() {
+                stored.remove(key);
+            } else {
+                stored.insert(key.clone(), value.clone());
+            }
+        }
+        record.insert(field.clone(), Value::Object(stored));
+    }
     let text = serde_json::to_string_pretty(&record).map_err(io::Error::other)?;
     atomic_write::write_atomic(&target, &text)
 }

@@ -105,17 +105,19 @@ async fn kv_read<R: Runtime>(app: AppHandle<R>, name: String) -> Res<kv::Record>
         .map_err(|e| e.to_string())?
 }
 
-/// Merges `set` into the file, after removing the fields of `remove`, under the lock of `kv::update`.
+/// Merges `set` into the file, after removing the fields of `remove`, then the entries of `merge` into its objects, under the lock of `kv::update_merging`.
 #[tauri::command]
 async fn kv_update<R: Runtime>(
     app: AppHandle<R>,
     name: String,
     set: kv::Record,
     remove: Vec<String>,
+    merge: Option<kv::Record>,
 ) -> Res<()> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
-        kv::update(&dir, &name, set, &remove).map_err(|e| format!("cannot write {name}.json: {e}"))
+        kv::update_merging(&dir, &name, set, &remove, &merge.unwrap_or_default())
+            .map_err(|e| format!("cannot write {name}.json: {e}"))
     })
     .await
     .map_err(|e| e.to_string())?
