@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 const SCRIPT = join(import.meta.dirname, "prepare-update-test.mjs");
 const CHECK = join(import.meta.dirname, "check-version.mjs");
 const REPO = "someone/stepscope-update-test";
+const NOTES = join(import.meta.dirname, "release-notes.mjs");
+const CHANGELOG = "# Changelog\n\nAll notable changes are listed here.\n\n## 1.0.0\n\nFirst release.\n\n### Added\n\n- Everything.\n";
 const KEY_TEXT = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXkK\n"; // a .pub file ends with a newline
 
 let root: string;
@@ -24,6 +26,7 @@ function manifests(checkout: string) {
     mkdirSync(join(checkout, path, ".."), { recursive: true });
     writeFileSync(join(checkout, path), text);
   };
+  w("CHANGELOG.md", CHANGELOG);
   w("package.json", JSON.stringify({ name: "stepscope", version: "0.1.0" }, null, 2));
   w(
     "package-lock.json",
@@ -64,6 +67,25 @@ describe("prepare-update-test (UT1)", () => {
     expect(prepare(root, "0.0.1").status).toBe(0);
     expect(prepare(root, "0.0.2").status).toBe(0);
     expect(spawnSync(process.execPath, [CHECK, "v0.0.2", root], { encoding: "utf8" }).status).toBe(0);
+  });
+
+  test("the scratch versions 0.0.1 and 0.0.2 each get release notes, and the 1.0.0 section stays as it is", () => {
+    manifests(root);
+    const notes = (version: string) => spawnSync(process.execPath, [NOTES, version, join(root, "CHANGELOG.md")], { encoding: "utf8" });
+    const before = notes("1.0.0").stdout;
+    for (const version of ["0.0.1", "0.0.2"]) {
+      expect(prepare(root, version).status).toBe(0);
+      const check = spawnSync(process.execPath, [CHECK, `v${version}`, root], { encoding: "utf8" });
+      expect(check.status, check.stdout + check.stderr).toBe(0);
+      const run = notes(version);
+      expect(run.status, run.stderr).toBe(0);
+      expect(run.stdout.trim()).not.toBe("");
+    }
+    expect(notes("1.0.0").stdout).toBe(before);
+    expect(notes("1.0.0").stdout).toContain("First release.");
+    // Preparing a version twice does not repeat its section.
+    expect(prepare(root, "0.0.2").status).toBe(0);
+    expect(readFileSync(join(root, "CHANGELOG.md"), "utf8").match(/^## 0\.0\.2$/gm)).toHaveLength(1);
   });
 
   test("a tauri config without a plugins section gets one", () => {

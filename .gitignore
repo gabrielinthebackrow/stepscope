@@ -5,6 +5,7 @@ src-tauri/target/
 src-tauri/gen/
 src-tauri/resources/python/
 src-tauri/resources/tracer/
+src-tauri/resources/THIRD-PARTY-NOTICES.md
 __pycache__/
 *.pyc
 .pytest_cache/

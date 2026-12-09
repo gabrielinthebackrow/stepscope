@@ -93,6 +93,25 @@ describe("release configuration of the repository", () => {
     });
   });
 
+  test("the notices file names the licences and fonts that ship (PRD 9) and is bundled as a resource", () => {
+    const notices = readFileSync(join(ROOT, "THIRD-PARTY-NOTICES.md"), "utf8");
+    for (const word of ["OFL", "PSF", "Inter", "JetBrains Mono"]) expect(notices).toContain(word);
+    expect(readJson("src-tauri/tauri.conf.json").bundle.resources).toContain("resources/THIRD-PARTY-NOTICES.md");
+  });
+
+  test("the notices name the five MPL-2.0 crates with their locked version, the source offer and the Apache-2.0 choice for dompurify", () => {
+    const notices = readFileSync(join(ROOT, "THIRD-PARTY-NOTICES.md"), "utf8");
+    const lock = readFileSync(join(ROOT, "src-tauri/Cargo.lock"), "utf8");
+    for (const name of ["cssparser", "cssparser-macros", "dtoa-short", "option-ext", "selectors"]) {
+      const version = lock.match(new RegExp(`name = "${name}"\\nversion = "([^"]+)"`))?.[1];
+      expect(version, name).toBeDefined();
+      expect(notices).toContain(`\`${name}\` ${version}`);
+    }
+    expect(notices).toContain("mozilla.org/MPL/2.0");
+    expect(notices).toMatch(/source code of these unmodified crates is available at https:\/\/crates\.io/);
+    expect(notices).toContain("`dompurify` 3.4.17 is offered under `MPL-2.0 OR Apache-2.0`: Stepscope uses it under the Apache-2.0");
+  });
+
   test("the shared Tauri file has no bundle targets", () => {
     expect(readJson("src-tauri/tauri.conf.json").bundle).not.toHaveProperty("targets");
   });

@@ -2,22 +2,26 @@
 
 Step-by-step Python execution visualizer for the desktop: frames, objects, references and output, forward and backward, with no step limits. Like Python Tutor, but local, fast and with libraries support.
 
-Status: in development. See [docs/PRD.md](docs/PRD.md) and [docs/TDD.md](docs/TDD.md).
+Status: version 1.0.0, the first release. See [docs/PRD.md](docs/PRD.md) and [docs/TDD.md](docs/TDD.md).
 
 ## Download
 
-Get the file for your system from the Releases page of this repository.
+Get the file for your system from the [latest release](https://github.com/gabrielinthebackrow/stepscope/releases/latest).
 
 | System | File |
 | --- | --- |
 | Windows 10 or later | NSIS installer (`.exe`) |
 | macOS 12 or later, Apple Silicon | DMG for Apple Silicon (`aarch64`) |
 | macOS 12 or later, Intel | DMG for Intel (`x64`) |
-| Linux x86_64, any distribution | `.AppImage` |
+| Linux x86_64 | `.AppImage` |
 | Linux x86_64, Debian and Ubuntu | `.deb` |
-| Linux x86_64, Fedora and openSUSE | `.rpm` |
+| Linux x86_64, Fedora | `.rpm` |
+
+On Linux the app needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later), whichever file you choose.
 
 You do not need to install Python: Stepscope includes its own Python 3.13. It can also use the Python you already have.
+
+The licences of the fonts, the bundled Python and the other software inside Stepscope are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), which every installer also carries.
 
 The builds are not signed with a paid certificate, so Windows and macOS warn you the first time. The steps below get past the warning.
 

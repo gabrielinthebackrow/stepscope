@@ -4596,3 +4596,16 @@ Candidates (outside the list):
 - `UpdateDialog.tsx`, `install()`: when a new offer comes back only the title and notes change; the focused Install button was disabled meanwhile, so focus is probably lost and nothing announces the new version. A later UX pass could return focus to Install and announce it (Q12 specifies no message).
 - Decide whether to remove `x86_64-pc-windows-gnu`, which the SV1 run added to the shared Rust toolchain with `rustup target add` without asking (`rustup target remove x86_64-pc-windows-gnu`).
 - A6 on Windows with two real windows, and the packaged no-FUSE 1.0.0 to 1.0.1 check (SV7), are still to be done after the run.
+
+## Step 8 NO1 side run: status and candidates
+
+Closed: SV19 (README for 1.0.0 with the glibc minimum), ET1 (`src/viz/export.test.tsx`: 40 lists of 20 items instead of 400 of 60; 2.75 s idle and 4.55 s with 16 burners, from 14.1 s and 23.7 s). All points closed.
+
+Minor findings:
+- SV19, `scripts/readme.test.ts`: the dated-heading tests ("a heading with the publication date is the 1.0.0 section too (A8)" and the malformed-date case) only exercise `section100`, a helper defined in the test file. They are fixtures, not before/after tests, and they do not run `scripts/release-notes.mjs` (which already accepts dated headings). The real CHANGELOG test goes through the same helper, so it does accept `## 1.0.0 - <date>`.
+- SV19, `README.md:5`: "Status: version 1.0.0, the first release." goes stale at 1.0.1 and no test catches it (the test only rejects `/in development/`). A version-free line (for example "Status: released; see the latest release") would not. Cosmetic.
+- ET1: under a harsher load (vitest at nice 10 against 16 burners at nice 0) the new file takes 13.1 s (16.2 s wall), above the 10 s target but far under the 30 s timeout; before the fix both export-mode tests timed out at 87 s in that setup. That setup is not the one the point names.
+
+Candidates (outside the list):
+
+- None.
