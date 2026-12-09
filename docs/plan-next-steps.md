@@ -4630,3 +4630,20 @@ Candidates (outside the list):
 
 Candidates (outside the list):
 - `docs/known-issues.md:28` ("No end-to-end check of the window") is out of date after the WebdriverIO specs and E2E1, apart from the load-time CSP gap above. The docs lane (MC3/RD1) should update it; it is not in the file list of E2E1.
+
+## Fix 8 lane B: tracer: status and candidates
+
+Closed: EN1 (the snapshot cost test times each snapshot with `time.thread_time()`, same 20 ms bound; mutation `SWEEP_CHUNK = 10**9` still fails it), SI2 (`ends_loop` requires a `__next__` or `__anext__` frame; a StopIteration at FOR_ITER is consumed only when it has no traceback or the frame that raised it is `__next__`).
+
+All points closed.
+
+Minor findings:
+
+- `tracer.py` `ends_iteration` (FOR_ITER branch, ~108): the `co_name == "__next__"` test no longer recognises an iterator whose `__next__` is an alias of a method with another name. `multiprocessing.dummy.Pool(2).imap(abs, [-1, -2])` (stdlib `IMapIterator.next`, `__next__ = next`) and a Python-2 style student class (`def next(self)`, `__next__ = next`) now leave 1 and 2 caught StopIteration rows (0 before SI2). The point prescribes this check. A sturdier test is whether the raising code object is the iterator type's `__next__.__code__`; needs the user's decision.
+- A `__next__` that raises through a helper (`self._stop()`) now leaves 3 caught rows for a 2-item loop (2 before SI2): the helper's frame is not `__next__`. The minor finding of "Step 8 lane 7 tracer" that says "only the row at the `for` is hidden" is out of date.
+- `tracer/tests/test_encoder.py` `test_snapshot_cost_stays_bounded_with_many_retained_objects`: on Windows (`ci.yml:141`, windows-2025) `time.thread_time()` has a granularity of one clock tick (about 15.6 ms), so each reading is 0 or about 15.6 ms and the 20 ms bound is coarse there. It still catches the 60-150 ms mutant and a 2-5 ms snapshot cannot read above one tick, so it should not turn flaky. The comment in the test does not say so. No GitHub run was made to check it.
+
+Candidates (outside the list):
+
+- Other timing tests that still use wall time and may hit the same load flakiness (none failed in the lane's runs): `tracer/tests/test_encoder.py:101-107` (`test_one_snapshot_does_a_bounded_amount_of_sweep_work`), `tracer/tests/test_encoder.py:135-139`, `tracer/tests/test_state.py:1095-1097`. They could take the same `thread_time` switch if they fail in a gate.
+- `map(lambda x: (x, next(it)), xs)` with `it` a class iterator: the row at the `for` is still hidden (the traceback's last frame is the class's `__next__`, called by `next()` inside the lambda); the result is `{'StopIteration': [1, 1]}` and the loop stops with no row at the `for`. Checking the first frame of the traceback (the frame FOR_ITER called directly) would cover this case and the `self._stop()` helper case.
