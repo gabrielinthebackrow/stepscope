@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { isCopyleft, npmPackages, rustPackages, table, withGenerated } from "./notices.mjs";
 
@@ -70,5 +72,12 @@ describe("table and withGenerated", () => {
 
   test("a file without markers is refused", () => {
     expect(() => withGenerated("none", "x")).toThrow("BEGIN GENERATED PACKAGES");
+  });
+});
+
+describe("THIRD-PARTY-NOTICES.md", () => {
+  test("names the CPython licence file of every platform inside resources/python", () => {
+    const text = readFileSync(join(import.meta.dirname, "..", "THIRD-PARTY-NOTICES.md"), "utf8");
+    expect(text).toContain("`lib/python3.13/LICENSE.txt` (Linux, macOS) or `LICENSE.txt` (Windows) inside the bundled `resources/python` folder");
   });
 });

@@ -104,7 +104,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## Python
 
-Every installer bundles CPython 3.13 from the python-build-standalone project (`install_only_stripped` build, https://github.com/astral-sh/python-build-standalone). CPython is licensed under the Python Software Foundation License Version 2 (PSF), reproduced below; the full licence file of the interpreter, with the licences of the code it incorporates, is `lib/python3.13/LICENSE.txt` inside the bundled `resources/python` folder.
+Every installer bundles CPython 3.13 from the python-build-standalone project (`install_only_stripped` build, https://github.com/astral-sh/python-build-standalone). CPython is licensed under the Python Software Foundation License Version 2 (PSF), reproduced below; the full licence file of the interpreter, with the licences of the code it incorporates, is `lib/python3.13/LICENSE.txt` (Linux, macOS) or `LICENSE.txt` (Windows) inside the bundled `resources/python` folder.
 
 ```text
 The licenses are listed with code falling under that license.
