@@ -618,6 +618,7 @@ async fn a_download_that_stalls_fails_within_the_idle_deadline_and_keeps_the_exe
         manifest: LIMIT,
     };
     let updater = updater_with(url, &executable, deadlines);
+    let started = Instant::now();
     let error = tokio::time::timeout(
         LIMIT,
         install_update(&h.runner, &updater, None, &offered(), deadlines, &[], || {}),
@@ -625,8 +626,31 @@ async fn a_download_that_stalls_fails_within_the_idle_deadline_and_keeps_the_exe
     .await
     .expect("install_update hung on a download that stalled")
     .unwrap_err();
-    assert_eq!(coded(&error).0, "update_failed", "{error}");
-    server.join().unwrap();
+    let waited = started.elapsed();
+    // The idle deadline ended it: not before it, and not by the 5 s limit of the test server.
+    assert!(
+        waited >= deadlines.idle,
+        "ended before the idle deadline: {waited:?}"
+    );
+    assert!(
+        waited < deadlines.idle * 10,
+        "ended long after the idle deadline: {waited:?}"
+    );
+    let (code, params) = coded(&error);
+    assert_eq!(code, "update_failed", "{error}");
+    assert_eq!(params["reason"], "timeout", "{error}");
+    // The server's last read ends when the client closes the connection. Joined off the runtime:
+    // a blocked current-thread runtime cannot run the task that closes the socket, and the read
+    // would wait out the server's 5 s limit.
+    drop(updater);
+    let joining = Instant::now();
+    tokio::task::spawn_blocking(move || server.join().unwrap())
+        .await
+        .unwrap();
+    assert!(
+        joining.elapsed() < LIMIT / 2,
+        "the server's read outlived the client"
+    );
     assert_eq!(std::fs::read(&executable).unwrap(), b"old");
     // The window is free again: another update or a run may begin.
     assert!(h.runner.busy().is_none());

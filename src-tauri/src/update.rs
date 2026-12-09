@@ -180,6 +180,32 @@ pub fn update_failed(detail: &str) -> String {
     )
 }
 
+/// The coded rejection of an error of the updater plugin. The plugin's text drops the cause of a
+/// stalled request ("error decoding response body"), so the source chain is walked: a timeout of
+/// reqwest or of the I/O layer is `update_failed` with `reason: "timeout"`, which the dialog
+/// translates; any other error keeps the plugin's text.
+fn plugin_failed(error: tauri_plugin_updater::Error) -> String {
+    let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(&error);
+    while let Some(err) = cause {
+        let reqwest_timeout = matches!(
+            err.downcast_ref::<tauri_plugin_updater::Error>(),
+            Some(tauri_plugin_updater::Error::Reqwest(e)) if e.is_timeout()
+        );
+        let io_timeout = err
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|e| e.kind() == std::io::ErrorKind::TimedOut);
+        if reqwest_timeout || io_timeout {
+            return coded(
+                "update_failed",
+                serde_json::json!({"detail": "the connection timed out", "reason": "timeout"}),
+                "the update failed: the connection timed out",
+            );
+        }
+        cause = err.source();
+    }
+    update_failed(&error.to_string())
+}
+
 /// Installs the update `updater` finds, unless `bundle` (the bundle type of this install) is a
 /// deb or rpm (`update_not_installable`: the plugin would ask for root), another update is being
 /// installed, a pip installation is going on or a run is active (one thing at a time): that
@@ -238,7 +264,7 @@ pub async fn install_update(
     let update = tokio::time::timeout(deadlines.manifest, updater.check())
         .await
         .map_err(|_| update_failed("the update server did not answer in time"))?
-        .map_err(|e| update_failed(&e.to_string()))?
+        .map_err(plugin_failed)?
         .ok_or_else(|| update_failed("there is no update to install"))?;
     if update.version != confirmed.version {
         let new_offer = offer(update);
@@ -248,7 +274,7 @@ pub async fn install_update(
     update
         .download_and_install(|_, _| {}, || {})
         .await
-        .map_err(|e| update_failed(&e.to_string()))?;
+        .map_err(plugin_failed)?;
     // Still held: a run or an installation that begins now would be ended by the shutdown.
     finish_install(runner, restart).await;
     drop(updating);
