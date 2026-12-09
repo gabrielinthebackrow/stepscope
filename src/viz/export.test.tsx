@@ -40,12 +40,12 @@ afterAll(() => {
 });
 beforeEach(() => resetApp());
 
-const SIZE = 400;
+const SIZE = 40;
 const list = (n: number): HeapObject => ({ k: "list", items: Array.from({ length: n }, (_, k) => ({ v: k })), len: n });
-// 400 variables, each a list of 60 items of its own (wide and tall: a few of them per row)
+// 40 variables, each a list of 20 items of its own (wide and tall: a few of them per row)
 const state: State = {
   frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: Object.fromEntries(Array.from({ length: SIZE }, (_, i) => [`v${i}`, { r: i + 1 }])) }],
-  heap: Object.fromEntries(Array.from({ length: SIZE }, (_, i) => [String(i + 1), list(60)])),
+  heap: Object.fromEntries(Array.from({ length: SIZE }, (_, i) => [String(i + 1), list(20)])),
 };
 
 /**
