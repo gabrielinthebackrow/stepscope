@@ -4787,3 +4787,15 @@ Minor findings:
 - EX5: `export.ts` and its tests are identical to main, so there is no red-on-main run for it; EX7, EX8 and EX8.1 are unchanged.
 
 Candidates: none.
+
+## Fix 8b lane A: release: status and candidates
+
+Closed: S8-1 (update URLs rewritten to github.com/releases/download in the latest-json job, rejected by check-latest-json when they use api.github.com), S8-5 (notices name the CPython licence path of Linux, macOS and Windows). All points closed. The rewrite on a real draft is left to the fix8b release dry run.
+
+Minor findings:
+- S8-1, `scripts/latest-json-urls.test.ts` (`NAMES`, lines 13-20): the two macOS names are invented (`Stepscope_aarch64.app.tar.gz`, `Stepscope_x64.app.tar.gz`); the dry run 48380280405 log (line 1222) shows `Stepscope_1.0.0_x64.app.tar.gz`. The script reads names from gh, so its behavior is right; only the test's claim of using the real id-to-name map is off.
+- S8-1, `scripts/check-latest-json.mjs:28`: matches the prefix `https://api.github.com/`, not the host, so `https://api.github.com:443/...` or another letter case would pass. tauri-action never writes those; `new URL(entry.url).hostname === "api.github.com"` would match the point's wording.
+- S8-1, `scripts/latest-json-urls.mjs:19`: an api.github.com URL not ending exactly in `/releases/assets/<id>` (for example with a query) is treated as already direct and left unchanged. The next step, check-latest-json, still rejects it, so nothing bad is published; only the error comes from the second script. Skipping only non-api.github.com URLs would report it in the rewrite.
+- S8-5, `scripts/notices.test.ts:81`: asserts one exact sentence fragment, so any harmless rewording breaks it. Optional: assert the two path tokens separately.
+
+Candidates: none.
