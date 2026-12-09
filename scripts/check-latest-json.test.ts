@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -61,6 +61,13 @@ describe("check-latest-json", () => {
     expect(r.code).toBe(1);
     expect(r.out).toContain("darwin-x86_64");
     expect(r.out).toContain("https");
+  });
+
+  test("the manifest of dry run 48380280405 (GitHub API URLs) fails naming every platform", () => {
+    const manifest = readFileSync(join(import.meta.dirname, "fixtures", "latest-dry-run-48380280405.json"), "utf8");
+    const r = check(manifest);
+    expect(r.code).toBe(1);
+    for (const p of PLATFORMS) expect(r.out).toContain(`${p}: url uses the rate-limited GitHub API`);
   });
 
   test("a missing version fails", () => {

@@ -1,0 +1,47 @@
+{
+  "version": "1.0.0",
+  "notes": "Dry run of release.yml: delete this draft.",
+  "pub_date": "2026-12-09T19:20:06.506Z",
+  "platforms": {
+    "linux-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU3IyN0xObE95eG42c0sydUNYYWVhVHYxcE9MN0tjZ0o4NGJPQjlzK2VhQlB0K2hRa05WR3ZhYUlmUVNNMVdDL2VmYlZPZFVvcU9EaGZxUkxQNGNnOWRaVjV6VmxxaUFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODQzMTExCWZpbGU6U3RlcHNjb3BlXzEuMC4wX2FtZDY0LkFwcEltYWdlCXZlcnNpb246MS4wLjAKSk91Z3RFVEhHclZVQkNNZWwwNkpWMmQ5cGNuQ1ZPYURyajh5VUNoWkd2cEM5UTZxcVhuOW1Kbis1TEVjTXhXZFV2cmJ2RVRDOURtR2tYRFFnckhnQWc9PQo=",
+      "url": "https://api.github.com/repos/gabrielinthebackrow/stepscope/releases/assets/856811020"
+    },
+    "linux-x86_64-appimage": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU3IyN0xObE95eG42c0sydUNYYWVhVHYxcE9MN0tjZ0o4NGJPQjlzK2VhQlB0K2hRa05WR3ZhYUlmUVNNMVdDL2VmYlZPZFVvcU9EaGZxUkxQNGNnOWRaVjV6VmxxaUFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODQzMTExCWZpbGU6U3RlcHNjb3BlXzEuMC4wX2FtZDY0LkFwcEltYWdlCXZlcnNpb246MS4wLjAKSk91Z3RFVEhHclZVQkNNZWwwNkpWMmQ5cGNuQ1ZPYURyajh5VUNoWkd2cEM5UTZxcVhuOW1Kbis1TEVjTXhXZFV2cmJ2RVRDOURtR2tYRFFnckhnQWc9PQo=",
+      "url": "https://api.github.com/repos/gabrielinthebackrow/stepscope/releases/assets/856811020"
+    },
+    "linux-x86_64-deb": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU3IyN0xObE95eGs0OEcyMVFMTVRPVjZWYm9hMnViZU1wRlVDNno5cUNiRWZhL3dKdStYcGh0RTZkOW1yUlRGZDFVdTh2aG1ybzNmVFpnKzVxWDlPZUdTQWpnbjNuU0FZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODQzMTExCWZpbGU6U3RlcHNjb3BlXzEuMC4wX2FtZDY0LmRlYgl2ZXJzaW9uOjEuMC4wCjBucS9qUlZqbXBaV1Z0bk90Z0txWXBJV0ZQRmExWkN4R210TnczN1l5OE9wd1dJMm03OThQM0xHSHFyUzhieGNDSXRGMUJEeVphM1N1TjFzVzNaSUN3PT0K",
+      "url": "https://api.github.com/repos/gabrielinthebackrow/stepscope/releases/assets/856810504"
+    },
+    "linux-x86_64-rpm": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU3IyN0xObE95eG43NSswbWcyZld5THpJaDlZTTVYTzJZblBmS3hLL1oreVJVaU15QTdCQmlnT21MMlZBbVhxRkZ3b0hGUXJoM2o1RUlYZ05vVFV6Q3J5Rm16cHc2amcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODQzMTExCWZpbGU6U3RlcHNjb3BlLTEuMC4wLTEueDg2XzY0LnJwbQl2ZXJzaW9uOjEuMC4wClpjQm5RQjloU3FTd2M0OTdScUE0SjVJRnF6dDlvVk1jTEpTcDh4WHpicTBCRHlvbW5HYTZXRnZyS0RMSEdseVZPOE1BcGVPLyt0UmZEU2hoQ0s1RERnPT0K",
+      "url": "https://api.github.com/repos/gabrielinthebackrow/stepscope/releases/assets/856810771"
+    },
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU3IyN0xObE95eHZzQnpMa2pNa2pGYlEvelJVRTNDVTJHODZSWWJxZDFNdXdOR2VZQjExU1VleFZiVERmTlI3aVJGZHRPeG9Sb21iNGcxSmVJRjFjTTRBQkdWZVdUZGd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODQzMTYxCWZpbGU6U3RlcHNjb3BlXzEuMC4wX3g2NC1zZXR1cC5leGUJdmVyc2lvbjoxLjAuMAp2SVRpN2hUa1BVNldRVHhhQjUvSDFWZkJ6MlNMSHFvY0RXQWY5MGo5MU05SDdRTVc0OGlyUnhpWFIwcnZSaUVxQXI0OUlxT1dHdnZnZzEzRWJoT3VBZz09Cg==",
+      "url": "https://api.github.com/repos/gabrielinthebackrow/stepscope/releases/assets/856814089"
+    },
+    "windows-x86_64-nsis": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU3IyN0xObE95eHZzQnpMa2pNa2pGYlEvelJVRTNDVTJHODZSWWJxZDFNdXdOR2VZQjExU1VleFZiVERmTlI3aVJGZHRPeG9Sb21iNGcxSmVJRjFjTTRBQkdWZVdUZGd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODQzMTYxCWZpbGU6U3RlcHNjb3BlXzEuMC4wX3g2NC1zZXR1cC5leGUJdmVyc2lvbjoxLjAuMAp2SVRpN2hUa1BVNldRVHhhQjUvSDFWZkJ6MlNMSHFvY0RXQWY5MGo5MU05SDdRTVc0OGlyUnhpWFIwcnZSaUVxQXI0OUlxT1dHdnZnZzEzRWJoT3VBZz09Cg==",
+      "url": "https://api.github.com/repos/gabrielinthebackrow/stepscope/releases/assets/856814089"
+    },
+    "darwin-aarch64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU3IyN0xObE95eGtNa2Y1M1pURFZBbDlFNEhxYTFBYjlyY1FiWnpiZWFPZ0FOUVFhYkY4S3VIM0VQbkxQOHBJREFDQU5VM2s5QmpJRnhRRFBXTEkrMWFZck5zVmZtUmdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODQzNjg5CWZpbGU6U3RlcHNjb3BlLmFwcC50YXIuZ3oJdmVyc2lvbjoxLjAuMApOM0tVNWNGczlHeUMvTVFpSTBLYVZubGk5dmtUYUdwazRvTThqTWo5aXYwVXdOeWRSRzRxYWpDOHRNb2ZSTWoramdPc051UnBHNnpUSDB3ZWx5bExCQT09Cg==",
+      "url": "https://api.github.com/repos/gabrielinthebackrow/stepscope/releases/assets/856848267"
+    },
+    "darwin-aarch64-app": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU3IyN0xObE95eGtNa2Y1M1pURFZBbDlFNEhxYTFBYjlyY1FiWnpiZWFPZ0FOUVFhYkY4S3VIM0VQbkxQOHBJREFDQU5VM2s5QmpJRnhRRFBXTEkrMWFZck5zVmZtUmdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODQzNjg5CWZpbGU6U3RlcHNjb3BlLmFwcC50YXIuZ3oJdmVyc2lvbjoxLjAuMApOM0tVNWNGczlHeUMvTVFpSTBLYVZubGk5dmtUYUdwazRvTThqTWo5aXYwVXdOeWRSRzRxYWpDOHRNb2ZSTWoramdPc051UnBHNnpUSDB3ZWx5bExCQT09Cg==",
+      "url": "https://api.github.com/repos/gabrielinthebackrow/stepscope/releases/assets/856848267"
+    },
+    "darwin-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU3IyN0xObE95eHZtWTV6Qk9QVnp1VEhjNGl2a3J1SGdhWTBaVjlKQnNiaVpteW0ycUIzUVZZTVp0OWs0ZzFLamVtbmY4UFFEWml3cmdhQ0ZGL1Rkb0R2MkdoQUc2SkFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODQzOTk4CWZpbGU6U3RlcHNjb3BlLmFwcC50YXIuZ3oJdmVyc2lvbjoxLjAuMAp3Z1FnbEZaS3d4RklDNTRUc29JMmE4WEZRK1dQRytoSXV4R3RLdHpYaUlIV3FmekNXNE1uZ0Y2aVJXLzVMdWxRaitWeVgydUR5TGVXY2pCR2dDYnFBZz09Cg==",
+      "url": "https://api.github.com/repos/gabrielinthebackrow/stepscope/releases/assets/856868147"
+    },
+    "darwin-x86_64-app": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU3IyN0xObE95eHZtWTV6Qk9QVnp1VEhjNGl2a3J1SGdhWTBaVjlKQnNiaVpteW0ycUIzUVZZTVp0OWs0ZzFLamVtbmY4UFFEWml3cmdhQ0ZGL1Rkb0R2MkdoQUc2SkFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODQzOTk4CWZpbGU6U3RlcHNjb3BlLmFwcC50YXIuZ3oJdmVyc2lvbjoxLjAuMAp3Z1FnbEZaS3d4RklDNTRUc29JMmE4WEZRK1dQRytoSXV4R3RLdHpYaUlIV3FmekNXNE1uZ0Y2aVJXLzVMdWxRaitWeVgydUR5TGVXY2pCR2dDYnFBZz09Cg==",
+      "url": "https://api.github.com/repos/gabrielinthebackrow/stepscope/releases/assets/856868147"
+    }
+  }
+}

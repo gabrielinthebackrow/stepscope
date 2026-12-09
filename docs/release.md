@@ -48,7 +48,7 @@ Do it after the reference PC numbers (A3), the updater test (A6) and the testers
    node scripts/check-version.mjs v1.0.0
    ```
 2. Tag and push: `git tag v1.0.0 && git push origin v1.0.0`. The `version` job of `release.yml` runs the same check, the notes come from the `## 1.0.0` section of `CHANGELOG.md`.
-3. Wait for a green `release` run (`gh run list --workflow release.yml`, then `gh run watch <id> --exit-status`). Its `latest-json` job already runs `scripts/check-latest-json.mjs` on the draft.
+3. Wait for a green `release` run (`gh run list --workflow release.yml`, then `gh run watch <id> --exit-status`). Its `latest-json` job first rewrites the api.github.com URLs that tauri-action writes (limited to 60 calls per hour per IP, so a classroom could not update) to `github.com/<repo>/releases/download/<tag>/<name>` with `scripts/latest-json-urls.mjs`, uploads `latest.json` again, then runs `scripts/check-latest-json.mjs` on the draft.
 4. Publish the draft `v1.0.0` on GitHub (Releases, Edit, Publish release). Until then the app's update check finds nothing.
 5. Check the published manifest: it must offer all four platforms with an https URL and a signature.
    ```sh
