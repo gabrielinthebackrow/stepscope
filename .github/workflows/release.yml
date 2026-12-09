@@ -296,10 +296,15 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
+      # tauri-action writes api.github.com asset URLs, limited to 60 calls per hour per IP (a classroom shares one):
+      # point every platform at the direct github.com download URL and upload the manifest again.
       - name: Check latest.json of the draft
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; else tag="dry-run-$GITHUB_RUN_ID"; fi
           gh release download "$tag" -p latest.json -D "$RUNNER_TEMP"
+          gh release view "$tag" --json assets > "$RUNNER_TEMP/assets.json"
+          node scripts/latest-json-urls.mjs "$RUNNER_TEMP/latest.json" "$RUNNER_TEMP/assets.json" "$GH_REPO" "$tag"
+          gh release upload "$tag" "$RUNNER_TEMP/latest.json" --clobber
           cat "$RUNNER_TEMP/latest.json"
           node scripts/check-latest-json.mjs "$RUNNER_TEMP/latest.json"
 
