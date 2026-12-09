@@ -183,7 +183,7 @@ pub fn update_failed(detail: &str) -> String {
 /// Installs the update `updater` finds, unless `bundle` (the bundle type of this install) is a
 /// deb or rpm (`update_not_installable`: the plugin would ask for root), another update is being
 /// installed, a pip installation is going on or a run is active (one thing at a time): that
-/// rejects with `install_running` or `run_active` before anything is downloaded. While it runs,
+/// rejects with `install_running` or `run_active` before anything is downloaded. Until it returns,
 /// `Runner::busy` reports the update, so a run or an installation cannot begin.
 /// `others` are the pids of the other windows of this app (`other_instances_now`; none unless on
 /// Windows): with any, it rejects with `update_other_instances` before anything is downloaded, since
@@ -195,6 +195,8 @@ pub fn update_failed(detail: &str) -> String {
 /// the call returns it (`Some`) for a new confirmation. `None` is an installed update.
 /// The manifest request ends after `deadlines.manifest`; the download is held to the connect and
 /// idle deadlines `updater` was built with (`with_deadlines`). A stall rejects with `update_failed`.
+/// After an installed update (`None`) it calls `finish_install` with `restart`, still holding the
+/// update, so nothing starts between the install and the restart.
 pub async fn install_update(
     runner: &Runner,
     updater: &Updater,
@@ -202,6 +204,7 @@ pub async fn install_update(
     status: &Status,
     deadlines: Deadlines,
     others: &[u32],
+    restart: impl FnOnce(),
 ) -> Res<Option<UpdateInfo>> {
     if !installable(bundle) {
         return Err(coded(
@@ -217,7 +220,7 @@ pub async fn install_update(
             "close the other Stepscope windows first",
         ));
     }
-    let _updating = runner.begin_update().map_err(|busy| match busy {
+    let updating = runner.begin_update().map_err(|busy| match busy {
         Busy::Run => coded(
             "run_active",
             serde_json::json!({}),
@@ -246,6 +249,9 @@ pub async fn install_update(
         .download_and_install(|_, _| {}, || {})
         .await
         .map_err(|e| update_failed(&e.to_string()))?;
+    // Still held: a run or an installation that begins now would be ended by the shutdown.
+    finish_install(runner, restart).await;
+    drop(updating);
     Ok(None)
 }
 

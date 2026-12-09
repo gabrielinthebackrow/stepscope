@@ -11,11 +11,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 use stepscope_lib::tree::process_alive;
-#[cfg(target_os = "linux")]
-use stepscope_lib::update::finish_install;
 use stepscope_lib::update::{
-    before_exit_hook, check, extracted_relaunch, find_update, install_update, other_instances,
-    should_check_at_start, with_deadlines, Deadlines, Status, UpdateInfo,
+    before_exit_hook, check, extracted_relaunch, find_update, finish_install, install_update,
+    other_instances, should_check_at_start, with_deadlines, Deadlines, Status, UpdateInfo,
 };
 use tauri::test::{mock_builder, mock_context, noop_assets};
 use tauri::utils::config::BundleType;
@@ -354,6 +352,7 @@ async fn installs_a_signed_appimage_over_the_executable_path() {
         &offered(),
         SLOW,
         &others,
+        || {},
     )
     .await
     .unwrap();
@@ -377,6 +376,7 @@ async fn refuses_a_tampered_package() {
         &offered(),
         SLOW,
         &[],
+        || {},
     )
     .await
     .unwrap_err();
@@ -412,6 +412,7 @@ async fn install_is_refused_while_a_run_is_active_and_asks_no_server() {
         &offered(),
         SLOW,
         &[],
+        || {},
     )
     .await
     .unwrap_err();
@@ -427,7 +428,7 @@ async fn install_is_refused_while_a_package_install_runs_and_asks_no_server() {
     let updater = updater(url, Path::new("unused"));
     let install = h.runner.pip_install("slow-one", |_| {});
     let refused = async {
-        let error = install_update(&h.runner, &updater, None, &offered(), SLOW, &[])
+        let error = install_update(&h.runner, &updater, None, &offered(), SLOW, &[], || {})
             .await
             .unwrap_err();
         h.runner.pip_cancel();
@@ -472,7 +473,7 @@ async fn a_feed_that_moved_after_the_check_downloads_nothing_and_returns_the_new
     // A download of the 1.0.2 package would wait for ever: the server never answers it.
     let new_offer = tokio::time::timeout(
         LIMIT,
-        install_update(&h.runner, &updater, None, &status, SLOW, &[]),
+        install_update(&h.runner, &updater, None, &status, SLOW, &[], || {}),
     )
     .await
     .expect("install_update waited for a package of the version nobody confirmed")
@@ -619,7 +620,7 @@ async fn a_download_that_stalls_fails_within_the_idle_deadline_and_keeps_the_exe
     let updater = updater_with(url, &executable, deadlines);
     let error = tokio::time::timeout(
         LIMIT,
-        install_update(&h.runner, &updater, None, &offered(), deadlines, &[]),
+        install_update(&h.runner, &updater, None, &offered(), deadlines, &[], || {}),
     )
     .await
     .expect("install_update hung on a download that stalled")
@@ -644,7 +645,7 @@ async fn a_manifest_that_is_never_answered_fails_within_its_own_bound() {
     let updater = updater_with(url, Path::new("unused"), deadlines);
     let error = tokio::time::timeout(
         LIMIT,
-        install_update(&h.runner, &updater, None, &offered(), deadlines, &[]),
+        install_update(&h.runner, &updater, None, &offered(), deadlines, &[], || {}),
     )
     .await
     .expect("install_update hung on a manifest nobody answers")
@@ -666,6 +667,7 @@ async fn install_is_refused_on_a_deb_or_rpm_install_and_asks_no_server() {
             &offered(),
             SLOW,
             &[],
+            || {},
         )
         .await
         .unwrap_err();
@@ -733,6 +735,7 @@ async fn install_is_refused_while_another_window_runs_and_asks_no_server() {
         &offered(),
         SLOW,
         &[1234],
+        || {},
     )
     .await
     .unwrap_err();
@@ -748,10 +751,10 @@ async fn a_second_install_is_refused_while_one_is_running() {
     let (url, listener) = silent_server();
     let updater = updater(url, Path::new("unused"));
     let status = offered();
-    let first = install_update(&h.runner, &updater, None, &status, SLOW, &[]);
+    let first = install_update(&h.runner, &updater, None, &status, SLOW, &[], || {});
     let second = async {
         let stream = in_flight(&listener).await;
-        let error = install_update(&h.runner, &updater, None, &offered(), SLOW, &[])
+        let error = install_update(&h.runner, &updater, None, &offered(), SLOW, &[], || {})
             .await
             .unwrap_err();
         release(stream);
@@ -775,7 +778,7 @@ async fn packages_and_runs_are_refused_while_an_update_runs() {
     let (url, listener) = silent_server();
     let updater = updater(url, Path::new("unused"));
     let status = offered();
-    let update = install_update(&h.runner, &updater, None, &status, SLOW, &[]);
+    let update = install_update(&h.runner, &updater, None, &status, SLOW, &[], || {});
     let others = async {
         let stream = in_flight(&listener).await;
         let pip = h.runner.pip_install("some-package", |_| {}).await;
@@ -822,25 +825,9 @@ fn run_ended(h: &Harness, pid: u32) -> bool {
             .exists()
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test]
-async fn install_ends_the_run_before_restart() {
+async fn finishing_an_install_ends_the_run_before_the_restart() {
     let h = Harness::new();
-    let executable = h.dir.path().join("Stepscope.AppImage");
-    std::fs::write(&executable, "old").unwrap();
-    let (url, server) = serve_package(PACKAGE.to_vec());
-    install_update(
-        &h.runner,
-        &updater(url, &executable),
-        None,
-        &offered(),
-        SLOW,
-        &[],
-    )
-    .await
-    .unwrap();
-    server.join().unwrap();
-    // A run that started after the install (`finish_install` ends any run).
     let pid = live_run(&h).await;
     assert!(process_alive(pid));
     let restarts = AtomicUsize::new(0);
@@ -849,6 +836,48 @@ async fn install_ends_the_run_before_restart() {
         restarts.fetch_add(1, Ordering::SeqCst);
     })
     .await;
+    assert_eq!(restarts.load(Ordering::SeqCst), 1);
+}
+
+/// An update is installed until the app restarts: `busy` reports it up to `restart`, and a run or
+/// a package installation that the user starts then is refused with `update_running` (it would be
+/// killed by the shutdown that precedes the restart).
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_starts_between_the_end_of_the_install_and_the_restart() {
+    let h = Harness::new();
+    let executable = h.dir.path().join("Stepscope.AppImage");
+    std::fs::write(&executable, "old").unwrap();
+    let (url, server) = serve_package(PACKAGE.to_vec());
+    let restarts = AtomicUsize::new(0);
+    install_update(
+        &h.runner,
+        &updater(url, &executable),
+        None,
+        &offered(),
+        SLOW,
+        &[],
+        || {
+            restarts.fetch_add(1, Ordering::SeqCst);
+            assert!(matches!(
+                h.runner.busy(),
+                Some(stepscope_lib::runner::Busy::Update)
+            ));
+            let (run, pip) = tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(async {
+                    (
+                        h.runner.start(h.config("print(1)\n"), |_| {}).await,
+                        h.runner.pip_install("some-package", |_| {}).await,
+                    )
+                })
+            });
+            assert_eq!(coded(&run.unwrap_err()).0, "update_running");
+            assert_eq!(coded(&pip.unwrap_err()).0, "update_running");
+        },
+    )
+    .await
+    .unwrap();
+    server.join().unwrap();
     assert_eq!(restarts.load(Ordering::SeqCst), 1);
 }
 

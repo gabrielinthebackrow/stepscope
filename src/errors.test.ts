@@ -33,6 +33,13 @@ test("update_other_instances is the sentence of Q33 in both languages", async ()
   expect(translateError(text)).toBe("Chiudi prima le altre finestre di Stepscope.");
 });
 
+test("update_running names the update, not a package installation, in both languages", async () => {
+  const text = coded("update_running", {});
+  expect(translateError(text)).toBe("An update is being installed. Wait for it to finish.");
+  await i18n.changeLanguage("it");
+  expect(translateError(text)).toBe("Un aggiornamento è in corso. Attendi che finisca.");
+});
+
 test("an unknown code gives its message", () => {
   expect(translateError(coded("from_the_future", { x: 1 }))).toBe("english text from Rust");
 });
