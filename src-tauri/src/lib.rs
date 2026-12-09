@@ -290,6 +290,26 @@ impl<R: Runtime> std::ops::Deref for ManagedRunner<R> {
     }
 }
 
+/// Starts the new version and ends this one. An AppImage that runs extracted (no FUSE) starts the
+/// new copy extracted too, which the restart of Tauri would not (see `update::extracted_relaunch`).
+/// Called after the runner shutdown, so the new process finds the app's files free.
+fn restart_app<R: Runtime>(app: &AppHandle<R>) {
+    let args = app.env().args_os.into_iter().skip(1);
+    let relaunch = update::extracted_relaunch(
+        std::env::var_os("APPIMAGE"),
+        std::env::var_os("APPDIR"),
+        args,
+    );
+    match relaunch.map(|mut command| command.spawn()) {
+        Some(Ok(_)) => app.exit(0),
+        Some(Err(e)) => {
+            eprintln!("cannot relaunch the extracted AppImage: {e}");
+            app.request_restart();
+        }
+        None => app.request_restart(),
+    }
+}
+
 /// Installs the update the check found, then ends the run and restarts the app; see
 /// `update::install_update`, `update::finish_install` and `update::before_exit_hook`.
 #[tauri::command]
@@ -312,7 +332,7 @@ async fn install_update<R: Runtime>(
     {
         return Ok(Some(new_offer));
     }
-    update::finish_install(&runner, || app.request_restart()).await;
+    update::finish_install(&runner, || restart_app(&app)).await;
     Ok(None)
 }
 

@@ -1,5 +1,6 @@
 //! The update check against a local manifest server, signed with the test-only key of
 //! `tests/fixtures/updater` (never the release key).
+use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
@@ -13,8 +14,8 @@ use stepscope_lib::tree::process_alive;
 #[cfg(target_os = "linux")]
 use stepscope_lib::update::finish_install;
 use stepscope_lib::update::{
-    before_exit_hook, check, find_update, install_update, should_check_at_start, with_deadlines,
-    Deadlines, Status, UpdateInfo,
+    before_exit_hook, check, extracted_relaunch, find_update, install_update,
+    should_check_at_start, with_deadlines, Deadlines, Status, UpdateInfo,
 };
 use tauri::test::{mock_builder, mock_context, noop_assets};
 use tauri::utils::config::BundleType;
@@ -285,6 +286,55 @@ fn coded(error: &str) -> (String, serde_json::Value) {
         error["code"].as_str().unwrap().into(),
         error["params"].clone(),
     )
+}
+
+/// The environment the AppImage runtime gives the app: `APPIMAGE` is the AppImage file, `APPDIR`
+/// its mount point (`<tmp>/.mount_<name>XXXXXX`) or, run with `--appimage-extract-and-run` or
+/// `APPIMAGE_EXTRACT_AND_RUN`, the extraction folder (`<tmp>/appimage_extracted_<md5>`), as in
+/// the type-2 runtime source.
+fn relaunch(appimage: Option<&str>, appdir: Option<&str>) -> Option<std::process::Command> {
+    let args = ["--flag", "file.py"].map(std::ffi::OsString::from);
+    extracted_relaunch(appimage.map(Into::into), appdir.map(Into::into), args)
+}
+
+#[test]
+fn an_extracted_appimage_is_relaunched_in_extraction_mode_with_the_same_arguments() {
+    let command = relaunch(
+        Some("/home/u/Stepscope.AppImage"),
+        Some("/tmp/appimage_extracted_0123456789abcdef0123456789abcdef"),
+    )
+    .expect("a relaunch command");
+    assert_eq!(command.get_program(), "/home/u/Stepscope.AppImage");
+    assert!(command.get_args().eq(["--flag", "file.py"]));
+    let switch = command
+        .get_envs()
+        .find(|(name, _)| *name == "APPIMAGE_EXTRACT_AND_RUN");
+    assert_eq!(
+        switch,
+        Some((
+            OsStr::new("APPIMAGE_EXTRACT_AND_RUN"),
+            Some(OsStr::new("1"))
+        ))
+    );
+}
+
+#[test]
+fn a_mounted_appimage_and_a_plain_run_get_no_extraction_relaunch() {
+    // Mounted: the plain restart of the app is right (it must not ask for extraction).
+    let mounted = relaunch(
+        Some("/home/u/Stepscope.AppImage"),
+        Some("/tmp/.mount_StepscXYZ123"),
+    );
+    assert!(mounted.is_none());
+    // Not an AppImage at all (a dev run, or an install from a package).
+    assert!(relaunch(None, None).is_none());
+    assert!(relaunch(None, Some("/tmp/appimage_extracted_0123")).is_none());
+    // A folder that only has the name inside its path is not an extraction folder.
+    assert!(relaunch(
+        Some("/a.AppImage"),
+        Some("/tmp/appimage_extracted_x/.mount_Y")
+    )
+    .is_none());
 }
 
 #[cfg(target_os = "linux")]

@@ -1,5 +1,8 @@
 //! The update check (F43): asks the manifest of the latest release whether a newer version exists.
+use std::ffi::OsString;
 use std::ops::Deref;
+use std::path::Path;
+use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -233,6 +236,30 @@ pub async fn install_update(
         .await
         .map_err(|e| update_failed(&e.to_string()))?;
     Ok(None)
+}
+
+/// The command that starts the new AppImage after an update when the app runs extracted, `None`
+/// when the plain restart of the app is right. The runtime strips `--appimage-extract-and-run`
+/// before it starts the app, so the restart of Tauri (the AppImage with the app's arguments) would
+/// make the new copy mount through FUSE, which that machine lacks. `appimage` and `appdir` are the
+/// `APPIMAGE` and `APPDIR` the runtime sets; `APPDIR` is `<tmp>/appimage_extracted_<md5>` when
+/// extracted and `<tmp>/.mount_<name>XXXXXX` when mounted. `APPIMAGE_EXTRACT_AND_RUN` is read by
+/// the type-2 runtime and by the older AppImageKit one.
+pub fn extracted_relaunch(
+    appimage: Option<OsString>,
+    appdir: Option<OsString>,
+    args: impl IntoIterator<Item = OsString>,
+) -> Option<Command> {
+    let extracted = Path::new(&appdir?)
+        .file_name()?
+        .as_encoded_bytes()
+        .starts_with(b"appimage_extracted_");
+    if !extracted {
+        return None;
+    }
+    let mut command = Command::new(appimage?);
+    command.args(args).env("APPIMAGE_EXTRACT_AND_RUN", "1");
+    Some(command)
 }
 
 /// After a successful install: ends the run and the app's other work (`Runner::shutdown`), then
