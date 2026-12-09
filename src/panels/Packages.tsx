@@ -72,10 +72,11 @@ export function Packages() {
   };
 
   // Measuring after the render and following the end before paint is the canonical use of a layout effect.
+  // A hidden tab (display: none) has scrollHeight 0 and cannot scroll: showing the tab follows the end again.
   useLayoutEffect(() => {
     const el = logEl.current;
     if (el && following.current) el.scrollTop = el.scrollHeight;
-  }, [log]);
+  }, [log, shown]);
 
   useEffect(() => {
     if (!shown || asked.current) return;
