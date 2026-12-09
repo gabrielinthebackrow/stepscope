@@ -111,11 +111,18 @@ export async function renderSvg(world: HTMLElement): Promise<string> {
       backgroundColor: background,
       includeStyleProperties: STYLE_PROPERTIES,
       fontEmbedCSS: await usedFontCss(world),
-      // The root keeps the size of the world and sits MARGIN px in; its shadow paints the margin (padding would not move the arrows,
-      // which are positioned from the top left corner).
-      style: { transform: "none", left: `${MARGIN}px`, top: `${MARGIN}px`, width: `${world.offsetWidth}px`, height: `${world.offsetHeight}px`, boxShadow: `0 0 0 ${MARGIN}px ${background}` },
+      // The root keeps the size of the world and sits MARGIN px in (padding would not move the arrows, which are positioned from the
+      // top left corner); a rectangle behind it paints the margin.
+      style: { transform: "none", left: `${MARGIN}px`, top: `${MARGIN}px`, width: `${world.offsetWidth}px`, height: `${world.offsetHeight}px` },
     });
-    return decodeURIComponent(dataUrl.slice(dataUrl.indexOf(",") + 1));
+    // WebKit (the engine of the app on Linux and macOS) draws a blurred shadow inside a <foreignObject> as a solid strip of its color
+    // along the right and bottom edges of its box, so the blurred shadows of the clone (the soft one of the cards) are dropped.
+    // A shadow without blur (an outline) comes out right.
+    const svg = decodeURIComponent(dataUrl.slice(dataUrl.indexOf(",") + 1)).replace(/box-shadow:[^;"]*/g, (shadow) => {
+      const blur = shadow.match(/-?[\d.]+px/g)?.[2]; // the lengths are x, y, blur, spread; the color has none
+      return blur !== undefined && parseFloat(blur) > 0 ? "box-shadow: none" : shadow;
+    });
+    return svg.replace(/<svg[^>]*>/, (open) => `${open}<rect width="100%" height="100%" fill="${background}"/>`);
   } finally {
     unpin();
   }

@@ -31,6 +31,8 @@
 //       export of 621 objects has all their cards although the DOM has only those near the viewport (EX3).
 //   20. a 70-character file name wraps above the arguments field of the Settings dialog at 1000 x 640: the field stays at least
 //       200 px wide and inside the dialog (SV16).
+//   22. the PNG in Playwright's WebKit has no unpainted pixel and no strip of shadow color at the edges of the cards (EX7); skipped
+//       when WebKit is not installed.
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -39,7 +41,7 @@ import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+import { chromium, webkit } from "playwright-core";
 import { build } from "vite";
 import { median, percentile } from "./stats.mjs";
 
@@ -1673,6 +1675,61 @@ try {
     check(box.width >= 200, `the arguments field of a ${name.length}-character file name is at least 200 px wide (${Math.round(box.width)} px)`);
     check(box.x >= frame.x && box.x + box.width <= frame.x + frame.width, "the arguments field is inside the Settings dialog");
     await page.close();
+  }
+
+  // 22. The PNG in WebKit (EX7), the engine of the app on Linux and macOS: every pixel is painted (the margin around the world is the
+  // background, not transparent) and the edges of the cards have no strip of shadow color. Skipped when Playwright's WebKit is not installed.
+  {
+    const exe = webkit.executablePath();
+    if (!exe || !existsSync(exe)) console.log("skip the PNG in WebKit: Playwright's WebKit is not installed (npx playwright-core install webkit)");
+    else {
+      const wk = await webkit.launch();
+      try {
+        const page = await open(wk, served.url, "class_instances");
+        await page.keyboard.press("End");
+        await page.waitForSelector("[data-oid]");
+        await page.addScriptTag({ path: join(dist, "export-lib", "export.js") });
+        const r = await page.evaluate(() => {
+          Object.defineProperty(window, "devicePixelRatio", { value: 2, configurable: true });
+          return window.__exportWorld(async (world) => {
+            const origin = world.getBoundingClientRect();
+            const boxes = [...world.querySelectorAll("[data-oid], .viz-frame")].map((c) => {
+              const b = c.getBoundingClientRect();
+              return { right: b.right - origin.left + 24, bottom: b.bottom - origin.top + 24, left: b.left - origin.left + 24, top: b.top - origin.top + 24 };
+            });
+            const bitmap = await createImageBitmap(await window.stepscopeExport.renderPng(world));
+            const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+            context.drawImage(bitmap, 0, 0);
+            const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+            const at = (x, y) => Array.from(data.slice((y * bitmap.width + x) * 4, (y * bitmap.width + x) * 4 + 4));
+            let unpainted = 0;
+            for (let i = 3; i < data.length; i += 4) if (data[i] !== 255) unpainted++;
+            // Just outside the right and bottom edge of a card (1.5 px, away from its rounded corners) against 6 px further out: a pixel a
+            // little darker than the one beside it is the strip; an arrow is much darker.
+            let band = 0;
+            let strip = 0;
+            const probe = (x, y, dx, dy) => {
+              const near = at(Math.round(x * 2), Math.round(y * 2));
+              const far = at(Math.round((x + dx) * 2), Math.round((y + dy) * 2));
+              const diff = Math.max(...near.slice(0, 3).map((v, i) => Math.abs(v - far[i])));
+              band++;
+              if (diff >= 5 && diff <= 30) strip++;
+            };
+            for (const b of boxes) {
+              for (let y = b.top + 12; y < b.bottom - 12; y += 4) probe(b.right + 1.5, y, 6, 0);
+              for (let x = b.left + 12; x < b.right - 12; x += 4) probe(x, b.bottom + 1.5, 0, 6);
+            }
+            return { w: bitmap.width, h: bitmap.height, unpainted, band, strip };
+          });
+        });
+        console.log(`     WebKit PNG ${r.w} x ${r.h}: ${r.unpainted} unpainted pixels, ${r.strip} of ${r.band} pixels beside the cards are shadow color`);
+        check(r.unpainted === 0, `the PNG in WebKit has no unpainted pixel (${r.unpainted})`);
+        check(r.band > 100 && r.strip <= r.band / 20, `the PNG in WebKit has no strip of shadow color at the edges of the cards (${r.strip} of ${r.band})`);
+        await page.close();
+      } finally {
+        await wk.close();
+      }
+    }
   }
 } finally {
   await browser?.close();

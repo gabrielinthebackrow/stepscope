@@ -7,7 +7,8 @@ import { resetApp } from "@/test-support";
 import { useApp } from "@/store";
 import type { Snapshot } from "@/trace/reconstruct";
 import type { HeapObject, State } from "@/trace/types";
-import { exportWorld } from "./export";
+import { toSvg } from "html-to-image";
+import { exportWorld, renderSvg } from "./export";
 import { Viz } from "./Viz";
 
 // html-to-image needs a browser (fonts, images, layout): it answers with a fixed SVG here, as the data URL it returns.
@@ -182,5 +183,24 @@ describe("the PNG and SVG buttons (F39)", () => {
     expect(screen.getByRole("button", { name: "Exporting..." })).toBeDisabled();
     release("/h/a.png");
     await vi.waitFor(() => expect(screen.getByRole("button", { name: "PNG" })).toBeEnabled());
+  });
+});
+
+describe("the exported SVG in WebKit (EX7)", () => {
+  const soft = "box-shadow: oklch(0.2 0.02 260 / 0.06) 0px 1px 2px 0px";
+  const ring = "box-shadow: oklch(0.5 0.1 260) 0px 0px 0px 2px";
+
+  test("blurred shadows are dropped, an outline stays, and a rectangle of the background paints the margin", async () => {
+    const html = `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><foreignObject><div style="${soft}; color: red"></div><div style="${ring}"></div><div style="box-shadow: none"></div></foreignObject></svg>`;
+    vi.mocked(toSvg).mockResolvedValueOnce(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(html)}`);
+    const world = document.createElement("div");
+    world.style.setProperty("--background", "#f5f6f8");
+    document.body.append(world);
+    const svg = await renderSvg(world);
+    world.remove();
+    expect(svg).not.toContain(soft);
+    expect(svg).toContain(`style="box-shadow: none; color: red"`);
+    expect(svg).toContain(ring);
+    expect(svg).toMatch(/^<svg [^>]*><rect width="100%" height="100%" fill="#f5f6f8"\/><foreignObject>/);
   });
 });
