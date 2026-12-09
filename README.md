@@ -62,4 +62,8 @@ The deb and rpm packages are not updated by the app: install the new file the sa
 
 An installed build checks for a new version once each time it starts, in the background. If you are offline, nothing is shown. When a new version exists, a badge in the top bar opens a dialog with the version, its notes and "Install and restart" (the Windows installer, the macOS app and the AppImage). For deb and rpm the dialog shows the address of the release page instead. This check is the only connection Stepscope makes by itself, and it sends no telemetry.
 
+## Development
+
+The Rust tests (`cd src-tauri && cargo test`) need about 1.5 GB free in the temp folder per run: `cargo test --test packages` alone copies the bundled Python 14 times. On a machine with a small RAM-backed `/tmp`, set `TMPDIR` to a folder on disk that every user can traverse (the `atomic_write` sticky-folder test drops to another uid), for example `TMPDIR=/var/tmp/stepscope cargo test`.
+
 License: MIT

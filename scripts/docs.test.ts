@@ -66,6 +66,16 @@ describe("contract comments", () => {
   });
 });
 
+describe("README development note", () => {
+  // `cargo test --test packages` copies the bundled Python 14 times: about 1.4 GB of temp space per run.
+  test("says how much temporary space the Rust tests need and to set TMPDIR", () => {
+    const text = read("README.md");
+    const note = text.split(/^## /m).find((part) => part.startsWith("Development")) ?? "";
+    expect(note).toContain("TMPDIR");
+    expect(note).toContain("1.5 GB");
+  });
+});
+
 describe("the N1 perf test command", () => {
   // perf.rs refuses a debug build, so every line that runs it must say --release.
   test("no tracked file runs --test perf without --release", () => {
