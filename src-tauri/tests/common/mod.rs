@@ -291,3 +291,23 @@ pub fn lines_into(lines: &Arc<Mutex<Vec<String>>>) -> impl Fn(PipEvent) + Send +
     let lines = lines.clone();
     move |PipEvent::Line { text }| lines.lock().unwrap().push(text)
 }
+
+/// Writes an executable `#!/bin/sh` script. A child `sh` writes the file: if this process wrote
+/// it, another test thread that forks meanwhile would hold the file open for writing until its
+/// exec (a rename does not help: it is the same file), and running the script then fails with
+/// "Text file busy".
+#[cfg(unix)]
+pub fn write_executable(path: &Path, body: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let made = Command::new("sh")
+        .args([
+            "-c",
+            r#"printf '#!/bin/sh\n%s\n' "$1" > "$2" && chmod 755 "$2""#,
+            "sh",
+        ])
+        .arg(body)
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(made.success());
+}

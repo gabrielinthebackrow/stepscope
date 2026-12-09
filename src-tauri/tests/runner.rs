@@ -563,10 +563,8 @@ async fn kill_after_done_reaches_a_process_that_outlived_it() {
 /// An executable script that stands for an interpreter: the probe runs it with `-c` and reads what it prints.
 #[cfg(unix)]
 fn fake_interpreter(h: &Harness, body: &str) -> String {
-    use std::os::unix::fs::PermissionsExt;
     let path = h.dir.path().join("fake-python");
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::write_executable(&path, body);
     path.to_string_lossy().into_owned()
 }
 
