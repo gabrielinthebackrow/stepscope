@@ -28,7 +28,8 @@
 //   18. the install log of the Packages tab keeps its height beside a list of 7 packages in the default panel (U5).
 //   19. the current step exports as a standalone SVG that loads as an image, with every card and arrow, arrows unfilled, under
 //       600 KB (EX1); its PNG is the world size times the pixel ratio, at most 8,192 px on the longest side (EX2); at about 100% the
-//       export of 621 objects has all their cards although the DOM has only those near the viewport (EX3).
+//       export of 621 objects has all their cards although the DOM has only those near the viewport (EX3); the PNG has drawn pixels, the
+//       text of the cards fits their clone in the standalone SVG, and the PNG shows dark text on them (EX5).
 //   20. a 70-character file name wraps above the arguments field of the Settings dialog at 1000 x 640: the field stays at least
 //       200 px wide and inside the dialog (SV16).
 //   22. the PNG in Playwright's WebKit has no unpainted pixel and no strip of shadow color at the edges of the cards (EX7); skipped
@@ -1582,11 +1583,91 @@ try {
       HTMLCanvasElement.prototype.toBlob = function (callback) { callback(null); };
       const refused = await window.stepscopeExport.renderPng(world).then(() => null, (e) => e.message);
       HTMLCanvasElement.prototype.toBlob = toBlob;
-      return { refused, type: blob.type, w: bitmap.width, h: bitmap.height, expectW: (world.offsetWidth + 48) * 2, expectH: (world.offsetHeight + 48) * 2 };
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const context = canvas.getContext("2d");
+      context.drawImage(bitmap, 0, 0);
+      const px = context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+      let differing = 0; // the pixels that are not the background of the corner: a canvas that came out blank has none
+      for (let i = 0; i < px.length; i += 4) if (Math.abs(px[i] - px[0]) + Math.abs(px[i + 1] - px[1]) + Math.abs(px[i + 2] - px[2]) > 30) differing++;
+      return { refused, differing, area: bitmap.width * bitmap.height, type: blob.type, w: bitmap.width, h: bitmap.height, expectW: (world.offsetWidth + 48) * 2, expectH: (world.offsetHeight + 48) * 2 };
     });
     console.log(`     class_instances PNG at pixel ratio 2: ${png.w} x ${png.h}`);
     check(png.type === "image/png" && Math.abs(png.w - png.expectW) <= 1 && Math.abs(png.h - png.expectH) <= 1, `the PNG is the world size times the pixel ratio (${png.w} x ${png.h}, expected ${png.expectW} x ${png.expectH})`);
+    check(png.differing > png.area / 100, `the PNG has drawn pixels (${png.differing} of ${png.area} differ from the background)`);
     check(png.refused === "errors.exportFailed", `an empty PNG rejects with errors.exportFailed (${png.refused})`);
+    await page.close();
+  }
+  // 19b2. The text of a card keeps its line in the export (EX5): the boxes of the clone have the width the page measured with
+  // whole-pixel advances (7.0 px for 12px mono), and a viewer with fractional advances (Firefox, WebKit; here `text-rendering:
+  // geometricPrecision` in the standalone SVG, 7.14 px at the 11.9px html-to-image writes) wrapped `"point"` and `moved(self, dx)`
+  // into a second line that the box clips. Each of them is one line in the clone, no text is cut by its box (a 30-character value is
+  // 2% wider there than the box that was measured, a 127-character value of 2 lines can need a third) or by its card, and the PNG has dark text pixels on both cards.
+  {
+    const lib = join(dist, "export-lib");
+    const page = await openState(
+      browser,
+      served.url,
+      `const heap = { "1": { k: "instance", cls: "Point", attrs: { kind: { v: "point" }, x: { v: 1 }, long: { v: "abcdefghijklmnopqrstuvwxyz0123" }, wrapped: { v: "abcdefghij".repeat(12) + "abcdefg" }, essay: { v: "word ".repeat(80) } } }, "2": { k: "function", name: "moved", qualname: "Point.moved", params: ["self", "dx"], line: 3 } };
+       return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { p: { r: 1 }, f: { r: 2 } } }], heap };`,
+    );
+    await page.addScriptTag({ path: join(lib, "export.js") });
+    const r = await page.evaluate(async () => {
+      const world = document.querySelector("[data-heap]").parentElement;
+      const k = world.getBoundingClientRect().width / world.offsetWidth; // the zoom of the window: the PNG is at 100%
+      const rects = Object.fromEntries([...world.querySelectorAll("[data-oid]")].map((c) => { const b = c.getBoundingClientRect(), w = world.getBoundingClientRect(); return [c.dataset.oid, { x: (b.left - w.left) / k + 24, y: (b.top - w.top) / k + 24, w: b.width / k, h: b.height / k }]; }));
+      const text = await window.stepscopeExport.renderSvg(world);
+      const frame = document.createElement("iframe");
+      frame.style.cssText = "position:fixed;left:0;top:0;width:1400px;height:900px;border:0";
+      frame.src = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
+      document.body.append(frame);
+      await new Promise((resolve) => (frame.onload = resolve));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const doc = frame.contentDocument;
+      const fractional = doc.createElementNS("http://www.w3.org/2000/svg", "style");
+      fractional.textContent = "* { text-rendering: geometricPrecision !important; }";
+      doc.documentElement.append(fractional);
+      // A value of more than 4 lines live is clamped there (an ellipsis): its box keeps hiding the lines past the clamp, or they would be
+      // drawn over the rows below it.
+      const essay = [...doc.querySelectorAll("[data-oid] *")].find((el) => el.children.length === 0 && el.textContent.startsWith('"word word word'));
+      const clamped = essay ? doc.defaultView.getComputedStyle(essay).overflowY : "none";
+      // A text that the box cuts: wider than the box (scrollWidth) while the box hides its overflow, or past the right edge of its card.
+      const cut = [];
+      for (const el of doc.querySelectorAll("[data-oid] *")) {
+        if (el.children.length > 0 || el.textContent.trim() === "") continue;
+        const range = doc.createRange();
+        range.selectNodeContents(el);
+        const card = el.closest("[data-oid]").getBoundingClientRect();
+        const style = doc.defaultView.getComputedStyle(el);
+        const wide = style.overflowX !== "visible" && el.scrollWidth > el.clientWidth;
+        const high = el !== essay && style.overflowY !== "visible" && el.scrollHeight > el.clientHeight; // a line more than the box that was measured
+        if (wide || high || range.getBoundingClientRect().right > card.right) cut.push(`${el.textContent.slice(0, 12)} (${el.scrollWidth} x ${el.scrollHeight} > ${el.clientWidth} x ${el.clientHeight})`);
+      }
+      const lines = {};
+      for (const el of doc.querySelectorAll("[data-oid] *")) {
+        if (el.children.length > 0 || !['"point"', "moved(self, dx)"].includes(el.textContent)) continue;
+        const range = doc.createRange();
+        range.selectNodeContents(el);
+        lines[el.textContent] = new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+      }
+      frame.remove();
+      Object.defineProperty(window, "devicePixelRatio", { value: 1, configurable: true });
+      const bitmap = await createImageBitmap(await window.stepscopeExport.renderPng(world));
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const context = canvas.getContext("2d");
+      context.drawImage(bitmap, 0, 0);
+      const dark = {};
+      for (const [oid, b] of Object.entries(rects)) {
+        const px = context.getImageData(Math.round(b.x), Math.round(b.y), Math.round(b.w), Math.round(b.h)).data;
+        dark[oid] = 0;
+        for (let i = 0; i < px.length; i += 4) if (px[i] < 90 && px[i + 1] < 90 && px[i + 2] < 90 && px[i + 3] > 200) dark[oid]++;
+      }
+      return { cards: Object.keys(rects).length, lines, cut, dark, clamped };
+    });
+    console.log(`     "point" and moved(self, dx): ${r.cards} cards, lines ${JSON.stringify(r.lines)} and ${r.cut.length} cut texts at fractional advances, dark pixels ${JSON.stringify(r.dark)}`);
+    check(r.cards === 2 && r.lines['"point"'] === 1 && r.lines["moved(self, dx)"] === 1, `"point" and moved(self, dx) stay on one line in the SVG at fractional advances (${JSON.stringify(r.lines)})`);
+    check(r.cut.length === 0, `no text of the cards is cut by its box or its card in the SVG at fractional advances (${r.cut.join("; ")})`);
+    check(r.clamped === "hidden", `a value of more than 4 lines keeps its clamp in the SVG (overflow-y ${r.clamped})`);
+    check(r.dark["1"] > 50 && r.dark["2"] > 50, `the PNG has dark text pixels on both cards (${JSON.stringify(r.dark)})`);
     await page.close();
   }
   // 19c. A world past the cap: the 621 object grid at pixel ratio 2 is scaled down so its longest side is 8,192 px, never cut.

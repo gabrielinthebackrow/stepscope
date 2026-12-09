@@ -47,7 +47,52 @@ function pinArrowStyle(world: HTMLElement): () => void {
   };
 }
 
-const FACE_URL = /url\(\s*["']?([^"')]+\.woff2)["']?\s*\)/;
+/** The properties that `pinSingleLines` sets on an element of the page, and puts back. */
+const PINNED_PROPERTIES = ["white-space", "overflow-x", "overflow-y"];
+
+/**
+ * html-to-image fixes the width and height of every box to what the page measured, and writes each font size 0.1 px smaller. The page
+ * lays out its monospace text with whole-pixel advances (7.0 px at 12px: hinting); a viewer of the SVG with fractional advances (7.14 px
+ * at 11.9px, Firefox, WebKit) needs more room, and a text that fits live then wraps in a box that cannot grow (`"point"` shows as
+ * `"poin`, a value of two lines whose last line is nearly full needs a third). A text that is one line live is kept on one line in the
+ * clone: `nowrap` (`pre` for `pre-wrap`). It is also about 2% wider than its box there. A text of several lines keeps wrapping. In both
+ * cases the box does not hide the overflow (a value is `overflow: hidden` for its line clamp): the last character, or the extra line, shows;
+ * except for a text with more lines than its clamp, which is cut live too.
+ * Everything is measured first and the styles are set after, so the page lays out once. Returns the undo.
+ */
+function pinSingleLines(world: HTMLElement): () => void {
+  const range = document.createRange();
+  const pins: { el: HTMLElement | SVGElement; whiteSpace: string | null }[] = [];
+  for (const el of world.querySelectorAll<HTMLElement | SVGElement>("*")) {
+    const style = getComputedStyle(el);
+    const wraps = style.whiteSpace === "normal" || style.whiteSpace === "pre-wrap";
+    if (!wraps || ![...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== "")) continue;
+    range.selectNodeContents(el);
+    const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+    const clamp = parseInt(style.getPropertyValue("-webkit-line-clamp"), 10); // NaN without a clamp
+    if (lines === 1) pins.push({ el, whiteSpace: style.whiteSpace === "normal" ? "nowrap" : "pre" });
+    // A value past its clamp live (an ellipsis) keeps hiding its last lines: they would be drawn over the rows below it.
+    else if ((style.overflowX !== "visible" || style.overflowY !== "visible") && !(lines > clamp)) pins.push({ el, whiteSpace: null });
+  }
+  const saved = pins.map(({ el }) => ({ el, old: PINNED_PROPERTIES.map((name) => el.style.getPropertyValue(name)) }));
+  for (const { el, whiteSpace } of pins) {
+    if (whiteSpace !== null) el.style.setProperty("white-space", whiteSpace);
+    el.style.setProperty("overflow-x", "visible");
+    el.style.setProperty("overflow-y", "visible");
+  }
+  return () => {
+    for (const { el, old } of saved) {
+      PINNED_PROPERTIES.forEach((name, i) => {
+        const value = old[i] ?? "";
+        if (value === "") el.style.removeProperty(name);
+        else el.style.setProperty(name, value);
+      });
+    }
+  };
+}
+
+/** The woff2 file of a face: a URL ending in `.woff2`, or a `data:` URL that the bundler inlined. */
+const FACE_URL = /url\(\s*["']?(data:font\/woff2[^"')]*|[^"')]+\.woff2)["']?\s*\)/;
 
 /** True when one of the code points falls in a `unicode-range` descriptor (hex values and ranges, as @fontsource writes it). */
 function coversAny(range: string, points: Set<number>): boolean {
@@ -60,8 +105,11 @@ function coversAny(range: string, points: Set<number>): boolean {
   return false;
 }
 
-async function dataUrl(url: string): Promise<string> {
-  const blob = await (await fetch(url)).blob();
+/** The file as a data URL, or null when the server does not answer it (an error page is not a font). */
+async function dataUrl(url: string): Promise<string | null> {
+  const response = await fetch(url);
+  if (!response.ok) return null;
+  const blob = await response.blob();
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
@@ -72,7 +120,7 @@ async function dataUrl(url: string): Promise<string> {
 
 /**
  * The @font-face rules the world uses: those of a family, weight and style found in it with a unicode-range that covers one of
- * its characters, as the woff2 file only, embedded as a data URL. html-to-image embeds every subset and both formats (1 MB).
+ * its characters, as the woff2 file only, embedded as a data URL (a face that is a data URL already stays as it is; one that cannot be fetched is left out). html-to-image embeds every subset and both formats (1 MB).
  */
 async function usedFontCss(world: HTMLElement): Promise<string> {
   const used = new Set<string>();
@@ -84,7 +132,13 @@ async function usedFontCss(world: HTMLElement): Promise<string> {
   for (const ch of world.textContent ?? "") points.add(ch.codePointAt(0) ?? 0);
   const css: Promise<string>[] = [];
   for (const sheet of document.styleSheets) {
-    for (const rule of sheet.cssRules) {
+    let rules: CSSRuleList;
+    try {
+      rules = sheet.cssRules;
+    } catch {
+      continue; // a sheet of another origin: the browser refuses to show its rules (SecurityError)
+    }
+    for (const rule of rules) {
       if (!(rule instanceof CSSFontFaceRule)) continue;
       const { style } = rule;
       const family = style.getPropertyValue("font-family").replace(/["']/g, "").trim();
@@ -94,15 +148,17 @@ async function usedFontCss(world: HTMLElement): Promise<string> {
       if (!coversAny(range, points)) continue;
       const face = (data: string) =>
         `@font-face{font-family:"${family}";font-weight:${style.getPropertyValue("font-weight")};font-style:${style.getPropertyValue("font-style")};src:url(${data}) format("woff2");${range && `unicode-range:${range};`}}`;
-      css.push(dataUrl(new URL(file, sheet.href ?? document.baseURI).href).then(face));
+      if (file.startsWith("data:")) css.push(Promise.resolve(face(file)));
+      else css.push(dataUrl(new URL(file, sheet.href ?? document.baseURI).href).then((data) => (data === null ? "" : face(data))));
     }
   }
-  return (await Promise.all(css)).join("\n");
+  return (await Promise.all(css)).filter((c) => c !== "").join("\n");
 }
 
 /** The world as the text of an SVG file at 100%, on the theme's background. */
 export async function renderSvg(world: HTMLElement): Promise<string> {
-  const unpin = pinArrowStyle(world);
+  const unpinArrows = pinArrowStyle(world);
+  const unpinLines = pinSingleLines(world);
   try {
     const background = getComputedStyle(world).getPropertyValue("--background").trim();
     const dataUrl = await toSvg(world, {
@@ -124,7 +180,8 @@ export async function renderSvg(world: HTMLElement): Promise<string> {
     });
     return svg.replace(/<svg[^>]*>/, (open) => `${open}<rect width="100%" height="100%" fill="${background}"/>`);
   } finally {
-    unpin();
+    unpinLines();
+    unpinArrows();
   }
 }
 
@@ -136,11 +193,11 @@ export const EXPORT_FAILED = "errors.exportFailed";
 
 /** The world as a PNG at the screen's pixel ratio, scaled down to MAX_PNG_SIDE on its longest side. */
 export async function renderPng(world: HTMLElement): Promise<Blob> {
-  const svg = await renderSvg(world);
-  const width = world.offsetWidth + 2 * MARGIN;
-  const height = world.offsetHeight + 2 * MARGIN;
-  const ratio = Math.min(window.devicePixelRatio || 1, MAX_PNG_SIDE / Math.max(width, height));
   try {
+    const svg = await renderSvg(world);
+    const width = world.offsetWidth + 2 * MARGIN;
+    const height = world.offsetHeight + 2 * MARGIN;
+    const ratio = Math.min(window.devicePixelRatio || 1, MAX_PNG_SIDE / Math.max(width, height));
     const image = new Image();
     image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
     await image.decode();
