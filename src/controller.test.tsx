@@ -3035,6 +3035,20 @@ describe("saved tabs reopen at start (F45, SR2)", () => {
       expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: "/p/main.py", root: "/p", single_file: false });
     });
 
+    test("closing the window during the restore keeps the saved session: the empty state is not written (S8-3)", async () => {
+      await seed(withProject);
+      disk({ "/p/main.py": "x = 1" });
+      let release = (): void => undefined;
+      listing(() => new Promise((resolve) => (release = () => resolve({ files: ["main.py"], truncated: false }))));
+      const restored = ctl.initTabs();
+      await vi.waitFor(() => expect(listed()).toBe(1));
+      await ctl.requestQuit();
+      await ctl.recordSession();
+      expect(await stored()).toEqual(withProject);
+      release();
+      await restored;
+    });
+
     test("a tab created and typed into while the restore runs is kept after it (SF2)", async () => {
       await seed(withProject);
       disk({ "/p/main.py": "x = 1" });

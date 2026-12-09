@@ -444,6 +444,8 @@ export async function saveAllAndQuit(): Promise<void> {
 
 /** The window is closing: its session is the one the next start restores (the last window closed wins), so it is written now, not left to the 300 ms record. */
 export async function recordSession(): Promise<void> {
+  // The restore publishes the tabs at its end: until then the state is empty, and saving it would delete the stored session.
+  if (starting !== null) return;
   await saveSession().catch((e: unknown) => console.error("session not saved", e));
 }
 
