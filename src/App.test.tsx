@@ -4,7 +4,7 @@ import { open as pick, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import "./i18n";
+import i18n from "./i18n";
 import App from "./App";
 import { TopBar } from "./components/TopBar";
 import { loadSettings } from "./settings/settings";
@@ -41,6 +41,16 @@ test("the top bar shows the app name and the primary actions from the i18n catal
   expect(screen.getByText("Stepscope")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Run/ })).toBeEnabled();
   expect(screen.getByRole("button", { name: /Stop/ })).toBeDisabled();
+});
+
+test("the status pill of a syntax error has the SyntaxError line as its title, in both languages", async () => {
+  const done = { t: "done", status: "syntax_error", steps: 0, line: 1, col: 7, message: "invalid syntax" } as const;
+  useApp.setState({ run: { id: 1, entryTab: "t1", source: "def f(:\n", status: "done", steps: 0, raw: "", files: [], inputs: [], done } });
+  render(<TopBar />);
+  expect(screen.getByText("Syntax error")).toHaveAttribute("title", "SyntaxError: invalid syntax (line 1, column 7)");
+  await act(() => i18n.changeLanguage("it"));
+  expect(screen.getByText("Errore di sintassi")).toHaveAttribute("title", "SyntaxError: invalid syntax (riga 1, colonna 7)");
+  await act(() => i18n.changeLanguage("en"));
 });
 
 describe("the interpreter selector in the top bar (F14)", () => {

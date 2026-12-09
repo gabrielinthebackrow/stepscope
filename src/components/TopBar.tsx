@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { activateTab, newTab, openFile, openFolder, openRecent, requestClose, run, saveTab, stop } from "@/controller";
 import { InterpreterSelect } from "@/components/InterpreterSelect";
 import { UpdateDialog } from "@/components/UpdateDialog";
+import { syntaxErrorText } from "@/i18n/format";
 import { cn } from "@/lib/utils";
 import { activeTab, isLive, useApp } from "@/store";
 import { loadUpdateStatus, useUpdate } from "@/update";
@@ -157,7 +158,7 @@ export function TopBar() {
 
       {status && (
         <span
-          title={statusText}
+          title={done?.status === "syntax_error" ? syntaxErrorText(done, t) : statusText}
           className={cn(
             "min-w-0 shrink overflow-clip text-ellipsis whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium",
             done?.status === "exception" || done?.status === "syntax_error"

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useTranslation } from "react-i18next";
 import { reportFor } from "@/controller";
 import { cn } from "@/lib/utils";
+import { syntaxErrorText } from "@/i18n/format";
 import { useApp } from "@/store";
 import { command } from "@/trace/client";
 import type { OutputChunk } from "@/trace/types";
@@ -82,6 +83,8 @@ export function Console() {
   const raw = useApp((s) => s.run?.raw ?? "");
   const cur = useApp((s) => s.cur);
   const finished = useApp((s) => s.run?.status === "done");
+  // A syntax error has no step, so its message is not an output chunk: it is written after the output, in the stderr style.
+  const syntax = useApp((s) => (s.run?.done?.status === "syntax_error" ? s.run.done : null));
   const steps = useApp((s) => s.run?.steps ?? 0);
   const upto = cur === null ? -1 : visibleUpto(cur, steps, finished);
   const scroller = useRef<HTMLDivElement>(null);
@@ -241,7 +244,7 @@ export function Console() {
   };
 
   const known = failing?.runId === runId ? failing : null;
-  const empty = total === 0 && raw === "" && (upto < 0 || ready);
+  const empty = total === 0 && raw === "" && !syntax && (upto < 0 || ready);
   const loading = upto >= 0 && lines.length === 0 && !empty;
   return (
     <>
@@ -275,6 +278,11 @@ export function Console() {
           ))}
         </div>
         ),
+      )}
+      {syntax && (
+        <div data-testid="syntax-error" className="min-h-5 whitespace-pre-wrap text-danger">
+          {syntaxErrorText(syntax, t)}
+        </div>
       )}
       {raw !== "" && (
         <>

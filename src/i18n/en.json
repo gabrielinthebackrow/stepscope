@@ -161,6 +161,10 @@
     "collapse": "Collapse",
     "reveal": "Reveal current call"
   },
+  "syntax": {
+    "line": "line {{n}}",
+    "column": "column {{n}}"
+  },
   "console": {
     "title": "Console",
     "empty": "The program output appears here.",

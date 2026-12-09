@@ -161,6 +161,10 @@
     "collapse": "Comprimi",
     "reveal": "Mostra la chiamata corrente"
   },
+  "syntax": {
+    "line": "riga {{n}}",
+    "column": "colonna {{n}}"
+  },
   "console": {
     "title": "Console",
     "empty": "L'output del programma appare qui.",
