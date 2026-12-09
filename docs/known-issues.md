@@ -18,6 +18,8 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
   - A transient level that no call event can see (a `==` in the deepest frame before 3.11) is not counted: the program fails one call deeper than natively.
   - Recursion that stays in C code (a deeply nested `repr`) runs under the interpreter limit, which is the program's plus 100.
   - The setter's check (`sys.setrecursionlimit` below the current depth) uses the Python frames of the calling thread only, so on 3.11 it ignores the C wrappers.
+- **A comprehension variable is missing from module and class frames on Python 3.12.0 to 3.12.9.** The loop variable of a comprehension at module or class level (inlined by PEP 709) never shows in the frame. CPython of those versions writes the `f_locals` dict back after a trace call and would overwrite the variable with `None`, so the tracer reads that dict only while the variable is unbound (`LOCALS_WRITE_BACK_BUG`, `tracer.py`). The program itself is not affected. From 3.12.10 and on other versions the variable shows.
+- **A 3.14 program that uses `sys.monitoring` tool id 4 collides with the tracer.** On Python 3.14 the tracer holds the `sys.monitoring` tool id 4 (`WATCH_TOOL`, its guard against a C stack overflow). A program that calls `sys.monitoring.use_tool_id(4, ...)` gets a `ValueError` (the id is in use), which natively it would not. The other ids are free for the program.
 - **Test strength.**
   - The `_is_ours` guard in `Encoder._release` and `Encoder._retained_below` has no output-visible test. It only bounds cost.
   - The 16-step young-object recheck window is pinned by tests only loosely (roughly 1 to 24 steps).
@@ -25,7 +27,7 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 ## Scaffold and IPC contract phase
 
 - **Doc checks are partly smoke checks.** The checks that every field of StepBatch, Timeline, TimelineBucket, CallsPage and OutputPage appears in backticks anywhere in `docs/ipc.md` (`src/trace/tables.contract.test.ts`) pass if the key occurs elsewhere in the file. Only the RunConfig, RunEvent, FindQuery and Commands checks are scoped to their own section or table.
-- **No end-to-end check of the window.** `src/trace/e2e.test.ts` covers the Rust commands to the state reconstruction without a display (it runs `cargo test dump_trace_for_frontend -- --ignored`, so `npm test` needs Rust and the fetched Python). Nothing automated confirms that the window opens, the heading renders and the webview reports no CSP violation. Planned with WebdriverIO and tauri-driver (TDD 8, TDD 10 step 8).
+- **The end-to-end specs of the window run on Linux only.** `src/trace/e2e.test.ts` covers the Rust commands to the state reconstruction without a display (it runs `cargo test dump_trace_for_frontend -- --ignored`, so `npm test` needs Rust and the fetched Python). The specs in `e2e/` (WebdriverIO and tauri-driver, `npm run e2e`) run in the `e2e` job of `ci.yml` under Xvfb with WebKitGTK. Windows is checked by hand before a release and macOS has no automated end-to-end: both follow `docs/manual-checks.md` (decision Q17, TDD 8).
 - **Monaco bundle is trimmed.** `src/monaco.ts` imports the core editor, the find widget and Python only, so editor features outside those (folding, bracket matching, and similar contributions) are missing until imported explicitly. `dist` went from about 15 MB to about 4 MB.
 - **Opaque attribute forms come from the tracer.** An int beyond 2^53 or a non-finite float as an attribute of an `opaque` object arrives as `{v: "<int>"|"<float>", t: "obj"}`, and a string attribute is cut to 100 chars without `len`. `docs/ipc.md` documents this as the tracer behaves. The tracer (`viewers.summary`) was not changed.
 
@@ -46,11 +48,11 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 ## Frontend phase
 
 - **Quit paths that bypass the close request (macOS).** The Quit menu item and Cmd+Q are routed to the guarded window close (`on_menu_event`, `route_quit` in `src-tauri/src/lib.rs`), covered by unit tests of the routing on both sides. Not covered: Quit from the Dock icon menu and the OS logout or shutdown, which end the app through the platform. The routing was not run on a Mac (the menu is built there only; the Linux tests build the same replacement on a menu with a predefined Quit item).
-- **Window close guard and breakpoints are only unit tested.** The close-request handler and the dialog run against a mocked Tauri window, and the breakpoint tracking against a fake Monaco in the pane tests (the stickiness and change events are also tested against real Monaco in `src/editor/breakpoints.test.ts`). A real installed-app check (close with unsaved tabs, insert a line above a breakpoint) belongs to the E2E suite (TDD 10 step 8).
+- **Window close guard and breakpoints are only unit tested.** The close-request handler and the dialog run against a mocked Tauri window, and the breakpoint tracking against a fake Monaco in the pane tests (the stickiness and change events are also tested against real Monaco in `src/editor/breakpoints.test.ts`). No E2E spec checks the installed app for them (close with unsaved tabs, insert a line above a breakpoint); the close dialog is on the macOS list of `docs/manual-checks.md`.
 - **Test gaps.** Not checked or asserted:
   - the default CACHE_SIZE of 2000;
   - the 600 ms amber flash;
-  - Escape with a non-empty editor selection, which needs the E2E suite (TDD 10 step 8). The fix (a capture-phase listener) is covered only by a jsdom test.
+  - Escape with a non-empty editor selection, which has no E2E spec. The fix (a capture-phase listener) is covered only by a jsdom test.
 - **Packaged resource path is not unit tested.** The mock app resolver returns fake paths (`/usr/lib/test`), so no Rust test resolves `resource_dir()` of a packaged app. `the_build_places_python_and_tracer_under_resources` checks the layout the build produces (`target/<profile>/resources`) and `the_bundle_ships_exactly_python_and_tracer_as_resources` checks `bundle.resources`. The packaged layout was verified by launching the built AppImage (TDD 9.3).
 
 - **Card size is an estimate.** The layout reserves the room a card needs from its content (`src/viz/size.ts`), calibrated in Chromium on the fixtures' objects. A card that turns out bigger (an unusual font) is drawn over its neighbours instead of pushing them, because positions must not depend on measured sizes. A `<details>` of an opaque object that the user opens is drawn on top of its neighbours until it is closed (attributes are closed and not counted in the estimate). It is only checked against the fixtures and the synthetic heaps of `scripts/browser-check.mjs`.
@@ -69,8 +71,8 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 - **Packaging scripts.**
   - `scripts/check-bundle.mjs`:
     - looks in `src-tauri/target/release/bundle` unless given a directory (`node scripts/check-bundle.mjs <dir>`), so `npm run check-bundle` misses `--target` builds;
-    - has no timeout on the AppImage mount and child commands;
-    - is not part of CI (there is none yet). It is in the local gate, and it fails when an installer holds tracer files that differ from `tracer/`.
+    - bounds every subprocess (extract 120 s, Python and tracer runs 30 s, mount 30 s);
+    - is not run by `ci.yml`: only the release workflow (`release.yml`) runs it, on each installer, and it is in the local gate. It fails when an installer holds tracer files that differ from `tracer/`.
   - `scripts/fetch-python.mjs`:
     - its main guard fails silently when the script is started through a symlinked path;
     - its `TAURI_ENV_TARGET_TRIPLE` fallback is unused by the build.
@@ -85,7 +87,7 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 
 ## Rust review round (rust#0 to rust#10)
 
-- **Threads share one `sys.stdin` buffer (deferred: the PRD runs one thread).** With several threads in `input()` at once, each reply is routed to its request id, but `Stdin._buf` and `stdin.prompt` are shared without a lock (`tracer/stepscope_tracer/ipc.py`, `_fill`). A reply can swap between threads (1 in 3000 in a stress run with a 1 microsecond switch interval) or a request can carry the wrong prompt. `two_threads_in_input_get_their_own_answers` can therefore rarely fail. It only affects `input()` from several threads at the same time.
+- **Threads share one `sys.stdin` buffer (deferred: the PRD runs one thread).** With several threads reading `sys.stdin` at once, each reply is routed to its request id, but `Stdin._buf` is shared without a lock (`tracer/stepscope_tracer/ipc.py`, `_fill`): a thread can take the line that another thread asked for. The prompt is per thread.
 - **Stale `close` race is guarded by review only.** `close_run` checks the id and takes the run in one lock hold, but no test interleaves a start between the two old steps (there is no pause hook). `a_stale_close_cannot_kill_the_run_that_replaced_its_run` also passes on the old two-step code.
 - **Timeline refreshes are serialized, not coalesced.** Concurrent `get_timeline` calls wait for the per-run cache mutex and each still runs its own blocking query. After the first scan the later ones read no new steps (about 0.5 ms at 3,000,000 steps), so serialization is the accepted fix for rust#10.
 - **Query benchmark at 971,144 steps only.** The `get_timeline` and module-level step-out timings (240 ms cold, 0.5 ms warm, 0.1 ms step-out at 3,000,000 steps) come from a temporary test that was not kept. `scripts/bench/run_bench.py` times only the tracer; `src-tauri/tests/perf.rs` (ignored, release build) times `get_steps`, `find_step` and the first `get_timeline` on the 971,144-step `fib.py` trace.
@@ -94,7 +96,7 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 
 - **Direct reads of fd 0 see EOF.** The control channel is private (a duplicate of the Rust pipe), and fd 0 of the program is `/dev/null` (TDD 4.6). `open(0).read()` and `os.read(0, n)` return empty at once, instead of hanging and swallowing protocol messages as before. Natively they would return the data the user types, so a program that reads raw stdin (contest style `open(0).readline()`) gets no input: raw stdin is not supported (TDD 4.6, a documented limit approved by the user). `input()` and `sys.stdin` are not affected. Test: `test_direct_reads_of_fd_zero_end_at_eof_and_leave_the_control_pipe_alone`.
 - **`print_diagnostic` has no end-to-end test.** The guard only runs on an internal tracer fault, which no program can trigger. The test calls it directly with an exception that cannot be formatted.
-- **pytz and dateutil tests are skipped in the plain gate.** `test_a_library_object_holding_a_datetime_with_a_library_tzinfo_is_hidden_too` needs those packages. `tracer/README.md` lists them in the full test command. No CI job is defined yet (TDD 10 step 7). The test cannot check that the library `__repr__` does not run.
+- **pytz and dateutil tests are skipped in the plain gate.** `test_a_library_object_holding_a_datetime_with_a_library_tzinfo_is_hidden_too` needs those packages. `tracer/README.md` lists them in the full test command. `ci.yml` does not install them. The test cannot check that the library `__repr__` does not run.
 - **Doubled module frame before Python 3.11.** The traceback of a `KeyboardInterrupt` at a limit pause lists the program's frame twice on 3.9 and 3.10 (the exception is raised from the trace function that is called for that frame). Tracer and library frames are dropped on every version.
 
 
@@ -126,7 +128,7 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 
 ## Storage error and Stop/Close review round
 
-- **Sibling process in the Stop test is not killed on failure.** In `stop_spares_a_process_whose_environment_only_contains_the_marker` the `sleep 300` children are killed only on the success path. A failed assertion leaks them for 5 minutes (std `Child` does not kill on drop). No drop guard yet.
+- **Sibling process in the Stop test is not killed on failure.** In `stop_spares_a_process_whose_environment_only_contains_the_marker` the two sibling Python loops are killed only on the success path. A failed assertion leaves them running, as they never end (std `Child` does not kill on drop). No drop guard yet.
 - **Close has no sibling test.** `close_kills_the_run_and_deletes_its_trace` has no unrelated process with the marker inside another variable, although Close calls the same kill as Stop.
 - **No reads-after-failed-start test.** After a storage error with `readable == 0`, `get_files`, `get_calls`, `get_exceptions`, `get_exceptions_at`, `get_output`, `find_step`, `get_timeline` and `get_steps` are not asserted against the `docs/ipc.md` rules in a Rust test (checked by hand only).
 - **No Rust test with the bundled tracer for a failed database creation.** A directory at `<runs>/<pid>/1.sqlite` makes the real tracer send `Error` ("the trace could not be written ...") and `done{error, steps:0}`, and `get_steps(0..1)` rejects. Checked by hand only. The tracer side is covered in `tracer/tests/test_protocol.py` with `RLIMIT_FSIZE`.
@@ -141,7 +143,6 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 ## Bundle tracer check round
 
 - **Only `.py` tracer files are compared.** `check-bundle` expects what `prepare-resources.mjs` ships (`run.py` and `stepscope_tracer/**/*.py`). A non-Python file in the tracer package would be neither shipped nor checked.
-- **The pacman package is a build side effect.** `"targets": "all"` makes `tauri build` write `bundle/pacman/*.tar.gz` on Linux. `check-bundle` now unpacks it like the other installers; it is not in PRD N8 and was not started or installed.
 - **Stub Python in the check-bundle tests.** The tests run `main` on a fake `.tar.gz` with a stub Python, so the real content checks (version, tracing, AppImage mount) are exercised only by `npm run check-bundle` on the built installers.
 
 ## Atomic save round
@@ -149,7 +150,7 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 - **Not tested natively on Windows or macOS.** `write_text_file_atomic` is tested on Linux (Rust integration tests with an injected failure after a partial write, and the command in a mock app). Windows needs the rename to replace an existing file, which `std::fs::rename` does; that was not run there.
 - **The folder is not synced after the rename.** After a power loss the old file may come back, never a partial one.
 - **Only the mode of a replaced file is kept.** Owner and extended attributes of a replaced file are not kept (only the mode is); a hard link to the file is broken by the replacement.
-- **A read-only folder, or a file of another user in a sticky folder, is saved in place, without the atomic guarantee.** When no temporary file can be created in the folder (permission denied or read-only filesystem), or the rename of the temporary file over the file is denied (a sticky folder such as `/tmp` with a writable file of another user), and the file itself is writable, the file is truncated and rewritten, with its old bytes kept in memory and put back if the write fails. A crash or power loss in the middle of that write leaves a partial file; no backup can be kept beside the file because the folder is read-only. A new file in such a folder is refused. The tests that need a folder the user cannot write skip when run as root, which writes anywhere; the sticky folder test runs only as root, which it needs to drop to uid 65534; the others inject the failure and run as root too.
+- **A read-only folder, or a file of another user in a sticky folder, is saved in place, without the atomic guarantee.** When no temporary file can be created in the folder (permission denied or read-only filesystem), or the rename of the temporary file over the file is denied (a sticky folder such as `/tmp` with a writable file of another user), and the file itself is writable, the file is truncated and rewritten, with its old bytes kept in memory and put back if the write fails. A crash or power loss in the middle of that write leaves a partial file; in the read-only case no backup can be kept beside the file because the folder cannot be written. A new file in such a folder is refused. The tests that need a folder the user cannot write skip when run as root, which writes anywhere; the sticky folder test runs only as root, which it needs to drop to uid 65534; the others inject the failure and run as root too.
 - **The command ignores the fs plugin's scope.** It writes any absolute path the window asks for (the plugin limited writes to `$HOME` and dialog picks). The window loads only the app's own pages.
 
 ## Source encoding round

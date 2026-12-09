@@ -91,7 +91,7 @@ Gli errori di sintassi vengono rilevati da `compile` e restituiti come esito `sy
 
 ### 4.2 Filtro dei file utente
 
-Un frame e' "utente" se `realpath(co_filename)` sta sotto `--root` e non sotto le cartelle escluse. Le esclusioni predefinite sono `.venv`, `venv`, `env`, `site-packages`, `__pycache__` e quelle passate con `--exclude`. In modalita' file singolo, `--root` e' la cartella del file e viene tracciato solo quel file. L'esito del controllo viene messo in cache per `co_filename`.
+Un frame e' "utente" se `realpath(co_filename)` sta sotto `--root` e non sotto le cartelle escluse. Le esclusioni predefinite sono `.venv`, `venv`, `env`, `site-packages`, `dist-packages`, `__pycache__` e quelle passate con `--exclude`. In modalita' file singolo, `--root` e' la cartella del file e viene tracciato solo quel file. L'esito del controllo viene messo in cache per `co_filename`.
 
 - `global_trace(frame, "call", arg)` restituisce `local_trace` solo per i frame utente, altrimenti `None`. Il codice di libreria non viene tracciato e non costa nulla oltre alla chiamata iniziale.
 - Le callback utente invocate da codice di libreria (per esempio `sorted(key=f)` o `map(f, ...)`) vengono tracciate, perche' il controllo e' per singolo frame.
