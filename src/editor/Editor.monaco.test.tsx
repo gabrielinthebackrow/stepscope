@@ -193,13 +193,26 @@ describe("the hover of a caught exception is its text, not Markdown (ED1)", () =
     await vi.waitFor(() => expect(hover()).toMatchObject({ value: expect.stringContaining("TypeError") }));
     const { value } = hover() as { value: string };
     const [open, ...rest] = value.split("\n");
-    const close = rest.pop();
-    const fence = open as string;
+    const close = rest.pop() as string;
+    const fence = close;
     expect(fence).toMatch(/^`{3,}$/);
-    expect(close).toBe(fence);
+    expect(open).toBe(`${fence}text`); // a `text` fence: Monaco does not color the message as Python
     expect(rest.join("\n")).toBe(TEXT);
     const longest = Math.max(0, ...(TEXT.match(/`+/g) ?? []).map((run) => run.length));
     expect(fence.length).toBeGreaterThan(longest);
+  });
+
+  test("a message with 200,000 separate backticks still gets its hover", async () => {
+    const message = "a`".repeat(200_000);
+    for (const row of (fixtures.find((f) => f.name === NAME) as (typeof fixtures)[number]).exceptions) Object.assign(row, { message });
+    await startFixtureRun(NAME);
+    render(<EditorPane />);
+    const monaco: typeof Monaco = await loader.init();
+    await vi.waitFor(() => expect(monaco.editor.getModels().length).toBe(1));
+    const model = monaco.editor.getModels()[0] as Monaco.editor.ITextModel;
+    await act(() => goTo(9));
+    const hover = (): unknown => model.getAllDecorations().find((d) => d.options.inlineClassName === "exception-caught")?.options.hoverMessage;
+    await vi.waitFor(() => expect(hover()).toMatchObject({ value: expect.stringContaining(message) }));
   });
 });
 

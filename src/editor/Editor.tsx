@@ -27,11 +27,11 @@ interface Problem {
   text: string | null;
 }
 
-/** A Markdown code fence around `text`, longer than any run of backticks in it, so the text shows as written and cannot close the fence. */
+/** A Markdown `text` code fence around `text`, longer than any run of backticks in it, so the text shows as written (uncolored) and cannot close the fence. */
 function fenced(text: string): string {
-  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  const longest = (text.match(/`+/g) ?? []).reduce((max, run) => Math.max(max, run.length), 0);
   const fence = "`".repeat(Math.max(3, longest + 1));
-  return `${fence}\n${text}\n${fence}`;
+  return `${fence}text\n${text}\n${fence}`;
 }
 
 function ReadOnlyBanner() {
