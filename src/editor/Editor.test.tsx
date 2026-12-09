@@ -434,7 +434,7 @@ describe("exceptions (F38)", () => {
     expect(markerLines()).toEqual([2]); // the uncaught origin keeps its error marker, the caught step has none
     expect(fake.markers[0]).toMatchObject({ severity: 8, message: "IndexError: list index out of range" });
     await vi.waitFor(() =>
-      expect(fake.decorations.find((d) => d.options.inlineClassName === "exception-caught")?.options.hoverMessage?.value).toBe("```\nIndexError: list index out of range\n```"),
+      expect(fake.decorations.find((d) => d.options.inlineClassName === "exception-caught")?.options.hoverMessage?.value).toBe("```text\nIndexError: list index out of range\n```"),
     );
     await act(() => goTo(6));
     await vi.waitFor(() => expect(inline("exception-caught")).toEqual([]));
@@ -491,7 +491,7 @@ describe("exceptions (F38)", () => {
     await act(() => goTo(9));
     await vi.waitFor(() => expect(h.held).toHaveLength(1));
     expect(inline("exception-caught")).toEqual([6]);
-    expect(fake.decorations.find((d) => d.options.inlineClassName === "exception-caught")?.options.hoverMessage?.value).toBe("```\nException\n```");
+    expect(fake.decorations.find((d) => d.options.inlineClassName === "exception-caught")?.options.hoverMessage?.value).toBe("```text\nException\n```");
     await act(async () => h.release(true));
     await vi.waitFor(() => expect(useApp.getState().error).toBe("unknown run"));
     expect(inline("exception-caught")).toEqual([6]);

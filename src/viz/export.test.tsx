@@ -7,7 +7,8 @@ import { resetApp } from "@/test-support";
 import { useApp } from "@/store";
 import type { Snapshot } from "@/trace/reconstruct";
 import type { HeapObject, State } from "@/trace/types";
-import { exportWorld } from "./export";
+import { toSvg } from "html-to-image";
+import { exportWorld, renderPng, renderSvg } from "./export";
 import { Viz } from "./Viz";
 
 // html-to-image needs a browser (fonts, images, layout): it answers with a fixed SVG here, as the data URL it returns.
@@ -22,7 +23,10 @@ const originals = {
 };
 const isViewport = (el: HTMLElement): boolean => el.classList.contains("dot-grid");
 
+// jsdom has no layout: a range has no client rects (a browser gives one per line of text), and none means "not one line".
+const lines = { current: [] as { top: number }[] };
 beforeAll(() => {
+  (Range.prototype as unknown as { getClientRects: () => { top: number }[] }).getClientRects = () => lines.current;
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -182,5 +186,140 @@ describe("the PNG and SVG buttons (F39)", () => {
     expect(screen.getByRole("button", { name: "Exporting..." })).toBeDisabled();
     release("/h/a.png");
     await vi.waitFor(() => expect(screen.getByRole("button", { name: "PNG" })).toBeEnabled());
+  });
+});
+
+describe("the exported SVG in WebKit (EX7)", () => {
+  const soft = "box-shadow: oklch(0.2 0.02 260 / 0.06) 0px 1px 2px 0px";
+  const ring = "box-shadow: oklch(0.5 0.1 260) 0px 0px 0px 2px";
+
+  test("blurred shadows are dropped, an outline stays, and a rectangle of the background paints the margin", async () => {
+    const html = `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><foreignObject><div style="${soft}; color: red"></div><div style="${ring}"></div><div style="box-shadow: none"></div></foreignObject></svg>`;
+    vi.mocked(toSvg).mockResolvedValueOnce(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(html)}`);
+    const world = document.createElement("div");
+    world.style.setProperty("--background", "#f5f6f8");
+    document.body.append(world);
+    const svg = await renderSvg(world);
+    world.remove();
+    expect(svg).not.toContain(soft);
+    expect(svg).toContain(`style="box-shadow: none; color: red"`);
+    expect(svg).toContain(ring);
+    expect(svg).toMatch(/^<svg [^>]*><rect width="100%" height="100%" fill="#f5f6f8"\/><foreignObject>/);
+  });
+});
+
+describe("the fonts of the export (EX5)", () => {
+  const WOFF2 = "data:font/woff2;base64,AAAA";
+  const face = (src: string): string => `@font-face { font-family: "Face"; font-weight: 400; font-style: normal; src: url(${src}) format("woff2"); }`;
+  let style: HTMLStyleElement;
+  let world: HTMLElement;
+
+  /** What `fetch` answers: jsdom has its own `Blob`, which a `Response` of Node does not give. */
+  const reply = (status: number, body: string) => ({ ok: status >= 200 && status < 300, status, blob: async () => new Blob([body]) });
+
+  /** The `fontEmbedCSS` that the last call of `renderSvg` gave to html-to-image. */
+  const embedded = (): string => (vi.mocked(toSvg).mock.calls.at(-1)?.[1] as { fontEmbedCSS: string }).fontEmbedCSS;
+
+  function useFaces(...rules: string[]): void {
+    style.textContent = `div { font-family: Face; font-weight: 400; font-style: normal; } ${rules.join("\n")}`;
+  }
+
+  beforeAll(() => {
+    HTMLImageElement.prototype.decode = async () => undefined;
+    HTMLCanvasElement.prototype.toBlob = function (callback: BlobCallback) {
+      callback(new Blob([Uint8Array.from([137, 80, 78, 71])], { type: "image/png" }));
+    };
+  });
+  beforeEach(() => {
+    style = document.head.appendChild(document.createElement("style"));
+    world = document.body.appendChild(document.createElement("div"));
+    world.textContent = "point";
+    vi.mocked(toSvg).mockClear();
+  });
+  afterEach(() => {
+    style.remove();
+    world.remove();
+    vi.unstubAllGlobals();
+  });
+
+  test("a failed font fetch makes renderPng reject with errors.exportFailed", async () => {
+    useFaces(face("/fonts/a.woff2"));
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("Failed to fetch"))));
+    await expect(renderPng(world)).rejects.toThrow("errors.exportFailed");
+  });
+
+  test("a font that answers 404 is not embedded", async () => {
+    useFaces(face("/fonts/a.woff2"));
+    const fetchMock = vi.fn(async () => reply(404, "not found"));
+    vi.stubGlobal("fetch", fetchMock);
+    await renderSvg(world);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(embedded()).toBe("");
+  });
+
+  test("a font that answers 200 is embedded as a data URL", async () => {
+    useFaces(face("/fonts/a.woff2"));
+    vi.stubGlobal("fetch", vi.fn(async () => reply(200, "font")));
+    await renderSvg(world);
+    expect(embedded()).toContain('src:url(data:');
+  });
+
+  test("a face that the bundler inlined as data:font/woff2 stays in the CSS and is not fetched", async () => {
+    useFaces(face(WOFF2));
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await renderSvg(world);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(embedded()).toContain(`src:url(${WOFF2}) format("woff2")`);
+  });
+
+  describe("a text that is one line live stays one line in the clone, a longer one is not cut", () => {
+    /** The inline `white-space` and `overflow-x` that the text element has while html-to-image reads the page, and after. */
+    async function whileCloning(rects: { top: number }[], whiteSpace: string, clamp = ""): Promise<{ during: string; after: string }> {
+      style.textContent = `div { white-space: ${whiteSpace}; }`;
+      const text = world.appendChild(document.createElement("span"));
+      text.textContent = "moved(self, dx)";
+      lines.current = rects;
+      text.style.overflowX = "hidden"; // a value that clamps its lines
+      if (clamp !== "") text.style.setProperty("-webkit-line-clamp", clamp);
+      let during = "";
+      vi.mocked(toSvg).mockImplementationOnce(async () => {
+        during = `${text.style.getPropertyValue("white-space")} ${text.style.getPropertyValue("overflow-x")}`;
+        return "data:image/svg+xml;charset=utf-8,<svg/>";
+      });
+      await renderSvg(world);
+      return { during, after: `${text.style.getPropertyValue("white-space")} ${text.style.getPropertyValue("overflow-x")}` };
+    }
+    afterEach(() => {
+      lines.current = [];
+    });
+
+    test("a wrapping text of one line gets nowrap and a visible overflow, and the page gets its style back", async () => {
+      expect(await whileCloning([{ top: 10 }, { top: 10.2 }], "normal")).toEqual({ during: "nowrap visible", after: " hidden" });
+    });
+
+    test("pre-wrap of one line gets pre and a visible overflow", async () => {
+      expect(await whileCloning([{ top: 10 }], "pre-wrap")).toEqual({ during: "pre visible", after: " hidden" });
+    });
+
+    test("a text of two lines keeps wrapping, but its box no longer hides the overflow: a third line shows", async () => {
+      expect(await whileCloning([{ top: 10 }, { top: 28 }], "normal")).toEqual({ during: " visible", after: " hidden" });
+    });
+
+    test("a text with more lines than its clamp keeps its overflow: the lines past the clamp stay hidden", async () => {
+      const five = [{ top: 10 }, { top: 28 }, { top: 46 }, { top: 64 }, { top: 82 }];
+      expect(await whileCloning(five, "pre-wrap", "4")).toEqual({ during: " hidden", after: " hidden" });
+      expect(await whileCloning(five.slice(0, 4), "pre-wrap", "4")).toEqual({ during: " visible", after: " hidden" });
+    });
+  });
+
+  test("a style sheet that cannot be read does not stop the export", async () => {
+    useFaces(face(WOFF2));
+    const sheets = [...document.styleSheets];
+    const blocked = { get cssRules(): CSSRuleList { throw new DOMException("blocked", "SecurityError"); } };
+    vi.spyOn(document, "styleSheets", "get").mockReturnValue([blocked, ...sheets] as unknown as StyleSheetList);
+    await renderSvg(world);
+    expect(embedded()).toContain(WOFF2);
+    vi.restoreAllMocks();
   });
 });

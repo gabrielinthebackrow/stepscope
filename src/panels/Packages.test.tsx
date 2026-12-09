@@ -154,6 +154,41 @@ describe("pending state, log follow and failed Cancel (PK1)", () => {
     expect(log.scrollTop).toBe(100);
   });
 
+  test("lines that arrive while the tab is hidden are followed when the tab is shown again", async () => {
+    // A hidden tab (display: none) has no layout: its boxes measure 0, so nothing can scroll until it is shown.
+    const visible = (): boolean => useApp.getState().bottomTab === "packages";
+    const top = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop");
+    const stubs: [string, PropertyDescriptor][] = [
+      ["scrollHeight", { configurable: true, get: () => (visible() ? 600 : 0) }],
+      ["clientHeight", { configurable: true, get: () => (visible() ? 160 : 0) }],
+    ];
+    const saved = new Map<string, PropertyDescriptor | undefined>(stubs.map(([k]) => [k, Object.getOwnPropertyDescriptor(Element.prototype, k)]));
+    let written = 0;
+    for (const [k, d] of stubs) Object.defineProperty(Element.prototype, k, d);
+    Object.defineProperty(Element.prototype, "scrollTop", {
+      configurable: true,
+      get: () => written,
+      set: (v: number) => void (written = Math.min(Math.max(v, 0), visible() ? 440 : 0)),
+    });
+    onTestFinished(() => {
+      for (const [k, d] of saved) if (d) Object.defineProperty(Element.prototype, k, d);
+      if (top) Object.defineProperty(Element.prototype, "scrollTop", top);
+    });
+    const h = holdInstall();
+    render(<Packages />);
+    show();
+    await screen.findByText("numpy");
+    fireEvent.change(screen.getByRole("textbox", { name: "Package to install" }), { target: { value: "numpy" } });
+    fireEvent.click(screen.getByRole("button", { name: "Install" }));
+    h.emit("first");
+    act(() => useApp.setState({ bottomTab: "console" }));
+    for (let i = 0; i < 30; i++) h.emit(`line ${i}`);
+    const log = screen.getByTestId("packages-log");
+    expect(log.scrollTop).toBe(0);
+    show();
+    expect(log.scrollTop).toBe(440);
+  });
+
   test("a pip_cancel that is rejected shows its text", async () => {
     const h = holdInstall();
     render(<Packages />);
