@@ -12,7 +12,9 @@ use serde_json::json;
 use stepscope_lib::tree::process_alive;
 #[cfg(target_os = "linux")]
 use stepscope_lib::update::finish_install;
-use stepscope_lib::update::{before_exit_hook, find_update, install_update, should_check_at_start};
+use stepscope_lib::update::{
+    before_exit_hook, find_update, install_update, should_check_at_start, Status, UpdateInfo,
+};
 use tauri::test::{mock_builder, mock_context, noop_assets};
 use tauri::utils::config::BundleType;
 use tauri::Url;
@@ -106,7 +108,7 @@ fn updater(endpoint: Url, executable: &Path) -> Updater {
         .unwrap()
 }
 
-async fn check(endpoint: Url) -> Result<Option<stepscope_lib::update::UpdateInfo>, String> {
+async fn check(endpoint: Url) -> Result<Option<UpdateInfo>, String> {
     find_update(&updater(endpoint, Path::new("unused"))).await
 }
 
@@ -202,6 +204,55 @@ fn serve_package(served: Vec<u8>) -> (Url, JoinHandle<()>) {
     )
 }
 
+/// The status after a check at start that found version 1.0.1 (what the test servers offer).
+fn offered() -> Status {
+    let status = Status::default();
+    status.set(Some(UpdateInfo {
+        version: "1.0.1".into(),
+        notes: None,
+        date: None,
+        installable: true,
+    }));
+    status
+}
+
+/// Serves `/latest.json` twice: version 1.0.1 (the check at start), then 1.0.2 (the feed moved).
+/// Gives back the request lines and the listener, so a test sees whether a package was requested.
+fn serve_moving_feed() -> (Url, JoinHandle<(Vec<String>, TcpListener)>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let thread = std::thread::spawn(move || {
+        let mut requests = vec![];
+        for version in ["1.0.1", "1.0.2"] {
+            let mut stream = accept(&listener);
+            let mut request = [0u8; 4096];
+            let n = stream.read(&mut request).unwrap();
+            requests.push(String::from_utf8_lossy(&request[..n]).into_owned());
+            let platform = json!({
+                "url": format!("http://{address}/{version}.AppImage"),
+                "signature": SIGNATURE.trim(),
+            });
+            let body = json!({
+                "version": version,
+                "notes": format!("Notes of {version}"),
+                "platforms": {"linux-x86_64": platform, "linux-x86_64-appimage": platform},
+            })
+            .to_string();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(head.as_bytes()).unwrap();
+            stream.write_all(body.as_bytes()).unwrap();
+        }
+        (requests, listener)
+    });
+    (
+        format!("http://{address}/latest.json").parse().unwrap(),
+        thread,
+    )
+}
+
 /// The `code` and `params` of a coded rejection (`{"code":..,"params":{..},"message":..}`).
 fn coded(error: &str) -> (String, serde_json::Value) {
     let error: serde_json::Value = serde_json::from_str(error).expect(error);
@@ -219,7 +270,7 @@ async fn installs_a_signed_appimage_over_the_executable_path() {
     let executable = h.dir.path().join("Stepscope.AppImage");
     std::fs::write(&executable, "old").unwrap();
     let (url, server) = serve_package(PACKAGE.to_vec());
-    install_update(&h.runner, &updater(url, &executable), None)
+    install_update(&h.runner, &updater(url, &executable), None, &offered())
         .await
         .unwrap();
     server.join().unwrap();
@@ -235,7 +286,7 @@ async fn refuses_a_tampered_package() {
     let mut tampered = PACKAGE.to_vec();
     *tampered.last_mut().unwrap() ^= 1;
     let (url, server) = serve_package(tampered);
-    let error = install_update(&h.runner, &updater(url, &executable), None)
+    let error = install_update(&h.runner, &updater(url, &executable), None, &offered())
         .await
         .unwrap_err();
     server.join().unwrap();
@@ -263,9 +314,14 @@ async fn install_is_refused_while_a_run_is_active_and_asks_no_server() {
         .run_source("import time\nwhile True:\n    time.sleep(0.05)\n")
         .await;
     let (url, listener) = silent_server();
-    let error = install_update(&h.runner, &updater(url, Path::new("unused")), None)
-        .await
-        .unwrap_err();
+    let error = install_update(
+        &h.runner,
+        &updater(url, Path::new("unused")),
+        None,
+        &offered(),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(coded(&error).0, "run_active");
     assert!(listener.accept().is_err(), "the server was asked");
     h.runner.shutdown().await;
@@ -278,7 +334,9 @@ async fn install_is_refused_while_a_package_install_runs_and_asks_no_server() {
     let updater = updater(url, Path::new("unused"));
     let install = h.runner.pip_install("slow-one", |_| {});
     let refused = async {
-        let error = install_update(&h.runner, &updater, None).await.unwrap_err();
+        let error = install_update(&h.runner, &updater, None, &offered())
+            .await
+            .unwrap_err();
         h.runner.pip_cancel();
         error
     };
@@ -308,6 +366,34 @@ fn release(mut stream: TcpStream) {
 }
 
 #[tokio::test]
+async fn a_feed_that_moved_after_the_check_downloads_nothing_and_returns_the_new_offer() {
+    let h = Harness::new();
+    let executable = h.dir.path().join("Stepscope.AppImage");
+    std::fs::write(&executable, "old").unwrap();
+    let (url, server) = serve_moving_feed();
+    let updater = updater(url, &executable);
+    // The check at start saw 1.0.1: that is what the user confirmed.
+    let status = Status::default();
+    status.set(find_update(&updater).await.unwrap());
+    assert_eq!(status.get().unwrap().version, "1.0.1");
+    // A download of the 1.0.2 package would wait for ever: the server never answers it.
+    let new_offer = tokio::time::timeout(LIMIT, install_update(&h.runner, &updater, None, &status))
+        .await
+        .expect("install_update waited for a package of the version nobody confirmed")
+        .unwrap()
+        .expect("the new offer");
+    assert_eq!(new_offer.version, "1.0.2");
+    assert_eq!(new_offer.notes.as_deref(), Some("Notes of 1.0.2"));
+    let (requests, listener) = server.join().unwrap();
+    assert!(requests.iter().all(|r| r.starts_with("GET /latest.json")));
+    assert!(listener.accept().is_err(), "a package was requested");
+    // The next confirmation is for 1.0.2, and nothing was installed or left running.
+    assert_eq!(status.get(), Some(new_offer));
+    assert_eq!(std::fs::read(&executable).unwrap(), b"old");
+    assert!(h.runner.busy().is_none());
+}
+
+#[tokio::test]
 async fn install_is_refused_on_a_deb_or_rpm_install_and_asks_no_server() {
     for bundle in [BundleType::Deb, BundleType::Rpm] {
         let h = Harness::new();
@@ -316,6 +402,7 @@ async fn install_is_refused_on_a_deb_or_rpm_install_and_asks_no_server() {
             &h.runner,
             &updater(url, Path::new("unused")),
             Some(bundle.clone()),
+            &offered(),
         )
         .await
         .unwrap_err();
@@ -329,10 +416,13 @@ async fn a_second_install_is_refused_while_one_is_running() {
     let h = Harness::new();
     let (url, listener) = silent_server();
     let updater = updater(url, Path::new("unused"));
-    let first = install_update(&h.runner, &updater, None);
+    let status = offered();
+    let first = install_update(&h.runner, &updater, None, &status);
     let second = async {
         let stream = in_flight(&listener).await;
-        let error = install_update(&h.runner, &updater, None).await.unwrap_err();
+        let error = install_update(&h.runner, &updater, None, &offered())
+            .await
+            .unwrap_err();
         release(stream);
         error
     };
@@ -353,7 +443,8 @@ async fn packages_and_runs_are_refused_while_an_update_runs() {
     let h = Harness::new();
     let (url, listener) = silent_server();
     let updater = updater(url, Path::new("unused"));
-    let update = install_update(&h.runner, &updater, None);
+    let status = offered();
+    let update = install_update(&h.runner, &updater, None, &status);
     let others = async {
         let stream = in_flight(&listener).await;
         let pip = h.runner.pip_install("some-package", |_| {}).await;
@@ -407,7 +498,7 @@ async fn install_ends_the_run_before_restart() {
     let executable = h.dir.path().join("Stepscope.AppImage");
     std::fs::write(&executable, "old").unwrap();
     let (url, server) = serve_package(PACKAGE.to_vec());
-    install_update(&h.runner, &updater(url, &executable), None)
+    install_update(&h.runner, &updater(url, &executable), None, &offered())
         .await
         .unwrap();
     server.join().unwrap();

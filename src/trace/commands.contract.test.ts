@@ -91,7 +91,7 @@ const RESULT: { [C in keyof Commands]: string } = {
   kv_read: "Record<string, unknown>",
   kv_update: "null",
   get_update_status: "UpdateInfo | null",
-  install_update: "null",
+  install_update: "UpdateInfo | null",
 };
 
 test("type level: the documented result names are the result types", () => {
@@ -122,7 +122,7 @@ test("type level: the documented result names are the result types", () => {
   expectTypeOf<Commands["kv_read"]["result"]>().toEqualTypeOf<Record<string, unknown>>();
   expectTypeOf<Commands["kv_update"]["result"]>().toEqualTypeOf<null>();
   expectTypeOf<Commands["get_update_status"]["result"]>().toEqualTypeOf<UpdateInfo | null>();
-  expectTypeOf<Commands["install_update"]["result"]>().toEqualTypeOf<null>();
+  expectTypeOf<Commands["install_update"]["result"]>().toEqualTypeOf<UpdateInfo | null>();
 });
 
 test("ipc.md lists exactly the commands, argument names and results of Commands", () => {

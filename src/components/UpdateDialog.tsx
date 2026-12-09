@@ -6,6 +6,7 @@ import { translateError } from "@/errors";
 import { useApp } from "@/store";
 import { command } from "@/trace/client";
 import type { UpdateInfo } from "@/trace/types";
+import { useUpdate } from "@/update";
 
 /** Where deb and rpm users get the new package (the same repository as the updater endpoint in tauri.conf.json). */
 const RELEASE_PAGE = "https://github.com/gabrielinthebackrow/stepscope/releases/latest";
@@ -19,12 +20,17 @@ export function UpdateDialog({ info, onLater }: { info: UpdateInfo; onLater: () 
   const unsaved = useApp((s) => s.tabs.some((x) => x.dirty));
   const [error, setError] = useState<string | null>(null);
 
-  // On success the core restarts the app: nothing to do here.
+  // On success the core restarts the app: nothing to do here. A newer version than the one shown
+  // is not installed: the dialog shows it and waits for a new confirmation.
   async function install(): Promise<void> {
     setInstalling(true);
     setError(null);
     try {
-      await command("install_update", {});
+      const newer = await command("install_update", {});
+      if (newer) {
+        useUpdate.setState({ info: newer });
+        setInstalling(false);
+      }
     } catch (e) {
       setError(translateError(e));
       setInstalling(false);

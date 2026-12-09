@@ -292,7 +292,11 @@ impl<R: Runtime> std::ops::Deref for ManagedRunner<R> {
 /// Installs the update the check found, then ends the run and restarts the app; see
 /// `update::install_update`, `update::finish_install` and `update::before_exit_hook`.
 #[tauri::command]
-async fn install_update<R: Runtime>(app: AppHandle<R>, runner: State<'_, Runner>) -> Res<()> {
+async fn install_update<R: Runtime>(
+    app: AppHandle<R>,
+    runner: State<'_, Runner>,
+    status: State<'_, update::Status>,
+) -> Res<Option<update::UpdateInfo>> {
     let cleaning = app.clone();
     let hook = update::before_exit_hook(ManagedRunner(app.clone()), move || {
         cleaning.cleanup_before_exit()
@@ -302,9 +306,12 @@ async fn install_update<R: Runtime>(app: AppHandle<R>, runner: State<'_, Runner>
         .on_before_exit(hook)
         .build()
         .map_err(|e| update::update_failed(&e.to_string()))?;
-    update::install_update(&runner, &updater, tauri::utils::platform::bundle_type()).await?;
+    let bundle = tauri::utils::platform::bundle_type();
+    if let Some(new_offer) = update::install_update(&runner, &updater, bundle, &status).await? {
+        return Ok(Some(new_offer));
+    }
     update::finish_install(&runner, || app.request_restart()).await;
-    Ok(())
+    Ok(None)
 }
 
 /// Startup (TDD 5.2, 5.3): removes the traces of dead sessions, registers the runner and

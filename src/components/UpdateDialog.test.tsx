@@ -98,6 +98,30 @@ test("Install and restart calls install_update once and shows the progress", asy
   finish();
 });
 
+test("a feed that moved to another version shows the new version and notes for a new confirmation, and installs nothing", async () => {
+  const user = userEvent.setup();
+  const NEWER = { ...INFO, version: "1.0.2", notes: "Newer notes" };
+  const answers = [NEWER, null];
+  const calls = backend(
+    () => INFO,
+    () => answers.shift(),
+  );
+  render(<TopBar />);
+  await user.click(await screen.findByRole("button", { name: "Update available" }));
+  await user.click(within(dialog()).getByRole("button", { name: "Install and restart" }));
+  const newer = await screen.findByRole("dialog", { name: "Version 1.0.2 is available" });
+  expect(within(newer).getByText("Newer notes")).toBeInTheDocument();
+  expect(within(newer).queryByText("Installing the update...")).toBeNull();
+  expect(within(newer).queryByRole("alert")).toBeNull();
+  expect(within(newer).getByRole("button", { name: "Install and restart" })).toBeEnabled();
+  expect(useUpdate.getState().info).toEqual(NEWER);
+  expect(calls.filter((c) => c === "install_update")).toHaveLength(1);
+  // The new confirmation installs.
+  await user.click(within(newer).getByRole("button", { name: "Install and restart" }));
+  expect(calls.filter((c) => c === "install_update")).toHaveLength(2);
+  expect(within(newer).getByText("Installing the update...")).toBeInTheDocument();
+});
+
 test("a rejected install shows the translated error and allows another try", async () => {
   const user = userEvent.setup();
   const calls = backend(

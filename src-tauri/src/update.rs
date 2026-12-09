@@ -6,7 +6,7 @@ use serde::Serialize;
 use tauri::utils::config::BundleType;
 use tauri::utils::platform::bundle_type;
 use tauri::{AppHandle, Runtime};
-use tauri_plugin_updater::{Updater, UpdaterExt};
+use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 
 use crate::runner::{Busy, Runner};
 use crate::trace::Res;
@@ -62,12 +62,16 @@ fn installable(bundle: Option<BundleType>) -> bool {
 /// running version or the server answers 204.
 pub async fn find_update(updater: &Updater) -> Res<Option<UpdateInfo>> {
     let update = updater.check().await.map_err(|e| e.to_string())?;
-    Ok(update.map(|update| UpdateInfo {
+    Ok(update.map(offer))
+}
+
+fn offer(update: Update) -> UpdateInfo {
+    UpdateInfo {
         version: update.version,
         notes: update.body,
         date: update.raw_json["pub_date"].as_str().map(str::to_owned),
         installable: installable(bundle_type()),
-    }))
+    }
 }
 
 /// A rejection as coded text, `{"code":..,"params":{..},"message":..}`.
@@ -92,11 +96,15 @@ pub fn update_failed(detail: &str) -> String {
 /// `Runner::busy` reports the update, so a run or an installation cannot begin.
 /// The package is downloaded, checked against the public key and only then replaces the executable
 /// path the updater was built with (on Linux, the AppImage); a failure rejects with `update_failed`.
+/// Only the version the user confirmed (`status`, the check at start) is downloaded: when the
+/// manifest has moved on to another one, nothing is downloaded, `status` takes the new offer and
+/// the call returns it (`Some`) for a new confirmation. `None` is an installed update.
 pub async fn install_update(
     runner: &Runner,
     updater: &Updater,
     bundle: Option<BundleType>,
-) -> Res<()> {
+    status: &Status,
+) -> Res<Option<UpdateInfo>> {
     if !installable(bundle) {
         return Err(coded(
             "update_not_installable",
@@ -116,15 +124,24 @@ pub async fn install_update(
             "an installation is running: wait for it before installing the update",
         ),
     })?;
+    let confirmed = status
+        .get()
+        .ok_or_else(|| update_failed("there is no update to install"))?;
     let update = updater
         .check()
         .await
         .map_err(|e| update_failed(&e.to_string()))?
         .ok_or_else(|| update_failed("there is no update to install"))?;
+    if update.version != confirmed.version {
+        let new_offer = offer(update);
+        status.set(Some(new_offer.clone()));
+        return Ok(Some(new_offer));
+    }
     update
         .download_and_install(|_, _| {}, || {})
         .await
-        .map_err(|e| update_failed(&e.to_string()))
+        .map_err(|e| update_failed(&e.to_string()))?;
+    Ok(None)
 }
 
 /// After a successful install: ends the run and the app's other work (`Runner::shutdown`), then

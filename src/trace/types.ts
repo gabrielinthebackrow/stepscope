@@ -530,6 +530,6 @@ export interface Commands {
   kv_update: { args: { name: string; set: Record<string, unknown>; remove: string[] }; result: null };
   /** The update the check at start found, or `null`: no update, no check yet (debug builds never check), or a check that failed. */
   get_update_status: { args: Record<never, never>; result: UpdateInfo | null };
-  /** Downloads the update, checks its signature and replaces the app. Rejects with the coded `update_not_installable` on a deb or rpm install, with `run_active` or `install_running` while a run is live or starting, pip is installing or another update is running (nothing is downloaded), and with `update_failed {detail}` when the download, the signature check or the install fails. Does not restart the app. */
-  install_update: { args: Record<never, never>; result: null };
+  /** Downloads the update the user confirmed, checks its signature and replaces the app (`null`). When the manifest now offers another version, nothing is downloaded and that offer is returned (it also replaces the one `get_update_status` gives) for a new confirmation. Rejects with the coded `update_not_installable` on a deb or rpm install, with `run_active` or `install_running` while a run is live or starting, pip is installing or another update is running (nothing is downloaded), and with `update_failed {detail}` when the download, the signature check or the install fails. Does not restart the app. */
+  install_update: { args: Record<never, never>; result: UpdateInfo | null };
 }
