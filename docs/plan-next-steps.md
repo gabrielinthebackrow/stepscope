@@ -4566,6 +4566,10 @@ Candidates (outside the list):
 
 Closed: SV20 (stale texts in docs, comments and the IPC contract; `scripts/docs.test.ts`), RD1 (`docs/release.md` for the A6 updater test and the A8 publication), DC3 (`dist-packages` in TDD 4.2, Q29).
 
+## Step 8 SV9 side run: status and candidates
+
+Closed: SV9 (`stop_tracing()` ends the monitoring callback and `settrace` as soon as `exec` returns, so an `atexit` callback adds no step after the uncaught one on 3.14), SV17 (a separate `lengths` dict detects the shrink of `OrderedDict` and of list and dict subclasses), TS1 (the H1 test compares each step's own text; a test of the limits 250 and 1000).
+
 All points closed.
 
 Minor findings:
@@ -4608,4 +4612,9 @@ Minor findings:
 
 Candidates (outside the list):
 
+- `src-tauri/tests/trace.rs`, `an_atexit_callback_after_an_uncaught_deep_recursion_leaves_the_uncaught_step_last` (helper `python_3_14()`): it returns as passed when `uv python find 3.14` finds nothing. The `rust` job of `.github/workflows/ci.yml` and the cargo test of `native.yml` install neither uv nor CPython 3.14, so in CI it only prints `skipped:`. The 3.14 pytest test covers the tracer fix in CI.
+- `tracer/tests/test_encoder.py`, `test_an_object_hidden_past_the_preview_dies_with_the_clear_of_its_container`: the bound `freed_at <= after + 1` is as loose as before (`Gone.step` stays at the last step after the loop, so it only checks the free happens before `hidden_item_program` returns). Fix: record `clear_step` inside `hidden_item_program` and assert `freed_at <= clear_step + 1` (with the fix `freed_at` is 152 for every container). The temporary-directory test is a real tightening.
+- `tracer/tests/test_recursion.py`, `test_the_depth_that_refuses_a_new_limit_of_250_and_1000_is_the_native_one`: the `limit - 50 if limit > 200` branch (`tracer.py:446`) only runs on CPython 3.9.0 to 3.9.9. The CI leg and the gate use 3.9.25, so there the test only checks the `mark = limit` path; the `limit - 40` mutation is red only on 3.9.0 to 3.9.9 (checked on 3.9.0 and 3.9.7). A comment in the test or an optional 3.9.0 leg would keep the branch from going untested in CI.
+
+Candidates (outside the list):
 - None.

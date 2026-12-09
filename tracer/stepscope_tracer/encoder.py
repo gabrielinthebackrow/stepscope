@@ -24,6 +24,7 @@ STR_LIMIT = 1000
 IMMUTABLE = frozenset(id(t) for t in (tuple, str, bytes, frozenset, range, int, float))
 BASES = {"list": list, "tuple": tuple, "set": set, "frozenset": frozenset,
          "deque": deque, "dict": dict}
+MUTABLE_SIZED = ("list", "dict", "set", "deque")
 GEN_STATES = {"GEN_CREATED": "created", "GEN_RUNNING": "running",
               "GEN_SUSPENDED": "suspended", "GEN_CLOSED": "finished"}
 CLASS_DICT = type.__dict__["__dict__"]
@@ -115,6 +116,7 @@ class Encoder:
         self.ours = viewers.TypeMap()  # type -> is it defined by the tracer
         self.cache = {}        # oid -> (json, child entries) for immutable objects
         self.mcache = {}       # oid -> (fingerprint, json, child entries) for lists, dicts, sets, instances
+        self.lengths = {}      # oid -> length shown at the previous step, for every list, dict, set and deque
         self.last = {}         # oid -> json at the previous step
         self.last_frames = {}  # fid -> json at the previous step
         self.last_stack = []
@@ -306,12 +308,15 @@ class Encoder:
                         self._revisit(child)
                     return m[1]
             d = self.builders[kind](o, t, kind)
+            if kind in MUTABLE_SIZED:  # not from the fingerprint: a subclass has none
+                n = BASES[kind].__len__(o)
+                if self.lengths.get(oid, 0) > max(n, self.preview):
+                    self.shrunk = True
+                self.lengths[oid] = n
         except Exception:
             d = {"k": "opaque", "type": viewers.type_name(t)}
             fp = None
         s = self.dumps(d)
-        if fp is not None and m is not None and fp[0] < m[0][0] and m[0][0] > self.preview:
-            self.shrunk = True
         if id(t) in IMMUTABLE or id(t) in self.frozen:
             self.cache[oid] = (s, self.kids)
         elif fp is not None:
@@ -625,6 +630,7 @@ class Encoder:
         for e in dropped:
             self.cache.pop(e[0], None)
             self.mcache.pop(e[0], None)
+            self.lengths.pop(e[0], None)
         e = None
         self.shown = new
         self.new = None

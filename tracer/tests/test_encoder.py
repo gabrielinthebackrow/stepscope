@@ -6,6 +6,9 @@ import random
 import sys
 import time
 import zlib
+from collections import OrderedDict
+
+import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
@@ -179,16 +182,28 @@ class Gone:
         Gone.freed_at = Gone.step
 
 
-def hidden_item_program(make):
-    """The program: a displayed list of 150 items, `make()` appended as item 151 and named by a
+class ListSub(list):
+    pass
+
+
+class DictSub(dict):
+    pass
+
+
+def hidden_item_program(make, container=list, each_step=None):
+    """The program: a displayed container of 150 items, `make()` added as item 151 and named by a
     variable, the name dropped, 150 steps of other work, then big.clear() and one more line.
     1,000 long lists that left the display keep the periodic sweep busy (TDD 4.5).
     Returns the step of the line after the clear."""
     enc = Encoder(100, False, False, lambda path: True)
-    big = list(range(150))
+    mapping = issubclass(container, dict)
+    big = container((i, i) for i in range(150)) if mapping else container(range(150))
     lists = [[0] * 9000 for _ in range(1000)]
     values = {"big": big, "obj": make(), "lists": lists}
-    big.append(values["obj"])
+    if mapping:
+        big["obj"] = values["obj"]
+    else:
+        big.append(values["obj"])
     step = 0
     for line in ["append", "drop the name"] + ["work"] * 150 + ["clear", "after"]:
         if line == "drop the name":
@@ -197,18 +212,22 @@ def hidden_item_program(make):
             big.clear()
         Gone.step = step
         enc.snapshot(frames_for(values, 1), NO_RET, False)
+        if each_step is not None:
+            each_step(step)
         step += 1
     return step - 1
 
 
-def test_an_object_hidden_past_the_preview_dies_with_the_clear_of_its_list():
+@pytest.mark.parametrize("container", [list, ListSub, dict, DictSub, OrderedDict])
+def test_an_object_hidden_past_the_preview_dies_with_the_clear_of_its_container(container):
     Gone.freed_at = None
-    after = hidden_item_program(Gone)
+    after = hidden_item_program(Gone, container)
     # Natively `gone` is printed by big.clear(); here no later than one step after the line after it.
     assert Gone.freed_at is not None and Gone.freed_at <= after + 1
 
 
-def test_a_temporary_directory_hidden_past_the_preview_is_removed_with_the_clear_of_its_list():
+@pytest.mark.parametrize("container", [list, ListSub, OrderedDict])
+def test_a_temporary_directory_hidden_past_the_preview_is_removed_with_the_clear_of_its_container(container):
     import tempfile
     paths = []
 
@@ -217,8 +236,14 @@ def test_a_temporary_directory_hidden_past_the_preview_is_removed_with_the_clear
         paths.append(d.name)
         return d
 
-    hidden_item_program(make)
-    assert os.path.exists(paths[0]) is False
+    removed_at = []
+
+    def each_step(step):
+        if not removed_at and not os.path.exists(paths[0]):
+            removed_at.append(step)
+
+    after = hidden_item_program(make, container, each_step)
+    assert removed_at and removed_at[0] <= after + 1
 
 
 def count_free_unheld(enc):

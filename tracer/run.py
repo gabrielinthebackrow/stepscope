@@ -104,13 +104,13 @@ def run(tracer, opts):
     try:
         exec(code, module.__dict__)
     except SystemExit as exc:
-        sys.settrace(None)
+        tracer.stop_tracing()
         tracer.finish_exit(exc)
     except BaseException as exc:
-        sys.settrace(None)
+        tracer.stop_tracing()
         tracer.finish_uncaught(exc)
     else:
-        sys.settrace(None)
+        tracer.stop_tracing()
         tracer.finish("ok")
     sys.modules["__main__"] = original_main
 
