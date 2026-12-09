@@ -4787,3 +4787,16 @@ Minor findings:
 - EX5: `export.ts` and its tests are identical to main, so there is no red-on-main run for it; EX7, EX8 and EX8.1 are unchanged.
 
 Candidates: none.
+
+## Fix 8b lane B: editor messages and session: status and candidates
+
+Closed: S8-2 (hover bundled, SyntaxError line in the Console and the pill title, F8 keys unbound), S8-3 (no session write during the restore), S8-4 (test-setup stops a leaked session record). All points closed.
+
+Minor findings:
+- S8-2, bundle size (the point asks for it; `npm run build` with and without the hover import): index JS 695.24 kB to 1,013.09 kB (gzip 211.23 to 290.91 kB), index CSS 57.26 to 98.60 kB, `editor.api` 2,792.33 to 2,800.96 kB, new `codicon-*.ttf` 154.52 kB, whole `dist` 4,753,541 B to 5,275,885 B (about +522 kB, +11%, about +83 kB gzip of JS). The hover pulls in gotoError, codeAction and the markdown renderer, and the index chunk imports `editor.api` statically, so all of it loads at startup. The first report quoted only `editor.api` (+8.6 kB), which was wrong. The known-issues line "dist went from about 15 MB to about 4 MB" is now about 5.3 MB.
+- S8-2, `src/monaco.ts`: `void loader.init().then(... editor.addKeybindingRules(...))` has no `.catch`. If the rules ever throw (a Monaco upgrade renames a command), the result is an unhandled rejection with no log, and F8 / Shift+F8 in the focused editor would open Monaco's English-only problem peek again. Only browser-check section 24 would notice. A `.catch` that logs, or a comment naming section 24 as the guard, would make it visible.
+- S8-2, browser-check section 24 and the e2e spec: the e2e marker check passes even without the hover import (the squiggle was already drawn); the hover message is checked by section 24 only.
+- S8-4: while a reviewer ran the scratch delay copy, the 400 ms line was briefly visible in the shared `SettingsDialog.test.tsx`; the final working copy has no leftover edit.
+- Not this lane: the only e2e failure seen by the tests expert was `n2.spec.mjs` "a cached step that retargets an arrow updates in under 96 ms (p95) with 621 objects in view" (N2 timing, PF2's).
+
+Candidates: none.
