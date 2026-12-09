@@ -102,8 +102,14 @@ async function restoreTabs(): Promise<void> {
     }
   }
   // Tabs, active tab and project are published together, once: Run is refused until then (see `run`).
-  const active = tabs.find((t) => t.path === session?.active) ?? tabs[0];
-  if (active) set({ tabs, activeId: active.id, ...(project && { project }) });
+  // A tab the user made meanwhile (new, opened, typed into) is kept after the restored ones, and stays the active one.
+  const publish = (restored: Tab[]): void =>
+    set((s) => {
+      const kept = restored.filter((t) => !s.tabs.some((u) => u.path === t.path));
+      const active = s.tabs.length > 0 ? s.activeId : (kept.find((t) => t.path === session?.active) ?? kept[0])?.id;
+      return { tabs: [...kept, ...s.tabs], activeId: active ?? s.activeId, ...(project && { project }) };
+    });
+  if (tabs.length > 0) publish(tabs);
   else {
     let tab: Tab = { id: newId(), path: null, name: "untitled.py", text: SAMPLE, dirty: false, rev: 0, disk: null };
     if (import.meta.env.DEV && isMock) {
@@ -111,7 +117,7 @@ async function restoreTabs(): Promise<void> {
       const file = (await loadDevFixture()).files[0];
       if (file) tab = { ...tab, path: file.path, name: baseName(file.path), text: file.source, disk: file.source };
     }
-    set({ tabs: [tab], activeId: tab.id, ...(project && { project }) });
+    publish(get().tabs.length === 0 ? [tab] : []);
   }
   if (skipped > 0) report(i18n.t("errors.sessionSkipped", { count: skipped }));
   // The record starts only now: the empty state before the restore never replaces it.
