@@ -4704,6 +4704,41 @@ Candidates (outside the list):
 - Other timing tests that still use wall time and may hit the same load flakiness (none failed in the lane's runs): `tracer/tests/test_encoder.py:101-107` (`test_one_snapshot_does_a_bounded_amount_of_sweep_work`), `tracer/tests/test_encoder.py:135-139`, `tracer/tests/test_state.py:1095-1097`. They could take the same `thread_time` switch if they fail in a gate.
 - `map(lambda x: (x, next(it)), xs)` with `it` a class iterator: the row at the `for` is still hidden (the traceback's last frame is the class's `__next__`, called by `next()` inside the lambda); the result is `{'StopIteration': [1, 1]}` and the loop stops with no row at the `for`. Checking the first frame of the traceback (the frame FOR_ITER called directly) would cover this case and the `self._stop()` helper case.
 
+## Fix 8 lane C: controller and settings: status and candidates
+
+Closed: SF2 (a tab created, opened or typed into while the session restore runs is kept: `restoreTabs` publishes with one functional `set`), SD3 (Save sends only the fields changed from `start` and one args entry; `kv_update` takes an optional `merge` applied per key by `kv::update_merging`; a save that ends after Cancel/Esc is still applied to the store), RN1 (a vanished run target gives `errors.entryMissing` unless it was pinned and the active tab is another real file tab).
+
+All points closed.
+
+Minor findings:
+
+- `src/components/SettingsDialog.tsx` `submit`, final `useApp.setState`: a save that resolves late always sets `settingsOpen: false`. If the user cancels during the save and reopens Settings before it ends, the reopened dialog is closed under them, and it showed the old values (`start` was read before the patch reached the store). The window is one `settings.json` write. Possible fix: a mounted flag, so `settingsOpen: false` is set only while this dialog is open, and the patch is applied in every case.
+- `src-tauri/tests/kv.rs` (SD3): the new Rust tests fail without the fix only because `update_merging` does not exist (no compile). The end-to-end revert is shown by the dialog test "a window that loaded earlier does not revert what another window saved (SD3)" against the in-memory kv mock. The two-window case was not rerun under Xvfb.
+- `src/controller.test.tsx` (RN1): only the pinned route is covered. A marked buffer that is not pinned and is reached through `run.entryTab` while a trace tab is active goes through the same condition (`pinned !== path`, so `entryMissing`) but has no test.
+
+Candidates (outside the list):
+
+- `src/controller.ts` `restoreTabs` (`...(project && { project })`) and `openFolder` (about line 249): if the user picks a folder with Open Folder while the restore runs, the restore publishes the saved project over it. Possible fix: keep `s.project` when it changed during the restore. Same narrow startup window as SF2.
+
+## Fix 8 lane D: editor, panels and export: status and candidates
+
+Closed: ED4 (exception hover fence opened with `text`; longest backtick run with `reduce`), PK2 (the Packages log follows its end when its tab is shown again), EX7 (a blurred `box-shadow` is dropped from the exported SVG, so WebKit draws no white rectangle or grey strips; browser-check section 22, WebKit only), EX8 (clamped multi-line values get `overflow: visible` in the export clone; `pinSingleLines` measures first and writes after; sub-point EX8.1: a value with more lines live than its clamp stays hidden). EX8 found that `pinSingleLines` and the rest of EX5 were not on main (step 8 lane 1, see "Step 8 lane 1 merge" below) and recovered the EX5 part of `src/viz/export.ts`, its unit tests and the 19b/19b2 checks from commit 9072a5b.
+
+All points closed. (The lane's own status commit was empty; this section is written from the orchestrator's findings list.)
+
+Minor findings:
+
+- `src/viz/export.ts` `renderSvg` (about line 177): the `box-shadow:` rewrite runs over the whole serialized SVG, student text included. A value containing `box-shadow: 0px 1px 2px red` loses its text and the SVG no longer parses (the PNG fails to load). Only a program holding CSS-like strings hits it. Fix: rewrite only inside `style="..."` attributes, with a unit test.
+- EX7: dropping every blurred shadow also drops the amber changed-value flash (F31) of a card exported within 600 ms of a step, and the 6% card shadow in Chromium exports. Multi-layer shadows are judged by the first layer's blur. No app shadow is multi-layer today.
+- EX7: CI never runs browser-check section 22 (`ci.yml` installs only Chromium), so the guard runs only where Playwright's WebKit is installed.
+- EX8: the clone keeps the fixed box height (html-to-image copies the computed height), so an extra line that appears in Firefox or WebKit is now drawn over the next row or past the card's bottom border instead of being clipped. A value of exactly the clamp's line count live gets `overflow: visible` too and can paint one line below its box when viewed in another engine. The acceptance value is 127 characters (only 126-128 reproduce at the 456 px card width), so the check can go stale after a width or font change; the 19b2 guard reads `overflow-y`, not the drawn position.
+- EX8.1 depends on `range.getClientRects()` reporting the lines hidden by `line-clamp`; checked live in Chromium, Firefox and WebKit, but only Chromium runs it in browser-check.
+- ED4: `src/editor/Editor.test.tsx` changed two exact-string assertions for the new fence. One unexplained `npm test` failure in one run passed on the next.
+
+Candidates (outside the list):
+
+- EX6, BC1, IN1 and SV15 of step 8 lane 1 are not on fix8 (only the EX5 part of `export.ts` was recovered here). See "Step 8 lane 1 merge" below.
+
 ## Fix 8 lane E: docs and scripts: status and candidates
 
 Closed: MC3 (`docs/manual-checks.md`: acceptance criteria, performance on the reference PC, native checks, libraries, results table, the SV1 and SV7 update lines), PF4 (`--release` on every `--test perf` command, with a `scripts/docs.test.ts` check), RD2 (prerequisites of the A6 updater test in `docs/release.md`, the tool id 4 entry of `docs/known-issues.md`), TMP1 (README "Development" note on temp space and `TMPDIR`), ST8 (the status sections of step 8 lanes 1 and 11).
@@ -4723,3 +4758,15 @@ Minor findings:
 
 Candidates (outside the list):
 - `scripts/docs.test.ts` reads every path of `git ls-files` with `readFileSync`: in a working copy with a tracked file deleted and not committed, the PF4 test fails with ENOENT instead of a clear message. All 324 tracked files exist now and CI checkouts are not affected.
+
+## Fix 8 final checks
+
+On the fix8 head cb9687b (all five lanes merged, each after a green full gate):
+
+- Release dry run 48380280405: green (4 builds, the four smoke legs, latest-json, cleanup `deleted the draft dry-run-48380280405`). CA1: the deb's `Depends` is `ca-certificates, libwebkit2gtk-4.1-0, libgtk-3-0`, and smoke-linux now logs `update check failed: Could not fetch a valid release JSON from the remote` (no published release) instead of `builder error`. The first dry run, 48367402435, had `build (macos-15)` cancelled by GitHub before any step.
+- native 48367359757: green (macos-15, windows-2025).
+- CI 48367359783: every job green except `python (macos-15, 3.10)`, `(macos-15, 3.12)` and `(macos-15, 3.13)`, cancelled by GitHub in attempt 1 and again in attempt 2 (no runner assigned, no step run, no test failure). Under the user's decision of 9/12 (~19:00: the Mac checks are done by hand later), those three legs were not run on the fix8 head; the last green evidence for them is CI 48324747841, native 48324747401 and release 48324928058 on 0bdeabf. main was fast-forwarded to fix8.
+
+## Step 8 lane 1 merge (found 9/12, open)
+
+The merge `ad8444d` ("Merge step8-lane1 into step8: SV10, EX5, EX6, BC1, IN1, SV15") took `step8-lane1` at 3de02dc, which holds only SV10. The lane's later point commits never moved the branch ref, so the lane-end commit a176a52 squashed EX5, EX6, BC1, IN1 and SV15 (11 files, +489 -82: `src/viz/export.ts`, `src/viz/Viz.tsx`, `src/components/InterpreterSelect.tsx`, `src/components/TopBar.tsx`, `scripts/browser-check.mjs`, their tests, two e2e specs, `docs/manual-checks.md`) and is on no merged branch. Those five points are not on main although step 8 reported them closed. Fix 8 lane D (EX8) recovered only the EX5 part of `export.ts` from 9072a5b. Every other point of step 8 and fix 8 has its commit on main (checked by subject). To do: re-land a176a52 onto main (resolving the overlap with EX7 and EX8 in `export.ts`, `export.test.tsx` and `browser-check.mjs`), full gate, CI.
