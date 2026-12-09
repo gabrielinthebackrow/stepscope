@@ -4393,6 +4393,31 @@ Candidates (outside the list):
 
 - It is not settled whether `time.sleep` fails during finalization on Windows in plain CPython or only under the tracer (for example through its signal or handle handling). If the tracer causes it, a student program that sleeps in a finalizer would behave differently in Stepscope on Windows. Rare edge case, outside NW1.
 
+## Step 8 lane 1 viz, export and top bar: status and candidates
+
+Closed: SV10 (one cell formatter, `cellText`, for the size estimate and the render of ndarray, dataframe and series cells; text and numeric columns line up), EX5 (export: a failed font fetch, a 404, a `data:` face and an unreadable style sheet no longer stop the export; one-line text is pinned so it is not cut in Firefox and WebKit), EX6 (the export file name and the frame come from the step read after Play is stopped), BC1 (`fitToWindow` before the zoom blocks of browser-check, and an `insideViewport` check), IN1 (ArrowDown on the interpreter select reproduced in Chromium; "Custom path..." and "Refresh" are now two buttons beside the select, Q32), SV15 (the tab strip keeps at least 120 px at 1000x640 with a long path and the update badge).
+
+All points closed.
+
+Minor findings:
+- `src/viz/values.tsx` is outside SV10's file list: `CellView` now calls `cellText`, which the point needs. Visible side effect: a newline in a dataframe, series or 0-d string cell shows as `\n` in the estimate, while `CellView` still draws the raw text (the newline collapses to a space), so the estimate can only be wider. A 0-d text ndarray (`np.array("a\nb")`, `objects.tsx:166`) is not escaped and its estimate has a fixed `[8]` width and 0 rows.
+- `isNumericDtype` (`src/viz/size.ts:165`) has only indirect tests (int64, float64, one `<U3` negative case): nothing covers `uint*` or `complex*`. Non-native byte order dtypes (`>i8`, `>f8`) stay left-aligned, as `startsWith("float")` already did. `ndarrayRows` drops a non-array row silently (`[[1,2],3]` gives one row), so row numbers could shift against the shape.
+- Check 17b of `scripts/browser-check.mjs`: the columns-line-up assertion covers only the float and int arrays, not the `<U13` text array (only one visual line per row and equal row heights); the overlap assertion also passes on the old code. The header comment (items 5-7) does not list the new "Fit puts every card in the window" checks, and item 20 (IN1) is listed before item 19 (export).
+- BC1: `insideViewport` (`browser-check.mjs:88-92`) counts only the cards in the DOM, so a culled card is never counted (60 small variables at Fit forced to 100% reported "12 of 33 cards"). A `fitted.cards === count` check would close the gap (optional).
+- IN1: the check `r.shown?.startsWith("Stepscope")` (section 20) cannot fail, because the controlled `<select>` goes back to `value=""`; only the dialog count catches the bug. The accessible name of the select is still the label ("Python interpreter"), not the full path (the `title` and the selected option have it): the point's literal wording about the name was not followed.
+- SV15: in section 21 the check "Save, Recent and Settings are in view" passes without the fix; only the strip width and the click check discriminate.
+- EX5, `src/viz/export.test.tsx`: `vi.restoreAllMocks()` is at the end of the test body "a style sheet that cannot be read does not stop the export" (a failed assertion leaks the `document.styleSheets` spy; move it to `afterEach`), and `beforeAll` replaces `HTMLImageElement.prototype.decode` and `HTMLCanvasElement.prototype.toBlob` and never restores them. The test "a font that answers 200 is embedded as a data URL" and the PNG dark-pixel checks (19b, 19b2) pass on the old code (they only guard against a blank canvas).
+- EX5, `pinSingleLines` (`src/viz/export.ts:60-70`) interleaves style writes and layout reads, so every pinned element forces a layout pass: 893 ms in the 621-object export (19d), against 30 ms with a measure pass and then a write pass; the whole export went from about 1.2 s to 2.1-2.9 s. (fix8: EX8)
+- EX5, `export.ts:50`: the JSDoc of `FACE_URL` ("The woff2 file of a face...") sits above `pinSingleLines`'s own JSDoc and must move to `FACE_URL` (`:78`); the `usedFontCss` doc comment became one very long line. (fix8: EX8)
+- EX5, `export.ts:61`: the comment "the children of an `<svg>` have no style" is wrong (an SVGElement has `style`), and so is the `querySelectorAll<HTMLElement>("*")` cast. No harm, but the guard misleads. (fix8: EX8)
+- EX6: the tests are in `src/viz/export.test.tsx`, not `Viz.test.tsx` as the point lists (the mocks live there). The playback test sets `playing: true` and clicks in one synchronous run, so `stopPlay()` alone makes it pass; it does not show that the step is read again from the store.
+
+Candidates (outside the list):
+
+- (fix8: EX7) In Playwright WebKit (pixel ratio 2) `renderPng` draws artifacts: a white rectangle behind and around the global frame down to y about 415, and grey strips along the right and bottom edges of each card. Chromium's PNG is clean, and the code before and after EX5 gives the same output. WebKitGTK and WKWebView are the engines of the packaged app on Linux and macOS, so a real PNG may show it; look at the box-shadow margin or the card shadows in the clone.
+- (fix8: EX8) Text that wraps onto several lines is still cut in the exported SVG. `pinSingleLines` pins only text that is one line live; a 2-4 line value in the `line-clamp-4` span keeps the fixed height and `overflow: hidden`, and in Firefox and WebKit (fractional advances, 7.14 px against 7.0 px) a value whose last live line is nearly full gets one more line that is cut off (139-142 characters in a 499 px box: 3 lines, `scrollHeight` 54 > `clientHeight` 36; the closing quote and the ellipsis are lost). Frame values use the same `ValueView`. Possible fix: `overflow: visible` or no fixed height on clamped multi-line values in the clone, and a `scrollHeight` check in 19b2 (which compares only `overflowX`, `scrollWidth` and right edges).
+- The file name of an export is fixed when the dialog opens (`saveAs` reads the step right after `stopPlay()`; only the PNG and SVG buttons are disabled while it is open). If a save dialog is not modal (a portal-based dialog on Linux), Play or the keyboard can move the step before the capture, and the image shows a later step than the name.
+
 ## Step 8 lane 2 controller: Run target and tabs: status and candidates
 
 Closed: NT1 (breakpoints counted only for open tabs; `jumpToLine` passes `ahead`), TW1 (`write()` closes the trace twin; new tests for `reloadTab` and the `refreshMeta` guard), SV3 (`Tab.vanished` mark; Run neither writes nor runs a marked buffer while its path is missing; `errors.entryMissing`), LA1 (trace tab stores the file name, the label is built in `TopBar`), ER1 (`translateError` uses a translation only when it is a string).
@@ -4565,6 +4590,22 @@ Candidates (outside the list):
 ## Step 8 lane 10 docs: status and candidates
 
 Closed: SV20 (stale texts in docs, comments and the IPC contract; `scripts/docs.test.ts`), RD1 (`docs/release.md` for the A6 updater test and the A8 publication), DC3 (`dist-packages` in TDD 4.2, Q29).
+
+## Step 8 lane 11 session restore: status and candidates
+
+Closed: SF1 (the session is written before the window closes: `flushSession`, awaited by `requestQuit` and `quit`), SV4 (Run is refused while the tabs and the project are being restored; `restoreTabs` publishes tabs, active tab and project in one update and releases Run when it fails), SV8.
+
+All points closed.
+
+Minor findings:
+- SF1: the close waits for the session write with no time limit (`src/controller.ts` `requestQuit`/`quit`, `src/session.ts` `flushSession`). Errors are caught, but if the plugin-store `set`/`save` call never settles, the window cannot be closed. A `Promise.race` with a timeout of about 1 s would keep the close guaranteed.
+- SF1, `src/session.ts` `write()`: when `flush()` runs while an earlier write is in flight, a second `saveSession()` starts at once and only the newest `writing` is awaited, so nothing orders the two IPC sequences (the debounce could overlap the same way). `writing = writing.then(saveSession)` would order them.
+- SF1: no test covers the async `onCloseRequested` handler in `src/App.tsx:69-70` (`await requestQuit()`, then `preventDefault`); the controller tests call `requestQuit()` and `quit()` directly, and the Tauri e2e and browser-check were not run for it.
+- (fix8: SF2) SV4, `restoreTabs` in `src/controller.ts` now publishes with `set({ tabs, ... })`, which replaces the list that the old code appended to: a tab that the user creates or opens (Ctrl+N, Open, a recent file, a drop) while the restore still runs is dropped with the text typed in it. A probe holding `list_project_files` ended with `[["/p/main.py","x = 1"]]` where the old code kept `[null,"typed"]`. The window is short (the sequential file reads and the folder listing at start). Suggested fix: publish with a functional update that keeps the tabs that already exist, still in one update.
+
+Candidates (outside the list):
+
+- While the restore runs, the Run button and Ctrl/Cmd+Enter do nothing and show nothing: the button stays enabled, there is no message, and `TopBar`'s `runTitle` still names the visible tab. This follows the point ("refuse Run"); disabling the button while `starting` is pending would be the visible form.
 
 ## Step 8 SV9 side run: status and candidates
 
