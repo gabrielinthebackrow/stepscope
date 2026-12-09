@@ -1,0 +1,158 @@
+{
+ "lanes": {
+  "fa": {
+   "name": "Fix 8 lane A: Rust tests, updater and packaging",
+   "branch": "fix8-a",
+   "gate": "G_UI_RUST",
+   "points": [
+    {
+     "id": "ETX1",
+     "title": "A fake interpreter can be run while another test thread forks (Text file busy)",
+     "body": "- **Source:** fix lane FL-ETXT: CI on 54e8232 (8/12) failed at `src-tauri/tests/interpreters.rs` `a_failing_or_odd_interpreter_is_coded_unusable_with_the_reason` with \"Text file busy (os error 26)\" instead of \"unexpected output\".\n- **Cause:** a test writes a fake interpreter script and executes it while another test thread forks with the write descriptor still open (ETXTBSY race on Linux).\n- **What to do:** every test helper that writes an executable and then runs it (search `src-tauri/tests` and `src-tauri/src` test modules: `set_permissions`, `fake_tracer`, fake interpreters) writes to a temporary name, closes the file, sets the mode and renames it into place; or retries the exec on ETXTBSY. Prefer the write-close-rename, in one shared helper if several tests need it.\n- **Acceptance test:** a stress run that reproduces the race before the fix (for example the interpreters tests run with many threads in a loop, or a small test that forks in a loop beside the helper) fails at least once before and never after in the same number of runs; quote the counts. The normal suite stays green.\n- **Area:** Rust tests. **Files:** `src-tauri/tests/common/mod.rs`, `src-tauri/tests/interpreters.rs` and the test files that write executables.",
+     "deps": []
+    },
+    {
+     "id": "CA1",
+     "title": "The Linux packages depend on the system CA certificates the updater uses",
+     "body": "- **Source:** step 8 merge reviewer and `Step 8 lane 8 CI and release` minor: in a bare ubuntu:24.04 container (`--no-install-recommends`) the update check logs \"update check failed: builder error\".\n- **Checked by the orchestrator:** `tauri-plugin-updater` 2.14.1 uses reqwest 0.13.5 with `rustls-platform-verifier` 0.7.1, which on Linux loads the system store through `rustls-native-certs` (`verification/others.rs`); no bundled webpki roots. So without the distribution's CA bundle the updater cannot verify any server.\n- **What to do:** the deb depends on `ca-certificates` and the rpm on `ca-certificates` (Fedora and openSUSE package name), in `src-tauri/tauri.conf.json` (`bundle.linux.deb.depends`, `bundle.linux.rpm.depends`; check the Tauri 2 schema for the exact keys). In `.github/workflows/release.yml` `smoke-linux`, add `ca-certificates` to the container's apt line (it must not bring `python3` back: check with `apt-get install --no-install-recommends --dry-run`) so the log no longer shows the builder error. One line in `docs/known-issues.md` for the AppImage: it uses the host's CA bundle (`/etc/ssl/certs`), which every desktop distribution has.\n- **Acceptance test:** `scripts/config.test.ts` asserts both depends lists contain `ca-certificates` and the smoke apt line installs it (fails now). Verify the real effect with one `npm run tauri build -- --bundles deb` (or the release dry run at the end of the fix lane: then say so and leave the dpkg check to it): `dpkg-deb -I` shows `ca-certificates` in Depends.\n- **Area:** packaging. **Files:** `src-tauri/tauri.conf.json`, `.github/workflows/release.yml`, `scripts/config.test.ts`, `docs/known-issues.md`.",
+     "deps": []
+    },
+    {
+     "id": "UG2",
+     "title": "No run or package install starts between the end of an update install and the restart; the busy message names the update",
+     "body": "- **Source:** docs/plan-next-steps.md, section \"Step 8 lane 12 updater flow\" (main 0bdeabf)., first two minors.\n- **Current state:** `update::install_update` drops its `Updating` guard on return, before `finish_install` (`lib.rs`, command `install_update`) runs `runner.shutdown()`. In that gap `busy()` is `None`, so a `pip_install` or `start_run` the user starts then is killed by the shutdown. `update_running` is missing from the `pip_install` paragraph and the `start_run` error list of `docs/ipc.md` and from the `pip_install` comment in `src/trace/types.ts`; the text of `codes.install_running` says \"A package installation is running\", which is wrong when the other job is an update (check which code the frontend shows for `update_running` and that it has its own text in en and it).\n- **What to do:** keep the guard alive until `finish_install` has run (return it from `install_update` or take it in the command). Give `update_running` its own correct text in en and it if it shares the install text; update the two docs places.\n- **Acceptance test:** a Rust test that installs an update with a held `finish_install` (or the injected closure the tests already use) and checks `busy()` reports the update until it ends, and `start_run`/`pip_install` are refused with `update_running` in that window (fails now). A frontend test for the message text of `update_running`.\n- **Area:** Rust updater, i18n, docs. **Files:** `src-tauri/src/update.rs`, `src-tauri/src/lib.rs`, `src-tauri/tests/updater.rs` or the lib test module, `src/i18n/en.json`, `src/i18n/it.json`, `docs/ipc.md`, `src/trace/types.ts`.",
+     "deps": []
+    },
+    {
+     "id": "UG3",
+     "title": "A stalled update download says the connection timed out",
+     "body": "- **Source:** docs/plan-next-steps.md, section \"Step 8 lane 12 updater flow\" (main 0bdeabf)., fourth minor.\n- **Current state:** a stalled download shows \"The update failed: error decoding response body\": the plugin's `to_string()` drops the timeout cause. `UpdateDialog.test.tsx` uses the detail \"operation timed out\", which the backend never sends.\n- **What to do:** where the backend maps the plugin error (`update.rs`), walk the error's `source()` chain; when a reqwest timeout (`is_timeout()`) or an `io::ErrorKind::TimedOut` is in it, return the existing coded update error with a timeout reason that the dialog translates (\"the connection timed out\", en and it). Keep other errors as they are.\n- **Acceptance test:** the existing `serve_stalled_package` test (or a new one beside it) asserts the error is the timeout one (fails now: \"error decoding response body\"); fix the `UpdateDialog.test.tsx` stall test to use what the backend really sends. While there, apply the two cheap test fixes of the same section if they touch these tests: `serve_stalled_package` must not add 5 s (join after dropping the updater or via `spawn_blocking`) and must assert against the idle deadline.\n- **Area:** Rust updater, i18n. **Files:** `src-tauri/src/update.rs`, `src-tauri/tests/updater.rs`, `src/components/UpdateDialog.tsx` and its test, `src/i18n/en.json`, `src/i18n/it.json`.",
+     "deps": [
+      "UG2"
+     ]
+    }
+   ]
+  },
+  "fb": {
+   "name": "Fix 8 lane B: tracer",
+   "branch": "fix8-b",
+   "gate": "G_PY",
+   "points": [
+    {
+     "id": "EN1",
+     "title": "The snapshot cost test holds up under host load",
+     "body": "- **Source:** fix lane FL-ENC: `tracer/tests/test_encoder.py::test_snapshot_cost_stays_bounded_with_many_retained_objects` (slowest snapshot < 20 ms over 3000 snapshots) failed under load in the lane 10 merge gate (8/12) and the step8t TS1 gate (9/12); passes on rerun.\n- **What to do:** make the measure robust to load without losing what it catches: for example a high percentile or the median instead of the maximum, `time.thread_time()` / `process_time` instead of wall time, or a ratio against a small-heap baseline measured in the same run. Keep the bound meaningful.\n- **Acceptance test:** mutation: make the snapshot cost grow with the retained objects (the regression the test guards; find it in the test's comment or git log) and the test still fails; with 16 CPU burners at nice 0 beside it (the test at nice 10) the test passes 10 runs out of 10 on 3.9 and 3.13 (quote the before numbers under the same load: it should fail some of them now).\n- **Area:** tracer tests. **Files:** `tracer/tests/test_encoder.py`.",
+     "deps": []
+    },
+    {
+     "id": "SI2",
+     "title": "A StopIteration raised by student code inside a for loop's iterator is still recorded",
+     "body": "- **Source:** docs/plan-next-steps.md, section \"Step 8 lane 7 tracer\" (main 0bdeabf)., second minor (decision Q27 covers only the StopIteration that ends a `for` over a class iterator).\n- **Current state:** `ends_loop` (`tracer/stepscope_tracer/tracer.py`) does not check that the frame is a `__next__` or `__anext__`, and the widened `ends_iteration` swallows every StopIteration with a traceback that reaches FOR_ITER. Example: `def f(x):\\n    if x == 2: raise StopIteration\\n    return x` with `for y in map(f, [1, 2, 3]): print(y)` stops after 1 and shows no row (2 caught rows before SI1); the same for `map(lambda x: (x, next(it)), xs)`.\n- **What to do:** require `frame.f_code.co_name in (\"__next__\", \"__anext__\")` in `ends_loop`, and consume a StopIteration with a traceback at FOR_ITER only when the frame that raised it was one of those. While there, add the missing assertion of the same section: `[c[\"ret\"] for c in t.calls() if c[\"func\"] == \"__next__\"][-1] is None` in `test_a_for_over_a_class_iterator_leaves_no_exception_rows`.\n- **Acceptance test:** a tracer test with the `map(f, ...)` program that expects the StopIteration rows (fails now), on 3.9 to 3.14; the SI1 tests stay green.\n- **Area:** tracer. **Files:** `tracer/stepscope_tracer/tracer.py`, `tracer/tests/` (the SI1 test file).",
+     "deps": []
+    }
+   ]
+  },
+  "fc": {
+   "name": "Fix 8 lane C: controller and settings",
+   "branch": "fix8-c",
+   "gate": "G_UI_RUST",
+   "points": [
+    {
+     "id": "SF2",
+     "title": "A tab opened or created while the session restore runs is kept",
+     "body": "- **Source:** step 8 lane 11 (SV4) review, not recorded in docs/plan-next-steps.md (see point ST8): the full findings are in /root/.cache/stepscope-work/s8/fix8/lane11-findings.txt, items 7 and 9.\n- **Current state:** `restoreTabs` (`src/controller.ts`) publishes the restored tabs with one `set({ tabs, activeId, project })`, which replaces the tab list. A tab the user creates (Ctrl+N), opens (Open, recent file, drop) or types into while the restore is still running is dropped, with its text (reproduced: hold `list_project_files`, `ctl.newTab()` + `ctl.editTab(id, \"typed\")`, release: the typed tab is gone).\n- **What to do:** publish with a functional update that keeps the tabs that already exist (restored tabs first, skipping a path already open, then the user's tabs), still in one update; the active tab stays the user's if they picked one.\n- **Acceptance test:** the controller test above: after the restore ends the typed tab is still there with its text (fails now); the SV4 tests stay green.\n- **Area:** frontend controller. **Files:** `src/controller.ts`, `src/controller.test.tsx`.",
+     "deps": []
+    },
+    {
+     "id": "SD3",
+     "title": "Saving the settings in one window does not revert what another window saved",
+     "body": "- **Source:** docs/plan-next-steps.md, section \"Step 8 lane 5 settings and i18n tests\" (main 0bdeabf)., first candidate.\n- **Current state:** the Settings dialog Save (`src/components/SettingsDialog.tsx` `submit`) sends every field and the whole `args` map built from the window's `start`. A second window that loaded earlier and changes one field reverts what the first saved (reproduced under Xvfb: font size change in B reset A's theme dark to system, and dropped A's args for other files).\n- **What to do:** send only the fields changed from `start`, and for `args` only the entry of the file being edited, merged per path into the stored map by `kv_update` (check how SV2 merges patches in `src-tauri`; if the map is replaced whole there, merge per key in Rust).\n- **Acceptance test:** a frontend test that the patch holds only the changed fields and one args entry (fails now), and a Rust test that an args patch for one file keeps the other files' entries saved by another window since the load (fails now if the map is replaced). While there, the cheap minor of the same section: Save then Cancel/Esc during the save writes the patch but does not update the app state; apply the saved patch to the store when the save resolves even if the dialog closed, or note it in docs/known-issues.md if that needs a product choice.\n- **Area:** frontend settings, Rust kv. **Files:** `src/components/SettingsDialog.tsx` and its test, `src/settings/settings.ts` and its test, possibly `src-tauri/src/kv.rs` (or where `kv_update` lives) and `src-tauri/tests/kv.rs`.",
+     "deps": []
+    },
+    {
+     "id": "RN1",
+     "title": "Run on a vanished file from a trace tab gives the right message",
+     "body": "- **Source:** docs/plan-next-steps.md, section \"Step 8 lane 2 controller: Run target and tabs\" (main 0bdeabf)., first minor.\n- **Current state:** `src/controller.ts` `run()`: the notice key depends on `tab.id === get().activeId`. If a trace tab is active and Run resolves to the marked (vanished) buffer, pinned or through `run.entryTab`, the user gets `errors.entryRenamed` (\"Run again to run the active file\"), which is false: Run again targets the same buffer.\n- **What to do:** use `entryMissing` unless the buffer is still pinned and the active tab is a different real file tab.\n- **Acceptance test:** a controller test with a trace tab active and the run target vanished expects `errors.entryMissing` (fails now).\n- **Area:** frontend controller. **Files:** `src/controller.ts`, `src/controller.test.tsx`.",
+     "deps": []
+    }
+   ]
+  },
+  "fd": {
+   "name": "Fix 8 lane D: editor, panels and export",
+   "branch": "fix8-d",
+   "gate": "G_UI",
+   "points": [
+    {
+     "id": "ED4",
+     "title": "An exception hover shows the message as plain text",
+     "body": "- **Source:** docs/plan-next-steps.md, section \"Step 8 lane 3 editor and panels\" (main 0bdeabf)., candidate.\n- **Current state:** the ED1 fence (`src/editor/Editor.tsx` `fenced`) has no language tag, so Monaco colors the message as Python: one apostrophe (`KeyError: 'x'`, \"can't\") colors the rest of the message as a string.\n- **What to do:** open the fence with ```text (Monaco renders it uncolored) and update the ED1 acceptance check (it matches the opening line with `/^`{3,}$/`). While there, the cheap minor of the same section: compute the longest backtick run with a `reduce` instead of `Math.max(0, ...runs)` (a message with about 100k runs throws a RangeError).\n- **Acceptance test:** the hover markdown of an exception opens with a `text` fence (fails now), and a message with 200,000 separate backticks does not throw (fails now).\n- **Area:** frontend editor. **Files:** `src/editor/Editor.tsx` and its test.",
+     "deps": []
+    },
+    {
+     "id": "PK2",
+     "title": "The package install log follows its end when its tab is shown again",
+     "body": "- **Source:** docs/plan-next-steps.md, section \"Step 8 lane 3 editor and panels\" (main 0bdeabf)., fourth minor.\n- **Current state:** `src/panels/Packages.tsx` log follow does not handle a hidden tab as `Console.tsx` does (`followLater`). BottomTabs keeps panels mounted but hidden, so `scrollHeight` is 0 and lines that arrive while another tab is shown do not scroll; back on the tab the log stays where it was until another line arrives.\n- **What to do:** follow the Console approach (add `shown` to the effect or the same deferred follow).\n- **Acceptance test:** a Packages test: lines arrive while the panel is hidden, then the panel is shown: the log is at its end (fails now).\n- **Area:** frontend panels. **Files:** `src/panels/Packages.tsx` and its test.",
+     "deps": []
+    },
+    {
+     "id": "EX7",
+     "title": "A PNG export in WebKit has no white rectangle or grey strips",
+     "body": "- **Source:** step 8 lane 1 review candidate 2, not recorded in docs/plan-next-steps.md (see point ST8); full text in /root/.cache/stepscope-work/s8/fix8/lane1-findings.txt.\n- **Current state:** in Playwright WebKit (pixel ratio 2), `renderPng` (`src/viz/export.ts`) draws a white rectangle behind and around the global frame down to y about 415 and grey strips along the right and bottom edges of each card; Chromium's PNG is clean. WebKitGTK and WKWebView are the engines of the app on Linux and macOS, so a student's PNG export there may show them. Pre-existing (old and new export.ts give identical output).\n- **What to do:** reproduce in Playwright WebKit with the browser-check setup, find the cause (likely the card box-shadow or a background in the cloned node) and fix it in the export clone only, without changing the live view.\n- **Acceptance test:** a WebKit check (a browser-check section if browser-check can run WebKit here, else a script under `scripts/` run by the developer and quoted) that the PNG has no white pixels outside the cards' area and no grey strip at the card edges (fails now). If WebKit cannot be driven here or the cause is in WebKit itself, report it, add a docs/known-issues.md line, and say so in the report.\n- **Area:** frontend export. **Files:** `src/viz/export.ts`, its test, `scripts/browser-check.mjs` or a new script.",
+     "deps": []
+    },
+    {
+     "id": "EX8",
+     "title": "Multi-line values are not cut in an exported SVG opened in Firefox or WebKit",
+     "body": "- **Source:** step 8 lane 1 review candidates 3 and 4, not recorded in docs/plan-next-steps.md (see point ST8); full text in /root/.cache/stepscope-work/s8/fix8/lane1-findings.txt.\n- **Current state:** `pinSingleLines` (`src/viz/export.ts`) only pins one-line text. A value of 2-4 lines in the `line-clamp-4` span keeps its fixed height and `overflow: hidden` in the clone. In Firefox and WebKit (fractional advances) a value whose last live line is nearly full gets one extra line in the SVG and that line is cut (measured: a 139-142 character value, 2 lines live, is 3 lines in the SVG, scrollHeight 54 > clientHeight 36). Frame values use the same ValueView.\n- **What to do:** in the export clone, set `overflow: visible` and drop the fixed height (or the clamp) on clamped multi-line values. While there, the cheap minors of the same lane: measure all elements first and then set the styles in `pinSingleLines` (one layout pass instead of one per element: 893 ms against 30 ms on the 621-object export), move the stray JSDoc above `FACE_URL`, and fix the wrong comment on `if (!el.style) continue`.\n- **Acceptance test:** browser-check 19b2 gains a vertical check (scrollHeight against clientHeight on the exported SVG opened under geometricPrecision, the same method as the horizontal one) with a 140-character value, which fails now.\n- **Area:** frontend export. **Files:** `src/viz/export.ts`, `src/viz/export.test.tsx`, `scripts/browser-check.mjs`.",
+     "deps": [
+      "EX7"
+     ]
+    }
+   ]
+  },
+  "fe": {
+   "name": "Fix 8 lane E: docs and scripts",
+   "branch": "fix8-e",
+   "gate": "FE only",
+   "points": [
+    {
+     "id": "MC3",
+     "title": "Written procedures for the acceptance criteria, performance and native checks",
+     "body": "- **Source:** scouts step8 DOC5 (i, ii, v), gaps MAN1, PERF2, LIB1; TDD 8.\n- **Current state:** `docs/manual-checks.md` has one section per spec, the macOS section and a 6-line update check (`:93-100`). It never mentions a machine without Python, Windows 11, Ubuntu 24.04 or \"criterion 9\"; there is no list for criteria 1, 4, 6, 7, 8 on a clean machine, none for N3, N4, N6; the native checks that CI cannot reach are missing (conda activation on Windows, `py -0p`, the WindowsApps alias, the macOS `/usr/bin/python3` installer prompt, the AppImage mounted twice, Gatekeeper on a quarantined download, Copy in Problems in each webview, ArrowDown on the interpreter select in WebView2 if IN1 was dropped); there is no manual check for a real library (torch or scikit-learn: a card with the type and expandable attributes; matplotlib already works).\n- **What to do:** sections \"Acceptance criteria\" (per OS; criterion 9 with the uninstall check; SmartScreen and Open Anyway; the number of Stepscope shown in Settings, VR1), \"Performance on the reference PC\" (the A3 commands: `npm ci`, `STEPSCOPE_N2_SCALE=1 npm run browser-check`, `python scripts/bench/run_bench.py`, `cargo test --test perf -- --ignored --nocapture`, the PF3 numbers, Task Manager and Activity Monitor lines for N3 and N4), \"Native checks\", \"Libraries\", and a results table (OS, version, check, pass or fail). The update check section gains two lines: on Windows, Install with a second Stepscope window open is refused with \"Close the other Stepscope windows first\" and the second window keeps its text (SV1, Q33); on Linux without FUSE, an AppImage started with `--appimage-extract-and-run` comes back as the new version after Install (SV7).\n- **Acceptance test:** `scripts/manual-checks.test.ts` requires those headings, \"criterion 1\" to \"criterion 10\" named, \"Windows 11\", \"Ubuntu 24.04\", \"without Python\", \"startup\" and \"RAM\". Fails now.\n- **Area:** docs.\n- **Files:** `docs/manual-checks.md`, `scripts/manual-checks.test.ts`.\n- **Depends on:** SV20, lane 9, VR1, PF1, PF3.\n- **Correction (fix lane, FL-PF1):** the performance command is `cargo test --release --test perf -- --ignored --nocapture` (`perf.rs` refuses a debug build on purpose); write it with `--release` in the \"Performance on the reference PC\" section. The PF1 numbers measured on this server on main 0bdeabf are in /root/.cache/stepscope-work/s8/pf1-numbers.txt: you may quote them as a reference beside the PRD budgets, marked as measured on the development server, not the reference PC.",
+     "deps": []
+    },
+    {
+     "id": "PF4",
+     "title": "Every PF1 command says --release",
+     "body": "- **Source:** fix lane FL-PF1 and `Step 8 lane 9 E2E and performance` first minor.\n- **Current state:** `src-tauri/tests/perf.rs` header (line 3), user action A3 in docs/plan-next-steps.md and `docs/workflows/step8.js` (the \"PF1 numbers\" phase) run `cargo test --test perf -- --ignored --nocapture`, a debug build that `perf.rs` refuses. The README and the panic message already say `--release`.\n- **What to do:** add `--release` in those three places (in step8.js only that command; it is the archived copy of the step 8 script).\n- **Acceptance test:** `scripts/docs.test.ts` (SV20) gains a check that no tracked file outside `node_modules` runs `--test perf` without `--release` (fails now).\n- **Area:** docs. **Files:** `src-tauri/tests/perf.rs`, `docs/plan-next-steps.md`, `docs/workflows/step8.js`, `scripts/docs.test.ts`.",
+     "deps": []
+    },
+    {
+     "id": "RD2",
+     "title": "The updater test procedure lists what it needs",
+     "body": "- **Source:** docs/plan-next-steps.md, section \"Step 8 PF3 side run\" (main 0bdeabf)., second and third minors.\n- **Current state:** `docs/release.md` A6 step 4 does not list what `scripts/prepare-update-test.mjs` needs: Node and npm, Rust, and a cached cargo registry (`npm install --package-lock-only` and `cargo update -p stepscope --offline`, `prepare-update-test.mjs:40-41`). With an empty `CARGO_HOME` it fails with \"no matching package named flate2 found ... offline mode\". The CHANGELOG note of step 4 and \"as above\" of step 6 predate SV18 (merged): check them against `scripts/prepare-update-test.mjs` as it is now.\n- **What to do:** a prerequisites line (Node 22, Rust stable, `npm ci` and `cargo fetch` in `src-tauri/` first) and correct the CHANGELOG wording to what the script does now. While there, fix the wording of the docs/known-issues.md entry on `sys.monitoring` tool id 4 as the same section describes (the id is held only while the stack is 100 or more frames deep; the reverse case turns the C stack guard off for that run).\n- **Acceptance test:** `scripts/docs.test.ts` checks that the A6 section names `cargo fetch` (fails now).\n- **Area:** docs. **Files:** `docs/release.md`, `docs/known-issues.md`, `scripts/docs.test.ts`.",
+     "deps": []
+    },
+    {
+     "id": "TMP1",
+     "title": "The developer docs say how much temporary space the Rust tests need",
+     "body": "- **Source:** fix lane FL-TMP: `src-tauri/tests/packages.rs` failed with ENOSPC on a 32 GB tmpfs `/tmp` when several gates ran at once (one `cargo test --test packages` peaks at about 1.4 GB in the temp folder: 14 tests each copy the bundled Python and build a venv). Not a product bug; the fix lane's own gates now use a TMPDIR on disk.\n- **What to do:** in the README development or testing section (or the doc it points to for running the tests), one short note: the Rust tests need about 1.5 GB free in the temp folder per run; on a machine with a small RAM-backed `/tmp` set `TMPDIR` to a folder on disk that every user can traverse (the `atomic_write` sticky-folder test drops to another uid).\n- **Acceptance test:** `scripts/docs.test.ts` checks the note names `TMPDIR` (fails now).\n- **Area:** docs. **Files:** `README.md` (or the testing doc), `scripts/docs.test.ts`.",
+     "deps": []
+    },
+    {
+     "id": "ST8",
+     "title": "The status sections of step 8 lanes 1 and 11 are in the plan",
+     "body": "- **Source:** the lane-end status commits of step 8 lanes 1 (a176a52) and 11 (4cf1700) do not contain their sections \"Step 8 lane 1 viz, export and top bar: status and candidates\" and \"Step 8 lane 11 session restore: status and candidates\" in docs/plan-next-steps.md.\n- **What to do:** write both sections from the orchestrator's prompts saved in /root/.cache/stepscope-work/s8/fix8/lane1-findings.txt and lane11-findings.txt, in the same short style as the other step 8 sections (one line on the closed points, \"All points closed.\", the minor findings and candidates as bullets, merged and without the items that only describe what was verified). Place lane 1 before \"Step 8 lane 2\" and lane 11 after \"Step 8 lane 10 docs\". Mark the items this fix lane takes as \"(fix8: <point id>)\": lane 1 candidates 2 (EX7) and 3-4 (EX8), the pinSingleLines, JSDoc and comment minors (EX8); lane 11 minors 7 and 9 (SF2).\n- **Acceptance test:** `scripts/docs.test.ts` checks both headings exist in docs/plan-next-steps.md (fails now).\n- **Area:** docs. **Files:** `docs/plan-next-steps.md`, `scripts/docs.test.ts`.",
+     "deps": []
+    }
+   ]
+  }
+ },
+ "mergeOrder": [
+  "fe",
+  "fb",
+  "fa",
+  "fc",
+  "fd"
+ ]
+}
