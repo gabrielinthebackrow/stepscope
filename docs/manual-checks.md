@@ -71,6 +71,26 @@ Needs `uv`, or any Python 3.13 venv with numpy and pandas.
 6. Negative control: choose the Stepscope environment and run again.
 7. Expected: the run ends with `ModuleNotFoundError: No module named 'numpy'`.
 
+### `criteria.spec.mjs`: criteria 6 and 7, and the CSP
+1. Save this program as `shared.py` under your home folder, open it and press Run (it finishes):
+   ```python
+   a = [1, 2, 3]
+   b = a
+   b = a.copy()
+   ```
+2. Step through it. Expected: after `b = a` the variables `a` and `b` each have an arrow, both to one list card (one card, two
+   arrows); after `b = a.copy()` there are two list cards and still one arrow per variable (criterion 7).
+3. Save this program as `failing.py`, open it and press Run:
+   ```python
+   items = [1, 2, 3]
+   print(items[5])
+   ```
+4. Expected (criterion 6): the top bar ends at "Raised an exception"; the timeline has a red bar with an outline at the end of the
+   trace; the second line is underlined in red in the editor; the Problems tab lists the `IndexError`, and selecting it shows the
+   traceback ending in `IndexError: list index out of range`.
+5. Expected (CSP): the editor shows and edits the text, and the cards and arrows are drawn, as above. A script or worker blocked by the
+   content security policy would show as an empty editor or a blank panel. Violations themselves are read by the spec only.
+
 ### `n2.spec.mjs`: a cached step in under 16 ms (N2)
 On the reference PC the spec is the check: run `npm run e2e -- --spec e2e/n2.spec.mjs` with `STEPSCOPE_N2_SCALE` unset (budget 16 ms),
 on Windows and on any other machine whose webview you want to know (the numbers are printed). By hand:
