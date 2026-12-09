@@ -450,7 +450,7 @@ let perf = "not run: PF1 not merged";
 if (closed.has("PF1")) {
   phase("PF1 numbers");
   perf = await inMerge(async (path) => {
-    const r = await shell(`${env(path)}; nice -n 10 bash -c 'cd src-tauri && cargo test --test perf -- --ignored --nocapture' 2>&1 | tail -40`, { timeoutMs: 3600000 });
+    const r = await shell(`${env(path)}; nice -n 10 bash -c 'cd src-tauri && cargo test --release --test perf -- --ignored --nocapture' 2>&1 | tail -40`, { timeoutMs: 3600000 });
     return r.stdout.trim();
   });
 }

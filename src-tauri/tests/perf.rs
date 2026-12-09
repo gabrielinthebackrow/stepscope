@@ -1,6 +1,6 @@
 //! N1 and acceptance criterion 1 on a trace of about a million steps, through the real tracer and
 //! the real query functions. Slow (the trace alone takes a minute), so it only runs on request:
-//! `cargo test --test perf -- --ignored --nocapture` (needs `node scripts/fetch-python.mjs`
+//! `cargo test --release --test perf -- --ignored --nocapture` (needs `node scripts/fetch-python.mjs`
 //! and `node scripts/prepare-resources.mjs` first).
 mod common;
 

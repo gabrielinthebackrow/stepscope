@@ -3,7 +3,8 @@
 CI runs the end-to-end specs (`npm run e2e`, WebdriverIO and tauri-driver) on Linux only. Windows is checked by hand before each
 release (decision Q17), and macOS has no automated end-to-end at all (TDD 8). This list is what a tester follows: one section
 per spec in `e2e/` (except the two isolation specs, below), with the steps and the expected result in plain English, then the
-macOS list and the update check.
+macOS list and the update check. After them come the acceptance criteria on a clean machine, the performance checks on the reference PC,
+the native checks that CI cannot reach, a real library, and the table where the testers write their results.
 
 Every spec opens its program from the Recent menu, because the specs cannot drive native dialogs. By hand, use "Open file"
 instead: save the program under your home folder, open it, and the steps are the same. Start each section from a freshly
@@ -170,6 +171,12 @@ The update check below is by hand only.
 4. With an unsaved tab open, expected: "Install and restart" is disabled and says "Save your files first". Save the tab.
 5. Confirm. Expected: the app downloads `0.0.2`, installs it, restarts, and the version is now `0.0.2`.
 6. On Windows the installer closes the app first: expected, the app is gone while the installer runs and starts again after.
+7. On Windows, with a second Stepscope window open (started from the Start menu again, with some text typed in it), press
+   "Install and restart" in the first window. Expected: the install is refused with "Close the other Stepscope windows first",
+   the dialog stays usable, and the second window keeps its text. Close the second window, then Install works (SV1, Q33). On macOS
+   and Linux there is no such refusal.
+8. On Linux without FUSE (no `libfuse2t64`), start the old AppImage with `./Stepscope*.AppImage --appimage-extract-and-run` and press
+   Install. Expected: the app comes back as the new version, started the same way (SV7).
 
 ## Console and panels
 
@@ -232,3 +239,130 @@ Run on Apple Silicon and on Intel. The app is signed ad hoc: the first start nee
    ```
    Expected: within 1 second no `sleep` child of the program is left (`pgrep -fl 'time\.sleep\(300\)'` lists nothing). Repeat by closing
    the tab (Close) while the run is live.
+
+## Acceptance criteria (before 1.0.0, PRD 10)
+
+One tester per machine: Windows 11, macOS on Apple Silicon (and, for N8, Intel), and Ubuntu 24.04. Each machine is a clean one
+without Python: `python --version` (Windows) or `python3 --version` (macOS, Linux) finds nothing, or only the system stub described
+below. Use the installer of the dry run of the merged branch. On Ubuntu 24.04 use a minimal install or a VM where `python3` is not
+installed; if the machine has `/usr/bin/python3` anyway, write it in the table, and start the app with `env PATH=/nonexistent` as
+well, so that only the bundled Python can be used. The numbers below are those of the PRD, written here as "criterion N".
+
+### Install, start and uninstall (criterion 9)
+1. Follow the README for the machine, with the file downloaded by the browser (it carries the quarantine mark):
+   - Windows 11: start `Stepscope_*-setup.exe`. SmartScreen shows "Windows protected your PC": click "More info", then "Run anyway".
+   - macOS: open the app from the DMG (copy it to Applications first). It is blocked once: close the message, open System Settings,
+     Privacy & Security, click "Open Anyway" next to Stepscope, confirm. Later starts open normally.
+   - Ubuntu 24.04: `sudo apt install ./Stepscope*.deb`, or the AppImage (with `libfuse2t64`, or `--appimage-extract-and-run`).
+2. Start Stepscope. Expected: the window opens with the sample program; no message about a missing Python.
+3. Open Settings. Expected: the dialog ends with `Stepscope 1.0.0` (the version of the installer).
+4. Press Run on the sample. The first run prepares the environment of Stepscope (a short wait); expected: it ends at "Finished"
+   and the console shows the output.
+5. Quit and start again. Expected: the second start is fast and the run works at once.
+6. Uninstall: Windows, Settings > Apps > Installed apps > Stepscope > Uninstall; macOS, drag the app to the Trash; Ubuntu,
+   `sudo apt remove stepscope` (deb) or delete the AppImage. Expected: the app is gone from the Start menu, Applications or the
+   launcher, and no `stepscope` process remains. The user data folder (the environment under the app data folder of
+   `io.github.gabrielinthebackrow.stepscope`) may stay: note whether it did.
+
+### Criteria 1 to 8 on the clean machine
+Use the sections above for the steps and do them in the installed app, with the Stepscope interpreter (there is no other Python).
+1. criterion 1: save `fib.py` (`def fib(n)`, `if n < 2: return n`, `return fib(n - 1) + fib(n - 2)`, `print(fib(25))`) and run it.
+   If the top bar shows fewer than 500,000 steps, raise the number. Expected: the run ends at "Finished"; drag the timeline cursor
+   and press End, Home and the arrows: every step shows at once (under 100 ms, N1; the numbers are in "Performance").
+2. criterion 2: `stop-loop.spec.mjs`. Expected: Stop ends the run in under 1 second (N6) and the partial trace can be browsed.
+3. criterion 3: `numpy-venv.spec.mjs`. Needs a Python with numpy and pandas, so on the clean machine install `uv` or a Python from
+   python.org after the checks above; the machine is not clean any more, so do this one last.
+4. criterion 4: `project.spec.mjs`, with the folder of two modules that import each other.
+5. criterion 5: `input.spec.mjs`.
+6. criterion 6: `criteria.spec.mjs`, the `failing.py` part (timeline mark, red underline, Problems with the traceback).
+7. criterion 7: `criteria.spec.mjs`, the `shared.py` part (two arrows to one list card, two cards after `.copy()`).
+8. criterion 8: switch the language in Settings to Italian and walk the app: top bar, menus, Settings, the panels, the update dialog.
+   Expected: no English text and no `key.name` text left, except Python's own output, tracebacks and pip output. Then do it in
+   English. Check the messages that the app writes itself: a Python path that does not exist (Custom path...), an invalid package
+   name in Packages (`-r x`), a save in a folder you cannot write, "Open folder" on a folder you cannot read. Expected: each is
+   translated.
+9. criterion 9: the install, start and uninstall list above.
+10. criterion 10: "Update check" in "Top bar and updates", with the test repository (user action A6).
+
+## Performance on the reference PC (N1 to N6, user action A3)
+
+The reference PC is the machine of the PRD figures. The CI budgets are loose (N2 scale 6 on a shared server, N3 and N4 scale 3 in the
+E2E); here every scale is 1. Do it on a fresh checkout, with Rust, Node 22, `uv` and Python 3.13 installed.
+1. `npm ci`
+2. `node scripts/fetch-python.mjs` and `node scripts/prepare-resources.mjs`
+3. N2: `STEPSCOPE_N2_SCALE=1 npm run browser-check`. Expected: no line over 16 ms ("cached step updates in under 16 ms").
+4. N5: `python scripts/bench/run_bench.py`. Expected: at least 10,000 steps per second on every program with the bundled Python 3.13.
+5. N1: from `src-tauri`, `cargo test --release --test perf -- --ignored --nocapture` (1 to 2 minutes; a debug build is refused). Expected:
+   every call under 100 ms. For comparison only, measured on the development server (main 0bdeabf, not the reference PC): worst
+   `get_steps` 1.8 ms, step over the first call 35 ms, first `get_timeline` 81 ms.
+6. N3 startup and N4 RAM, with the spec on Linux: `STEPSCOPE_N3_SCALE=1 STEPSCOPE_N4_SCALE=1 npm run e2e -- --spec e2e/startup.spec.mjs`
+   (prints both numbers). On the development server WebKitGTK measured start under 1 s and about 500 MB of RAM (known-issues,
+   "N4 is over 250 MB").
+7. N3 and N4 with the release build, by hand, on Windows and macOS (the steps are in `startup.spec.mjs` above): startup from the
+   click on the icon to the top bar, under 2 seconds; RAM after 5 idle seconds, Task Manager (Details, the Stepscope and WebView2
+   processes, private bytes) on Windows and Activity Monitor (Memory, Stepscope and its WebKit processes) on macOS, total under
+   250 MB. A number over 250 MB is a finding to report, not a failure of the release (decision Q26).
+8. N6: the Stop check of `stop-loop.spec.mjs` with a stopwatch: the process is gone within 1 second.
+9. N7: `npm run check-bundle` after `tauri build` (installer sizes).
+
+Write the numbers in the results table.
+
+## Native checks (what CI cannot reach)
+
+1. Windows, conda activation: with Miniconda installed and an environment that has numpy, choose its `python.exe` in
+   "Custom path..." and run `import numpy`. Expected: it works (the DLLs of `Library\bin` are found). Note if the environment
+   shows in the interpreter menu when Stepscope is started from the Start menu (it may not: known-issues, conda).
+2. Windows, `py -0p`: with Python from python.org installed, `py -0p` lists it; expected: the same Python is in the interpreter menu.
+3. Windows, the WindowsApps alias: on a machine without Python, `python` in a terminal opens the Microsoft Store. Expected: no
+   `...\WindowsApps\python.exe` entry in the menu, and the Stepscope interpreter runs.
+4. macOS, `/usr/bin/python3`: on a Mac without the Command Line Tools, `python3` in a terminal asks to install them. Expected:
+   Stepscope does not trigger that prompt when it starts, lists the interpreters, or runs with its own Python; if the prompt
+   appears while the menu opens, write it down.
+5. Linux, the AppImage mounted twice: start the same AppImage twice (two windows). Run a program in each. Expected: both runs finish;
+   close one window while the other is running; the other run is not affected.
+6. macOS, Gatekeeper on a quarantined download: download the DMG with a browser (not `curl`), install and open as in criterion 9.
+   Expected: the "Open Anyway" path of the README works and the bundled Python then starts.
+7. Copy in Problems, in each webview (WebView2, WKWebView, WebKitGTK): run `failing.py`, select the problem, press Copy and paste
+   into an editor. Expected: the pasted text is the whole traceback.
+8. WebView2, the interpreter select: focus the interpreter select (click, then Escape) and press ArrowDown 5 times. Expected:
+   the selection moves through the list, and neither "Custom path..." nor "Refresh" is triggered by the arrow (only if the
+   browser-check of IN1 could not reproduce it in Chromium and the point was dropped).
+
+## Libraries (a real library, not only numpy and pandas)
+
+Matplotlib is covered by its own checks. Do this with a library that has objects of its own classes, in a venv outside the app (as
+in `numpy-venv.spec.mjs`): `uv pip install scikit-learn` (or `torch`, which is large).
+1. Save `lib.py`:
+   ```python
+   from sklearn.linear_model import LinearRegression
+
+   model = LinearRegression().fit([[0], [1], [2]], [0, 1, 2])
+   print(model.coef_)
+   ```
+2. Choose the venv interpreter ("Custom path...") and run to the last step.
+3. Expected: the run finishes; `model` is a card with the type `LinearRegression` and its attributes, which expand (for example
+   `coef_`, as an array card); the app stays responsive. With torch, `t = torch.zeros(2, 3)` gives a card with the type `Tensor`.
+4. A library that cannot be shown must still give a card with its type and a text, never a blank panel or an error in the console.
+
+## Results
+
+Fill in one row per check and machine. Result: pass or fail; for a fail, write what you saw (a screenshot helps).
+
+| OS | App version | Check | Result (pass or fail) |
+|---|---|---|---|
+| Windows 11 | | Criterion 9: install, start, uninstall | |
+| Windows 11 | | Criteria 1 to 8 | |
+| Windows 11 | | Update (criterion 10), with a second window | |
+| Windows 11 | | Native checks 1 to 3, 7, 8 | |
+| Windows 11 | | Startup and RAM (N3, N4) | |
+| macOS Apple Silicon | | Criterion 9: install, start, uninstall | |
+| macOS Apple Silicon | | Criteria 1 to 8 | |
+| macOS Apple Silicon | | Native checks 4, 6, 7 and the macOS list | |
+| macOS Apple Silicon | | Startup and RAM (N3, N4) | |
+| macOS Intel | | Criterion 9 and the macOS list | |
+| Ubuntu 24.04 | | Criterion 9: install, start, uninstall (deb and AppImage) | |
+| Ubuntu 24.04 | | Criteria 1 to 8 | |
+| Ubuntu 24.04 | | Update without FUSE (`--appimage-extract-and-run`) | |
+| Ubuntu 24.04 | | Native checks 5, 7 | |
+| Reference PC | | Performance (N1, N2, N5, N6) | |
+| Any | | Libraries | |

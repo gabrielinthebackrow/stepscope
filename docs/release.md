@@ -23,16 +23,16 @@ Goal: an installed 0.0.1 finds 0.0.2 on the real GitHub endpoint, downloads it, 
    git clone <path or url of stepscope> ~/update-test && cd ~/update-test
    git remote set-url origin https://github.com/<owner>/<repo>.git
    ```
-4. **Version 0.0.1.** Set the version, the updater endpoint (`https://github.com/<owner>/<repo>/releases/latest/download/latest.json`) and the public key in the scratch clone:
+4. **Version 0.0.1.** The script needs Node 22 and npm, Rust stable and a cached cargo registry, because it runs `npm install --package-lock-only` and `cargo update -p stepscope --offline`. In the scratch clone run `npm ci`, then `cargo fetch` in `src-tauri/` (with an empty `CARGO_HOME` the script fails with "no matching package named flate2 found ... offline mode"). Then set the version, the updater endpoint (`https://github.com/<owner>/<repo>/releases/latest/download/latest.json`) and the public key in the scratch clone:
    ```sh
    node scripts/prepare-update-test.mjs . 0.0.1 <owner>/<repo> ~/updater-test.key.pub
    ```
-   The release workflow cuts the release notes from the `## 0.0.1` section of `CHANGELOG.md`: check that the section exists, or the tag fails at the notes step. Commit, tag and push:
+   The release workflow cuts the release notes from the `## 0.0.1` section of `CHANGELOG.md`. The script adds a short `## 0.0.1` section above the others when it is missing, so there is nothing to write by hand. Commit, tag and push:
    ```sh
    git commit -am "Update test 0.0.1" && git tag v0.0.1 && git push origin HEAD:main v0.0.1
    ```
 5. **Build and publish 0.0.1.** Wait for the `release` run of the tag to be green (`gh run watch -R <owner>/<repo>`). The installers are in a draft release: open it on GitHub, check that `latest.json` is among the files, and publish it. Install the build of your system and start it.
-6. **Version 0.0.2.** In the same clone run the script again with `0.0.2` (same repository and key file), commit, tag `v0.0.2` and push as above. When the run is green, publish the draft of `v0.0.2`.
+6. **Version 0.0.2.** In the same clone run the script again with `0.0.2` (same repository and key file; it adds the `## 0.0.2` section too), commit, tag `v0.0.2` and push as above. When the run is green, publish the draft of `v0.0.2`.
 7. **Check.** Start the installed 0.0.1 again and follow "Update check" in `docs/manual-checks.md`: the app proposes 0.0.2, an unsaved tab disables "Install and restart", and Install downloads, installs, restarts, and Settings shows 0.0.2.
 8. **Also check:**
    - Windows: the installer closes the running app while it runs, and Install with a second Stepscope window open is refused. If the installer stalls, report it.
