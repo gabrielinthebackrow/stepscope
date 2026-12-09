@@ -114,6 +114,34 @@ program once, then quit).
 5. Expected: under 250 MB in total. A higher number is a finding to report, not a failure of the release by itself (decision Q26).
    The spec asserts the PRD figures times a loose scale for a shared CI runner (3 for both, so 2 s x 3 and 250 MB x 3). With the spec: `STEPSCOPE_N3_SCALE=1 STEPSCOPE_N4_SCALE=1 npm run e2e -- --spec e2e/startup.spec.mjs` applies the PRD figures.
 
+### `project.spec.mjs`: two modules that import each other (criterion 4)
+The spec cannot open a folder (a native dialog): it writes the session of the app with the folder open and `a.py` pinned as its
+entry, and starts the app again. By hand, use "Open folder".
+1. In a new folder under your home folder save `a.py`:
+   ```python
+   import b
+
+
+   def ping(n):
+       return n if n == 0 else b.pong(n - 1)
+
+
+   if __name__ == "__main__":
+       print(b.pong(3))
+   ```
+   and `b.py`:
+   ```python
+   import a
+
+
+   def pong(n):
+       return n if n == 0 else a.ping(n - 1)
+   ```
+2. Open the folder, set `a.py` as the entry (the flag beside it in the file list) and press Run.
+3. Expected: the top bar ends at "Finished" and the console shows `0`.
+4. Step through the trace. Expected: the editor shows `a.py` while a step is in `ping` and the read-only `b.py (trace)` tab while
+   it is in `pong`, the frames are `a`, `ping`, `b`, `pong` as the calls nest, and the steps go from one file to the other and back.
+
 ## Top bar and updates
 
 ### `topbar.spec.mjs`: the top bar at 1000x640
