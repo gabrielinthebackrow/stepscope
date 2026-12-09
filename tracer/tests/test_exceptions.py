@@ -1030,6 +1030,65 @@ def test_a_class_iterator_with_its_own_try_is_still_recorded(trace_run):
     assert {e["type"] for e in r.trace().exceptions()} == {"StopIteration"}
 
 
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="3.9 and 3.10 scan the whole function for a handler")
+@pytest.mark.parametrize("clause", [
+    "except IndexError:\n                raise StopIteration",
+    "except IndexError:\n                raise StopIteration from None",
+    "except IndexError as e:\n                raise StopIteration",
+    "except IndexError as e:\n                raise StopIteration from None",
+])
+def test_an_iterator_that_turns_index_error_into_stop_iteration_leaves_only_the_index_error(trace_run, clause):
+    r = trace_run(f"""
+    class Items:
+        def __init__(self, items):
+            self.items = items
+            self.index = 0
+        def __iter__(self):
+            return self
+        def __next__(self):
+            try:
+                item = self.items[self.index]
+            {clause}
+            self.index += 1
+            return item
+    for x in Items([1, 2]):
+        pass
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    assert [e["type"] for e in r.trace().exceptions()] == ["IndexError"]
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="3.9 and 3.10 scan the whole function for a handler")
+def test_a_students_try_around_next_still_shows_its_rows_after_an_index_error_iterator(trace_run):
+    r = trace_run("""
+    class Items:
+        def __init__(self, items):
+            self.items = items
+            self.index = 0
+        def __iter__(self):
+            return self
+        def __next__(self):
+            try:
+                item = self.items[self.index]
+            except IndexError:
+                raise StopIteration
+            self.index += 1
+            return item
+    it = Items([1])
+    for x in it:
+        pass
+    try:
+        next(it)
+    except StopIteration:
+        pass
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    types = [e["type"] for e in r.trace().exceptions()]
+    # one IndexError per exhausted call; the StopIteration of the for leaves no row, the student's try does
+    assert types.count("IndexError") == 2
+    assert types.count("StopIteration") == 2
+
+
 def test_an_async_for_over_a_class_async_iterator_leaves_no_exception_rows(trace_run):
     r = trace_run("""
     import asyncio
