@@ -137,6 +137,32 @@ test("a rejected install shows the translated error and allows another try", asy
   expect(calls.filter((c) => c === "install_update")).toHaveLength(1);
 });
 
+test("after a stalled download is rejected Later and Install are enabled, and Esc closes the dialog", async () => {
+  const user = userEvent.setup();
+  let stall = (): void => undefined;
+  const calls = backend(
+    () => INFO,
+    () =>
+      new Promise((_, reject) => {
+        stall = () => reject(JSON.stringify({ code: "update_failed", params: { detail: "operation timed out" }, message: "the update failed: operation timed out" }));
+      }),
+  );
+  render(<TopBar />);
+  await user.click(await screen.findByRole("button", { name: "Update available" }));
+  await user.click(within(dialog()).getByRole("button", { name: "Install and restart" }));
+  // While the download is pending there is no way out: Later is disabled and Esc is ignored.
+  expect(within(dialog()).getByRole("button", { name: "Later" })).toBeDisabled();
+  await user.keyboard("{Escape}");
+  expect(dialog()).toBeInTheDocument();
+  act(stall);
+  expect(await within(dialog()).findByRole("alert")).toHaveTextContent("The update failed: operation timed out");
+  expect(within(dialog()).getByRole("button", { name: "Later" })).toBeEnabled();
+  expect(within(dialog()).getByRole("button", { name: "Install and restart" })).toBeEnabled();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(calls.filter((c) => c === "install_update")).toHaveLength(1);
+});
+
 test("a rejected status call shows no badge and no error", async () => {
   const calls = backend(() => Promise.reject("boom"));
   render(<TopBar />);

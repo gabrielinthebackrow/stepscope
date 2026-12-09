@@ -301,13 +301,14 @@ async fn install_update<R: Runtime>(
     let hook = update::before_exit_hook(ManagedRunner(app.clone()), move || {
         cleaning.cleanup_before_exit()
     });
-    let updater = app
-        .updater_builder()
+    let updater = update::with_deadlines(app.updater_builder(), update::DEADLINES)
         .on_before_exit(hook)
         .build()
         .map_err(|e| update::update_failed(&e.to_string()))?;
     let bundle = tauri::utils::platform::bundle_type();
-    if let Some(new_offer) = update::install_update(&runner, &updater, bundle, &status).await? {
+    if let Some(new_offer) =
+        update::install_update(&runner, &updater, bundle, &status, update::DEADLINES).await?
+    {
         return Ok(Some(new_offer));
     }
     update::finish_install(&runner, || app.request_restart()).await;

@@ -1,12 +1,13 @@
 //! The update check (F43): asks the manifest of the latest release whether a newer version exists.
 use std::ops::Deref;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use serde::Serialize;
 use tauri::utils::config::BundleType;
 use tauri::utils::platform::bundle_type;
 use tauri::{AppHandle, Runtime};
-use tauri_plugin_updater::{Update, Updater, UpdaterExt};
+use tauri_plugin_updater::{Update, Updater, UpdaterBuilder, UpdaterExt};
 
 use crate::runner::{Busy, Runner};
 use crate::trace::Res;
@@ -51,6 +52,35 @@ pub async fn check_at_start<R: Runtime>(app: &AppHandle<R>, status: &Status) {
         Ok(info) => status.set(info),
         Err(e) => eprintln!("update check failed: {e}"),
     }
+}
+
+/// How long the update requests may wait. No total limit on the download: a slow download that
+/// keeps receiving bytes must finish.
+#[derive(Debug, Clone, Copy)]
+pub struct Deadlines {
+    /// Opening the connection.
+    pub connect: Duration,
+    /// No byte received (while waiting for the answer or for the next part of the package).
+    pub idle: Duration,
+    /// The whole manifest request of `install_update`.
+    pub manifest: Duration,
+}
+
+/// What the app uses.
+pub const DEADLINES: Deadlines = Deadlines {
+    connect: Duration::from_secs(15),
+    idle: Duration::from_secs(30),
+    manifest: Duration::from_secs(30),
+};
+
+/// Gives the requests of the updater the connect and idle deadlines of `deadlines`. Not the
+/// builder's `timeout`: the updater applies it to the whole download too.
+pub fn with_deadlines(builder: UpdaterBuilder, deadlines: Deadlines) -> UpdaterBuilder {
+    builder.configure_client(move |client| {
+        client
+            .connect_timeout(deadlines.connect)
+            .read_timeout(deadlines.idle)
+    })
 }
 
 /// False for a deb or rpm install, which the app does not replace itself.
@@ -99,11 +129,14 @@ pub fn update_failed(detail: &str) -> String {
 /// Only the version the user confirmed (`status`, the check at start) is downloaded: when the
 /// manifest has moved on to another one, nothing is downloaded, `status` takes the new offer and
 /// the call returns it (`Some`) for a new confirmation. `None` is an installed update.
+/// The manifest request ends after `deadlines.manifest`; the download is held to the connect and
+/// idle deadlines `updater` was built with (`with_deadlines`). A stall rejects with `update_failed`.
 pub async fn install_update(
     runner: &Runner,
     updater: &Updater,
     bundle: Option<BundleType>,
     status: &Status,
+    deadlines: Deadlines,
 ) -> Res<Option<UpdateInfo>> {
     if !installable(bundle) {
         return Err(coded(
@@ -127,9 +160,9 @@ pub async fn install_update(
     let confirmed = status
         .get()
         .ok_or_else(|| update_failed("there is no update to install"))?;
-    let update = updater
-        .check()
+    let update = tokio::time::timeout(deadlines.manifest, updater.check())
         .await
+        .map_err(|_| update_failed("the update server did not answer in time"))?
         .map_err(|e| update_failed(&e.to_string()))?
         .ok_or_else(|| update_failed("there is no update to install"))?;
     if update.version != confirmed.version {

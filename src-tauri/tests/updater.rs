@@ -13,12 +13,13 @@ use stepscope_lib::tree::process_alive;
 #[cfg(target_os = "linux")]
 use stepscope_lib::update::finish_install;
 use stepscope_lib::update::{
-    before_exit_hook, find_update, install_update, should_check_at_start, Status, UpdateInfo,
+    before_exit_hook, find_update, install_update, should_check_at_start, with_deadlines,
+    Deadlines, Status, UpdateInfo,
 };
 use tauri::test::{mock_builder, mock_context, noop_assets};
 use tauri::utils::config::BundleType;
 use tauri::Url;
-use tauri_plugin_updater::{Updater, UpdaterExt};
+use tauri_plugin_updater::{Updater, UpdaterBuilder, UpdaterExt};
 
 mod common;
 use common::Harness;
@@ -85,8 +86,13 @@ fn manifest(version: &str) -> String {
     .to_string()
 }
 
-/// An updater reading `endpoint` and installing over `executable`, in a mock app with the plugin.
-fn updater(endpoint: Url, executable: &Path) -> Updater {
+/// An updater reading `endpoint` and installing over `executable`, in a mock app with the plugin;
+/// `tune` sets what a test needs on the builder.
+fn build_updater(
+    endpoint: Url,
+    executable: &Path,
+    tune: impl FnOnce(UpdaterBuilder) -> UpdaterBuilder,
+) -> Updater {
     let mut context = mock_context(noop_assets());
     context.config_mut().plugins.0.insert(
         "updater".into(),
@@ -96,16 +102,27 @@ fn updater(endpoint: Url, executable: &Path) -> Updater {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .build(context)
         .unwrap();
-    app.handle()
+    let builder = app
+        .handle()
         .updater_builder()
         .target("linux-x86_64")
         .endpoints(vec![endpoint])
         .unwrap()
         .pubkey(PUBKEY.trim())
-        .timeout(LIMIT)
-        .executable_path(executable)
-        .build()
-        .unwrap()
+        .executable_path(executable);
+    tune(builder).build().unwrap()
+}
+
+/// As the app builds it, but with a total limit so a request nobody answers fails the test.
+fn updater(endpoint: Url, executable: &Path) -> Updater {
+    build_updater(endpoint, executable, |builder| builder.timeout(LIMIT))
+}
+
+/// As the app builds it: no total limit, only the deadlines `deadlines` (short, injected).
+fn updater_with(endpoint: Url, executable: &Path, deadlines: Deadlines) -> Updater {
+    build_updater(endpoint, executable, |builder| {
+        with_deadlines(builder, deadlines)
+    })
 }
 
 async fn check(endpoint: Url) -> Result<Option<UpdateInfo>, String> {
@@ -204,6 +221,13 @@ fn serve_package(served: Vec<u8>) -> (Url, JoinHandle<()>) {
     )
 }
 
+/// Deadlines that never fire in a test that is not about them (`LIMIT` bounds those tests).
+const SLOW: Deadlines = Deadlines {
+    connect: LIMIT,
+    idle: LIMIT,
+    manifest: LIMIT,
+};
+
 /// The status after a check at start that found version 1.0.1 (what the test servers offer).
 fn offered() -> Status {
     let status = Status::default();
@@ -270,9 +294,15 @@ async fn installs_a_signed_appimage_over_the_executable_path() {
     let executable = h.dir.path().join("Stepscope.AppImage");
     std::fs::write(&executable, "old").unwrap();
     let (url, server) = serve_package(PACKAGE.to_vec());
-    install_update(&h.runner, &updater(url, &executable), None, &offered())
-        .await
-        .unwrap();
+    install_update(
+        &h.runner,
+        &updater(url, &executable),
+        None,
+        &offered(),
+        SLOW,
+    )
+    .await
+    .unwrap();
     server.join().unwrap();
     assert_eq!(std::fs::read(&executable).unwrap(), PACKAGE);
 }
@@ -286,9 +316,15 @@ async fn refuses_a_tampered_package() {
     let mut tampered = PACKAGE.to_vec();
     *tampered.last_mut().unwrap() ^= 1;
     let (url, server) = serve_package(tampered);
-    let error = install_update(&h.runner, &updater(url, &executable), None, &offered())
-        .await
-        .unwrap_err();
+    let error = install_update(
+        &h.runner,
+        &updater(url, &executable),
+        None,
+        &offered(),
+        SLOW,
+    )
+    .await
+    .unwrap_err();
     server.join().unwrap();
     let (code, params) = coded(&error);
     assert_eq!(code, "update_failed");
@@ -319,6 +355,7 @@ async fn install_is_refused_while_a_run_is_active_and_asks_no_server() {
         &updater(url, Path::new("unused")),
         None,
         &offered(),
+        SLOW,
     )
     .await
     .unwrap_err();
@@ -334,7 +371,7 @@ async fn install_is_refused_while_a_package_install_runs_and_asks_no_server() {
     let updater = updater(url, Path::new("unused"));
     let install = h.runner.pip_install("slow-one", |_| {});
     let refused = async {
-        let error = install_update(&h.runner, &updater, None, &offered())
+        let error = install_update(&h.runner, &updater, None, &offered(), SLOW)
             .await
             .unwrap_err();
         h.runner.pip_cancel();
@@ -377,11 +414,14 @@ async fn a_feed_that_moved_after_the_check_downloads_nothing_and_returns_the_new
     status.set(find_update(&updater).await.unwrap());
     assert_eq!(status.get().unwrap().version, "1.0.1");
     // A download of the 1.0.2 package would wait for ever: the server never answers it.
-    let new_offer = tokio::time::timeout(LIMIT, install_update(&h.runner, &updater, None, &status))
-        .await
-        .expect("install_update waited for a package of the version nobody confirmed")
-        .unwrap()
-        .expect("the new offer");
+    let new_offer = tokio::time::timeout(
+        LIMIT,
+        install_update(&h.runner, &updater, None, &status, SLOW),
+    )
+    .await
+    .expect("install_update waited for a package of the version nobody confirmed")
+    .unwrap()
+    .expect("the new offer");
     assert_eq!(new_offer.version, "1.0.2");
     assert_eq!(new_offer.notes.as_deref(), Some("Notes of 1.0.2"));
     let (requests, listener) = server.join().unwrap();
@@ -390,6 +430,92 @@ async fn a_feed_that_moved_after_the_check_downloads_nothing_and_returns_the_new
     // The next confirmation is for 1.0.2, and nothing was installed or left running.
     assert_eq!(status.get(), Some(new_offer));
     assert_eq!(std::fs::read(&executable).unwrap(), b"old");
+    assert!(h.runner.busy().is_none());
+}
+
+/// Serves `/latest.json` (version 1.0.1), then answers the request of the package with its headers
+/// and one byte of the 1000 it announces, and holds the connection until the client closes it.
+fn serve_stalled_package() -> (Url, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let thread = std::thread::spawn(move || {
+        let mut stream = accept(&listener);
+        let mut request = [0u8; 4096];
+        let _ = stream.read(&mut request).unwrap();
+        let platform = json!({
+            "url": format!("http://{address}/Stepscope.AppImage"),
+            "signature": SIGNATURE.trim(),
+        });
+        let body = json!({
+            "version": "1.0.1",
+            "platforms": {"linux-x86_64": platform, "linux-x86_64-appimage": platform},
+        })
+        .to_string();
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(head.as_bytes()).unwrap();
+        let mut stream = accept(&listener);
+        let _ = stream.read(&mut request).unwrap();
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nx")
+            .unwrap();
+        // Held: the read ends when the client gives up and closes the connection.
+        let _ = stream.read(&mut request);
+    });
+    (
+        format!("http://{address}/latest.json").parse().unwrap(),
+        thread,
+    )
+}
+
+#[tokio::test]
+async fn a_download_that_stalls_fails_within_the_idle_deadline_and_keeps_the_executable() {
+    let h = Harness::new();
+    let executable = h.dir.path().join("Stepscope.AppImage");
+    std::fs::write(&executable, "old").unwrap();
+    let (url, server) = serve_stalled_package();
+    let deadlines = Deadlines {
+        connect: LIMIT,
+        idle: Duration::from_millis(300),
+        manifest: LIMIT,
+    };
+    let updater = updater_with(url, &executable, deadlines);
+    let error = tokio::time::timeout(
+        LIMIT,
+        install_update(&h.runner, &updater, None, &offered(), deadlines),
+    )
+    .await
+    .expect("install_update hung on a download that stalled")
+    .unwrap_err();
+    assert_eq!(coded(&error).0, "update_failed", "{error}");
+    server.join().unwrap();
+    assert_eq!(std::fs::read(&executable).unwrap(), b"old");
+    // The window is free again: another update or a run may begin.
+    assert!(h.runner.busy().is_none());
+}
+
+#[tokio::test]
+async fn a_manifest_that_is_never_answered_fails_within_its_own_bound() {
+    let h = Harness::new();
+    let (url, listener) = silent_server();
+    // Short manifest bound; the idle deadline is long, so only the bound can end the wait.
+    let deadlines = Deadlines {
+        connect: LIMIT,
+        idle: Duration::from_secs(60),
+        manifest: Duration::from_millis(300),
+    };
+    let updater = updater_with(url, Path::new("unused"), deadlines);
+    let error = tokio::time::timeout(
+        LIMIT,
+        install_update(&h.runner, &updater, None, &offered(), deadlines),
+    )
+    .await
+    .expect("install_update hung on a manifest nobody answers")
+    .unwrap_err();
+    assert_eq!(coded(&error).0, "update_failed", "{error}");
+    assert!(listener.accept().is_ok(), "the server was not asked");
     assert!(h.runner.busy().is_none());
 }
 
@@ -403,6 +529,7 @@ async fn install_is_refused_on_a_deb_or_rpm_install_and_asks_no_server() {
             &updater(url, Path::new("unused")),
             Some(bundle.clone()),
             &offered(),
+            SLOW,
         )
         .await
         .unwrap_err();
@@ -417,10 +544,10 @@ async fn a_second_install_is_refused_while_one_is_running() {
     let (url, listener) = silent_server();
     let updater = updater(url, Path::new("unused"));
     let status = offered();
-    let first = install_update(&h.runner, &updater, None, &status);
+    let first = install_update(&h.runner, &updater, None, &status, SLOW);
     let second = async {
         let stream = in_flight(&listener).await;
-        let error = install_update(&h.runner, &updater, None, &offered())
+        let error = install_update(&h.runner, &updater, None, &offered(), SLOW)
             .await
             .unwrap_err();
         release(stream);
@@ -444,7 +571,7 @@ async fn packages_and_runs_are_refused_while_an_update_runs() {
     let (url, listener) = silent_server();
     let updater = updater(url, Path::new("unused"));
     let status = offered();
-    let update = install_update(&h.runner, &updater, None, &status);
+    let update = install_update(&h.runner, &updater, None, &status, SLOW);
     let others = async {
         let stream = in_flight(&listener).await;
         let pip = h.runner.pip_install("some-package", |_| {}).await;
@@ -498,9 +625,15 @@ async fn install_ends_the_run_before_restart() {
     let executable = h.dir.path().join("Stepscope.AppImage");
     std::fs::write(&executable, "old").unwrap();
     let (url, server) = serve_package(PACKAGE.to_vec());
-    install_update(&h.runner, &updater(url, &executable), None, &offered())
-        .await
-        .unwrap();
+    install_update(
+        &h.runner,
+        &updater(url, &executable),
+        None,
+        &offered(),
+        SLOW,
+    )
+    .await
+    .unwrap();
     server.join().unwrap();
     // A run that started after the install (`finish_install` ends any run).
     let pid = live_run(&h).await;
