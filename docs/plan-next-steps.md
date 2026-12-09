@@ -4769,6 +4769,21 @@ On the fix8 head cb9687b (all five lanes merged, each after a green full gate):
 - native 48367359757: green (macos-15, windows-2025).
 - CI 48367359783: every job green except `python (macos-15, 3.10)`, `(macos-15, 3.12)` and `(macos-15, 3.13)`, cancelled by GitHub in attempt 1 and again in attempt 2 (no runner assigned, no step run, no test failure). Under the user's decision of 9/12 (~19:00: the Mac checks are done by hand later), those three legs were not run on the fix8 head; the last green evidence for them is CI 48324747841, native 48324747401 and release 48324928058 on 0bdeabf. main was fast-forwarded to fix8.
 
-## Step 8 lane 1 merge (found 9/12, open)
+## Step 8 lane 1 merge (found 9/12, fixed by the re-land)
 
 The merge `ad8444d` ("Merge step8-lane1 into step8: SV10, EX5, EX6, BC1, IN1, SV15") took `step8-lane1` at 3de02dc, which holds only SV10. The lane's later point commits never moved the branch ref, so the lane-end commit a176a52 squashed EX5, EX6, BC1, IN1 and SV15 (11 files, +489 -82: `src/viz/export.ts`, `src/viz/Viz.tsx`, `src/components/InterpreterSelect.tsx`, `src/components/TopBar.tsx`, `scripts/browser-check.mjs`, their tests, two e2e specs, `docs/manual-checks.md`) and is on no merged branch. Those five points are not on main although step 8 reported them closed. Fix 8 lane D (EX8) recovered only the EX5 part of `export.ts` from 9072a5b. Every other point of step 8 and fix 8 has its commit on main (checked by subject). To do: re-land a176a52 onto main (resolving the overlap with EX7 and EX8 in `export.ts`, `export.test.tsx` and `browser-check.mjs`), full gate, CI.
+
+## Step 8 lane 1 re-land: status and candidates
+
+EX5, EX6, BC1, IN1 and SV15 are re-landed from a176a52 onto main: `export.ts` is main's own (EX5 already there, with EX7, EX8 and EX8.1), the EX6 tests were added to `export.test.tsx`, and browser-check keeps main's sections 19b2, 20 and 22 with SV15 as 21 and IN1 as 23. Gate green (browser-check: all 175 checks passed).
+
+Minor findings:
+- SV15/IN1, `InterpreterSelect.tsx` (the two `btn-icon` buttons) and `TopBar.tsx:181` (Settings): no `shrink-0`, so at 1000 x 640 in Italian, paused, with the long path and the badge the flex row squeezes them to 16 px (Settings 18 px, 25 px on main) instead of the 28 px of `size-7`. Icons show and the section 21 checks pass; cosmetic. Fix: `shrink-0` on the three buttons, so the select (`min-w-16 shrink`) and the status pill shrink instead.
+- IN1/SV15: the two buttons cost the tab strip 60 px (243 px on main, 183 px now at 1000 px in English). It follows from Q32 and the 120 px minimum, so nothing to fix; in the worst case (long path and badge) the strip sits exactly at its 120 px floor (76 px on main) and the check has no margin.
+- IN1: browser-check section 23 runs with a single option in the select, so ArrowDown x5 has nothing to move through and "the interpreter did not change" is a weak half. It still fails on main (3 options, the dialog opens). The unit tests cover the two actions as buttons that call the same handlers.
+- SV15: the select keeps the accessible name "Python interpreter" and only its `title` carries the full path; the point asks for both, and browser-check asserts the title only.
+- BC1: the literal mutation of the point (`FIRST_VIEW_MIN_ZOOM = 1.0`) does not turn the zoom checks red. Breaking Fit's default minimum does: the new inside-viewport checks fail where the old script shows no failure in sections 5 to 7.
+- EX6: its tests are in `export.test.tsx`, not in `Viz.test.tsx` as the point names; they assert the specified behavior and fail on main.
+- EX5: `export.ts` and its tests are identical to main, so there is no red-on-main run for it; EX7, EX8 and EX8.1 are unchanged.
+
+Candidates: none.

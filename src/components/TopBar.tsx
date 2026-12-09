@@ -98,7 +98,7 @@ export function TopBar() {
         {t("appName")}
       </div>
 
-      <div className="flex min-w-[120px] flex-1 items-center gap-0.5 overflow-x-auto" role="tablist">
+      <div className="flex min-w-[120px] flex-1 items-center gap-0.5 self-stretch overflow-x-auto" role="tablist">
         {tabs.map((tb) => (
           <div
             key={tb.id}
@@ -159,7 +159,7 @@ export function TopBar() {
         <span
           title={statusText}
           className={cn(
-            "min-w-0 shrink truncate rounded-full border px-2 py-0.5 text-[11px] font-medium",
+            "min-w-0 shrink overflow-clip text-ellipsis whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium",
             done?.status === "exception" || done?.status === "syntax_error"
               ? "border-danger/40 bg-danger-soft text-danger"
               : "border-border text-muted",
