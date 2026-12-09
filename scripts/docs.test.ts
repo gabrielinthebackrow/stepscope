@@ -40,6 +40,13 @@ describe("docs/release.md", () => {
   test.each(["prepare-update-test.mjs", "check-version.mjs", "check-latest-json.mjs", "latest.json"])("mentions %s", (name) => {
     expect(read("docs", "release.md")).toContain(name);
   });
+
+  // prepare-update-test.mjs runs `cargo update --offline`, which needs the registry cached by `cargo fetch`.
+  test("the A6 section lists what prepare-update-test.mjs needs", () => {
+    const a6 = read("docs", "release.md").split(/^## /m).find((part) => part.startsWith("A6")) ?? "";
+    expect(a6).toContain("cargo fetch");
+    expect(a6).toContain("npm ci");
+  });
 });
 
 // TDD 4.2 lists the default exclusions of the tracer (`DEFAULT_EXCLUDES`).
