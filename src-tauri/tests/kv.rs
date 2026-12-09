@@ -4,7 +4,7 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 
 use serde_json::{json, Value};
-use stepscope_lib::kv::{read, update, Record};
+use stepscope_lib::kv::{read, update, update_merging, Record};
 
 fn record(value: Value) -> Record {
     value.as_object().unwrap().clone()
@@ -42,6 +42,82 @@ fn a_save_of_one_field_keeps_what_another_window_saved_since_the_load() {
             json!({"theme": "dark", "args": {"/p/a.py": "1 2"}, "interpreter": "/usr/bin/python3"})
         )
     );
+}
+
+#[test]
+fn an_args_patch_for_one_file_keeps_the_other_files_saved_since_the_load() {
+    let dir = tempfile::tempdir().unwrap();
+    // B loads before A saves
+    assert!(read(dir.path(), "settings").unwrap().is_empty());
+    // A saves the arguments of two files
+    update(
+        dir.path(),
+        "settings",
+        record(json!({"theme": "dark", "args": {"/p/a.py": "1", "/p/b.py": "2"}})),
+        &[],
+    )
+    .unwrap();
+    // B changes the line of one file, and another one is emptied
+    update_merging(
+        dir.path(),
+        "settings",
+        record(json!({"editorFontSize": 16})),
+        &[],
+        &record(json!({"args": {"/p/c.py": "3", "/p/b.py": null}})),
+    )
+    .unwrap();
+    assert_eq!(
+        read(dir.path(), "settings").unwrap(),
+        record(
+            json!({"theme": "dark", "editorFontSize": 16, "args": {"/p/a.py": "1", "/p/c.py": "3"}})
+        )
+    );
+}
+
+#[test]
+fn a_merge_into_a_field_that_is_missing_or_not_an_object_starts_it_anew() {
+    let dir = tempfile::tempdir().unwrap();
+    update_merging(
+        dir.path(),
+        "settings",
+        Record::new(),
+        &[],
+        &record(json!({"args": {"/p/a.py": "1"}})),
+    )
+    .unwrap();
+    assert_eq!(on_disk(dir.path()), json!({"args": {"/p/a.py": "1"}}));
+    update(dir.path(), "settings", record(json!({"args": "junk"})), &[]).unwrap();
+    update_merging(
+        dir.path(),
+        "settings",
+        Record::new(),
+        &[],
+        &record(json!({"args": {"/p/b.py": "2"}})),
+    )
+    .unwrap();
+    assert_eq!(on_disk(dir.path()), json!({"args": {"/p/b.py": "2"}}));
+}
+
+#[test]
+fn a_merge_that_is_not_an_object_of_entries_is_refused_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    update(
+        dir.path(),
+        "settings",
+        record(json!({"theme": "dark"})),
+        &[],
+    )
+    .unwrap();
+    let error = update_merging(
+        dir.path(),
+        "settings",
+        record(json!({"theme": "light"})),
+        &[],
+        &record(json!({"args": "x"})),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    assert_eq!(on_disk(dir.path()), json!({"theme": "dark"}));
 }
 
 #[test]

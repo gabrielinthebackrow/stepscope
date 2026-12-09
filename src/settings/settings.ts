@@ -37,8 +37,6 @@ export const DEFAULTS: Settings = {
   editorFontSize: 13,
 };
 
-export const KEYS = Object.keys(DEFAULTS) as (keyof Settings)[];
-
 export const LIMIT_MAX = Number.MAX_SAFE_INTEGER;
 export const PREVIEW_MAX = 10_000;
 
@@ -107,14 +105,15 @@ export function splitArgs(line: string): string[] {
  */
 export interface Storage {
   read(): Promise<Record<string, unknown>>;
-  update(set: Record<string, unknown>, remove?: string[]): Promise<void>;
+  /** `merge` names fields that hold an object: its entries are set one by one into the stored object, and a `null` entry removes its key. */
+  update(set: Record<string, unknown>, remove?: string[], merge?: Record<string, Record<string, unknown>>): Promise<void>;
 }
 
 export function storage(name: string): Storage {
   if (inTauri) {
     return {
       read: () => invoke<Commands["kv_read"]["result"]>("kv_read", { name }),
-      update: async (set, remove = []) => void (await invoke<Commands["kv_update"]["result"]>("kv_update", { name, set, remove })),
+      update: async (set, remove = [], merge) => void (await invoke<Commands["kv_update"]["result"]>("kv_update", { name, set, remove, ...(merge && { merge }) })),
     };
   }
   const id = `stepscope.${name}`;
@@ -128,8 +127,15 @@ export function storage(name: string): Storage {
   };
   return {
     read: async () => read(),
-    update: async (set, remove = []) =>
-      localStorage.setItem(id, JSON.stringify({ ...Object.fromEntries(Object.entries(read()).filter(([k]) => !remove.includes(k))), ...set })),
+    update: async (set, remove = [], merge = {}) => {
+      const next: Record<string, unknown> = { ...Object.fromEntries(Object.entries(read()).filter(([k]) => !remove.includes(k))), ...set };
+      for (const [field, entries] of Object.entries(merge)) {
+        const stored = next[field];
+        const kept = typeof stored === "object" && stored !== null && !Array.isArray(stored) ? Object.entries(stored).filter(([k]) => !(k in entries)) : [];
+        next[field] = Object.fromEntries([...kept, ...Object.entries(entries).filter(([, v]) => v !== null)]);
+      }
+      localStorage.setItem(id, JSON.stringify(next));
+    },
   };
 }
 
@@ -142,7 +148,13 @@ export async function loadSettings(): Promise<Settings> {
   return settings;
 }
 
-/** Stores the fields of `patch` (the caller checks them: `sanitize` runs again at the next load). */
-export async function saveSettings(patch: Partial<Settings>): Promise<void> {
-  await settingsFile.update(Object.fromEntries(KEYS.filter((k) => patch[k] !== undefined).map((k) => [k, patch[k]])));
+/**
+ * Stores the fields of `patch` (the caller checks them: `sanitize` runs again at the next load).
+ * `args` holds the lines of the files to change, by path, not the whole map: an empty line removes its entry,
+ * and the lines of the other files stay as they are in the file.
+ */
+export async function saveSettings(patch: Partial<Omit<Settings, "args">>, args: Record<string, string> = {}): Promise<void> {
+  const set = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+  const entries = Object.entries(args);
+  await settingsFile.update(set, [], entries.length > 0 ? { args: Object.fromEntries(entries.map(([path, line]) => [path, line === "" ? null : line])) } : undefined);
 }

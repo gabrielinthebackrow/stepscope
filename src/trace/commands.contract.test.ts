@@ -36,7 +36,7 @@ const ARGS: { [C in keyof Commands]: Record<keyof Commands[C]["args"], true> } =
   list_project_files: { root: true },
   write_text_file_atomic: { path: true, text: true },
   kv_read: { name: true },
-  kv_update: { name: true, set: true, remove: true },
+  kv_update: { name: true, set: true, remove: true, merge: true },
   get_update_status: {},
   install_update: {},
 };

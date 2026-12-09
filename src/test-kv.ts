@@ -6,6 +6,7 @@ export interface Update {
   name: string;
   set: Fields;
   remove: string[];
+  merge?: Record<string, Fields>;
 }
 
 /** The files by name ("settings", "session"); a test seeds one with `files.set`. */
@@ -28,14 +29,20 @@ export function resetKv(): void {
 
 /** `invoke` of `@tauri-apps/api/core` for the two commands. */
 export const coreMock = {
-  invoke: vi.fn(async (cmd: string, args: { name: string; set?: Fields; remove?: string[] }): Promise<unknown> => {
+  invoke: vi.fn(async (cmd: string, args: { name: string; set?: Fields; remove?: string[]; merge?: Record<string, Fields> }): Promise<unknown> => {
     if (cmd === "kv_read") return structuredClone(files.get(args.name) ?? {});
     if (cmd !== "kv_update") throw new Error(`unexpected command ${cmd}`);
-    const { name, set = {}, remove = [] } = args;
-    updates.push({ name, set, remove });
+    const { name, set = {}, remove = [], merge } = args;
+    updates.push({ name, set, remove, ...(merge && { merge }) });
     const run = hook;
     hook = null;
     await run?.();
-    files.set(name, { ...Object.fromEntries(Object.entries(files.get(name) ?? {}).filter(([k]) => !remove.includes(k))), ...structuredClone(set) });
+    const next: Fields = { ...Object.fromEntries(Object.entries(files.get(name) ?? {}).filter(([k]) => !remove.includes(k))), ...structuredClone(set) };
+    // Per key inside the named fields; a null value removes the key (as `kv::update`).
+    for (const [field, entries] of Object.entries(merge ?? {})) {
+      const kept = Object.entries((next[field] as Fields | undefined) ?? {}).filter(([k]) => !(k in entries));
+      next[field] = { ...Object.fromEntries(kept), ...Object.fromEntries(Object.entries(entries).filter(([, v]) => v !== null)) };
+    }
+    files.set(name, next);
   }),
 };

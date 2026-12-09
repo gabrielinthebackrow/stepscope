@@ -71,6 +71,13 @@ describe("persistence in Tauri", () => {
     expect(files.get("settings")).toEqual({ theme: "dark", args: { "/p/a.py": "1 2" }, interpreter: "/usr/bin/python3" });
   });
 
+  it("saveSettings sends the lines of the named files as a merge, an empty line as null (SD3)", async () => {
+    files.set("settings", { args: { "/p/a.py": "1", "/p/b.py": "2" } }); // saved by another window
+    await saveSettings({}, { "/p/c.py": "3", "/p/b.py": "" });
+    expect(updates).toEqual([{ name: "settings", set: {}, remove: [], merge: { args: { "/p/c.py": "3", "/p/b.py": null } } }]);
+    expect(files.get("settings")).toEqual({ args: { "/p/a.py": "1", "/p/c.py": "3" } });
+  });
+
   it("loadSettings puts the stored values in the app store", async () => {
     files.set("settings", { limit: 500, preview: -1 });
     await loadSettings();

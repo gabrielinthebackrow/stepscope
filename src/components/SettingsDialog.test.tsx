@@ -195,7 +195,7 @@ describe("the values of the dialog", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  test("Cancel during a pending save closes the dialog and the result is not applied", async () => {
+  test("Cancel during a pending save closes the dialog and the saved patch is still applied (SD3)", async () => {
     let finish = (): void => undefined;
     beforeNextUpdate(() => new Promise<void>((done) => (finish = done)));
     const { user, dialog } = await open();
@@ -205,7 +205,8 @@ describe("the values of the dialog", () => {
     expect(useApp.getState().settingsOpen).toBe(false);
     await act(async () => finish());
     expect(useApp.getState().settingsOpen).toBe(false);
-    expect(useApp.getState().primitives).toBe("inline");
+    expect(useApp.getState().primitives).toBe("heap");
+    expect(files.get("settings")).toMatchObject({ primitives: "heap" });
   });
 
   test("a live run is not touched", async () => {
@@ -267,6 +268,45 @@ describe("the arguments of the file that Run would run (F10)", () => {
     await user.type(field, "z");
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(useApp.getState().args).toEqual({ "/p/main.py": "z", "/p/other.py": "y" });
+  });
+
+  test("Save sends only the fields changed in the dialog and the one arguments entry (SD3)", async () => {
+    useApp.setState({ tabs: [tab("t1", "/p/main.py")], activeId: "t1", args: { "/p/main.py": "x", "/p/other.py": "y" } });
+    const { user, dialog } = await open();
+    const size = within(dialog).getByRole("spinbutton", { name: "Editor font size" });
+    await user.clear(size);
+    await user.type(size, "16");
+    const field = within(dialog).getByRole("textbox", { name: "Arguments for main.py" });
+    await user.clear(field);
+    await user.type(field, "z");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(updates).toEqual([{ name: "settings", set: { editorFontSize: 16 }, remove: [], merge: { args: { "/p/main.py": "z" } } }]);
+    expect(useApp.getState().args).toEqual({ "/p/main.py": "z", "/p/other.py": "y" });
+    expect(useApp.getState().editorFontSize).toBe(16);
+  });
+
+  test("a Save with nothing changed sends an empty update, and an emptied line removes its entry (SD3)", async () => {
+    useApp.setState({ tabs: [tab("t1", "/p/main.py")], activeId: "t1", args: { "/p/main.py": "x" } });
+    const { user, dialog } = await open();
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(updates).toEqual([{ name: "settings", set: {}, remove: [] }]);
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    const again = screen.getByRole("dialog", { name: "Settings" });
+    await user.clear(within(again).getByRole("textbox", { name: "Arguments for main.py" }));
+    await user.click(within(again).getByRole("button", { name: "Save" }));
+    expect(updates[1]).toEqual({ name: "settings", set: {}, remove: [], merge: { args: { "/p/main.py": null } } });
+  });
+
+  test("a window that loaded earlier does not revert what another window saved (SD3)", async () => {
+    useApp.setState({ tabs: [tab("t1", "/p/main.py")], activeId: "t1" });
+    const { user, dialog } = await open(); // this window loaded the defaults
+    files.set("settings", { theme: "dark", args: { "/p/other.py": "y" } }); // another window saves
+    const size = within(dialog).getByRole("spinbutton", { name: "Editor font size" });
+    await user.clear(size);
+    await user.type(size, "16");
+    await user.type(within(dialog).getByRole("textbox", { name: "Arguments for main.py" }), "1 2");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(files.get("settings")).toEqual({ theme: "dark", args: { "/p/other.py": "y", "/p/main.py": "1 2" }, editorFontSize: 16 });
   });
 
   test("an empty line removes the entry", async () => {
