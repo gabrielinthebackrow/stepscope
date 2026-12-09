@@ -13,7 +13,7 @@ use stepscope_lib::tree::process_alive;
 #[cfg(target_os = "linux")]
 use stepscope_lib::update::finish_install;
 use stepscope_lib::update::{
-    before_exit_hook, find_update, install_update, should_check_at_start, with_deadlines,
+    before_exit_hook, check, find_update, install_update, should_check_at_start, with_deadlines,
     Deadlines, Status, UpdateInfo,
 };
 use tauri::test::{mock_builder, mock_context, noop_assets};
@@ -125,14 +125,14 @@ fn updater_with(endpoint: Url, executable: &Path, deadlines: Deadlines) -> Updat
     })
 }
 
-async fn check(endpoint: Url) -> Result<Option<UpdateInfo>, String> {
+async fn find(endpoint: Url) -> Result<Option<UpdateInfo>, String> {
     find_update(&updater(endpoint, Path::new("unused"))).await
 }
 
 #[tokio::test]
 async fn finds_a_newer_version_in_the_manifest() {
     let (url, server) = serve("200 OK", manifest("1.0.1"));
-    let info = check(url).await.unwrap().expect("an update");
+    let info = find(url).await.unwrap().expect("an update");
     let request = server.join().unwrap();
     assert!(request.starts_with("GET /latest.json"), "{request}");
     assert_eq!(info.version, "1.0.1");
@@ -143,14 +143,14 @@ async fn finds_a_newer_version_in_the_manifest() {
 #[tokio::test]
 async fn a_204_reply_means_no_update() {
     let (url, server) = serve("204 No Content", String::new());
-    assert!(check(url).await.unwrap().is_none());
+    assert!(find(url).await.unwrap().is_none());
     server.join().unwrap();
 }
 
 #[tokio::test]
 async fn the_current_version_is_not_an_update() {
     let (url, server) = serve("200 OK", manifest(CURRENT));
-    assert!(check(url).await.unwrap().is_none());
+    assert!(find(url).await.unwrap().is_none());
     server.join().unwrap();
 }
 
@@ -161,7 +161,7 @@ async fn an_unreachable_server_is_an_error() {
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
     socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let url = format!("http://{}/latest.json", socket.local_addr().unwrap());
-    assert!(check(url.parse().unwrap()).await.is_err());
+    assert!(find(url.parse().unwrap()).await.is_err());
     drop(socket);
 }
 
@@ -431,6 +431,79 @@ async fn a_feed_that_moved_after_the_check_downloads_nothing_and_returns_the_new
     assert_eq!(status.get(), Some(new_offer));
     assert_eq!(std::fs::read(&executable).unwrap(), b"old");
     assert!(h.runner.busy().is_none());
+}
+
+/// Answers the held check of `stream` with `status` and, for a 200, the manifest of 1.0.1.
+fn answer(mut stream: TcpStream, status: &str) {
+    let body = if status.starts_with("200") {
+        manifest("1.0.1")
+    } else {
+        String::new()
+    };
+    let reply = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(reply.as_bytes()).unwrap();
+}
+
+/// Runs the check at start against a server that holds the manifest, asks `get_update_status`'s
+/// wait (`Status::wait`) before `release` lets the check go, and returns what the wait gives. The
+/// server must have seen one manifest request only, also after a second wait.
+async fn held_check(deadline: Duration, release: impl FnOnce(TcpStream)) -> Option<UpdateInfo> {
+    let (url, listener) = silent_server();
+    let updater = updater_with(url, Path::new("unused"), SLOW);
+    let status = Status::new(true);
+    let checking = check(&updater, deadline, &status);
+    let asking = async {
+        let stream = in_flight(&listener).await;
+        let mut wait = Box::pin(status.wait());
+        let early = tokio::time::timeout(Duration::from_millis(100), &mut wait).await;
+        assert!(
+            early.is_err(),
+            "the status was given before the check ended"
+        );
+        release(stream);
+        tokio::time::timeout(LIMIT, wait)
+            .await
+            .expect("the wait never ended")
+    };
+    let ((), found) = tokio::join!(checking, asking);
+    assert_eq!(status.wait().await, found);
+    assert!(listener.accept().is_err(), "a second manifest request");
+    found
+}
+
+#[tokio::test]
+async fn the_status_asked_while_the_check_runs_is_the_update_it_finds() {
+    let found = held_check(LIMIT, |stream| answer(stream, "200 OK")).await;
+    assert_eq!(found.expect("an update").version, "1.0.1");
+}
+
+#[tokio::test]
+async fn the_status_asked_while_the_check_runs_is_null_when_the_check_fails() {
+    assert_eq!(
+        held_check(LIMIT, |stream| answer(stream, "500 Internal Server Error")).await,
+        None
+    );
+}
+
+#[tokio::test]
+async fn the_status_asked_while_the_check_runs_is_null_when_the_manifest_deadline_passes() {
+    // The server never answers (the stream is kept open): only the deadline ends the check.
+    let held = std::sync::Mutex::new(None);
+    let found = held_check(Duration::from_millis(500), |stream| {
+        *held.lock().unwrap() = Some(stream)
+    })
+    .await;
+    assert_eq!(found, None);
+}
+
+#[tokio::test]
+async fn without_a_check_the_status_is_null_at_once() {
+    let status = Status::default();
+    let wait = tokio::time::timeout(Duration::from_millis(100), status.wait());
+    assert_eq!(wait.await.expect("the wait never ended"), None);
 }
 
 /// Serves `/latest.json` (version 1.0.1), then answers the request of the package with its headers

@@ -11,7 +11,7 @@ interface UpdateState {
 
 export const useUpdate = create<UpdateState>(() => ({ info: null, asked: false }));
 
-/** Asks the core for the update status, the first time only. A failure is not shown: no badge. */
+/** Asks the core for the update status, the first time only. The core answers when its check at start has ended, so the answer can come late. A failure is not shown: no badge. */
 export async function loadUpdateStatus(): Promise<void> {
   if (useUpdate.getState().asked) return;
   useUpdate.setState({ asked: true });

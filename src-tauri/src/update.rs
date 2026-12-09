@@ -8,6 +8,7 @@ use tauri::utils::config::BundleType;
 use tauri::utils::platform::bundle_type;
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_updater::{Update, Updater, UpdaterBuilder, UpdaterExt};
+use tokio::sync::watch;
 
 use crate::runner::{Busy, Runner};
 use crate::trace::Res;
@@ -23,17 +24,60 @@ pub struct UpdateInfo {
     pub installable: bool,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Check {
+    Running,
+    Done,
+}
+
 /// The update the check at start found, kept for `get_update_status`.
-#[derive(Default)]
-pub struct Status(Mutex<Option<UpdateInfo>>);
+pub struct Status {
+    info: Mutex<Option<UpdateInfo>>,
+    check: watch::Sender<Check>,
+}
+
+impl Default for Status {
+    /// No check runs (debug builds).
+    fn default() -> Self {
+        Self::new(false)
+    }
+}
 
 impl Status {
+    /// `check_runs`: the check of this launch is about to run, so `wait` holds until `finish`.
+    pub fn new(check_runs: bool) -> Self {
+        let check = if check_runs {
+            Check::Running
+        } else {
+            Check::Done
+        };
+        Self {
+            info: Mutex::new(None),
+            check: watch::Sender::new(check),
+        }
+    }
+
     pub fn get(&self) -> Option<UpdateInfo> {
-        self.0.lock().unwrap().clone()
+        self.info.lock().unwrap().clone()
     }
 
     pub fn set(&self, info: Option<UpdateInfo>) {
-        *self.0.lock().unwrap() = info;
+        *self.info.lock().unwrap() = info;
+    }
+
+    /// The check ended with `info` (`None` for no update, a failure or a timeout).
+    pub fn finish(&self, info: Option<UpdateInfo>) {
+        self.set(info);
+        self.check.send_replace(Check::Done);
+    }
+
+    /// The update of this launch: waits for the check when it is still running (the manifest
+    /// deadline bounds it), so a window that asks early does not take "not yet" for "none".
+    pub async fn wait(&self) -> Option<UpdateInfo> {
+        let mut check = self.check.subscribe();
+        // The sender is `self.check`: the channel cannot close while we wait.
+        let _ = check.wait_for(|check| *check == Check::Done).await;
+        self.get()
     }
 }
 
@@ -44,13 +88,27 @@ pub fn should_check_at_start(debug_build: bool) -> bool {
 
 /// The check at start (Q11): the result goes to `Status`; a failure is only logged, never shown.
 pub async fn check_at_start<R: Runtime>(app: &AppHandle<R>, status: &Status) {
-    let found = match app.updater() {
-        Ok(updater) => find_update(&updater).await,
-        Err(e) => Err(e.to_string()),
-    };
+    match with_deadlines(app.updater_builder(), DEADLINES).build() {
+        Ok(updater) => check(&updater, DEADLINES.manifest, status).await,
+        Err(e) => {
+            eprintln!("update check failed: {e}");
+            status.finish(None);
+        }
+    }
+}
+
+/// Asks the manifest of `updater` for at most `manifest`, and ends the check of `status` with the
+/// update found, or with none when the manifest fails or does not answer in time.
+pub async fn check(updater: &Updater, manifest: Duration, status: &Status) {
+    let found = tokio::time::timeout(manifest, find_update(updater))
+        .await
+        .unwrap_or_else(|_| Err("the update server did not answer in time".into()));
     match found {
-        Ok(info) => status.set(info),
-        Err(e) => eprintln!("update check failed: {e}"),
+        Ok(info) => status.finish(info),
+        Err(e) => {
+            eprintln!("update check failed: {e}");
+            status.finish(None);
+        }
     }
 }
 

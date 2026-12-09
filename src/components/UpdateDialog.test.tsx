@@ -1,11 +1,11 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import "../i18n";
 import { resetApp } from "@/test-support";
 import { useApp } from "@/store";
 import { command } from "@/trace/client";
-import { useUpdate } from "@/update";
+import { loadUpdateStatus, useUpdate } from "@/update";
 import { TopBar } from "./TopBar";
 
 const INFO = { version: "1.0.1", notes: "Faster timeline", date: "2026-12-01T10:00:00Z", installable: true };
@@ -14,6 +14,8 @@ beforeEach(() => {
   resetApp();
   useUpdate.setState(useUpdate.getInitialState(), true);
 });
+
+afterEach(() => vi.unstubAllGlobals());
 
 /** Answers the update commands: `status` for get_update_status, `install` for install_update (a function rejects or resolves). */
 function backend(status: () => unknown, install: () => unknown = () => null) {
@@ -61,11 +63,24 @@ test("Tab reaches the notes region, then Later and Install, and wraps inside the
   expect(install).toHaveFocus();
 });
 
-test("a known update shows the badge, and the status is asked once", async () => {
+test("a known update shows the badge, and the status is asked once however often it is loaded", async () => {
   const calls = backend(() => INFO);
-  const { rerender } = render(<TopBar />);
+  render(<TopBar />);
   expect(await screen.findByRole("button", { name: "Update available" })).toBeInTheDocument();
-  rerender(<TopBar />);
+  // `rerender` never re-runs the effect of the top bar: ask again the way another mount would.
+  await loadUpdateStatus();
+  await loadUpdateStatus();
+  expect(calls.filter((c) => c === "get_update_status")).toHaveLength(1);
+});
+
+test("a status the core holds until its check ends shows the badge when it arrives, without a reload", async () => {
+  let release = (): void => undefined;
+  const calls = backend(() => new Promise((resolve) => (release = () => resolve(INFO))));
+  render(<TopBar />);
+  await waitFor(() => expect(calls).toContain("get_update_status"));
+  expect(screen.queryByRole("button", { name: "Update available" })).toBeNull();
+  act(release);
+  expect(await screen.findByRole("button", { name: "Update available" })).toBeInTheDocument();
   expect(calls.filter((c) => c === "get_update_status")).toHaveLength(1);
 });
 
@@ -223,5 +238,4 @@ test("a deb or rpm install shows the release address and Copy instead of Install
   await user.click(within(dialog()).getByRole("button", { name: "Copy" }));
   expect(writeText).toHaveBeenCalledWith("https://github.com/gabrielinthebackrow/stepscope/releases/latest");
   expect(calls).not.toContain("install_update");
-  vi.unstubAllGlobals();
 });

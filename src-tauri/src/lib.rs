@@ -272,10 +272,11 @@ async fn get_files(runner: State<'_, Runner>, run_id: u64) -> Res<Vec<trace::Tra
     runner.get(run_id)?.query(trace::get_files).await
 }
 
-/// The update the check at start found (F43), or null.
+/// The update the check at start found (F43), or null. Waits for the check of this launch when
+/// it is still running.
 #[tauri::command]
 async fn get_update_status(status: State<'_, update::Status>) -> Res<Option<update::UpdateInfo>> {
-    Ok(status.get())
+    Ok(status.wait().await)
 }
 
 /// The `Runner` the app manages, reachable from a hook that must outlive the command.
@@ -318,7 +319,13 @@ async fn install_update<R: Runtime>(
 /// Startup (TDD 5.2, 5.3): removes the traces of dead sessions, registers the runner and
 /// starts creating the app environment, so the first run does not wait for it.
 /// `resources` is the `resources` folder of the bundle.
-fn setup<R: Runtime>(app: &AppHandle<R>, runs_dir: PathBuf, resources: PathBuf, data_dir: PathBuf) {
+fn setup<R: Runtime>(
+    app: &AppHandle<R>,
+    runs_dir: PathBuf,
+    resources: PathBuf,
+    data_dir: PathBuf,
+    check_at_start: bool,
+) {
     runner::cleanup_stale(&runs_dir);
     runner::cleanup_stale(&data_dir.join("pip-tmp"));
     app.manage(Runner::new(
@@ -333,8 +340,9 @@ fn setup<R: Runtime>(app: &AppHandle<R>, runs_dir: PathBuf, resources: PathBuf, 
             eprintln!("{e}");
         }
     });
-    app.manage(update::Status::default());
-    if update::should_check_at_start(cfg!(debug_assertions)) {
+    // The status is Running before anything can ask for it, so an early `get_update_status` waits.
+    app.manage(update::Status::new(check_at_start));
+    if check_at_start {
         let handle = app.clone();
         tauri::async_runtime::spawn(async move {
             update::check_at_start(&handle, &handle.state::<update::Status>()).await;
@@ -468,6 +476,7 @@ pub fn run() {
                 app.path().app_cache_dir()?.join("runs"),
                 app.path().resource_dir()?.join("resources"),
                 app.path().app_data_dir()?,
+                update::should_check_at_start(cfg!(debug_assertions)),
             );
             Ok(())
         })
@@ -967,6 +976,61 @@ mod tests {
         );
     }
 
+    /// A window that asks for the update status while the check of this launch is still on its way
+    /// (the manifest is held 300 ms) gets the update the check finds, not "none yet". Goes through
+    /// `setup` and the command, the two wires of the fix.
+    #[test]
+    fn get_update_status_asked_while_setup_check_runs_returns_what_it_finds() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/latest.json", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request).unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            let body = json!({"version": "1.0.1", "url": "http://127.0.0.1:1/x", "signature": "x",
+                "notes": "Faster timeline"})
+            .to_string();
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(reply.as_bytes()).unwrap();
+        });
+        let mut context = mock_context(noop_assets());
+        context.config_mut().plugins.0.insert(
+            "updater".into(),
+            json!({
+                "pubkey": include_str!("../tests/fixtures/updater/test-only.key.pub").trim(),
+                "endpoints": [endpoint],
+                "dangerousInsecureTransportProtocol": true,
+            }),
+        );
+        let app = mock_builder()
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .invoke_handler(invoke_handler())
+            .build(context)
+            .unwrap();
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        setup(
+            app.handle(),
+            dir.path().join("runs"),
+            resources(),
+            dir.path().to_path_buf(),
+            true,
+        );
+        // Asked at once: the check is still running.
+        let status = call(&window, "get_update_status", json!({})).unwrap();
+        assert_eq!(status["version"], "1.0.1", "{status}");
+        assert_eq!(status["notes"], "Faster timeline");
+        server.join().unwrap();
+        tauri::async_runtime::block_on(app.state::<Runner>().shutdown());
+    }
+
     #[cfg(unix)]
     #[test]
     fn write_text_file_atomic_saves_a_writable_file_in_a_read_only_folder() {
@@ -1125,6 +1189,7 @@ mod tests {
             runs.clone(),
             resources(),
             dir.path().to_path_buf(),
+            false,
         );
         // TDD 5.3: leftovers of dead sessions go, live ones stay.
         assert!(!runs.join(dead_pid.to_string()).exists());
