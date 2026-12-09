@@ -537,6 +537,7 @@ type PipSpawn = (tokio::process::Child, Arc<Tree>, PathBuf);
 pub enum Busy {
     Run,
     Install,
+    Update,
 }
 
 /// The shutdown flag and the current run change together, under one lock.
@@ -552,6 +553,8 @@ struct Lifecycle {
     /// A package installation is going on (or waits for the environment): no run with the app
     /// interpreter may start.
     installing: bool,
+    /// An update is being installed (`begin_update`): nothing else may start.
+    updating: bool,
     /// The process tree of the installation, for `pip_cancel` and the kill at shutdown.
     install: Option<Arc<Tree>>,
     /// `pip_cancel` came during this installation: it ends as `cancelled`, and no pip starts if
@@ -581,6 +584,15 @@ struct Starting<'a>(&'a Mutex<Lifecycle>);
 impl Drop for Starting<'_> {
     fn drop(&mut self) {
         self.0.lock().unwrap().starting -= 1;
+    }
+}
+
+/// The update being installed: `busy` reports it until it is dropped.
+pub struct Updating<'a>(&'a Mutex<Lifecycle>);
+
+impl Drop for Updating<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap().updating = false;
     }
 }
 
@@ -645,6 +657,7 @@ impl Runner {
                 cancelled: 0,
                 starting: 0,
                 installing: false,
+                updating: false,
                 install: None,
                 install_cancelled: false,
             }),
@@ -692,8 +705,8 @@ impl Runner {
     }
 
     /// Installs the packages of `spec` into the app environment, streaming the output of pip to
-    /// `emit`. One at a time, and never while a run is live or a `start` is pending, so a run
-    /// cannot import a half-written package. An invalid spec, or an install that is refused,
+    /// `emit`. One at a time, and never while a run is live, a `start` is pending or an update is
+    /// being installed, so a run cannot import a half-written package. An invalid spec, or an install that is refused,
     /// rejects; pip failing is a `failed` result.
     pub async fn pip_install(
         &self,
@@ -718,6 +731,9 @@ impl Runner {
             }
             if life.installing {
                 return Err(pyenv::install_running());
+            }
+            if life.updating {
+                return Err(pyenv::update_running());
             }
             if life.starting > 0 || life.current.as_ref().is_some_and(|(_, run)| run.is_live()) {
                 return Err(pyenv::run_active());
@@ -882,16 +898,35 @@ impl Runner {
         life.cancelled = life.issued;
     }
 
-    /// What keeps an update from being installed now: a pip installation, or a run that is
-    /// starting or live (one thing at a time).
+    /// What keeps an update from being installed now: a pip installation, another update, or a
+    /// run that is starting or live (one thing at a time).
     pub fn busy(&self) -> Option<Busy> {
-        let life = self.life.lock().unwrap();
+        Self::busy_of(&self.life.lock().unwrap())
+    }
+
+    fn busy_of(life: &Lifecycle) -> Option<Busy> {
         if life.installing {
             Some(Busy::Install)
+        } else if life.updating {
+            Some(Busy::Update)
         } else if life.starting > 0 || life.current.as_ref().is_some_and(|(_, run)| run.is_live()) {
             Some(Busy::Run)
         } else {
             None
+        }
+    }
+
+    /// Marks an update as being installed until the guard is dropped, unless `busy` finds
+    /// something: the check and the mark are one step, so two calls cannot both begin, and a
+    /// run or an install that comes later is refused.
+    pub fn begin_update(&self) -> Result<Updating<'_>, Busy> {
+        let mut life = self.life.lock().unwrap();
+        match Self::busy_of(&life) {
+            Some(busy) => Err(busy),
+            None => {
+                life.updating = true;
+                Ok(Updating(&self.life))
+            }
         }
     }
 
@@ -908,6 +943,9 @@ impl Runner {
         let mut using = None;
         let ticket = {
             let mut life = self.life.lock().unwrap();
+            if life.updating {
+                return Err(pyenv::update_running());
+            }
             // An install writes into the app environment: a run with that interpreter could import a
             // half-written package. Refused before it counts as a newer start. The use lock does
             // the same across app instances.

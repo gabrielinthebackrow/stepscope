@@ -3,6 +3,8 @@ use std::ops::Deref;
 use std::sync::Mutex;
 
 use serde::Serialize;
+use tauri::utils::config::BundleType;
+use tauri::utils::platform::bundle_type;
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_updater::{Updater, UpdaterExt};
 
@@ -51,10 +53,9 @@ pub async fn check_at_start<R: Runtime>(app: &AppHandle<R>, status: &Status) {
     }
 }
 
-fn installable() -> bool {
-    use tauri::utils::config::BundleType;
-    use tauri::utils::platform::bundle_type;
-    !matches!(bundle_type(), Some(BundleType::Deb | BundleType::Rpm))
+/// False for a deb or rpm install, which the app does not replace itself.
+fn installable(bundle: Option<BundleType>) -> bool {
+    !matches!(bundle, Some(BundleType::Deb | BundleType::Rpm))
 }
 
 /// The update `updater` finds in its manifest: `None` when the manifest has nothing newer than the
@@ -65,7 +66,7 @@ pub async fn find_update(updater: &Updater) -> Res<Option<UpdateInfo>> {
         version: update.version,
         notes: update.body,
         date: update.raw_json["pub_date"].as_str().map(str::to_owned),
-        installable: installable(),
+        installable: installable(bundle_type()),
     }))
 }
 
@@ -84,30 +85,37 @@ pub fn update_failed(detail: &str) -> String {
     )
 }
 
-/// Installs the update `updater` finds, unless a run or a pip installation is going on (one thing
-/// at a time): that rejects with `run_active` or `install_running` before anything is downloaded.
+/// Installs the update `updater` finds, unless `bundle` (the bundle type of this install) is a
+/// deb or rpm (`update_not_installable`: the plugin would ask for root), another update is being
+/// installed, a pip installation is going on or a run is active (one thing at a time): that
+/// rejects with `install_running` or `run_active` before anything is downloaded. While it runs,
+/// `Runner::busy` reports the update, so a run or an installation cannot begin.
 /// The package is downloaded, checked against the public key and only then replaces the executable
 /// path the updater was built with (on Linux, the AppImage); a failure rejects with `update_failed`.
-//NOTE: a run started after the check and during the download is not prevented here;
-// `finish_install` ends any run before the restart.
-pub async fn install_update(runner: &Runner, updater: &Updater) -> Res<()> {
-    match runner.busy() {
-        Some(Busy::Run) => {
-            return Err(coded(
-                "run_active",
-                serde_json::json!({}),
-                "a run is active: stop it before installing the update",
-            ))
-        }
-        Some(Busy::Install) => {
-            return Err(coded(
-                "install_running",
-                serde_json::json!({}),
-                "a package installation is running: wait for it before installing the update",
-            ))
-        }
-        None => {}
+pub async fn install_update(
+    runner: &Runner,
+    updater: &Updater,
+    bundle: Option<BundleType>,
+) -> Res<()> {
+    if !installable(bundle) {
+        return Err(coded(
+            "update_not_installable",
+            serde_json::json!({}),
+            "this install cannot update itself: download the new version from the release page",
+        ));
     }
+    let _updating = runner.begin_update().map_err(|busy| match busy {
+        Busy::Run => coded(
+            "run_active",
+            serde_json::json!({}),
+            "a run is active: stop it before installing the update",
+        ),
+        Busy::Install | Busy::Update => coded(
+            "install_running",
+            serde_json::json!({}),
+            "an installation is running: wait for it before installing the update",
+        ),
+    })?;
     let update = updater
         .check()
         .await

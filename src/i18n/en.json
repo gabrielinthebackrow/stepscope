@@ -227,6 +227,8 @@
     },
     "run_active": "A run is active. Stop it and try again.",
     "install_running": "A package installation is running. Wait for it to finish or cancel it.",
+    "update_running": "An update is being installed. Wait for it to finish.",
+    "update_not_installable": "This install cannot update itself. Download the new version from the release page.",
     "update_failed": "The update failed: {{detail}}",
     "env_failed": "Could not prepare the Python environment ($t(codes.env_steps.{{step}})): {{detail}}",
     "env_steps": {

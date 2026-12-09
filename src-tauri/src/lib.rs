@@ -302,7 +302,7 @@ async fn install_update<R: Runtime>(app: AppHandle<R>, runner: State<'_, Runner>
         .on_before_exit(hook)
         .build()
         .map_err(|e| update::update_failed(&e.to_string()))?;
-    update::install_update(&runner, &updater).await?;
+    update::install_update(&runner, &updater, tauri::utils::platform::bundle_type()).await?;
     update::finish_install(&runner, || app.request_restart()).await;
     Ok(())
 }
