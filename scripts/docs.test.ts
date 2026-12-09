@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -55,5 +56,23 @@ describe("contract comments", () => {
     const line = text.split("\n").find((l) => l.includes("Downloads the update the user confirmed")) ?? "";
     expect(line).toMatch(/restarts the app/);
     expect(line).not.toMatch(/does not restart|Does not restart/);
+  });
+});
+
+describe("the N1 perf test command", () => {
+  // perf.rs refuses a debug build, so every line that runs it must say --release.
+  test("no tracked file runs --test perf without --release", () => {
+    const files = execFileSync("git", ["ls-files", "-z"], { cwd: ROOT, encoding: "utf8" })
+      .split("\0")
+      .filter((f) => f !== "" && f !== "scripts/docs.test.ts" && !f.includes("node_modules/") && !/\.(png|ico|icns|woff2?|ttf)$/.test(f));
+    const bad: string[] = [];
+    for (const f of files) {
+      read(f)
+        .split("\n")
+        .forEach((line, i) => {
+          if (line.includes("--test perf") && !line.includes("--release")) bad.push(`${f}:${i + 1}`);
+        });
+    }
+    expect(bad).toEqual([]);
   });
 });
