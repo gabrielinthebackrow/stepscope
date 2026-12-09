@@ -63,6 +63,10 @@ export const config = {
       stdio: ["ignore", process.stdout, process.stderr],
       env: driverEnv({
         ...process.env,
+        // No session bus: GTK asks the desktop portals for settings at start, and on a host whose bus has no working portal
+        // (a headless server, a CI runner) that call stalls for 25-30 s before the window exists. A bus is no part of what
+        // the specs check, and startup.spec.mjs times the start.
+        DBUS_SESSION_BUS_ADDRESS: "disabled:",
         XDG_DATA_HOME: join(scratch, "data"),
         XDG_CACHE_HOME: join(scratch, "cache"),
         XDG_CONFIG_HOME: join(scratch, "config"),

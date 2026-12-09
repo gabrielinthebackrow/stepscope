@@ -73,6 +73,26 @@ Needs `uv`, or any Python 3.13 venv with numpy and pandas.
 6. Negative control: choose the Stepscope environment and run again.
 7. Expected: the run ends with `ModuleNotFoundError: No module named 'numpy'`.
 
+### `criteria.spec.mjs`: criteria 6 and 7, and the CSP
+1. Save this program as `shared.py` under your home folder, open it and press Run (it finishes):
+   ```python
+   a = [1, 2, 3]
+   b = a
+   b = a.copy()
+   ```
+2. Step through it. Expected: after `b = a` the variables `a` and `b` each have an arrow, both to one list card (one card, two
+   arrows); after `b = a.copy()` there are two list cards and still one arrow per variable (criterion 7).
+3. Save this program as `failing.py`, open it and press Run:
+   ```python
+   items = [1, 2, 3]
+   print(items[5])
+   ```
+4. Expected (criterion 6): the top bar ends at "Raised an exception"; the timeline has a red bar with an outline at the end of the
+   trace; the second line is underlined in red in the editor; the Problems tab lists the `IndexError`, and selecting it shows the
+   traceback ending in `IndexError: list index out of range`.
+5. Expected (CSP): the editor shows and edits the text, and the cards and arrows are drawn, as above. A script or worker blocked by the
+   content security policy would show as an empty editor or a blank panel. Violations themselves are read by the spec only.
+
 ### `n2.spec.mjs`: a cached step in under 16 ms (N2)
 On the reference PC the spec is the check: run `npm run e2e -- --spec e2e/n2.spec.mjs` with `STEPSCOPE_N2_SCALE` unset (budget 16 ms),
 on Windows and on any other machine whose webview you want to know (the numbers are printed). By hand:
@@ -82,6 +102,47 @@ on Windows and on any other machine whose webview you want to know (the numbers 
 3. Hold the left arrow key.
 4. Expected: the steps follow the key without a visible stall, the arrow of the variable moves at every second step, and the
    timeline cursor keeps up with the key repeat.
+
+### `startup.spec.mjs`: start time and idle memory (N3, N4)
+The spec measures both on Linux (WebKitGTK, a debug build) and prints the numbers; the PRD figures (2 s, 250 MB) are checked on
+the reference PC and on Windows and macOS by hand, with the release build, after the environment of Stepscope exists (run any
+program once, then quit).
+1. Quit the app. Start it again and time it from the click on its icon (or `stepscope` in a terminal) to the moment the top bar
+   with Run is on screen.
+2. Expected: under 2 seconds.
+3. Leave it alone for 5 seconds, with no run and one empty tab.
+4. Read the memory of the app and its web view: Task Manager (Details, add the Stepscope and WebView2 processes, working set or
+   private bytes) on Windows, Activity Monitor (Memory, Stepscope and its WebKit processes) on macOS.
+5. Expected: under 250 MB in total. A higher number is a finding to report, not a failure of the release by itself (decision Q26).
+   The spec asserts the PRD figures times a loose scale for a shared CI runner (3 for both, so 2 s x 3 and 250 MB x 3). With the spec: `STEPSCOPE_N3_SCALE=1 STEPSCOPE_N4_SCALE=1 npm run e2e -- --spec e2e/startup.spec.mjs` applies the PRD figures.
+
+### `project.spec.mjs`: two modules that import each other (criterion 4)
+The spec cannot open a folder (a native dialog): it writes the session of the app with the folder open and `a.py` pinned as its
+entry, and starts the app again. By hand, use "Open folder".
+1. In a new folder under your home folder save `a.py`:
+   ```python
+   import b
+
+
+   def ping(n):
+       return n if n == 0 else b.pong(n - 1)
+
+
+   if __name__ == "__main__":
+       print(b.pong(3))
+   ```
+   and `b.py`:
+   ```python
+   import a
+
+
+   def pong(n):
+       return n if n == 0 else a.ping(n - 1)
+   ```
+2. Open the folder, set `a.py` as the entry (the flag beside it in the file list) and press Run.
+3. Expected: the top bar ends at "Finished" and the console shows `0`.
+4. Step through the trace. Expected: the editor shows `a.py` while a step is in `ping` and the read-only `b.py (trace)` tab while
+   it is in `pong`, the frames are `a`, `ping`, `b`, `pong` as the calls nest, and the steps go from one file to the other and back.
 
 ## Top bar and updates
 
