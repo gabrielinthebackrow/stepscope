@@ -1,7 +1,7 @@
 //! The update check (F43): asks the manifest of the latest release whether a newer version exists.
 use std::ffi::OsString;
 use std::ops::Deref;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -185,6 +185,9 @@ pub fn update_failed(detail: &str) -> String {
 /// installed, a pip installation is going on or a run is active (one thing at a time): that
 /// rejects with `install_running` or `run_active` before anything is downloaded. While it runs,
 /// `Runner::busy` reports the update, so a run or an installation cannot begin.
+/// `others` are the pids of the other windows of this app (`other_instances_now`; none unless on
+/// Windows): with any, it rejects with `update_other_instances` before anything is downloaded, since
+/// the installer would close them and lose their unsaved text.
 /// The package is downloaded, checked against the public key and only then replaces the executable
 /// path the updater was built with (on Linux, the AppImage); a failure rejects with `update_failed`.
 /// Only the version the user confirmed (`status`, the check at start) is downloaded: when the
@@ -198,12 +201,20 @@ pub async fn install_update(
     bundle: Option<BundleType>,
     status: &Status,
     deadlines: Deadlines,
+    others: &[u32],
 ) -> Res<Option<UpdateInfo>> {
     if !installable(bundle) {
         return Err(coded(
             "update_not_installable",
             serde_json::json!({}),
             "this install cannot update itself: download the new version from the release page",
+        ));
+    }
+    if !others.is_empty() {
+        return Err(coded(
+            "update_other_instances",
+            serde_json::json!({}),
+            "close the other Stepscope windows first",
         ));
     }
     let _updating = runner.begin_update().map_err(|busy| match busy {
@@ -260,6 +271,89 @@ pub fn extracted_relaunch(
     let mut command = Command::new(appimage?);
     command.args(args).env("APPIMAGE_EXTRACT_AND_RUN", "1");
     Some(command)
+}
+
+/// The pids, other than `own_pid`, of the processes that run the same executable as `own_pid`.
+/// `processes` is every process with the path of its executable. The NSIS installer of the
+/// updater runs in passive mode and force-closes each process of the installed executable, so an
+/// update is refused while another window is open (Q33).
+//NOTE: paths differ in ASCII case only on Windows; a non-ASCII case difference would be missed.
+pub fn other_instances(processes: &[(u32, PathBuf)], own_pid: u32) -> Vec<u32> {
+    let Some((_, exe)) = processes.iter().find(|(pid, _)| *pid == own_pid) else {
+        return vec![];
+    };
+    processes
+        .iter()
+        .filter(|(pid, path)| {
+            *pid != own_pid && path.as_os_str().eq_ignore_ascii_case(exe.as_os_str())
+        })
+        .map(|(pid, _)| *pid)
+        .collect()
+}
+
+/// The other windows of this app that are open now. Only Windows replaces the executable by an
+/// installer that closes the others; on Linux and macOS the other process keeps its old copy.
+//NOTE: a process of another user, or one that denies the query, is not listed.
+pub fn other_instances_now() -> Vec<u32> {
+    #[cfg(windows)]
+    {
+        other_instances(&windows::processes(), std::process::id())
+    }
+    #[cfg(not(windows))]
+    {
+        vec![]
+    }
+}
+
+#[cfg(windows)]
+pub mod windows {
+    use std::ffi::OsString;
+    use std::mem::size_of;
+    use std::os::windows::ffi::OsStringExt;
+    use std::path::PathBuf;
+
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::ProcessStatus::EnumProcesses;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    /// Every process whose executable path can be read, with its pid.
+    pub fn processes() -> Vec<(u32, PathBuf)> {
+        let mut pids = vec![0u32; 1024];
+        loop {
+            let size = (pids.len() * size_of::<u32>()) as u32;
+            let mut bytes = 0u32;
+            // SAFETY: the buffer holds `size` bytes and `bytes` is a valid out parameter.
+            if unsafe { EnumProcesses(pids.as_mut_ptr(), size, &mut bytes) } == 0 {
+                return vec![];
+            }
+            if bytes < size {
+                pids.truncate(bytes as usize / size_of::<u32>());
+                break;
+            }
+            // The list may have been cut: ask again with room for more.
+            pids.resize(pids.len() * 2, 0);
+        }
+        pids.into_iter()
+            .filter_map(|pid| image_path(pid).map(|path| (pid, path)))
+            .collect()
+    }
+
+    fn image_path(pid: u32) -> Option<PathBuf> {
+        // SAFETY: the handle is checked, used for one call and closed; the buffer length is passed in `len`.
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                return None;
+            }
+            let mut buffer = vec![0u16; 32768];
+            let mut len = buffer.len() as u32;
+            let ok = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut len);
+            CloseHandle(process);
+            (ok != 0).then(|| PathBuf::from(OsString::from_wide(&buffer[..len as usize])))
+        }
+    }
 }
 
 /// After a successful install: ends the run and the app's other work (`Runner::shutdown`), then

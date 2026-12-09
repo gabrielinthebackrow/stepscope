@@ -152,6 +152,23 @@ test("a rejected install shows the translated error and allows another try", asy
   expect(calls.filter((c) => c === "install_update")).toHaveLength(1);
 });
 
+test("a refusal because another window is open shows the sentence and leaves Later and Install usable", async () => {
+  const user = userEvent.setup();
+  const calls = backend(
+    () => INFO,
+    () => Promise.reject(JSON.stringify({ code: "update_other_instances", params: {}, message: "close the other Stepscope windows first" })),
+  );
+  render(<TopBar />);
+  await user.click(await screen.findByRole("button", { name: "Update available" }));
+  await user.click(within(dialog()).getByRole("button", { name: "Install and restart" }));
+  expect(await within(dialog()).findByRole("alert")).toHaveTextContent("Close the other Stepscope windows first.");
+  expect(within(dialog()).getByRole("button", { name: "Later" })).toBeEnabled();
+  expect(within(dialog()).getByRole("button", { name: "Install and restart" })).toBeEnabled();
+  // The other window is closed: the same dialog installs.
+  await user.click(within(dialog()).getByRole("button", { name: "Install and restart" }));
+  expect(calls.filter((c) => c === "install_update")).toHaveLength(2);
+});
+
 test("after a stalled download is rejected Later and Install are enabled, and Esc closes the dialog", async () => {
   const user = userEvent.setup();
   let stall = (): void => undefined;

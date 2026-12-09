@@ -327,8 +327,15 @@ async fn install_update<R: Runtime>(
         .build()
         .map_err(|e| update::update_failed(&e.to_string()))?;
     let bundle = tauri::utils::platform::bundle_type();
-    if let Some(new_offer) =
-        update::install_update(&runner, &updater, bundle, &status, update::DEADLINES).await?
+    if let Some(new_offer) = update::install_update(
+        &runner,
+        &updater,
+        bundle,
+        &status,
+        update::DEADLINES,
+        &update::other_instances_now(),
+    )
+    .await?
     {
         return Ok(Some(new_offer));
     }

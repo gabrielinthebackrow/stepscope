@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -14,7 +14,7 @@ use stepscope_lib::tree::process_alive;
 #[cfg(target_os = "linux")]
 use stepscope_lib::update::finish_install;
 use stepscope_lib::update::{
-    before_exit_hook, check, extracted_relaunch, find_update, install_update,
+    before_exit_hook, check, extracted_relaunch, find_update, install_update, other_instances,
     should_check_at_start, with_deadlines, Deadlines, Status, UpdateInfo,
 };
 use tauri::test::{mock_builder, mock_context, noop_assets};
@@ -344,12 +344,16 @@ async fn installs_a_signed_appimage_over_the_executable_path() {
     let executable = h.dir.path().join("Stepscope.AppImage");
     std::fs::write(&executable, "old").unwrap();
     let (url, server) = serve_package(PACKAGE.to_vec());
+    // Only its own process runs the executable: nothing to close first.
+    let own = std::process::id();
+    let others = other_instances(&[(own, executable.clone())], own);
     install_update(
         &h.runner,
         &updater(url, &executable),
         None,
         &offered(),
         SLOW,
+        &others,
     )
     .await
     .unwrap();
@@ -372,6 +376,7 @@ async fn refuses_a_tampered_package() {
         None,
         &offered(),
         SLOW,
+        &[],
     )
     .await
     .unwrap_err();
@@ -406,6 +411,7 @@ async fn install_is_refused_while_a_run_is_active_and_asks_no_server() {
         None,
         &offered(),
         SLOW,
+        &[],
     )
     .await
     .unwrap_err();
@@ -421,7 +427,7 @@ async fn install_is_refused_while_a_package_install_runs_and_asks_no_server() {
     let updater = updater(url, Path::new("unused"));
     let install = h.runner.pip_install("slow-one", |_| {});
     let refused = async {
-        let error = install_update(&h.runner, &updater, None, &offered(), SLOW)
+        let error = install_update(&h.runner, &updater, None, &offered(), SLOW, &[])
             .await
             .unwrap_err();
         h.runner.pip_cancel();
@@ -466,7 +472,7 @@ async fn a_feed_that_moved_after_the_check_downloads_nothing_and_returns_the_new
     // A download of the 1.0.2 package would wait for ever: the server never answers it.
     let new_offer = tokio::time::timeout(
         LIMIT,
-        install_update(&h.runner, &updater, None, &status, SLOW),
+        install_update(&h.runner, &updater, None, &status, SLOW, &[]),
     )
     .await
     .expect("install_update waited for a package of the version nobody confirmed")
@@ -485,6 +491,12 @@ async fn a_feed_that_moved_after_the_check_downloads_nothing_and_returns_the_new
 
 /// Answers the held check of `stream` with `status` and, for a 200, the manifest of 1.0.1.
 fn answer(mut stream: TcpStream, status: &str) {
+    // Read the request first: closing a socket with unread data resets the connection on Windows,
+    // and the client then never sees the reply.
+    stream.set_nonblocking(false).unwrap();
+    stream.set_read_timeout(Some(LIMIT)).unwrap();
+    let mut request = [0u8; 4096];
+    let _ = stream.read(&mut request).unwrap();
     let body = if status.starts_with("200") {
         manifest("1.0.1")
     } else {
@@ -607,7 +619,7 @@ async fn a_download_that_stalls_fails_within_the_idle_deadline_and_keeps_the_exe
     let updater = updater_with(url, &executable, deadlines);
     let error = tokio::time::timeout(
         LIMIT,
-        install_update(&h.runner, &updater, None, &offered(), deadlines),
+        install_update(&h.runner, &updater, None, &offered(), deadlines, &[]),
     )
     .await
     .expect("install_update hung on a download that stalled")
@@ -632,7 +644,7 @@ async fn a_manifest_that_is_never_answered_fails_within_its_own_bound() {
     let updater = updater_with(url, Path::new("unused"), deadlines);
     let error = tokio::time::timeout(
         LIMIT,
-        install_update(&h.runner, &updater, None, &offered(), deadlines),
+        install_update(&h.runner, &updater, None, &offered(), deadlines, &[]),
     )
     .await
     .expect("install_update hung on a manifest nobody answers")
@@ -653,6 +665,7 @@ async fn install_is_refused_on_a_deb_or_rpm_install_and_asks_no_server() {
             Some(bundle.clone()),
             &offered(),
             SLOW,
+            &[],
         )
         .await
         .unwrap_err();
@@ -661,16 +674,84 @@ async fn install_is_refused_on_a_deb_or_rpm_install_and_asks_no_server() {
     }
 }
 
+#[test]
+fn only_other_processes_of_the_same_executable_are_other_instances() {
+    let stepscope = |pid| {
+        (
+            pid,
+            PathBuf::from(r"C:\Users\u\AppData\Local\Stepscope\stepscope.exe"),
+        )
+    };
+    let other = (4, PathBuf::from(r"C:\Windows\notepad.exe"));
+    let list = [stepscope(10), other.clone(), stepscope(20), stepscope(30)];
+    assert_eq!(other_instances(&list, 10), [20, 30]);
+    // Only its own process runs it: nothing else to close.
+    assert!(other_instances(&[stepscope(10), other.clone()], 10).is_empty());
+    // The own process cannot be found in the list: nothing is claimed.
+    assert!(other_instances(&[stepscope(20)], 10).is_empty());
+}
+
+/// Two processes of one executable (a copy of `ping.exe`) are found as each other's other
+/// instance; the real process listing of Windows, not an injected one.
+#[cfg(windows)]
+#[test]
+fn a_second_process_of_the_same_executable_is_found_on_windows() {
+    use std::process::{Command, Stdio};
+    let dir = tempfile::tempdir().unwrap();
+    let helper = dir.path().join("helper.exe");
+    let system = std::env::var_os("SystemRoot").expect("SystemRoot");
+    std::fs::copy(
+        Path::new(&system).join("System32").join("PING.EXE"),
+        &helper,
+    )
+    .unwrap();
+    let start = || {
+        Command::new(&helper)
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let (mut first, mut second) = (start(), start());
+    let (first_pid, second_pid) = (first.id(), second.id());
+    let found = other_instances(&stepscope_lib::update::windows::processes(), first_pid);
+    for child in [&mut first, &mut second] {
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+    assert_eq!(found, [second_pid]);
+}
+
+#[tokio::test]
+async fn install_is_refused_while_another_window_runs_and_asks_no_server() {
+    let h = Harness::new();
+    let (url, listener) = silent_server();
+    let error = install_update(
+        &h.runner,
+        &updater(url, Path::new("unused")),
+        None,
+        &offered(),
+        SLOW,
+        &[1234],
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(coded(&error).0, "update_other_instances");
+    assert!(listener.accept().is_err(), "the server was asked");
+    // Nothing is left marked: the window can try again once the others are closed.
+    assert!(h.runner.busy().is_none());
+}
+
 #[tokio::test]
 async fn a_second_install_is_refused_while_one_is_running() {
     let h = Harness::new();
     let (url, listener) = silent_server();
     let updater = updater(url, Path::new("unused"));
     let status = offered();
-    let first = install_update(&h.runner, &updater, None, &status, SLOW);
+    let first = install_update(&h.runner, &updater, None, &status, SLOW, &[]);
     let second = async {
         let stream = in_flight(&listener).await;
-        let error = install_update(&h.runner, &updater, None, &offered(), SLOW)
+        let error = install_update(&h.runner, &updater, None, &offered(), SLOW, &[])
             .await
             .unwrap_err();
         release(stream);
@@ -694,7 +775,7 @@ async fn packages_and_runs_are_refused_while_an_update_runs() {
     let (url, listener) = silent_server();
     let updater = updater(url, Path::new("unused"));
     let status = offered();
-    let update = install_update(&h.runner, &updater, None, &status, SLOW);
+    let update = install_update(&h.runner, &updater, None, &status, SLOW, &[]);
     let others = async {
         let stream = in_flight(&listener).await;
         let pip = h.runner.pip_install("some-package", |_| {}).await;
@@ -754,6 +835,7 @@ async fn install_ends_the_run_before_restart() {
         None,
         &offered(),
         SLOW,
+        &[],
     )
     .await
     .unwrap();
