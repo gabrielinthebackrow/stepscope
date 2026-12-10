@@ -68,7 +68,7 @@ function measure(obj: HeapObject): { w: number; h: number } {
   return { w: Math.min(COLS, Math.ceil((w + GAP_X) / UNIT_W)), h: Math.ceil((px.h + GAP_Y) / UNIT_H) };
 }
 
-export function valueRef(v: Value): Oid | undefined {
+function valueRef(v: Value): Oid | undefined {
   return "r" in v ? v.r : undefined;
 }
 

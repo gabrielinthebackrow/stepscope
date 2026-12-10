@@ -70,6 +70,11 @@ function layoutOf(state: State, memory: Memory): Map<number, Slot> {
 }
 
 const clampZoom = (k: number): number => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, k));
+/** The view zoomed by `factor` with the point (px, py) of the viewport staying still. */
+const zoomAround = (v: View, factor: number, px: number, py: number): View => {
+  const k = clampZoom(v.k * factor);
+  return { k, x: px - ((px - v.x) / v.k) * k, y: py - ((py - v.y) / v.k) * k };
+};
 
 /**
  * Path from a reference dot to the left edge of its object (or around, for a cycle). From an instance or class to
@@ -233,14 +238,12 @@ export function Viz() {
 
   const ctx = useMemo<VizCtx>(
     () => ({
-      prev: prev?.state ?? null,
       changes,
       flash: seq % 2 === 0 ? "flash-a" : "flash-b",
       selected,
-      selectedOid,
       select: (s) => useApp.setState({ selected: s }),
     }),
-    [prev, changes, seq, selected, selectedOid],
+    [changes, seq, selected],
   );
 
   // The zoom that shows the whole heap; `least` keeps a huge heap readable (the Fit button passes none).
@@ -435,10 +438,7 @@ export function Viz() {
       const r = vp.getBoundingClientRect();
       const px = e.clientX - r.x;
       const py = e.clientY - r.y;
-      setView((v) => {
-        const k = clampZoom(v.k * Math.exp(-e.deltaY * 0.0015));
-        return { k, x: px - ((px - v.x) / v.k) * k, y: py - ((py - v.y) / v.k) * k };
-      });
+      setView((v) => zoomAround(v, Math.exp(-e.deltaY * 0.0015), px, py));
     };
     vp.addEventListener("wheel", onWheel, { passive: false });
     return () => vp.removeEventListener("wheel", onWheel);
@@ -484,10 +484,7 @@ export function Viz() {
     if (!vp) return;
     const cx = vp.clientWidth / 2;
     const cy = vp.clientHeight / 2;
-    setView((v) => {
-      const k = clampZoom(v.k * factor);
-      return { k, x: cx - ((cx - v.x) / v.k) * k, y: cy - ((cy - v.y) / v.k) * k };
-    });
+    setView((v) => zoomAround(v, factor, cx, cy));
   };
 
   // Objects are drawn at the corner of their remembered slot (F34).
@@ -534,49 +531,47 @@ export function Viz() {
       onPointerUp={onPointerUp}
     >
       {snap && slots ? (
-        <>
-          <div
-            ref={world}
-            className="absolute top-0 left-0 flex items-start gap-24"
-            style={{ transform: exporting ? "none" : `translate(${view.x}px, ${view.y}px) scale(${view.k})`, transformOrigin: "0 0" }}
-          >
-            {/* Only the frames read this context: the cards have their own (ObjectBox), so a step does not walk all of them. */}
-            <VizContext.Provider value={ctx}>
-              <Frames frames={snap.state.frames} />
-            </VizContext.Provider>
-            <div className="relative shrink-0" data-heap style={{ width: area.width, height: area.height }}>
-              {cards}
-            </div>
-            <svg className="pointer-events-none absolute top-0 left-0 size-px overflow-visible" aria-hidden>
-              <defs>
-                {[false, true].map((active) => (
-                  <marker
-                    key={String(active)}
-                    id={active ? "head-active" : "head"}
-                    viewBox="0 0 10 10"
-                    refX="9"
-                    refY="5"
-                    markerWidth="7"
-                    markerHeight="7"
-                    orient="auto"
-                  >
-                    <path d="M0,1 L10,5 L0,9 z" fill={active ? "var(--accent)" : "var(--muted)"} />
-                  </marker>
-                ))}
-              </defs>
-              {arrows.map((a, i) => (
-                <path
-                  key={i}
-                  d={a.d}
-                  className="arrow"
-                  data-active={a.active}
-                  data-dim={selected !== null && !a.active}
-                  markerEnd={`url(#${a.active ? "head-active" : "head"})`}
-                />
-              ))}
-            </svg>
+        <div
+          ref={world}
+          className="absolute top-0 left-0 flex items-start gap-24"
+          style={{ transform: exporting ? "none" : `translate(${view.x}px, ${view.y}px) scale(${view.k})`, transformOrigin: "0 0" }}
+        >
+          {/* Only the frames read this context: the cards have their own (ObjectBox), so a step does not walk all of them. */}
+          <VizContext.Provider value={ctx}>
+            <Frames frames={snap.state.frames} />
+          </VizContext.Provider>
+          <div className="relative shrink-0" data-heap style={{ width: area.width, height: area.height }}>
+            {cards}
           </div>
-        </>
+          <svg className="pointer-events-none absolute top-0 left-0 size-px overflow-visible" aria-hidden>
+            <defs>
+              {[false, true].map((active) => (
+                <marker
+                  key={String(active)}
+                  id={active ? "head-active" : "head"}
+                  viewBox="0 0 10 10"
+                  refX="9"
+                  refY="5"
+                  markerWidth="7"
+                  markerHeight="7"
+                  orient="auto"
+                >
+                  <path d="M0,1 L10,5 L0,9 z" fill={active ? "var(--accent)" : "var(--muted)"} />
+                </marker>
+              ))}
+            </defs>
+            {arrows.map((a, i) => (
+              <path
+                key={i}
+                d={a.d}
+                className="arrow"
+                data-active={a.active}
+                data-dim={selected !== null && !a.active}
+                markerEnd={`url(#${a.active ? "head-active" : "head"})`}
+              />
+            ))}
+          </svg>
+        </div>
       ) : (
         <div className="absolute inset-0 flex items-center justify-center text-[13px] text-muted">{t("viz.empty")}</div>
       )}

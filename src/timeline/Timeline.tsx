@@ -24,9 +24,8 @@ function timelineRefresher(): { ask: (width: number) => void; stop: () => void }
   let timer: number | undefined;
   const wanted = (): { id: number; buckets: number; breakpoints: SourceLine[]; steps: number; done: boolean } | null => {
     const r = useApp.getState().run;
-    const buckets = width;
-    return r && r.steps > 0 && buckets > 0
-      ? { id: r.id, buckets, breakpoints: breakpointLines(), steps: r.steps, done: r.status === "done" }
+    return r && r.steps > 0 && width > 0
+      ? { id: r.id, buckets: width, breakpoints: breakpointLines(), steps: r.steps, done: r.status === "done" }
       : null;
   };
   type Want = NonNullable<ReturnType<typeof wanted>>;

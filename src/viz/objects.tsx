@@ -7,7 +7,6 @@ import type {
   DataframeObject,
   DictObject,
   HeapObject,
-  InlineValue,
   NdarrayObject,
   Oid,
   Cell,
@@ -18,7 +17,7 @@ import type {
 } from "@/trace/types";
 import { VizContext, type VizCtx } from "./context";
 import { attrChanged, entryChanged, itemChanged, same } from "./diff";
-import { BOX_FRAME, BOX_MAX_W, cellText, gridExtent, isNumericDtype, ndarrayCut, ndarrayRows, ndarrayWidths, pairColumns, sectionLabel, sectionTotal } from "./size";
+import { BOX_FRAME, BOX_MAX_W, cellText, gridExtent, isNumericDtype, ndarrayCut, ndarrayNotes, ndarrayRows, ndarrayWidths, pairColumns, scalarValue, sectionLabel, tableExtent } from "./size";
 import { CellView, ValueView } from "./values";
 
 function Head({ label, chips = [] }: { label: ReactNode; chips?: (string | number)[] }) {
@@ -154,8 +153,7 @@ const SECTION_BUTTON = "inline-flex cursor-pointer items-center text-muted hover
 function Ndarray({ obj, section, onSection }: { obj: NdarrayObject; section: number; onSection: (i: number) => void }) {
   const { t } = useTranslation();
   const stored = [obj.preview, ...(obj.sections ?? [])];
-  const total = sectionTotal(obj.shape);
-  const nav = obj.shape.length > 2 && total > 0;
+  const { total, nav, partial } = ndarrayNotes(obj.shape, stored.length);
   const at = Math.min(section, stored.length - 1);
   const widths = useMemo(() => ndarrayWidths(obj), [obj]);
   return (
@@ -179,7 +177,7 @@ function Ndarray({ obj, section, onSection }: { obj: NdarrayObject; section: num
             </button>
           </div>
         )}
-        {nav && stored.length < total && <div className="viz-more mt-1">{t("viz.sectionsRecorded", { count: stored.length, total })}</div>}
+        {partial && <div className="viz-more mt-1">{t("viz.sectionsRecorded", { count: stored.length, total })}</div>}
       </div>
     </>
   );
@@ -187,8 +185,7 @@ function Ndarray({ obj, section, onSection }: { obj: NdarrayObject; section: num
 
 function Table({ obj }: { obj: DataframeObject | SeriesObject }) {
   const { t } = useTranslation();
-  const isSeries = obj.k === "series";
-  const [fullRows, fullCols] = isSeries ? [obj.shape[0], 1] : obj.shape;
+  const [fullRows, fullCols] = tableExtent(obj);
   const cut = obj.rows.length < fullRows || obj.columns.length < fullCols;
   return (
     <>
@@ -264,7 +261,7 @@ export function Inspector({ obj, onClose }: { obj: OpaqueObject; onClose: () => 
             {attrs.map(([name, v]) => (
               <tr key={name}>
                 <td className="text-muted">{name}</td>
-                <td><ValueView value={v as InlineValue} /></td>
+                <td><ValueView value={v} /></td>
               </tr>
             ))}
           </tbody>
@@ -338,11 +335,10 @@ function Body({ obj, prev, inspected, onInspect, section, onSection }: { obj: He
     case "int":
     case "float":
     case "str": {
-      const value: Value = "f" in obj ? { f: obj.f } : { v: obj.v ?? null, t: obj.t, len: obj.len };
       return (
         <>
           <Head label={obj.k} />
-          <div className="viz-body px-2.5"><ValueView value={value} /></div>
+          <div className="viz-body px-2.5"><ValueView value={scalarValue(obj)} /></div>
         </>
       );
     }
@@ -382,7 +378,7 @@ export const ObjectBox = memo(
   function ObjectBox({ oid, obj, prev, flash, selected, inspected, onInspect, section, onSection }: BoxProps) {
     // The items read the flash class from the context: the card gives them its own, which only changes with `flash`.
     const ctx = useMemo<VizCtx>(
-      () => ({ prev: null, changes: { vars: new Set(), objects: new Set() }, flash, selected: null, selectedOid: null, select: () => undefined }),
+      () => ({ changes: { vars: new Set(), objects: new Set() }, flash, selected: null, select: () => undefined }),
       [flash],
     );
     return (
