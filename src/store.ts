@@ -160,6 +160,11 @@ export const useApp = create<AppState>(() => ({
 }));
 
 export const activeTab = (s: AppState): Tab | undefined => s.tabs.find((t) => t.id === s.activeId);
+/** The tab Run would run when nothing is pinned: the active tab; a trace tab is a view of the trace, so it stands for the tab the trace came from. */
+export function runnableTab(s: AppState): Tab | undefined {
+  const tab = activeTab(s);
+  return tab?.trace ? s.tabs.find((t) => t.id === s.run?.entryTab) : tab;
+}
 
 /** `file_id` of the trace file that is the saved path of a tab. */
 export function fileIdOf(run: RunInfo | null, path: string | null): number | undefined {

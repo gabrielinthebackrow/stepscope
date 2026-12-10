@@ -7,8 +7,9 @@ import { activateTab, newTab, openFile, openFolder, openRecent, requestClose, ru
 import { InterpreterSelect } from "@/components/InterpreterSelect";
 import { UpdateDialog } from "@/components/UpdateDialog";
 import { syntaxErrorText } from "@/i18n/format";
+import { baseName } from "@/lib/path";
 import { cn } from "@/lib/utils";
-import { activeTab, isLive, useApp } from "@/store";
+import { activeTab, isLive, runnableTab, useApp } from "@/store";
 import { loadUpdateStatus, useUpdate } from "@/update";
 
 function RecentMenu() {
@@ -82,10 +83,7 @@ export function TopBar() {
   const starting = useApp((s) => s.starting !== null);
   // Between Run and the answer of start_run there is no run yet: the first Run builds the environment (about 110 MB).
   // The file Run will run, as controller.run() picks it: the pinned entry, else the active tab (a trace tab stands for the tab its trace came from).
-  const target = useApp((s) => {
-    const open = activeTab(s);
-    return s.project?.entry?.split(/[\\/]/).at(-1) ?? (open?.trace ? s.tabs.find((x) => x.id === s.run?.entryTab) : open)?.name;
-  });
+  const target = useApp((s) => (s.project?.entry ? baseName(s.project.entry) : runnableTab(s)?.name));
   const runTitle = `${target ? t("top.runFile", { name: target }) : t("top.run")} (Ctrl+Enter)`;
   const status = run_?.status ?? (starting ? "preparing" : undefined);
   const done = run_?.done;

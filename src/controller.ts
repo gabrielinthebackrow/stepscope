@@ -2,8 +2,9 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import i18n from "@/i18n";
-import { activeTab, isLive, plain, sameText, tabFileId, useApp, type AppState, type Notice, type RunInfo, type Tab } from "@/store";
+import { activeTab, isLive, plain, runnableTab, sameText, tabFileId, useApp, type AppState, type Notice, type RunInfo, type Tab } from "@/store";
 import { readSourceFile, writeTextFileAtomic } from "@/fs";
+import { baseName, dirName } from "@/lib/path";
 import { sha256Hex } from "@/lib/sha256";
 import { translateError } from "@/errors";
 import { DEFAULTS, LIMIT_MAX, isInt, splitArgs } from "@/settings/settings";
@@ -41,8 +42,6 @@ export function reportFor(runId: RunId, e: unknown): void {
 
 let tabCounter = 0;
 const newId = (): string => `tab-${++tabCounter}`;
-const baseName = (path: string): string => path.split(/[\\/]/).pop() ?? path;
-const dirName = (path: string): string => path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
 // NOTE: a plain prefix test: a case-insensitive file system with a differently cased root runs as a single file.
 const isInside = (root: string, path: string): boolean => {
   const r = root.replace(/[\\/]+$/, "");
@@ -624,9 +623,8 @@ export async function run(): Promise<void> {
   const reopen = pin && !get().tabs.some((t) => t.path === pin) ? pin : null;
   const entryTab = (): Tab | undefined => {
     const { tabs, project: pinned } = get();
-    const tab = (pinned?.entry ? tabs.find((t) => t.path === pinned.entry) : undefined) ?? activeTab(get());
-    // A trace tab is a view of the trace, not a file: Run on it runs the tab that the trace came from.
-    return tab?.trace ? tabs.find((t) => t.id === get().run?.entryTab) : tab;
+    // A pinned tab has a path, so it is never a trace tab; for the active tab, runnableTab maps a trace tab to the tab its trace came from.
+    return (pinned?.entry ? tabs.find((t) => t.path === pinned.entry) : undefined) ?? runnableTab(get());
   };
   let found = reopen ? undefined : entryTab();
   if (!reopen && !found) return;

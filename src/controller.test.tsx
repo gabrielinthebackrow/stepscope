@@ -51,6 +51,16 @@ describe("running", () => {
     expect(useApp.getState().tabs[0]?.dirty).toBe(false);
   });
 
+  test.each([
+    ["/x.py", "/"],
+    ["C:\\x.py", "C:\\"],
+  ])("a file directly under a filesystem or drive root (%s) runs with that root as cfg.root (D2)", async (path, root) => {
+    backendFor("recursion");
+    useApp.setState({ tabs: [{ id: "t1", path, name: "x.py", text: "x = 1", dirty: false, rev: 0, disk: "x = 1" }], activeId: "t1" });
+    await ctl.run();
+    expect(vi.mocked(startRun).mock.calls[0]?.[0]).toMatchObject({ entry: path, root, single_file: true });
+  });
+
   test("Run uses the chosen interpreter when there is one, else the app environment (U1)", async () => {
     const b = backendFor("recursion");
     useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x = 1", dirty: false, rev: 0, disk: "x = 1" }], activeId: "t1" });

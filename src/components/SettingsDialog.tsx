@@ -5,20 +5,19 @@ import { getVersion } from "@tauri-apps/api/app";
 import { Modal } from "@/components/Modal";
 import { setEditorFontSize } from "@/editor/font";
 import { setLanguage } from "@/i18n";
+import { baseName } from "@/lib/path";
 import { DEFAULTS, LIMIT_MAX, PREVIEW_MAX, closed, isInt, saveSettings, type Settings } from "@/settings/settings";
 import { SHORTCUTS } from "@/shortcuts";
 import { applyTheme } from "@/theme";
-import { activeTab, useApp, type AppState } from "@/store";
+import { runnableTab, useApp, type AppState } from "@/store";
 
 /** A count typed as digits only: "-3", "1.5" and "" are NaN. */
 const count = (text: string): number => (/^\d+$/.test(text.trim()) ? Number(text) : NaN);
 /** The path of the file that Run would run: the pinned entry, else the active tab (a trace tab stands for the tab its trace came from). */
 function entryPath(s: AppState): string | null {
-  const tab = activeTab(s);
-  return s.project?.entry ?? (tab?.trace ? s.tabs.find((t) => t.id === s.run?.entryTab) : tab)?.path ?? null;
+  return s.project?.entry ?? runnableTab(s)?.path ?? null;
 }
 
-const baseName = (path: string): string => path.split(/[\\/]/).at(-1) ?? path;
 const field = "h-8 w-28 rounded-md border border-border bg-background px-2 font-mono text-[12px] disabled:opacity-50";
 
 function Form() {
