@@ -191,33 +191,6 @@ def test_deep_recursion_after_raising_the_limit_works(tmp_path, trace_run):
     assert out == "600\n"
 
 
-def test_an_uncaught_recursion_error_ends_at_the_line_that_made_the_call(trace_run):
-    r = trace_run("""
-        def c(n):
-            return c(n + 1)
-        c(0)
-    """)
-    assert r.done["status"] == "exception"
-    t = r.trace()
-    rows = t.exceptions()
-    last = rows[-1]
-    # The line the editor underlines: the earliest row of the trailing run of uncaught rows
-    # with the type and message of the last one (Editor.tsx originStep).
-    first = len(rows) - 1
-    while first > 0 and not rows[first - 1]["caught"] and \
-            (rows[first - 1]["type"], rows[first - 1]["message"]) == (last["type"], last["message"]):
-        first -= 1
-    assert not last["caught"] and last["step"] == t.count() - 1
-    origin = t.row(rows[first]["step"])
-    assert (origin["file_id"], origin["line"]) == (0, 2)  # the recursive call, not the def
-    for text in (last["traceback"], "".join(o[2] for o in r.trace().output() if o[1] == 2)):
-        assert "stepscope_tracer" not in text and "global_trace" not in text
-        assert "line 1, in c" not in text  # the callee that never started
-        assert text.splitlines()[-1].startswith("RecursionError")
-        frames = [x for x in text.splitlines() if x.startswith("  File")]
-        assert frames[-1].endswith("line 2, in c")
-
-
 def test_recursion_through_a_c_wrapper_fails_at_the_native_depth(tmp_path, trace_run):
     same_as_native(tmp_path, trace_run, {"main.py": """
         import functools
@@ -283,7 +256,7 @@ FIRST_FAILURE = """
     print("first failure", failing)
 """
 BUILTIN_RECURSIONS = {  # the builtins that the 3.11 interpreter counts even when warm
-    "max": (1000, "1 + max(w(c) for c in (n - 1,)) if n else 0", 700),
+    "max": (200, "1 + max(w(c) for c in (n - 1,)) if n else 0", 150),
     "any": (200, "any(map(w, (n - 1,))) if n else True", 250),
     "reduce": (200, "functools.reduce(lambda a, c: a + w(c), (n - 1,), 1) if n else 0", 250),
 }
@@ -298,6 +271,8 @@ def test_recursion_through_a_counted_builtin_fails_at_the_native_depth(tmp_path,
 
 def test_a_recursion_error_inside_builtin_calls_leaves_the_limit_as_natively(tmp_path, trace_run):
     out = same_as_native(tmp_path, trace_run, {"main.py": """
+        import sys
+        sys.setrecursionlimit(200)
         def g(n):
             print("", end="")
             return 1 + sum(map(g, (n - 1,))) if n else 0
@@ -307,7 +282,7 @@ def test_a_recursion_error_inside_builtin_calls_leaves_the_limit_as_natively(tmp
             print("too deep")
         def p(n):
             return 1 + p(n - 1) if n else 0
-        for n in range(990, 1200):
+        for n in range(190, 400):
             try:
                 p(n)
             except RecursionError:
@@ -345,7 +320,7 @@ def test_tracing_goes_on_after_the_c_stack_overflows_below_the_recursion_limit(t
     assert out.startswith("too deep\nplain first failure ")
 
 
-def test_a_deep_stack_does_not_start_tracing_in_other_threads(tmp_path, trace_run):
+def test_a_deep_stack_does_not_start_tracing_in_other_threads(trace_run):
     # Only the main thread is traced: the guard that restores tracing after a C stack overflow
     # (3.14) must not turn it on in a thread that starts a function while the main stack is deep.
     r = trace_run({"main.py": """

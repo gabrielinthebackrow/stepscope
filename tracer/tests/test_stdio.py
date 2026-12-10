@@ -90,7 +90,7 @@ def test_each_overlapping_input_request_carries_the_prompt_of_its_own_thread(sta
         barrier = threading.Barrier(2, timeout=10)
         seen = set()
         def closed(self):
-            if threading.current_thread() not in seen:
+            if threading.current_thread() in threads and threading.current_thread() not in seen:
                 seen.add(threading.current_thread())
                 barrier.wait()
             return False

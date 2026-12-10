@@ -294,7 +294,7 @@ def test_an_uncaught_traceback_keeps_library_frames_before_the_tracer(trace_run)
     assert "decoder.py" in printed_err(r) and "stepscope_tracer" not in printed_err(r)
 
 
-def test_print_diagnostic_survives_an_exception_that_cannot_be_formatted(capsys):
+def test_print_diagnostic_survives_an_exception_that_cannot_be_formatted():
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     from stepscope_tracer.tracer import print_diagnostic
 
@@ -403,6 +403,23 @@ def test_an_uncaught_infinite_recursion_is_reported_in_a_few_lines_as_natively(t
     assert len(repeated) == 1 and int(repeated[0].split()[3]) > 900 and repeated[0].endswith("more times]")
     assert text.count("line 2, in f") == 3 and "line 3, in <module>" in text
     assert printed_err(r).endswith(text)
+    # The line the editor underlines: the earliest row of the trailing run of uncaught rows
+    # with the type and message of the last one (Editor.tsx originStep).
+    t = r.trace()
+    rows = t.exceptions()
+    last = rows[-1]
+    first = len(rows) - 1
+    while first > 0 and not rows[first - 1]["caught"] and \
+            (rows[first - 1]["type"], rows[first - 1]["message"]) == (last["type"], last["message"]):
+        first -= 1
+    assert not last["caught"] and last["step"] == t.count() - 1
+    origin = t.row(rows[first]["step"])
+    assert (origin["file_id"], origin["line"]) == (0, 2)  # the recursive call, not the def
+    for shown in (text, "".join(o[2] for o in t.output() if o[1] == 2)):
+        assert "stepscope_tracer" not in shown and "global_trace" not in shown
+        assert "line 1, in f" not in shown  # the callee that never started
+        frames = [x for x in shown.splitlines() if x.startswith("  File")]
+        assert frames[-1].endswith("line 2, in f")
 
 
 @pytest.mark.parametrize("calls,collapsed", [(3, None), (4, "  [Previous line repeated 1 more time]"),
