@@ -3,7 +3,7 @@
 import { storage } from "@/settings/settings";
 import { useApp, type AppState } from "@/store";
 
-export interface Session {
+interface Session {
   version: 1;
   project: { root: string; entry: string | null } | null;
   /** Path of the active tab, null if it has none. */

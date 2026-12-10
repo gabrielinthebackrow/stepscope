@@ -2,8 +2,9 @@ import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import en from "./en.json";
 import it from "./it.json";
+import type { Settings } from "@/settings/defaults";
 
-export type Language = "system" | "en" | "it";
+export type Language = Settings["language"];
 
 // F40: "system" is the system language when it is Italian or English, English otherwise.
 function resolve(choice: Language): "en" | "it" {

@@ -11,7 +11,7 @@ import i18n from "./i18n";
 import { Packages } from "./panels/Packages";
 import { LimitBanner } from "./components/LimitBanner";
 import { TopBar } from "./components/TopBar";
-import { fileIdOf, locksEditor, useApp } from "./store";
+import { locksEditor, useApp } from "./store";
 import { command, pipInstall, startRun } from "./trace/client";
 import { fixtures } from "./trace/fixtures";
 import { backendFor, holdReplies, resetApp, startFixtureRun, type Backend } from "./test-support";
@@ -2616,7 +2616,6 @@ describe("Save As leaves no trace of the old path (review frontend#7)", () => {
     vi.mocked(readSourceFile).mockResolvedValue("# inserted\nx = 1\n");
     await ctl.openPath(original);
     expect(useApp.getState().run).toBeNull();
-    expect(fileIdOf(useApp.getState().run, original)).toBeUndefined();
   });
 
   test("a failed Save As keeps the trace and the old path", async () => {

@@ -4,7 +4,7 @@ import { reconstruct, type Snapshot } from "./reconstruct";
 import type { StepBatch } from "./types";
 
 /** Count cap of the cache. */
-export const CACHE_SIZE = 2000;
+const CACHE_SIZE = 2000;
 /** Cap of the cache by estimated bytes (see `StateStore.store`). */
 export const CACHE_BYTES = 64 * 1024 * 1024;
 export const PREFETCH = 200;

@@ -29,7 +29,7 @@ const SAMPLE = `def fact(n):
 print(fact(5))
 `;
 /** Steps per second at speed 1x. */
-export const BASE_RATE = 5;
+const BASE_RATE = 5;
 
 export function report(e: unknown): void {
   set({ error: translateError(e) });

@@ -1,41 +1,12 @@
 // Settings (F42): the schema with its bounds (step 6 Q2), and their persistence.
 // Inside Tauri the values live in `settings.json` of the app data folder (the `kv_read` and `kv_update` commands, src-tauri/src/kv.rs); in a browser (dev build, browser-check) in localStorage.
 import { invoke } from "@tauri-apps/api/core";
+import { DEFAULTS, LANGUAGES, type Settings } from "@/settings/defaults";
 import { useApp } from "@/store";
 import { inTauri } from "@/trace/client";
 import type { Commands } from "@/trace/types";
 
-export interface Settings {
-  /** Step count at which a run pauses (F11): a whole number >= 0, 0 for none. */
-  limit: number;
-  /** Container items shown (F30): a whole number from 1 to 10,000. */
-  preview: number;
-  primitives: "inline" | "heap";
-  showStdlib: boolean;
-  /** Path of the Python that runs the program (F14); null is the app environment. */
-  interpreter: string | null;
-  /** The last custom interpreter path. */
-  customInterpreter: string | null;
-  /** Program arguments as a command line, per file path (F10). */
-  args: Record<string, string>;
-  language: "system" | "en" | "it";
-  theme: "system" | "light" | "dark";
-  /** Whole pixels from 10 to 24. */
-  editorFontSize: number;
-}
-
-export const DEFAULTS: Settings = {
-  limit: 10_000,
-  preview: 100,
-  primitives: "inline",
-  showStdlib: false,
-  interpreter: null,
-  customInterpreter: null,
-  args: {},
-  language: "system",
-  theme: "system",
-  editorFontSize: 13,
-};
+export { DEFAULTS, type Settings };
 
 export const LIMIT_MAX = Number.MAX_SAFE_INTEGER;
 export const PREVIEW_MAX = 10_000;
@@ -68,7 +39,7 @@ export function sanitize(raw: unknown): Settings {
     interpreter: pathOrNull(r.interpreter),
     customInterpreter: pathOrNull(r.customInterpreter),
     args: typeof r.args === "object" && r.args !== null && !Array.isArray(r.args) ? Object.fromEntries(Object.entries(r.args).filter(([, v]) => isStr(v) && closed(v))) : {},
-    language: oneOf(r.language, ["system", "en", "it"]) ? r.language : D.language,
+    language: oneOf(r.language, LANGUAGES) ? r.language : D.language,
     theme: oneOf(r.theme, ["system", "light", "dark"]) ? r.theme : D.theme,
     editorFontSize: isInt(r.editorFontSize, 10, 24) ? r.editorFontSize : D.editorFontSize,
   };
@@ -103,7 +74,7 @@ export function splitArgs(line: string): string[] {
  * Nothing is cached: `read` gives the file as it is now, and `update` merges into it, so only the fields it names change
  * (another window may have saved the others since the last read). In Tauri the merge runs in Rust under a lock (src-tauri/src/kv.rs).
  */
-export interface Storage {
+interface Storage {
   read(): Promise<Record<string, unknown>>;
   /** `merge` names fields that hold an object: its entries are set one by one into the stored object, and a `null` entry removes its key. */
   update(set: Record<string, unknown>, remove?: string[], merge?: Record<string, Record<string, unknown>>): Promise<void>;

@@ -1,6 +1,6 @@
 // UI and run state. Backend access lives in controller.ts.
 import { create } from "zustand";
-import type { Settings } from "@/settings/settings";
+import { DEFAULTS, type Settings } from "@/settings/defaults";
 import type { Memory } from "@/viz/layout";
 import type { Snapshot } from "@/trace/reconstruct";
 import type { RunEvent, RunId, Timeline, TraceFile } from "@/trace/types";
@@ -23,7 +23,7 @@ export interface Tab {
 }
 
 export type RunStatus = "running" | "input" | "paused" | "done";
-export type DoneEvent = Extract<RunEvent, { t: "done" }>;
+type DoneEvent = Extract<RunEvent, { t: "done" }>;
 
 export interface RunInfo {
   id: RunId;
@@ -117,6 +117,7 @@ export interface AppState extends Settings {
 }
 
 export const useApp = create<AppState>(() => ({
+  ...DEFAULTS,
   tabs: [],
   activeId: "",
   breakpoints: {},
@@ -145,18 +146,8 @@ export const useApp = create<AppState>(() => ({
   editWarning: false,
   notice: null,
   error: null,
-  limit: 10_000,
-  interpreter: null,
   interpreterOpen: false,
   settingsOpen: false,
-  preview: 100,
-  primitives: "inline",
-  showStdlib: false,
-  customInterpreter: null,
-  args: {},
-  language: "system",
-  theme: "system",
-  editorFontSize: 13,
 }));
 
 export const activeTab = (s: AppState): Tab | undefined => s.tabs.find((t) => t.id === s.activeId);
@@ -164,11 +155,6 @@ export const activeTab = (s: AppState): Tab | undefined => s.tabs.find((t) => t.
 export function runnableTab(s: AppState): Tab | undefined {
   const tab = activeTab(s);
   return tab?.trace ? s.tabs.find((t) => t.id === s.run?.entryTab) : tab;
-}
-
-/** `file_id` of the trace file that is the saved path of a tab. */
-export function fileIdOf(run: RunInfo | null, path: string | null): number | undefined {
-  return path === null ? undefined : run?.files.find((f) => f.path === path)?.id;
 }
 
 /** The same program text: the line ending style and a leading BOM (which the tab text drops, the traced source keeps) do not count. */
