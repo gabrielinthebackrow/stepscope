@@ -5,6 +5,7 @@ import { CircleCheck, Hourglass, OctagonX } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type UIEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { goTo, report, reportFor } from "@/controller";
+import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/store";
 import { command } from "@/trace/client";
@@ -89,10 +90,7 @@ export function Problems() {
     };
   }, [runId, origin, status]);
 
-  const copy = (text: string): void => {
-    if (!navigator.clipboard?.writeText) return report(t("errors.noClipboard"));
-    navigator.clipboard.writeText(text).catch(report);
-  };
+  const copy = (text: string): void => void copyText(text).catch(report);
 
   const mine = list && list.runId === runId ? list : null;
   // Not caught first (the final uncaught group can be on a page that is not loaded yet), the others in the order they were raised.

@@ -243,6 +243,16 @@ test("without unsaved changes the focus goes to Install and restart", async () =
   expect(within(dialog()).getByRole("button", { name: "Install and restart" })).toHaveFocus();
 });
 
+test("Copy without navigator.clipboard shows the translated no-clipboard text (D6)", async () => {
+  const user = userEvent.setup();
+  backend(() => ({ ...INFO, installable: false }));
+  vi.stubGlobal("navigator", { ...navigator, clipboard: undefined });
+  render(<TopBar />);
+  await user.click(await screen.findByRole("button", { name: "Update available" }));
+  await user.click(within(dialog()).getByRole("button", { name: "Copy" }));
+  expect(await within(dialog()).findByRole("alert")).toHaveTextContent("The clipboard is not available.");
+});
+
 test("a deb or rpm install shows the release address and Copy instead of Install", async () => {
   const user = userEvent.setup();
   const calls = backend(() => ({ ...INFO, installable: false }));

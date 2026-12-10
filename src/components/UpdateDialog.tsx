@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Modal } from "@/components/Modal";
 import { translateError } from "@/errors";
+import { copyText } from "@/lib/clipboard";
 import { useApp } from "@/store";
 import { command } from "@/trace/client";
 import type { UpdateInfo } from "@/trace/types";
@@ -39,7 +40,7 @@ export function UpdateDialog({ info, onLater }: { info: UpdateInfo; onLater: () 
 
   async function copy(): Promise<void> {
     try {
-      await navigator.clipboard.writeText(RELEASE_PAGE);
+      await copyText(RELEASE_PAGE);
     } catch (e) {
       setError(translateError(e));
     }

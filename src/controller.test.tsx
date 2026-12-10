@@ -1441,6 +1441,15 @@ describe("a folder opened as a project (F3)", () => {
     expect(useApp.getState().project).toEqual({ root: "/proj", entry: null });
   });
 
+  test.each([["{"], ["{}"], ['["/p/a.py", 3, null]']])("a corrupt recent list (%s) is tolerated: the sample tab shows and only the strings are kept (D3)", async (stored) => {
+    localStorage.setItem("stepscope.recent", stored);
+    await ctl.initTabs();
+    const s = useApp.getState();
+    expect(s.tabs).toHaveLength(1);
+    expect(s.tabs[0]).toMatchObject({ path: null, name: "untitled.py" });
+    expect(s.recent).toEqual(stored.startsWith("[") ? ["/p/a.py"] : []);
+  });
+
   test("opening a folder closes the untouched untitled sample, and keeps an edited one or a saved file (CA4b, Q12)", async () => {
     const folder = async (): Promise<void> => {
       vi.mocked(open).mockResolvedValueOnce("/proj");

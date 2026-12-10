@@ -64,9 +64,18 @@ export function initTabs(): Promise<void> {
   }));
 }
 
+/** The recent files from localStorage: a corrupt value, or an entry that is not a string, reads as nothing (D3). */
+function readRecent(): string[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((p): p is string => typeof p === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 async function restoreTabs(): Promise<void> {
-  const recent = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]") as string[];
-  set({ recent });
+  set({ recent: readRecent() });
   const session = inTauri ? await readSession().catch(() => null) : null;
   let skipped = 0;
   const tabs: Tab[] = [];
