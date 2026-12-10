@@ -381,7 +381,6 @@ export function Viz() {
     return () => ro.disconnect();
   }, []);
 
-  // Measuring after each render and setting state before paint is the canonical use of a layout effect.
   // The cards on screen. Both effects below run again only when this changes, not at every step.
   const fids = snap?.state.frames.map((f) => f.fid).join(",");
   const boxKey = useMemo(() => {

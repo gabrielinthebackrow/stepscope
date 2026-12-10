@@ -15,17 +15,18 @@
 //   10. dict cards with descriptive keys and a long text value do not overlap the next card (D4), and Fit contains both;
 //   11. after a jump between steps that are equal, the arrow of a reference starts at its dot (D5).
 //   12. the step counter does not change the scale of the timeline while seeking (review frontend#8).
-//   13. a step reached while the Console tab is hidden (display: none) is followed when the tab is shown again (N0).
-//   14. the call tree of 20,000 children keeps a bounded DOM, shows rows inside its panel, and a scroll to the end
+//   3c. a step reached while the Console tab is hidden (display: none) is followed when the tab is shown again (N0).
+//   3d. the call tree of 20,000 children keeps a bounded DOM, shows rows inside its panel, and a scroll to the end
 //       loads and shows the last one (N2 of the plan).
-//   15. the traceback of the selected problem and its Copy button are inside the panel, below the list, with no scroll (S9).
-//   15c. Reveal of a call 402 levels deep shows its name inside the tree, with its depth as a number (S11).
-//   16. the Problems list of 5,002 groups mounts only the rows in view, and its last group is reached (S20).
+//   3d2. Reveal of a call 402 levels deep shows its name inside the tree, with its depth as a number (S11).
+//   3e. the traceback of the selected problem and its Copy button are inside the panel, below the list, with no scroll (S9).
+//   3f. the Problems list of 5,002 groups mounts only the rows in view, and its last group is reached (S20).
+//   3g. the install log of the Packages tab keeps its height beside a list of 7 packages in the default panel (U5).
+//   13. the input field and EOF stay reachable at 1000 x 640 with the divider at its minimum; 14. a multi-line prompt is readable there.
 //   17. Next in the section control of a 3-d array moves no card, and four 50 x 20 arrays, one changing per step, keep a cached
 //       step within the N2 budget (W2).
 //   17b. text cells of an ndarray (a newline, a tab, nan beyond a number) are one visual line per row, their columns line up, and the
 //       cards beside them do not overlap (SV10).
-//   18. the install log of the Packages tab keeps its height beside a list of 7 packages in the default panel (U5).
 //   19. the current step exports as a standalone SVG that loads as an image, with every card and arrow, arrows unfilled, under
 //       600 KB (EX1); its PNG is the world size times the pixel ratio, at most 8,192 px on the longest side (EX2); at about 100% the
 //       export of 621 objects has all their cards although the DOM has only those near the viewport (EX3); the PNG has drawn pixels, the
@@ -49,7 +50,6 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, webkit } from "playwright-core";
-import { build } from "vite";
 import { median, percentile } from "./stats.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -101,6 +101,15 @@ const insideViewport = () => {
   return { cards: cards.length, inside: cards.filter((c) => c.left >= vp.left - 1 && c.right <= vp.right + 1 && c.top >= vp.top - 1 && c.bottom <= vp.bottom + 1).length };
 };
 
+/** Script text: `heap` of the reference heap of TDD 6.2, 621 objects (a list of 20 lists of 30 instances), for `openState`. */
+const GRID_621_JS = `const heap = { "1": { k: "list", items: Array.from({ length: 20 }, (_, i) => ({ r: 2 + i })), len: 20 } };
+       let oid = 22;
+       for (let i = 0; i < 20; i++) heap[String(2 + i)] = { k: "list", items: Array.from({ length: 30 }, () => ({ r: oid++ })), len: 30 };
+       for (let o = 22; o < oid; o++) heap[String(o)] = { k: "instance", cls: "Cell", attrs: { v: { v: o } } };
+`;
+/** The same as one state with the variable `grid`. */
+const GRID_621_STATE_JS = `${GRID_621_JS}       return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { grid: { r: 1 } } }], heap };`;
+
 /** A page whose only step has this state (the fixture `class_instances` is replaced). */
 async function openState(browser, url, stateJs) {
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
@@ -129,6 +138,23 @@ async function fitToWindow(page) {
   await page.waitForTimeout(400);
 }
 
+/** The zoom the window shows, in percent. */
+const zoomOf = (page) => page.evaluate(() => Number.parseInt(document.querySelector(".font-mono.w-10")?.textContent ?? "0", 10));
+
+/** Page function: where, in the screen, the arrow that starts inside the card `selector` starts, and the size of the card. */
+const arrowStartIn = (selector) => {
+  const card = document.querySelector(selector).getBoundingClientRect();
+  let found = null;
+  for (const path of document.querySelectorAll("path.arrow")) {
+    const m = path.getScreenCTM();
+    const p = path.getPointAtLength(0);
+    const x = m.a * p.x + m.c * p.y + m.e;
+    const y = m.b * p.x + m.d * p.y + m.f;
+    if (x >= card.left && x <= card.right && y >= card.top && y <= card.bottom) found = { x, y, cardW: card.width, cardH: card.height };
+  }
+  return found;
+};
+
 /**
  * N2 budget per cached step (ms). STEPSCOPE_N2_SCALE multiplies it on a machine slower than the reference hardware
  * (the development VPS uses 3); the 16 ms of N2 is checked with the default 1 before a release.
@@ -139,6 +165,54 @@ const N2_MS = 16 * N2_SCALE;
 
 /** Runs of the retargeted-arrow check (1c): one run of 100 steps is noisy (p95 9-14 ms against 16), so the median of the p95 values decides. */
 const RETARGET_RUNS = 5;
+
+/**
+ * Page function (N2): `steps` presses of ArrowRight from Home, timed one by one from the key press to the layout of what React
+ * changed. With `fill` (the first pass of a page) the same presses first fill the cache. `watch` "renders" counts the DOM updates
+ * of the pass, "arrows" the steps that changed an arrow; `end` is the text the page must show at the end of the pass. Returns the
+ * times, the cards in the DOM, and the get_steps calls made during the pass.
+ */
+const timedSteps = async ({ steps, homeMs, warmMs, fill = true, watch, end }) => {
+  const key = (k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+  // A message queued now runs after the render React scheduled for the key press, without the 4 ms of a timer.
+  const settle = () =>
+    new Promise((r) => {
+      const c = new MessageChannel();
+      c.port1.onmessage = r;
+      c.port2.postMessage(0);
+    });
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const arrows = () => [...document.querySelectorAll("path.arrow")].map((p) => p.getAttribute("d")).join("|");
+  const reads = () => window.__calls?.get_steps ?? 0;
+  if (fill) {
+    key("Home");
+    await wait(homeMs);
+    for (let i = 0; i < steps; i++) {
+      key("ArrowRight");
+      await settle();
+    }
+  }
+  const reads0 = reads();
+  key("Home");
+  await wait(warmMs);
+  let renders = 0;
+  let changed = 0;
+  const seen = new MutationObserver(() => renders++);
+  if (watch === "renders") seen.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+  const times = [];
+  for (let i = 0; i < steps; i++) {
+    const before = watch === "arrows" ? arrows() : "";
+    const t0 = performance.now();
+    key("ArrowRight");
+    await settle();
+    void document.body.offsetHeight; // the layout of what React changed
+    times.push(performance.now() - t0);
+    if (watch === "arrows" && arrows() !== before) changed++;
+    await wait(0); // lets the observer report
+  }
+  seen.disconnect();
+  return { times, renders, changed, ended: end !== undefined && document.body.textContent.includes(end), reads: reads() - reads0, cards: document.querySelectorAll("[data-oid]").length };
+};
 
 /** Opens the app on a fixture, runs it, and waits until the run is done and step 0 is shown. */
 async function open(browser, url, fixture, size = { width: 1400, height: 900 }) {
@@ -163,39 +237,8 @@ try {
   // 1. A cached step.
   {
     const page = await open(browser, served.url, "recursion");
-    const result = await page.evaluate(async () => {
-      const key = (k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
-      // A message queued now runs after the render React scheduled for the key press, without the 4 ms of a timer.
-      const settle = () =>
-        new Promise((r) => {
-          const c = new MessageChannel();
-          c.port1.onmessage = r;
-          c.port2.postMessage(0);
-        });
-      key("Home");
-      await new Promise((r) => setTimeout(r, 100));
-      for (let i = 0; i < 280; i++) { // a first pass fills the cache
-        key("ArrowRight");
-        await settle();
-      }
-      key("Home");
-      await new Promise((r) => setTimeout(r, 200));
-      const out = [];
-      let renders = 0;
-      const seen = new MutationObserver(() => renders++);
-      seen.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
-      for (let i = 0; i < 280; i++) {
-        const t0 = performance.now();
-        key("ArrowRight");
-        await settle();
-        void document.body.offsetHeight; // the layout of what React changed
-        out.push(performance.now() - t0);
-        await new Promise((r) => setTimeout(r, 0)); // lets the observer report
-      }
-      seen.disconnect();
-      return { out, renders };
-    });
-    const times = result.out;
+    const result = await page.evaluate(timedSteps, { steps: 280, homeMs: 100, warmMs: 200, watch: "renders" });
+    const times = result.times;
     check(result.renders >= 280, `every key press changed the page (${result.renders} DOM updates for 280 presses)`);
     const p95 = percentile(times, 0.95);
     console.log(`     cached step, key press to layout: p50 ${percentile(times, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms, max ${Math.max(...times).toFixed(1)} ms`);
@@ -208,14 +251,7 @@ try {
     const page = await openState(
       browser,
       served.url,
-      `const base = () => {
-         const heap = { "1": { k: "list", items: Array.from({ length: 20 }, (_, i) => ({ r: 2 + i })), len: 20 } };
-         let oid = 22;
-         for (let i = 0; i < 20; i++) heap[String(2 + i)] = { k: "list", items: Array.from({ length: 30 }, () => ({ r: oid++ })), len: 30 };
-         for (let o = 22; o < oid; o++) heap[String(o)] = { k: "instance", cls: "Cell", attrs: { v: { v: o } } };
-         return heap;
-       };
-       const heap = base();
+      `${GRID_621_JS}
        const states = Array.from({ length: 120 }, (_, n) => ({
          frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { grid: { r: 1 }, n: { v: n } } }],
          heap,
@@ -223,36 +259,11 @@ try {
        return { states };`,
     );
     await fitToWindow(page);
-    const result = await page.evaluate(async () => {
-      const key = (k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
-      const settle = () =>
-        new Promise((r) => {
-          const c = new MessageChannel();
-          c.port1.onmessage = r;
-          c.port2.postMessage(0);
-        });
-      key("Home");
-      await new Promise((r) => setTimeout(r, 200));
-      for (let i = 0; i < 100; i++) { // a first pass fills the cache
-        key("ArrowRight");
-        await settle();
-      }
-      key("Home");
-      await new Promise((r) => setTimeout(r, 300));
-      const out = [];
-      for (let i = 0; i < 100; i++) {
-        const t0 = performance.now();
-        key("ArrowRight");
-        await settle();
-        void document.body.offsetHeight;
-        out.push(performance.now() - t0);
-        await new Promise((r) => setTimeout(r, 0));
-      }
-      return { out, cards: document.querySelectorAll("[data-oid]").length, step: document.body.textContent.includes("101 / 120") };
-    });
-    const p95 = percentile(result.out, 0.95);
-    console.log(`     621 objects, cached step, key press to layout: p50 ${percentile(result.out, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms (${result.cards} cards, step shown: ${result.step})`);
-    check(result.cards === 621 && result.step, "the 621 object grid is in view and the steps advanced");
+    const result = await page.evaluate(timedSteps, { steps: 100, homeMs: 200, warmMs: 300, end: "101 / 120" });
+    const times = result.times;
+    const p95 = percentile(times, 0.95);
+    console.log(`     621 objects, cached step, key press to layout: p50 ${percentile(times, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms (${result.cards} cards, step shown: ${result.ended})`);
+    check(result.cards === 621 && result.ended, "the 621 object grid is in view and the steps advanced");
     check(p95 < N2_MS, `N2: a cached step updates in under ${N2_MS} ms (p95) with 621 objects in view`);
     await page.close();
   }
@@ -270,36 +281,11 @@ try {
        }));
        return { states };`,
     );
-    const result = await page.evaluate(async () => {
-      const key = (k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
-      const settle = () =>
-        new Promise((r) => {
-          const c = new MessageChannel();
-          c.port1.onmessage = r;
-          c.port2.postMessage(0);
-        });
-      key("Home");
-      await new Promise((r) => setTimeout(r, 200));
-      for (let i = 0; i < 100; i++) { // a first pass fills the cache
-        key("ArrowRight");
-        await settle();
-      }
-      key("Home");
-      await new Promise((r) => setTimeout(r, 300));
-      const out = [];
-      for (let i = 0; i < 100; i++) {
-        const t0 = performance.now();
-        key("ArrowRight");
-        await settle();
-        void document.body.offsetHeight;
-        out.push(performance.now() - t0);
-        await new Promise((r) => setTimeout(r, 0));
-      }
-      return { out, step: document.body.textContent.includes("101 / 120") };
-    });
-    const p95 = percentile(result.out, 0.95);
-    console.log(`     3,000 objects in one list, cached step, key press to layout: p50 ${percentile(result.out, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms (step shown: ${result.step})`);
-    check(result.step, "the steps advanced with 3,000 objects");
+    const result = await page.evaluate(timedSteps, { steps: 100, homeMs: 200, warmMs: 300, end: "101 / 120" });
+    const times = result.times;
+    const p95 = percentile(times, 0.95);
+    console.log(`     3,000 objects in one list, cached step, key press to layout: p50 ${percentile(times, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms (step shown: ${result.ended})`);
+    check(result.ended, "the steps advanced with 3,000 objects");
     check(p95 < N2_MS, `N2: a cached step updates in under ${N2_MS} ms (p95) with a list of 3,000 objects`);
     await page.close();
   }
@@ -309,56 +295,26 @@ try {
     const page = await openState(
       browser,
       served.url,
-      `const heap = { "1": { k: "list", items: Array.from({ length: 20 }, (_, i) => ({ r: 2 + i })), len: 20 } };
-       let oid = 22;
-       for (let i = 0; i < 20; i++) heap[String(2 + i)] = { k: "list", items: Array.from({ length: 30 }, () => ({ r: oid++ })), len: 30 };
-       for (let o = 22; o < oid; o++) heap[String(o)] = { k: "instance", cls: "Cell", attrs: { v: { v: o } } };
-       const states = Array.from({ length: 120 }, (_, n) => ({
+      `${GRID_621_JS}       const states = Array.from({ length: 120 }, (_, n) => ({
          frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { grid: { r: 1 }, p: { r: 2 + (n % 20) } } }],
          heap,
        }));
        return { states };`,
     );
     await fitToWindow(page);
-    const result = await page.evaluate(async (RETARGET_RUNS) => {
-      const key = (k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
-      const settle = () =>
-        new Promise((r) => {
-          const c = new MessageChannel();
-          c.port1.onmessage = r;
-          c.port2.postMessage(0);
-        });
-      const arrows = () => [...document.querySelectorAll("path.arrow")].map((p) => p.getAttribute("d")).join("|");
-      key("Home");
-      await new Promise((r) => setTimeout(r, 200));
-      for (let i = 0; i < 100; i++) { // a first pass fills the cache
-        key("ArrowRight");
-        await settle();
-      }
-      const runs = [];
-      let changed = 0;
-      for (let run = 0; run < RETARGET_RUNS; run++) {
-        key("Home");
-        await new Promise((r) => setTimeout(r, 300));
-        const out = [];
-        for (let i = 0; i < 100; i++) {
-          const before = arrows();
-          const t0 = performance.now();
-          key("ArrowRight");
-          await settle();
-          void document.body.offsetHeight;
-          out.push(performance.now() - t0);
-          if (arrows() !== before) changed++;
-          await new Promise((r) => setTimeout(r, 0));
-        }
-        runs.push(out);
-      }
-      return { runs, changed, cards: document.querySelectorAll("[data-oid]").length };
-    }, RETARGET_RUNS);
-    const p95s = result.runs.map((out) => percentile(out, 0.95));
+    const runs = [];
+    let changed = 0;
+    let cards = 0;
+    for (let run = 0; run < RETARGET_RUNS; run++) {
+      const result = await page.evaluate(timedSteps, { steps: 100, homeMs: 200, warmMs: 300, fill: run === 0, watch: "arrows" });
+      runs.push(result.times);
+      changed += result.changed;
+      cards = result.cards;
+    }
+    const p95s = runs.map((out) => percentile(out, 0.95));
     const p95 = median(p95s);
-    console.log(`     621 objects, a variable retargeted each step: p95 of each run of 100 steps ${p95s.map((x) => x.toFixed(1)).join(", ")} ms, median ${p95.toFixed(1)} ms (${result.cards} cards, arrows changed in ${result.changed} of ${100 * RETARGET_RUNS} steps)`);
-    check(result.cards === 621 && result.changed === 100 * RETARGET_RUNS, "the retargeted arrow is redrawn at every step with 621 objects in view");
+    console.log(`     621 objects, a variable retargeted each step: p95 of each run of 100 steps ${p95s.map((x) => x.toFixed(1)).join(", ")} ms, median ${p95.toFixed(1)} ms (${cards} cards, arrows changed in ${changed} of ${100 * RETARGET_RUNS} steps)`);
+    check(cards === 621 && changed === 100 * RETARGET_RUNS, "the retargeted arrow is redrawn at every step with 621 objects in view");
     check(p95 < N2_MS, `N2: a cached step that retargets an arrow updates in under ${N2_MS} ms (median of the p95 of 5 runs) with 621 objects in view`);
     await page.close();
   }
@@ -373,18 +329,7 @@ try {
        const frames = [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { a: { r: 1 } } }];
        return { states: [{ frames, heap: node({ r: 2 }, { v: null }) }, { frames, heap: node({ v: null }, { r: 2 }) }] };`,
     );
-    const start = () =>
-      page.evaluate(() => {
-        const card = document.querySelector('[data-oid="1"]').getBoundingClientRect();
-        for (const path of document.querySelectorAll("path.arrow")) {
-          const m = path.getScreenCTM();
-          const p = path.getPointAtLength(0);
-          const x = m.a * p.x + m.c * p.y + m.e;
-          const y = m.b * p.x + m.d * p.y + m.f;
-          if (x >= card.left && x <= card.right && y >= card.top && y <= card.bottom) return { x, y };
-        }
-        return null;
-      });
+    const start = () => page.evaluate(arrowStartIn, '[data-oid="1"]');
     const before = await start();
     await page.keyboard.press("ArrowRight");
     await page.waitForFunction(() => document.body.textContent.includes("2 / 2"));
@@ -406,7 +351,7 @@ try {
     await page.close();
   }
 
-  // 1d. N2 on a 30 x 40 grid of single-entry dicts (1,200 cards, most of them mounted after Fit) when one variable retargets
+  // 1e. N2 on a 30 x 40 grid of single-entry dicts (1,200 cards, most of them mounted after Fit) when one variable retargets
   // at every step (`selected = grid[0][n % 40]`): the heap does not change, so the slots and every card stay, and only the
   // arrows that the retarget touches are measured again (D7). Three passes of 100 steps, no `get_steps` call while timed.
   {
@@ -423,51 +368,21 @@ try {
        }));
        return { states };`,
     );
-    await page.getByRole("button", { name: "Fit to window" }).click();
-    await page.waitForTimeout(400);
-    const result = await page.evaluate(async (RUNS) => {
-      const key = (k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
-      const settle = () =>
-        new Promise((r) => {
-          const c = new MessageChannel();
-          c.port1.onmessage = r;
-          c.port2.postMessage(0);
-        });
-      const arrows = () => [...document.querySelectorAll("path.arrow")].map((p) => p.getAttribute("d")).join("|");
-      key("Home");
-      await new Promise((r) => setTimeout(r, 200));
-      for (let i = 0; i < 100; i++) { // a first pass fills the cache
-        key("ArrowRight");
-        await settle();
-      }
-      const calls = () => window.__calls?.get_steps ?? 0;
-      const reads = calls();
-      const runs = [];
-      const steps = [];
-      let changed = 0;
-      for (let run = 0; run < RUNS; run++) {
-        key("Home");
-        await new Promise((r) => setTimeout(r, 300));
-        const out = [];
-        for (let i = 0; i < 100; i++) {
-          const before = arrows();
-          const t0 = performance.now();
-          key("ArrowRight");
-          await settle();
-          void document.body.offsetHeight;
-          out.push(performance.now() - t0);
-          if (arrows() !== before) changed++;
-          await new Promise((r) => setTimeout(r, 0));
-        }
-        runs.push(out);
-        steps.push(document.body.textContent.includes("101 / 140"));
-      }
-      return { runs, changed, steps, reads: calls() - reads, cards: document.querySelectorAll("[data-oid]").length };
-    }, 3);
-    const p95s = result.runs.map((out) => percentile(out, 0.95));
+    await fitToWindow(page);
+    const runs = [];
+    const result = { changed: 0, ended: [], reads: 0, cards: 0 };
+    for (let run = 0; run < 3; run++) {
+      const pass = await page.evaluate(timedSteps, { steps: 100, homeMs: 200, warmMs: 300, fill: run === 0, watch: "arrows", end: "101 / 140" });
+      runs.push(pass.times);
+      result.changed += pass.changed;
+      result.ended.push(pass.ended);
+      result.reads += pass.reads;
+      result.cards = pass.cards;
+    }
+    const p95s = runs.map((out) => percentile(out, 0.95));
     const p95 = median(p95s);
     console.log(`     30 x 40 grid, a variable retargeted each step: p95 of each run of 100 steps ${p95s.map((x) => x.toFixed(1)).join(", ")} ms, median ${p95.toFixed(1)} ms (${result.cards} cards, arrows changed in ${result.changed} of 300 steps, ${result.reads} get_steps calls)`);
-    check(result.cards > 1000 && result.changed === 300 && result.steps.every(Boolean), "the 30 x 40 grid is mounted, the retargeted arrow is redrawn at every step and each pass ends at step 101");
+    check(result.cards > 1000 && result.changed === 300 && result.ended.every(Boolean), "the 30 x 40 grid is mounted, the retargeted arrow is redrawn at every step and each pass ends at step 101");
     check(result.reads === 0, "no get_steps call while the cached steps of the 30 x 40 grid are timed");
     check(p95 < N2_MS, `N2: a cached step that retargets an arrow updates in under ${N2_MS} ms (median of the p95 of 3 passes) with a 30 x 40 grid in view`);
     await page.close();
@@ -824,13 +739,8 @@ try {
     const page = await openState(
       browser,
       served.url,
-      `const heap = { "1": { k: "list", items: Array.from({ length: 20 }, (_, i) => ({ r: 2 + i })), len: 20 } };
-       let oid = 22;
-       for (let i = 0; i < 20; i++) heap[String(2 + i)] = { k: "list", items: Array.from({ length: 30 }, () => ({ r: oid++ })), len: 30 };
-       for (let o = 22; o < oid; o++) heap[String(o)] = { k: "instance", cls: "Cell", attrs: { v: { v: o } } };
-       return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { grid: { r: 1 } } }], heap };`,
+      GRID_621_STATE_JS,
     );
-    const zoomOf = (pg) => pg.evaluate(() => Number.parseInt(document.querySelector(".font-mono.w-10")?.textContent ?? "0", 10));
     const inside = () => {
       const vp = document.querySelector(".dot-grid").getBoundingClientRect();
       const within = (c) => c.left >= vp.left - 1 && c.right <= vp.right + 1 && c.top >= vp.top - 1 && c.bottom <= vp.bottom + 1;
@@ -845,8 +755,7 @@ try {
     check(firstZoom === 30, `the 621 grid opens at 30% (${firstZoom}%)`);
     check(first.frameInside, "the first frame is in view at the first view of the 621 grid");
     // The Fit button still fits the whole heap.
-    await page.getByRole("button", { name: "Fit to window" }).click();
-    await page.waitForTimeout(400);
+    await fitToWindow(page);
     const r = await page.evaluate(inside);
     const o = await page.evaluate(overlaps);
     console.log(`     621 objects: ${o.cards} cards drawn at ${o.zoom}, ${r.inside} of them inside the viewport, ${o.n} overlapping pairs`);
@@ -863,10 +772,9 @@ try {
       served.url,
       `return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { a: { r: 1 } } }], heap: { "1": { k: "list", items: [{ v: 1 }, { v: 2 }], len: 2 } } };`,
     );
-    const opened = await page.evaluate(() => Number.parseInt(document.querySelector(".font-mono.w-10")?.textContent ?? "0", 10));
-    await page.getByRole("button", { name: "Fit to window" }).click();
-    await page.waitForTimeout(400);
-    const fitted = await page.evaluate(() => Number.parseInt(document.querySelector(".font-mono.w-10")?.textContent ?? "0", 10));
+    const opened = await zoomOf(page);
+    await fitToWindow(page);
+    const fitted = await zoomOf(page);
     console.log(`     small heap: opens at ${opened}%, Fit gives ${fitted}%`);
     check(opened > 30 && opened === fitted, `a small heap opens at its fit (${opened}% and ${fitted}%)`);
     await page.close();
@@ -1090,8 +998,7 @@ try {
         await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
         await page.waitForTimeout(30);
       }
-      await page.getByRole("button", { name: "Fit to window" }).click();
-      await page.waitForTimeout(400);
+      await fitToWindow(page);
       const o = await page.evaluate(overlaps);
       const crossings = await page.evaluate(crossingsOf);
       console.log(`     ${what}: ${o.cards} cards at ${o.zoom}, ${crossings.arrows} arrows, ${crossings.n} cross a card`);
@@ -1232,13 +1139,8 @@ try {
        return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { info: { r: 1 }, notes: { r: 2 } } }], heap: { "1": dict, "2": notes } };`,
     );
     const o = await page.evaluate(overlaps);
-    await page.getByRole("button", { name: "Fit to window" }).click();
-    await page.waitForTimeout(400);
-    const fit = await page.evaluate(() => {
-      const vp = document.querySelector(".dot-grid").getBoundingClientRect();
-      const cards = [...document.querySelectorAll("[data-oid]")].map((c) => c.getBoundingClientRect());
-      return { cards: cards.length, inside: cards.filter((c) => c.left >= vp.left - 1 && c.right <= vp.right + 1 && c.top >= vp.top - 1 && c.bottom <= vp.bottom + 1).length };
-    });
+    await fitToWindow(page);
+    const fit = await page.evaluate(insideViewport);
     console.log(`     a dict of ${entries} entries and the card after it: ${o.n} overlaps at ${o.zoom}, ${fit.inside} of ${fit.cards} cards inside the window after Fit`);
     check(o.n === 0, `a dict of ${entries} entries with descriptive keys does not overlap the card after it`);
     check(fit.cards === 2 && fit.inside === 2, `Fit contains a dict of ${entries} entries and the card after it`);
@@ -1256,20 +1158,14 @@ try {
        const state = (n) => ({ frames, heap: { "1": { k: "list", items: [{ v: "x".repeat(240) }, { v: n }, { r: 2 }], len: 3 }, "2": { k: "list", items: [{ v: 42 }], len: 1 } } });
        return { states: [state(1), state(1), state(1), state(1000000000000001), state(1000000000000001), state(1000000000000001)] };`,
     );
-    const where = () =>
-      page.evaluate(() => {
-        const dot = document.querySelector('[data-oid="1"] [data-to="2"]').getBoundingClientRect();
-        const card = document.querySelector('[data-oid="1"]').getBoundingClientRect();
-        let best = null;
-        for (const path of document.querySelectorAll("path.arrow")) {
-          const m = path.getScreenCTM();
-          const p = path.getPointAtLength(0);
-          const x = m.a * p.x + m.c * p.y + m.e;
-          const y = m.b * p.x + m.d * p.y + m.f;
-          if (x >= card.left && x <= card.right && y >= card.top && y <= card.bottom) best = { dx: x - (dot.left + dot.width / 2), dy: y - (dot.top + dot.height / 2), dotX: dot.left + dot.width / 2, cardW: card.width, cardH: card.height };
-        }
-        return best;
+    const where = async () => {
+      const at = await page.evaluate(arrowStartIn, '[data-oid="1"]');
+      const dot = await page.evaluate(() => {
+        const r = document.querySelector('[data-oid="1"] [data-to="2"]').getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
       });
+      return at && { dx: at.x - dot.x, dy: at.y - dot.y, dotX: dot.x, cardW: at.cardW, cardH: at.cardH };
+    };
     const jump = async (step) => {
       await page.keyboard.press("Control+g");
       await page.keyboard.type(String(step));
@@ -1482,36 +1378,12 @@ try {
     console.log(`     4 arrays of 3 x 50 x 20: section ${first} then ${second}; ${before.length} cards`);
     check(before.length === 4 && first === "[0, :, :]" && second === "[1, :, :]", "Next shows the second section of the first array and no other");
     check(JSON.stringify(before) === JSON.stringify(after), "clicking Next moves no card and changes no card size");
-    const result = await page.evaluate(async () => {
-      const key = (k) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
-      const settle = () =>
-        new Promise((r) => {
-          const c = new MessageChannel();
-          c.port1.onmessage = r;
-          c.port2.postMessage(0);
-        });
-      key("Home");
-      await new Promise((r) => setTimeout(r, 200));
-      for (let i = 0; i < 100; i++) { // a first pass fills the cache
-        key("ArrowRight");
-        await settle();
-      }
-      key("Home");
-      await new Promise((r) => setTimeout(r, 300));
-      const out = [];
-      for (let i = 0; i < 100; i++) {
-        const t0 = performance.now();
-        key("ArrowRight");
-        await settle();
-        void document.body.offsetHeight;
-        out.push(performance.now() - t0);
-        await new Promise((r) => setTimeout(r, 0));
-      }
-      return { out, step: document.body.textContent.includes("101 / 120"), section: document.querySelector('[data-oid="1"]').textContent.includes("[1, :, :]") };
-    });
-    const p95 = percentile(result.out, 0.95);
-    console.log(`     4 arrays of 50 x 20, one changing per step: p50 ${percentile(result.out, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms (step shown: ${result.step})`);
-    check(result.step && result.section, "the steps advanced and the chosen section stayed");
+    const result = await page.evaluate(timedSteps, { steps: 100, homeMs: 200, warmMs: 300, end: "101 / 120" });
+    const section = await page.evaluate(() => document.querySelector('[data-oid="1"]').textContent.includes("[1, :, :]"));
+    const times = result.times;
+    const p95 = percentile(times, 0.95);
+    console.log(`     4 arrays of 50 x 20, one changing per step: p50 ${percentile(times, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms (step shown: ${result.ended})`);
+    check(result.ended && section, "the steps advanced and the chosen section stayed");
     check(p95 < N2_MS, `N2: a cached step updates in under ${N2_MS} ms (p95) with four 50 x 20 arrays in view`);
     await page.close();
   }
@@ -1550,24 +1422,17 @@ try {
     check(o.n === 0, "the cards of the text, nan and long-integer arrays do not overlap");
     await page.close();
   }
-  // 19. The current step as a standalone SVG (EX1): src/viz/export.ts is bundled on its own (the app bundle does not expose it) and
-  // loaded in the page. The text loads as an image, holds every card and arrow of the DOM, draws arrows unfilled, and stays small.
+  // 19. The current step as a standalone SVG (EX1): the page calls the export of the app bundle (`window.__export`, which only a bench build has).
+  // The text loads as an image, holds every card and arrow of the DOM, draws arrows unfilled, and stays small.
   {
-    const lib = join(dist, "export-lib");
-    await build({
-      configFile: false,
-      logLevel: "error",
-      build: { lib: { entry: join(ROOT, "src/viz/export.ts"), name: "stepscopeExport", formats: ["iife"], fileName: () => "export.js" }, outDir: lib, emptyOutDir: true },
-    });
     const page = await open(browser, served.url, "class_instances");
     await page.keyboard.press("End"); // the last step has the most cards
     await page.waitForSelector("[data-oid]");
-    await page.addScriptTag({ path: join(lib, "export.js") });
     const r = await page.evaluate(async () => {
       const world = document.querySelector("[data-heap]").parentElement;
       const attrs = () => [...world.querySelectorAll("path.arrow, marker path")].map((p) => [...p.attributes].map((a) => `${a.name}=${a.value}`).join(" ")).join("|");
       const attrsBefore = attrs();
-      const text = await window.stepscopeExport.renderSvg(world);
+      const text = await window.__export.renderSvg(world);
       const restored = attrs() === attrsBefore && attrsBefore.includes("fill=var(--muted)");
       const doc = new DOMParser().parseFromString(text, "image/svg+xml");
       const arrows = [...doc.querySelectorAll("path.arrow")];
@@ -1601,11 +1466,11 @@ try {
     const png = await page.evaluate(async () => {
       Object.defineProperty(window, "devicePixelRatio", { value: 2, configurable: true });
       const world = document.querySelector("[data-heap]").parentElement;
-      const blob = await window.stepscopeExport.renderPng(world);
+      const blob = await window.__export.renderPng(world);
       const bitmap = await createImageBitmap(blob);
       const toBlob = HTMLCanvasElement.prototype.toBlob; // an empty result (a canvas the browser refused) rejects with the i18n key
       HTMLCanvasElement.prototype.toBlob = function (callback) { callback(null); };
-      const refused = await window.stepscopeExport.renderPng(world).then(() => null, (e) => e.message);
+      const refused = await window.__export.renderPng(world).then(() => null, (e) => e.message);
       HTMLCanvasElement.prototype.toBlob = toBlob;
       const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
       const context = canvas.getContext("2d");
@@ -1627,19 +1492,17 @@ try {
   // into a second line that the box clips. Each of them is one line in the clone, no text is cut by its box (a 30-character value is
   // 2% wider there than the box that was measured, a 127-character value of 2 lines can need a third) or by its card, and the PNG has dark text pixels on both cards.
   {
-    const lib = join(dist, "export-lib");
     const page = await openState(
       browser,
       served.url,
       `const heap = { "1": { k: "instance", cls: "Point", attrs: { kind: { v: "point" }, x: { v: 1 }, long: { v: "abcdefghijklmnopqrstuvwxyz0123" }, wrapped: { v: "abcdefghij".repeat(12) + "abcdefg" }, essay: { v: "word ".repeat(80) } } }, "2": { k: "function", name: "moved", qualname: "Point.moved", params: ["self", "dx"], line: 3 } };
        return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { p: { r: 1 }, f: { r: 2 } } }], heap };`,
     );
-    await page.addScriptTag({ path: join(lib, "export.js") });
     const r = await page.evaluate(async () => {
       const world = document.querySelector("[data-heap]").parentElement;
       const k = world.getBoundingClientRect().width / world.offsetWidth; // the zoom of the window: the PNG is at 100%
       const rects = Object.fromEntries([...world.querySelectorAll("[data-oid]")].map((c) => { const b = c.getBoundingClientRect(), w = world.getBoundingClientRect(); return [c.dataset.oid, { x: (b.left - w.left) / k + 24, y: (b.top - w.top) / k + 24, w: b.width / k, h: b.height / k }]; }));
-      const text = await window.stepscopeExport.renderSvg(world);
+      const text = await window.__export.renderSvg(world);
       const frame = document.createElement("iframe");
       frame.style.cssText = "position:fixed;left:0;top:0;width:1400px;height:900px;border:0";
       frame.src = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
@@ -1675,7 +1538,7 @@ try {
       }
       frame.remove();
       Object.defineProperty(window, "devicePixelRatio", { value: 1, configurable: true });
-      const bitmap = await createImageBitmap(await window.stepscopeExport.renderPng(world));
+      const bitmap = await createImageBitmap(await window.__export.renderPng(world));
       const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
       const context = canvas.getContext("2d");
       context.drawImage(bitmap, 0, 0);
@@ -1696,21 +1559,15 @@ try {
   }
   // 19c. A world past the cap: the 621 object grid at pixel ratio 2 is scaled down so its longest side is 8,192 px, never cut.
   {
-    const lib = join(dist, "export-lib");
     const page = await openState(
       browser,
       served.url,
-      `const heap = { "1": { k: "list", items: Array.from({ length: 20 }, (_, i) => ({ r: 2 + i })), len: 20 } };
-       let oid = 22;
-       for (let i = 0; i < 20; i++) heap[String(2 + i)] = { k: "list", items: Array.from({ length: 30 }, () => ({ r: oid++ })), len: 30 };
-       for (let o = 22; o < oid; o++) heap[String(o)] = { k: "instance", cls: "Cell", attrs: { v: { v: o } } };
-       return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { grid: { r: 1 } } }], heap };`,
+      GRID_621_STATE_JS,
     );
-    await page.addScriptTag({ path: join(lib, "export.js") });
     const png = await page.evaluate(async () => {
       Object.defineProperty(window, "devicePixelRatio", { value: 2, configurable: true });
       const world = document.querySelector("[data-heap]").parentElement;
-      const blob = await window.stepscopeExport.renderPng(world);
+      const blob = await window.__export.renderPng(world);
       const bitmap = await createImageBitmap(blob);
       return { w: bitmap.width, h: bitmap.height, side: (Math.max(world.offsetWidth, world.offsetHeight) + 48) * 2, ratio: bitmap.width / bitmap.height, worldRatio: (world.offsetWidth + 48) / (world.offsetHeight + 48) };
     });
@@ -1721,28 +1578,21 @@ try {
   }
   // 19d. Whatever the zoom (EX3): at 100% only the cards near the viewport are in the DOM, yet the export has all 621 and the view goes back.
   {
-    const lib = join(dist, "export-lib");
     const page = await openState(
       browser,
       served.url,
-      `const heap = { "1": { k: "list", items: Array.from({ length: 20 }, (_, i) => ({ r: 2 + i })), len: 20 } };
-       let oid = 22;
-       for (let i = 0; i < 20; i++) heap[String(2 + i)] = { k: "list", items: Array.from({ length: 30 }, () => ({ r: oid++ })), len: 30 };
-       for (let o = 22; o < oid; o++) heap[String(o)] = { k: "instance", cls: "Cell", attrs: { v: { v: o } } };
-       return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { grid: { r: 1 } } }], heap };`,
+      GRID_621_STATE_JS,
     );
-    await page.addScriptTag({ path: join(lib, "export.js") });
-    const zoom = () => page.evaluate(() => Number.parseInt(document.querySelector(".font-mono.w-10")?.textContent ?? "0", 10));
-    const corner = await page.locator(".dot-grid").boundingBox(); // the wheel zooms around the pointer: the frames and the first cards stay in view
+        const corner = await page.locator(".dot-grid").boundingBox(); // the wheel zooms around the pointer: the frames and the first cards stay in view
     await page.mouse.move(corner.x + 32, corner.y + 32);
-    for (let i = 0; i < 30 && (await zoom()) < 90; i++) await page.mouse.wheel(0, -200);
+    for (let i = 0; i < 30 && (await zoomOf(page)) < 90; i++) await page.mouse.wheel(0, -200);
     await page.waitForTimeout(300);
-    const level = await zoom();
+    const level = await zoomOf(page);
     const domCards = () => page.evaluate(() => document.querySelectorAll("[data-oid]").length);
     const before = await domCards();
     const t0 = Date.now();
     const exported = await page.evaluate(async () => {
-      const text = await window.__exportWorld(window.stepscopeExport.renderSvg);
+      const text = await window.__export.exportWorld(window.__export.renderSvg);
       return new DOMParser().parseFromString(text, "image/svg+xml").querySelectorAll("[data-oid]").length;
     });
     const ms = Date.now() - t0;
@@ -1863,16 +1713,15 @@ try {
         const page = await open(wk, served.url, "class_instances");
         await page.keyboard.press("End");
         await page.waitForSelector("[data-oid]");
-        await page.addScriptTag({ path: join(dist, "export-lib", "export.js") });
         const r = await page.evaluate(() => {
           Object.defineProperty(window, "devicePixelRatio", { value: 2, configurable: true });
-          return window.__exportWorld(async (world) => {
+          return window.__export.exportWorld(async (world) => {
             const origin = world.getBoundingClientRect();
             const boxes = [...world.querySelectorAll("[data-oid], .viz-frame")].map((c) => {
               const b = c.getBoundingClientRect();
               return { right: b.right - origin.left + 24, bottom: b.bottom - origin.top + 24, left: b.left - origin.left + 24, top: b.top - origin.top + 24 };
             });
-            const bitmap = await createImageBitmap(await window.stepscopeExport.renderPng(world));
+            const bitmap = await createImageBitmap(await window.__export.renderPng(world));
             const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
             context.drawImage(bitmap, 0, 0);
             const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
