@@ -10,10 +10,10 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::{Child, Command};
 
-use crate::interpreters::coded;
+use crate::interpreters::{coded, last_line};
 use crate::pyenv;
 use crate::trace::Res;
-use crate::tree::{Tree, TAG_VAR};
+use crate::tree::{self, Tree, TAG_VAR};
 
 const PIP_LIST_TIMEOUT: Duration = Duration::from_secs(30);
 /// An install that is not over by then is killed.
@@ -149,18 +149,15 @@ pub async fn pip_list(python: &Path, cwd: &Path) -> Res<Vec<PipPackage>> {
         .stdin(Stdio::null())
         .kill_on_drop(true);
     #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    cmd.creation_flags(crate::tree::CREATE_NO_WINDOW);
     let out = tokio::time::timeout(PIP_LIST_TIMEOUT, cmd.output())
         .await
         .map_err(|_| "pip list timed out after 30 s".to_string())?
         .map_err(|e| format!("cannot run pip: {e}"))?;
     if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let last = stderr.lines().rev().find(|l| !l.trim().is_empty());
-        return Err(last.map_or_else(
-            || format!("pip list failed: {}", out.status),
-            |l| l.trim().to_owned(),
-        ));
+        return Err(
+            last_line(&out.stderr).unwrap_or_else(|| format!("pip list failed: {}", out.status))
+        );
     }
     serde_json::from_slice(&out.stdout)
         .map_err(|e| format!("cannot read the output of pip list: {e}"))
@@ -254,12 +251,7 @@ pub fn install_command(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    // A group of its own, so the kill reaches every subprocess of pip.
-    #[cfg(unix)]
-    cmd.process_group(0);
-    // CREATE_NO_WINDOW | CREATE_SUSPENDED: `Tree::new` puts the process in its job before it runs.
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000 | 0x0000_0004);
+    tree::contained(&mut cmd);
     cmd
 }
 

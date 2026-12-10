@@ -17,7 +17,7 @@ use tokio::task::AbortHandle;
 
 use crate::packages::{self, PipEvent, PipResult, PipStatus};
 use crate::trace::{self, Res, SourceLine, TimelineCache};
-use crate::tree::{process_alive, Tree, TAG_VAR};
+use crate::tree::{self, process_alive, Tree, TAG_VAR};
 use crate::{interpreters, pyenv};
 
 /// How long a stop or a retirement waits for the killed process to be reaped.
@@ -732,11 +732,11 @@ impl Runner {
             if life.shutdown {
                 return Err(pyenv::CLOSING.into());
             }
-            if life.installing {
-                return Err(pyenv::install_running());
-            }
-            if life.starting > 0 || life.current.as_ref().is_some_and(|(_, run)| run.is_live()) {
-                return Err(pyenv::run_active());
+            match Self::busy_of(&life) {
+                Some(Busy::Install) => return Err(pyenv::install_running()),
+                Some(Busy::Run) => return Err(pyenv::run_active()),
+                Some(Busy::Update) => return Err(pyenv::update_running()),
+                None => {}
             }
             // Refused at once when a run or an install of another app instance holds it.
             let using = pyenv::use_env(&self.data_dir, true)?;
@@ -1115,13 +1115,7 @@ impl Runner {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        // A group of its own, so the kill reaches every subprocess of the program.
-        #[cfg(unix)]
-        cmd.process_group(0);
-        // CREATE_NO_WINDOW | CREATE_SUSPENDED: `Tree::new` puts the process in its job before
-        // it runs a single instruction.
-        #[cfg(windows)]
-        cmd.creation_flags(0x0800_0000 | 0x0000_0004);
+        tree::contained(&mut cmd);
         cmd.spawn()
             .map_err(|e| format!("cannot start {}: {e}", interpreter.display()))
     }

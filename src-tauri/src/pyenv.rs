@@ -11,7 +11,7 @@ use tokio::process::Command;
 use tokio::sync::watch;
 
 use crate::trace::Res;
-use crate::tree::{process_alive, Tree, TAG_VAR};
+use crate::tree::{self, process_alive, Tree, TAG_VAR};
 
 /// Set to true when the app closes: `ensure_until` then refuses to start and ends its processes.
 pub type Stop = watch::Receiver<bool>;
@@ -105,11 +105,7 @@ fn python_command(python: &Path, args: &[&str], cwd: &Path, tag: &str) -> Comman
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(unix)]
-    cmd.process_group(0);
-    // CREATE_NO_WINDOW | CREATE_SUSPENDED: `Tree::new` puts the process in its job first.
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000 | 0x0000_0004);
+    tree::contained(&mut cmd);
     cmd
 }
 
