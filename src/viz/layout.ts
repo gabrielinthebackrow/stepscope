@@ -139,15 +139,9 @@ export function layout(state: State, memory: Memory): Map<Oid, Slot> {
       }
     }
   };
-  const sizes = new Map<Oid, { w: number; h: number }>();
   const size = (oid: Oid): { w: number; h: number } => {
-    let known = sizes.get(oid);
-    if (!known) {
-      const obj = state.heap[String(oid)];
-      known = obj ? span(obj) : { w: 1, h: 1 };
-      sizes.set(oid, known);
-    }
-    return known;
+    const obj = state.heap[String(oid)];
+    return obj ? span(obj) : { w: 1, h: 1 };
   };
 
   const present = Object.keys(state.heap)

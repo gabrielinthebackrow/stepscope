@@ -282,14 +282,15 @@ export function Viz() {
     // x of the vertical line of an orthogonal arrow between two cards of the grid: the edge of one of the two cards that no
     // card runs across between their rows, with no card on the rows where the arrow leaves the source and enters the target
     // between those cards and the line. The nearest such line to the source. None: the arrow stays a curve (it may cross cards).
+    const all = geometry.current.slots;
+    const slotList = [...(all ?? [])];
     const corridorOf = (a: number, b: number, x0: number): number | undefined => {
-      const all = geometry.current.slots;
       const sa = all?.get(a);
       const sb = all?.get(b);
       if (!all || !sa || !sb) return undefined;
       const top = Math.min(sa.row, sb.row);
       const bottom = Math.max(sa.row + sa.h, sb.row + 1);
-      const near = [...all].filter(([o, s]) => o !== a && o !== b && s.row < bottom && s.row + s.h > top).map(([, s]) => s);
+      const near = slotList.filter(([o, s]) => o !== a && o !== b && s.row < bottom && s.row + s.h > top).map(([, s]) => s);
       if (near.length > 200) return undefined;
       // The line is outside the card, and no card is between them on the rows where the arrow touches that card.
       const reaches = (card: typeof sa, r1: number, line: number): boolean => {
