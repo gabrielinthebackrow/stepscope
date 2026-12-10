@@ -38,12 +38,7 @@ pub fn read(dir: &Path, name: &str) -> io::Result<Record> {
 }
 
 /// Removes the fields in `remove`, then sets the fields of `set`, in the file as it is now. The
-/// other fields are kept as they are, whoever wrote them.
-pub fn update(dir: &Path, name: &str, set: Record, remove: &[String]) -> io::Result<()> {
-    update_merging(dir, name, set, remove, &Record::new())
-}
-
-/// `update`, then for each field of `merge` (an object of entries) sets its entries one by one into
+/// other fields are kept as they are, whoever wrote them. Then for each field of `merge` (an object of entries) sets its entries one by one into
 /// the object stored under that field, as the file is now: the other entries stay, an entry that is
 /// `null` is removed, and a field that is missing or not an object starts anew. This is how a window
 /// saves the arguments of one file without replacing the lines another window saved for the others.

@@ -5,8 +5,7 @@ mod common;
 
 use std::process::Command;
 
-use common::{status_of, Harness};
-use stepscope_lib::runner::Run;
+use common::{output_text, status_of, Harness};
 use stepscope_lib::trace;
 
 /// Sets the variables once for every test of this binary: they run in parallel in one process.
@@ -51,18 +50,6 @@ async fn inherited_python_variables_do_not_break_the_environment_or_runs() {
         .map(|c| c["text"].as_str().unwrap())
         .collect();
     assert_eq!(text, "None None\n/keep/lib\nFalse\n");
-}
-
-fn output_text(run: &Run) -> String {
-    let n = run.readable();
-    let page = trace::get_output(&run.db, n, n, 0, 10_000).unwrap();
-    let page = serde_json::to_value(page).unwrap();
-    page["chunks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|c| c["text"].as_str().unwrap())
-        .collect()
 }
 
 const PRINT: &str =

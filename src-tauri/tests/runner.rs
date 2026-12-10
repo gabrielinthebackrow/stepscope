@@ -4,23 +4,11 @@ mod common;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use common::{status_of, steps_of, Harness};
+use common::{output_text, status_of, steps_of, Harness};
 use serde_json::{json, Value};
 use stepscope_lib::runner::{cleanup_stale, RunEvent};
 use stepscope_lib::trace;
 use stepscope_lib::tree::process_alive;
-
-fn output_text(run: &stepscope_lib::runner::Run) -> String {
-    let n = run.readable();
-    let page = trace::get_output(&run.db, n, n, 0, 10_000).unwrap();
-    let page = serde_json::to_value(page).unwrap();
-    page["chunks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|c| c["text"].as_str().unwrap())
-        .collect()
-}
 
 /// An orphan of a killed tree may stay a zombie when nothing reaps it (Unix, `ps` state Z).
 #[cfg(unix)]

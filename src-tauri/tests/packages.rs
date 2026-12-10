@@ -7,9 +7,8 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{lines_into, offline_index, status_of, Harness};
+use common::{lines_into, offline_index, output_text, status_of, Harness};
 use stepscope_lib::packages::{PipEvent, PipResult, PipStatus};
-use stepscope_lib::trace;
 use stepscope_lib::tree::process_alive;
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -76,17 +75,6 @@ async fn build_tmp(mark: &Path, data: &Path) -> std::path::PathBuf {
         }
     }
     panic!("the build did not start");
-}
-
-fn output_text(run: &stepscope_lib::runner::Run) -> String {
-    let n = run.readable();
-    let page = serde_json::to_value(trace::get_output(&run.db, n, n, 0, 10_000).unwrap()).unwrap();
-    page["chunks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|c| c["text"].as_str().unwrap())
-        .collect()
 }
 
 #[tokio::test]

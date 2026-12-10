@@ -7,6 +7,14 @@ use std::path::Path;
 use std::process::Command;
 
 use stepscope_lib::pyenv;
+use tokio::sync::watch;
+
+/// `pyenv::ensure_until` with a stop channel that never fires.
+async fn ensure(bundled: &Path, data: &Path) -> Result<std::path::PathBuf, String> {
+    // The sender stays alive here, so the receiver never reports a stop.
+    let (_never, stop) = watch::channel(false);
+    pyenv::ensure_until(bundled, data, stop).await
+}
 
 fn run(python: &Path, code: &str) -> std::process::Output {
     Command::new(python).args(["-c", code]).output().unwrap()
@@ -17,7 +25,7 @@ async fn environment_made_from_another_home_is_repaired_in_place() {
     let dir = tempfile::tempdir().unwrap();
     let env = dir.path().join("env");
     let bundled = pyenv::bundled_python(&common::resources());
-    let python = pyenv::ensure(&bundled, dir.path()).await.unwrap();
+    let python = ensure(&bundled, dir.path()).await.unwrap();
     let out = run(
         &python,
         "import sysconfig; print(sysconfig.get_paths()['purelib'])",
@@ -42,7 +50,7 @@ async fn environment_made_from_another_home_is_repaired_in_place() {
         .collect();
     std::fs::write(env.join("pyvenv.cfg"), edited.join("\n")).unwrap();
 
-    let python = pyenv::ensure(&bundled, dir.path()).await.unwrap();
+    let python = ensure(&bundled, dir.path()).await.unwrap();
     let out = run(
         &python,
         "import fakepkg, sys; print(fakepkg.VALUE, sys.base_prefix)",
@@ -123,7 +131,7 @@ async fn environment_without_pip_gets_pip_and_keeps_packages() {
     let purelib = String::from_utf8(out.stdout).unwrap();
     std::fs::write(Path::new(purelib.trim()).join("fakepkg.py"), "VALUE = 42\n").unwrap();
 
-    let python = pyenv::ensure(&bundled, dir.path()).await.unwrap();
+    let python = ensure(&bundled, dir.path()).await.unwrap();
     let pip = Command::new(&python)
         .args(["-m", "pip", "--version"])
         .current_dir(dir.path())
@@ -143,7 +151,7 @@ async fn environment_without_pip_gets_pip_and_keeps_packages() {
         .unwrap()
         .modified()
         .unwrap();
-    pyenv::ensure(&bundled, dir.path()).await.unwrap();
+    ensure(&bundled, dir.path()).await.unwrap();
     let after = std::fs::metadata(env.join("pyvenv.cfg"))
         .unwrap()
         .modified()
@@ -157,7 +165,7 @@ async fn repairing_an_environment_without_pip_ignores_the_launch_folder() {
     let bundled = pyenv::bundled_python(&common::resources());
     // A ready environment, then what a damaged one looks like: no pip and no ready marker, so
     // `ensure` finds `-m pip` failing and has to reach `ensurepip`.
-    let python = pyenv::ensure(&bundled, dir.path()).await.unwrap();
+    let python = ensure(&bundled, dir.path()).await.unwrap();
     let site = purelib(&python);
     for entry in std::fs::read_dir(&site).unwrap().flatten() {
         if entry.file_name().to_string_lossy().starts_with("pip") {
@@ -168,7 +176,7 @@ async fn repairing_an_environment_without_pip_ignores_the_launch_folder() {
     std::fs::remove_file(dir.path().join("env").join(".stepscope-ready")).unwrap();
 
     let launch = common::LaunchFolder::new().await;
-    let python = pyenv::ensure(&bundled, dir.path()).await.unwrap();
+    let python = ensure(&bundled, dir.path()).await.unwrap();
     // Run in the data folder, not in the launch folder that holds the fake pip.py.
     let pip = Command::new(&python)
         .args(["-m", "pip", "--version"])
@@ -222,11 +230,11 @@ async fn environment_survives_the_deletion_of_the_mounts_it_was_made_from() {
     let data = dir.path().join("data");
     let (a, b) = (mount(dir.path(), "a"), mount(dir.path(), "b"));
 
-    let python = pyenv::ensure(&a, &data).await.unwrap();
+    let python = ensure(&a, &data).await.unwrap();
     std::fs::write(purelib(&python).join("fakepkg.py"), "VALUE = 42\n").unwrap();
     std::fs::write(data.join("env").join("marker"), "kept").unwrap();
     // Another launch from another mount.
-    let python = pyenv::ensure(&b, &data).await.unwrap();
+    let python = ensure(&b, &data).await.unwrap();
     std::fs::remove_dir_all(b.parent().unwrap().parent().unwrap()).unwrap();
     imports_fakepkg(&python);
     std::fs::remove_dir_all(a.parent().unwrap().parent().unwrap()).unwrap();
@@ -251,7 +259,7 @@ async fn environment_made_from_a_mount_moves_to_the_stable_copy() {
     let python = pyenv::venv_python(&env);
     std::fs::write(purelib(&python).join("fakepkg.py"), "VALUE = 42\n").unwrap();
 
-    let python = pyenv::ensure(&b, &data).await.unwrap();
+    let python = ensure(&b, &data).await.unwrap();
     imports_fakepkg(&python);
     let cfg = std::fs::read_to_string(env.join("pyvenv.cfg")).unwrap();
     let home = cfg.lines().find_map(|l| l.strip_prefix("home = ")).unwrap();
@@ -271,9 +279,7 @@ async fn environment_made_from_a_mount_moves_to_the_stable_copy() {
 async fn helper_ensure() {
     let bundled = std::env::var("STEPSCOPE_TEST_BUNDLED").unwrap();
     let data = std::env::var("STEPSCOPE_TEST_DATA").unwrap();
-    pyenv::ensure(Path::new(&bundled), Path::new(&data))
-        .await
-        .unwrap();
+    ensure(Path::new(&bundled), Path::new(&data)).await.unwrap();
 }
 
 fn spawn_helper(bundled: &Path, data: &Path) -> std::process::Child {
@@ -467,7 +473,7 @@ async fn a_half_copied_runtime_of_a_dead_process_is_removed() {
         std::fs::write(folder.join("lib").join("half"), "x").unwrap();
     }
 
-    pyenv::ensure(&bundled, &data).await.unwrap();
+    ensure(&bundled, &data).await.unwrap();
 
     assert!(
         !dead.exists(),
@@ -486,7 +492,7 @@ async fn a_failed_venv_is_the_coded_error_env_failed_with_the_step() {
                   echo 'venv exploded' >&2\nexit 1\n";
     common::write_executable(&python, script);
 
-    let error = pyenv::ensure(&python, &data).await.unwrap_err();
+    let error = ensure(&python, &data).await.unwrap_err();
 
     let error: serde_json::Value = serde_json::from_str(&error)
         .unwrap_or_else(|_| panic!("the error is not coded JSON: {error}"));

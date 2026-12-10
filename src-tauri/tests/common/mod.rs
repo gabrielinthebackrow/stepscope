@@ -9,6 +9,7 @@ use std::time::Duration;
 use stepscope_lib::packages::PipEvent;
 use stepscope_lib::pyenv;
 use stepscope_lib::runner::{Run, RunConfig, RunEvent, Runner};
+use stepscope_lib::trace;
 use tempfile::TempDir;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
@@ -26,6 +27,19 @@ pub fn python() -> PathBuf {
         python.display()
     );
     python
+}
+
+/// All the output chunks of a run, joined.
+pub fn output_text(run: &Run) -> String {
+    let n = run.readable();
+    let page = trace::get_output(&run.db, n, n, 0, 10_000).unwrap();
+    let page = serde_json::to_value(page).unwrap();
+    page["chunks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["text"].as_str().unwrap())
+        .collect()
 }
 
 /// Makes the working directory of the test process a "launch folder" with a `pip.py` that writes

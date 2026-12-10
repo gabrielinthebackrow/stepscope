@@ -598,13 +598,7 @@ mod tests {
 
     /// Reads channel messages up to the first `done`.
     fn events_until_done(rx: &Receiver<Value>) -> Vec<Value> {
-        let mut events = vec![];
-        loop {
-            events.push(rx.recv_timeout(Duration::from_secs(60)).unwrap());
-            if events.last().unwrap()["t"] == "done" {
-                return events;
-            }
-        }
+        events_until(rx, "done")
     }
 
     fn wait_for_file(path: &Path) -> String {

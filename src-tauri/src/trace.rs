@@ -25,6 +25,11 @@ fn open(db: &Path, n: u64) -> Res<Option<Connection>> {
     if n == 0 || !db.exists() {
         return Ok(None);
     }
+    connect(db).map(Some)
+}
+
+/// A read-only connection to the trace file, which the tracer is still writing.
+fn connect(db: &Path) -> Res<Connection> {
     let conn = Connection::open_with_flags(
         db,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -32,7 +37,7 @@ fn open(db: &Path, n: u64) -> Res<Option<Connection>> {
     .map_err(err)?;
     conn.busy_timeout(std::time::Duration::from_secs(5))
         .map_err(err)?;
-    Ok(Some(conn))
+    Ok(conn)
 }
 
 /// Number of steps in the database: commits are atomic and in order, so these are exactly the
@@ -41,17 +46,11 @@ pub fn committed_steps(db: &Path) -> Res<u64> {
     if !db.exists() {
         return Err("no trace file".into());
     }
-    let conn = Connection::open_with_flags(
-        db,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(err)?;
-    conn.busy_timeout(std::time::Duration::from_secs(5))
-        .map_err(err)?;
-    conn.query_row("SELECT COALESCE(MAX(idx) + 1, 0) FROM steps", [], |r| {
-        r.get(0)
-    })
-    .map_err(err)
+    connect(db)?
+        .query_row("SELECT COALESCE(MAX(idx) + 1, 0) FROM steps", [], |r| {
+            r.get(0)
+        })
+        .map_err(err)
 }
 
 #[derive(Serialize)]

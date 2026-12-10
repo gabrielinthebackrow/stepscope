@@ -366,15 +366,10 @@ pub fn use_env(data: &Path, exclusive: bool) -> Res<std::fs::File> {
 ///
 /// Copying the runtime and making or repairing the env happen under `<data>/env.lock`, so two
 /// app instances that start cold do not race; readiness is checked again once the lock is taken.
-/// The lock is not held after `ensure` returns, so runs and installs do not hold it.
-pub async fn ensure(bundled: &Path, data: &Path) -> Res<PathBuf> {
-    // The sender stays alive here, so the receiver never reports a stop.
-    let (_never, stop) = watch::channel(false);
-    ensure_until(bundled, data, stop).await
-}
-
-/// `ensure`, which does nothing once `stop` is set and ends its processes (venv, ensurepip,
-/// pip) when it is set meanwhile. The app sets it at shutdown: the processes are gone before
+/// The lock is not held after `ensure_until` returns, so runs and installs do not hold it.
+///
+/// It does nothing once `stop` is set, and ends its processes (venv, ensurepip, pip) when it
+/// is set meanwhile. The app sets it at shutdown: the processes are gone before
 /// `env.lock` is released, so the next app instance does not work on the env beside them.
 pub async fn ensure_until(bundled: &Path, data: &Path, stop: Stop) -> Res<PathBuf> {
     if *stop.borrow() {

@@ -1,10 +1,16 @@
 //! The settings and session files: a save merges into the file on disk, so two windows never undo each other.
-use std::fs;
+use std::path::Path;
 use std::sync::{Arc, Barrier};
 use std::thread;
+use std::{fs, io};
 
 use serde_json::{json, Value};
-use stepscope_lib::kv::{read, update, update_merging, Record};
+use stepscope_lib::kv::{read, update_merging, Record};
+
+/// `update_merging` with nothing to merge.
+fn update(dir: &Path, name: &str, set: Record, remove: &[String]) -> io::Result<()> {
+    update_merging(dir, name, set, remove, &Record::new())
+}
 
 fn record(value: Value) -> Record {
     value.as_object().unwrap().clone()
