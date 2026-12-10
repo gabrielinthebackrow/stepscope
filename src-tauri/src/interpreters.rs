@@ -20,7 +20,6 @@ const TIMED_OUT: &str = "timed out";
 
 /// A user-facing error as JSON text, `{"code","params","message"}`: the UI translates by `code`
 /// and `params`, `message` is the English text.
-//NOTE: lives here because a new module needs `lib.rs`; the codes of the other modules import it.
 pub(crate) fn coded(code: &str, params: serde_json::Value, message: &str) -> String {
     serde_json::json!({"code": code, "params": params, "message": message}).to_string()
 }

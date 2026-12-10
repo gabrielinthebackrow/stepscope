@@ -567,7 +567,7 @@ impl Lifecycle {
     /// `cancel_start` that came later, not once a newer start has arrived.
     fn admit(&self, ticket: u64) -> Res<()> {
         if self.shutdown {
-            Err(Runner::closing_error())
+            Err(pyenv::CLOSING.into())
         } else if ticket <= self.cancelled {
             Err("the start was cancelled".into())
         } else if ticket != self.issued {
@@ -730,7 +730,7 @@ impl Runner {
                 return Err(pyenv::update_running());
             }
             if life.shutdown {
-                return Err(Self::closing_error());
+                return Err(pyenv::CLOSING.into());
             }
             if life.installing {
                 return Err(pyenv::install_running());
@@ -815,7 +815,7 @@ impl Runner {
         let extra = self.pip_env.lock().unwrap().clone();
         let mut life = self.life.lock().unwrap();
         if life.shutdown {
-            return Err(Self::closing_error());
+            return Err(pyenv::CLOSING.into());
         }
         if life.install_cancelled {
             return Ok(None);
@@ -928,10 +928,6 @@ impl Runner {
                 Ok(Updating(&self.life))
             }
         }
-    }
-
-    fn closing_error() -> String {
-        "the app is closing".into()
     }
 
     pub async fn start(

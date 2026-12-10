@@ -16,7 +16,7 @@ use crate::tree::{process_alive, Tree, TAG_VAR};
 /// Set to true when the app closes: `ensure_until` then refuses to start and ends its processes.
 pub type Stop = watch::Receiver<bool>;
 
-const CLOSING: &str = "the app is closing";
+pub(crate) const CLOSING: &str = "the app is closing";
 
 /// Resolves once `stop` is set.
 async fn stopped(mut stop: Stop) {

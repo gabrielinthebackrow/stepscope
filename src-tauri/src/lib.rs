@@ -329,7 +329,7 @@ async fn install_update<R: Runtime>(
         .build()
         .map_err(|e| update::update_failed(&e.to_string()))?;
     let bundle = tauri::utils::platform::bundle_type();
-    if let Some(new_offer) = update::install_update(
+    update::install_update(
         &runner,
         &updater,
         bundle,
@@ -338,11 +338,7 @@ async fn install_update<R: Runtime>(
         &update::other_instances_now(),
         || restart_app(&app),
     )
-    .await?
-    {
-        return Ok(Some(new_offer));
-    }
-    Ok(None)
+    .await
 }
 
 /// Startup (TDD 5.2, 5.3): removes the traces of dead sessions, registers the runner and
@@ -497,7 +493,6 @@ pub fn run() {
     let app = configure(tauri::Builder::default(), guarded)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             setup(
