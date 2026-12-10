@@ -42,6 +42,8 @@ export function reportFor(runId: RunId, e: unknown): void {
 
 let tabCounter = 0;
 const newId = (): string => `tab-${++tabCounter}`;
+const fileTab = (path: string, text: string): Tab => ({ id: newId(), path, name: baseName(path), text, dirty: false, rev: 0, disk: text });
+const untitledTab = (text: string): Tab => ({ id: newId(), path: null, name: "untitled.py", text, dirty: false, rev: 0, disk: null });
 // NOTE: a plain prefix test: a case-insensitive file system with a differently cased root runs as a single file.
 const isInside = (root: string, path: string): boolean => {
   const r = root.replace(/[\\/]+$/, "");
@@ -77,17 +79,11 @@ function readRecent(): string[] {
 async function restoreTabs(): Promise<void> {
   set({ recent: readRecent() });
   const session = inTauri ? await readSession().catch(() => null) : null;
-  let skipped = 0;
-  const tabs: Tab[] = [];
-  for (const path of new Set(session?.tabs)) {
-    // The same read as an open, but the recent files stay as they are.
-    try {
-      const text = await readSourceFile(path);
-      tabs.push({ id: newId(), path, name: baseName(path), text, dirty: false, rev: 0, disk: text });
-    } catch {
-      skipped++;
-    }
-  }
+  // The same read as an open, but the recent files stay as they are. The files are read together; the tabs are made in the saved order.
+  const paths = [...new Set(session?.tabs)];
+  const texts = await Promise.all(paths.map((path) => readSourceFile(path).catch(() => null)));
+  const tabs = paths.flatMap((path, i) => (texts[i] === null ? [] : [fileTab(path, texts[i] as string)]));
+  let skipped = paths.length - tabs.length;
   // The folder is only listed here (no dialog): a folder that cannot be read is no project, and the pinned entry stays only if it is still in it
   // and can be read in this launch (Rust lists files outside the scope of the app too; Run would fail on them, SV8).
   let project: AppState["project"] | undefined;
@@ -119,7 +115,7 @@ async function restoreTabs(): Promise<void> {
     });
   if (tabs.length > 0) publish(tabs);
   else {
-    let tab: Tab = { id: newId(), path: null, name: "untitled.py", text: SAMPLE, dirty: false, rev: 0, disk: null };
+    let tab = untitledTab(SAMPLE);
     if (import.meta.env.DEV && isMock) {
       const { loadDevFixture } = await import("@/trace/mock");
       const file = (await loadDevFixture()).files[0];
@@ -133,7 +129,7 @@ async function restoreTabs(): Promise<void> {
 }
 
 export function newTab(): void {
-  const tab: Tab = { id: newId(), path: null, name: "untitled.py", text: "", dirty: false, rev: 0, disk: null };
+  const tab = untitledTab("");
   set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
 }
 
@@ -218,7 +214,7 @@ async function load(path: string, live: () => boolean = () => true, track = true
   // Another open of the same path may have finished while the read was pending: one tab per file, the text read is dropped.
   const raced = get().tabs.find((t) => t.path === path);
   if (raced) return activateTab(raced.id);
-  const tab: Tab = { id: newId(), path, name: baseName(path), text, dirty: false, rev: 0, disk: text };
+  const tab = fileTab(path, text);
   set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
   closeTraceTwin(tab.id);
   if (track) remember(path);
@@ -325,13 +321,8 @@ async function readDisk(path: string): Promise<string | null> {
 }
 
 /** The file is missing on disk. Any other read failure is not "gone": the save or the comparison that follows reports it. */
-async function isGone(path: string): Promise<boolean> {
-  try {
-    await readSourceFile(path);
-    return false;
-  } catch (e) {
-    return isMissing(e);
-  }
+function isGone(path: string): Promise<boolean> {
+  return readDisk(path).then((text) => text === null, () => false);
 }
 
 /** The file cannot be compared with the buffer (changed, or unreadable): nothing is written until the user decides. */
@@ -536,7 +527,9 @@ async function refreshMeta(id: RunId): Promise<void> {
       const files = await command("get_files", { runId: id });
       if (meta.id !== id) return;
       const { run, snap } = get();
-      const fileId = run?.id === id && snap && !run.files.some((f) => f.id === snap.meta.file_id) ? snap.meta.file_id : null;
+      // The list only grows (docs/ipc.md): an unchanged length means nothing new, and the run is not replaced for nothing.
+      if (run?.id !== id || files.length === run.files.length) continue;
+      const fileId = snap && !run.files.some((f) => f.id === snap.meta.file_id) ? snap.meta.file_id : null;
       patchRun(id, { files });
       // The step shown is in a file that was not listed when it was shown: its tab opens now (the rule of `show`). A tab the user chose later is left alone.
       if (fileId !== null) activateTabShowing(fileId);
@@ -580,7 +573,7 @@ function onEvent(id: RunId, e: RunEvent): void {
       set((s) => (s.run?.id === id ? { run: { ...s.run, raw: s.run.raw + e.text } } : s));
       break;
     case "error":
-      set({ error: translateError(e.message) });
+      report(e.message);
       break;
   }
 }
@@ -704,13 +697,9 @@ export async function run(): Promise<void> {
       entrySha256 = await sha256Hex(source);
       if (!live()) return; // cancelled during the hash: the trace on screen stays, and nothing is closed
     }
-    stopPlay();
-    const launch = ++epoch;
-    states = null;
-    navToken++;
     // The UI drops the previous run now, but Rust retires it only when start_run accepts the new one.
     previous = get().run?.id;
-    set({ ...withoutTraceTabs(get()), run: null, cur: null, snap: null, prev: null, timeline: null, layout: new Map(), selected: null, editWarning: false, notice: null, error: null, starting: tab.id });
+    const launch = clearTrace({ error: null, starting: tab.id });
     // NOTE: interpreter discovery (F14) arrives with TDD step 5: until then only the app environment, or the one the store holds.
     const interpreter = get().interpreter ?? (await command("get_app_interpreter", {}));
     if (launch !== epoch || !live()) return closePrevious();
@@ -793,15 +782,21 @@ export async function stop(): Promise<void> {
   }
 }
 
+/** The trace on screen goes (a new launch, or a discard): playback stops, late replies are dropped, the run state is reset, plus `patch`. Returns the new epoch. */
+function clearTrace(patch: Partial<AppState>): number {
+  stopPlay();
+  const launch = ++epoch;
+  states = null;
+  navToken++;
+  set({ ...withoutTraceTabs(get()), run: null, cur: null, snap: null, prev: null, timeline: null, layout: new Map(), selected: null, editWarning: false, notice: null, ...patch });
+  return launch;
+}
+
 /** Drops the trace so the editor becomes writable (F6). */
 export async function discardTrace(): Promise<void> {
   const { run: current, starting } = get();
-  stopPlay();
   if (starting !== null) void cancelLaunch();
-  epoch++;
-  states = null;
-  navToken++;
-  set({ ...withoutTraceTabs(get()), run: null, cur: null, snap: null, prev: null, timeline: null, layout: new Map(), selected: null, editWarning: false, notice: null, starting: null });
+  clearTrace({ starting: null });
   if (!current) return;
   try {
     await command("close_run", { runId: current.id });

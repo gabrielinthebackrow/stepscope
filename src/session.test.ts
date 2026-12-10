@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { flushSession, saveSession, startSession } from "@/session";
+import { flushSession, saveSession, startSession, stopSession } from "@/session";
 import { useApp, type Tab } from "@/store";
 import { files, updates } from "@/test-kv";
 import { resetApp } from "@/test-support";
@@ -18,14 +18,13 @@ const tab = (id: string, path: string | null, extra: Partial<Tab> = {}): Tab => 
 const record = async (): Promise<unknown> => files.get("session")?.session;
 const settle = async (): Promise<void> => void (await vi.advanceTimersByTimeAsync(1000));
 
-let stop = (): void => undefined;
 beforeEach(() => {
   vi.useFakeTimers();
   resetApp();
-  stop = startSession();
+  startSession();
 });
 afterEach(() => {
-  stop();
+  stopSession();
   vi.useRealTimers();
 });
 
@@ -58,7 +57,7 @@ describe("the session record (F45)", () => {
   it("flushSession with nothing waiting writes nothing, and with the record stopped it does not fail", async () => {
     await flushSession();
     expect(updates).toEqual([]);
-    stop();
+    stopSession();
     await flushSession();
   });
 

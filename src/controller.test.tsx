@@ -210,6 +210,25 @@ describe("running", () => {
     expect(useApp.getState().run?.status).toBe("running");
   });
 
+  test("a progress replaces the run once when the file list did not grow (S5)", async () => {
+    const b = await startFixtureRun("exception", { live: true, readable: 5 });
+    const count = (): number => b.log.filter((l) => l.cmd === "get_files").length;
+    let runs = 0;
+    let last = useApp.getState().run;
+    const off = useApp.subscribe((s) => {
+      if (s.run !== last) runs++;
+      last = s.run;
+    });
+    onTestFinished(off);
+    const before = count();
+    b.trace.n = 12;
+    b.emit({ t: "progress", steps: 12 });
+    await vi.waitFor(() => expect(count()).toBeGreaterThan(before));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(runs).toBe(1); // withProgress only: the same files were listed again
+    expect(useApp.getState().run?.steps).toBe(12);
+  });
+
   test("live refresh replies stay small however long the exception history is (sol3 point 9)", async () => {
     const b = await startFixtureRun("exception", { live: true, readable: 5 });
     const impl = vi.mocked(command).getMockImplementation() as (...a: unknown[]) => Promise<unknown>;
@@ -2870,8 +2889,6 @@ describe("saved tabs reopen at start (F45, SR2)", () => {
       return text;
     });
   };
-
-  afterEach(() => stopSession());
 
   test("the recorded files reopen in order, the active one is selected, a missing one is counted once", async () => {
     await seed(record);
