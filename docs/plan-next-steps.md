@@ -4863,3 +4863,21 @@ The 16 branches of report B21 that hold one commit of their own (not in main by 
 - `wip/step8-lane7-SV9`: SV9 "On Python 3.14 an `atexit` callback adds steps after the uncaught exception": `tracer/stepscope_tracer/tracer.py`, `tracer/run.py`, tracer tests and `src-tauri/tests/trace.rs`. Parked at the gate.
 - `wip/step8-lane8-NO1`: NO1 "No third-party notices ship with the app": `scripts/notices.mjs` and test, `THIRD-PARTY-NOTICES.md`, `check-bundle`, `prepare-resources`, `README.md`, `.gitignore`, `src-tauri/src/lib.rs`. Parked on a conflict.
 - `wip/step8-lane9-PF3`: PF3 "N3 (start under 2 s) and N4 (idle RAM under 250 MB) are not measured anywhere": `e2e/startup.spec.mjs`, `e2e/wdio.conf.mjs`, `docs/manual-checks.md`, `docs/known-issues.md`. Parked on a conflict.
+
+## Cleanup L5: dependencies, build, CI, scripts: status and candidates
+
+Closed: C5-1 (unused dependencies and scaffold leftovers, D10), C5-2 (script and test cleanups, untracked tsbuildinfo), C5-3 (heap-memory test moved, separate vitest projects, process-only doc tests out), C5-4 (native.yml aligned with ci.yml), C5-5 (deferred items and kept wip branches recorded above). All points closed.
+
+Minor findings:
+
+- C5-1: `THIRD-PARTY-NOTICES.md` still lists the removed packages until the orchestrator regenerates it; no test compares it with the lock file. e2e and a before/after browser-check were not run for R2+B1 (the frontend bundle is byte-identical, so the risk is nil); the gate covers browser-check.
+- C5-2 B5: the file got about 0.45 s faster, not the 4.5 s of the plan.
+- C5-2 B8: the negative case for a malformed date (`## 1.0.0 - soon`) is gone, as the plan accepts; `release-notes.test.ts` covers the dated and prefix cases.
+- C5-2 B11: a real `npm ci` and the full `npm run e2e` were not run (only `npm ci --dry-run` and the n2 spec); the gate covers them.
+- C5-4: no speed gain is measured yet (11m28s on windows-2025, 6m36s on macos-15, against 9-11 min and about 6.5 min before). The run was the first on its branch, so the rust cache was only saved. Compare again on a second push or a run on main.
+- C5-5: the intro of "wip branches kept for review" says the open items are in the section named by the commit message, but no commit message names a section. Most of that work probably landed on main another way: `src/settings/settings.ts` (ST1), the H8 cache, `e2e/isolation-a.spec.mjs` (EH1), `e2e/startup.spec.mjs` (PF3) and `scripts/notices.mjs` (NO1) exist, and the five `-end` sections are already on main. The points are in this file at S2 `:1002`, S13 `:1029`, U3 `:1202`, ST1 `:1658`, UP1 `:1849`, H8 `:1901`, EH1 `:1999`. Check each branch against them before keeping it.
+- C5-5: `wip/step67-lane11-EH1`, `wip/step67-lane4-ST1` and `wip/step67-lane9-H8` are not on origin (report B21 listed them as if they were). Do not run `git push origin --delete` on them.
+
+Candidates (outside the list):
+
+- PRD N7 (`docs/PRD.md:126`) still lists msi among the installers under the 40-60 MB budget, but `check-bundle.mjs` no longer accepts or budgets `.msi` and no build produces one (`tauri.windows.conf.json` targets nsis only). Dropping msi from the PRD wording needs the user's approval.
