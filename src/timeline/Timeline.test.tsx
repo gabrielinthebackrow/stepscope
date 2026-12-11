@@ -374,6 +374,21 @@ describe("failures of a discarded run", () => {
   });
 });
 
+describe("stopping the refresher", () => {
+  test("a reply that arrives after the Timeline unmounted starts no new get_timeline", async () => {
+    const { unmount } = render(<Timeline />);
+    const b = await startFixtureRun("recursion", { live: true, readable: 20 });
+    const h = holdReplies((c) => c === "get_timeline");
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    expect(h.held).toHaveLength(1);
+    await emit(b, 40); // the reply in flight is already out of date: it would ask again
+    unmount();
+    await act(async () => h.release());
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(timelineCalls(b)).toBe(1); // the 20-step request, and none after the unmount
+  });
+});
+
 describe("what the canvas shows (F17, F18)", () => {
   const realGetContext = HTMLCanvasElement.prototype.getContext;
   let ops: Op[] = [];
