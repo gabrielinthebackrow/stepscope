@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 
@@ -52,27 +53,15 @@ describe("README release page", () => {
   });
 });
 
-/** The lines under the `## 1.0.0` heading, plain or dated (`## 1.0.0 - 2026-12-01`), up to the next `## `. */
-function section100(lines: string[]): string[] | undefined {
-  const start = lines.findIndex((l) => /^## 1\.0\.0( - \d{4}-\d{2}-\d{2})?$/.test(l));
-  if (start < 0) return undefined;
-  const next = lines.findIndex((l, i) => i > start && l.startsWith("## "));
-  return lines.slice(start + 1, next < 0 ? undefined : next);
-}
-
 // The release notes (decision Q15) and the update dialog are cut from the 1.0.0 section of the changelog.
 describe("CHANGELOG", () => {
-  test("has a 1.0.0 section with at least one bullet", () => {
-    const section = section100(readFileSync("CHANGELOG.md", "utf8").split(/\r?\n/));
-    expect(section).toBeDefined();
-    expect(section?.some((l) => l.startsWith("- "))).toBe(true);
+  test("has a 1.0.0 section that release-notes.mjs cuts, with at least one bullet", () => {
+    const run = spawnSync(process.execPath, ["scripts/release-notes.mjs", "1.0.0", "CHANGELOG.md"], { encoding: "utf8" });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout.split("\n").some((l) => l.startsWith("- "))).toBe(true);
   });
 
-  test("a heading with the publication date is the 1.0.0 section too (A8)", () => {
-    expect(section100(["# Changelog", "", "## 1.0.0 - 2026-12-01", "", "- First.", "", "## 0.9.0", "- Old."])).toEqual(["", "- First.", ""]);
-  });
-
-  test("another version or a malformed date is not the 1.0.0 section", () => {
-    expect(section100(["## 1.0.1", "- x", "## 1.0.0 - soon", "- y"])).toBeUndefined();
+  test("the 1.0.0 heading is plain or carries the publication date (A8)", () => {
+    expect(readFileSync("CHANGELOG.md", "utf8")).toMatch(/^## 1\.0\.0( - \d{4}-\d{2}-\d{2})?$/m);
   });
 });

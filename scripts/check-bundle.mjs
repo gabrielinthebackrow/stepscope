@@ -1,5 +1,5 @@
 // Checks the built installers after `tauri build` (PRD N7, F13, TDD 9.3):
-// - size budget. deb, rpm, msi, nsis and dmg use the system webview, so they follow N7 (about
+// - size budget. deb, rpm, nsis and dmg use the system webview, so they follow N7 (about
 //   40-60 MB with Python). The AppImage also carries GTK and WebKit (about 100 MB): own budget.
 // - content: every installer is unpacked and must hold the bundled Python and exactly the tracer files
 //   of the repository (same names, same SHA-256): an installer built before a tracer change fails.
@@ -14,7 +14,7 @@
 // - AppImage: from its read-only mount the Python creates a venv, and the bundle is not writable.
 // Every subprocess is bounded (extract 120 s, Python and tracer runs 30 s, mount 30 s): a timeout is a FAIL line.
 // - dmg on macOS: mounted read-only (hdiutil, detached at the end); the bundled Python and the tracer run from the mount.
-// The msi, nsis and dmg (off macOS) content checks list the unpacked files only: they cannot run here.
+// The nsis and dmg (off macOS) content checks list the unpacked files only: they cannot run here.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { checkGlibc, GLIBC_VERSION } from "./check-glibc.mjs";
 
 const MIB = 1024 * 1024;
-const BUDGET_MIB = { ".deb": 60, ".rpm": 60, ".msi": 60, ".exe": 60, ".dmg": 60, ".tar.gz": 60, ".AppImage": 160 };
+const BUDGET_MIB = { ".deb": 60, ".rpm": 60, ".exe": 60, ".dmg": 60, ".tar.gz": 60, ".AppImage": 160 };
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BUNDLE = join(ROOT, "src-tauri", "target", "release", "bundle");
 /** Milliseconds each subprocess may take before it is killed and the step fails. */
@@ -32,7 +32,7 @@ const TIMEOUTS_MS = { extract: 120_000, run: 30_000, mount: 30_000 };
 /** Oldest supported glibc: Ubuntu 22.04 (PRD criterion 9). */
 const GLIBC_MAX = "2.35";
 /** The folders of bundle/ that --expect may name. */
-const KINDS = ["appimage", "deb", "rpm", "msi", "nsis", "dmg"];
+const KINDS = ["appimage", "deb", "rpm", "nsis", "dmg"];
 const VERSION_CODE = "import sys; print(sys.version_info[:2])";
 
 /** Installers are files directly inside bundle/<kind>/. Subfolders are build intermediates. */
@@ -140,7 +140,7 @@ function checkContent(file, repoDir, timeouts, glibcMax, platform) {
       unpack(file, dir, timeouts.extract);
     }
     const tree = mounted ? mount : dir;
-    const windows = file.endsWith(".msi") || file.endsWith(".exe");
+    const windows = file.endsWith(".exe");
     const python = find(tree, windows ? "resources/python/python.exe" : "resources/python/bin/python3.13");
     const run = find(tree, "resources/tracer/run.py");
     if (!python || !run) throw new Error(`missing ${python ? "resources/tracer/run.py" : "the bundled Python"}`);

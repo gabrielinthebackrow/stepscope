@@ -10,6 +10,17 @@ function readJson(path: string) {
   return JSON.parse(readFileSync(join(ROOT, path), "utf8"));
 }
 
+/** A workflow file of the repository, by name. */
+const read = (file: string) => readFileSync(join(ROOT, ".github/workflows", file), "utf8");
+
+/** [name, text] of each job of a workflow file. */
+const jobsOf = (file: string) =>
+  read(file)
+    .split(/^jobs:\n/m)[1]
+    .split(/^(?=  [a-z][a-z0-9-]*:$)/m)
+    .filter((text) => /^  [a-z][a-z0-9-]*:\n/.test(text))
+    .map((text) => [text.split(":")[0].trim(), text] as const);
+
 describe("release configuration of the repository", () => {
   test("every version file is 1.0.0 (TDD 10)", () => {
     const run = spawnSync(process.execPath, [join(ROOT, "scripts", "check-version.mjs"), "v1.0.0", "."], {
@@ -21,9 +32,9 @@ describe("release configuration of the repository", () => {
   });
 
   describe("the release smoke (RL8)", () => {
-    const workflow = readFileSync(join(ROOT, ".github/workflows/release.yml"), "utf8");
+    const workflow = read("release.yml");
     /** The text of one top-level job of the workflow. */
-    const job = (name: string) => workflow.split(/^  (?=[a-z-]+:$)/m).find((j) => j.startsWith(`${name}:`)) ?? "";
+    const job = (name: string) => jobsOf("release.yml").find(([n]) => n === name)?.[1] ?? "";
 
     test.each(["smoke-linux", "smoke-windows", "smoke-macos"])("%s asserts that no Python is on the PATH", (name) => {
       expect(job(name)).toContain("command -v python3 && exit 1");
@@ -53,14 +64,6 @@ describe("release configuration of the repository", () => {
 
   describe("the workflows (RL9, RL10)", () => {
     const files = ["ci.yml", "native.yml", "release.yml"];
-    const read = (file: string) => readFileSync(join(ROOT, ".github/workflows", file), "utf8");
-    /** [name, text] of each job of a workflow file. */
-    const jobsOf = (file: string) =>
-      read(file)
-        .split(/^jobs:\n/m)[1]
-        .split(/^(?=  [a-z][a-z0-9-]*:$)/m)
-        .filter((text) => /^  [a-z][a-z0-9-]*:\n/.test(text))
-        .map((text) => [text.split(":")[0].trim(), text] as const);
 
     test.each(files)("every job of %s has timeout-minutes", (file) => {
       const jobs = jobsOf(file);
