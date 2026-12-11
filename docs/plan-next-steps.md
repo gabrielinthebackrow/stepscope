@@ -4820,3 +4820,12 @@ Closed: S8-6. All points closed.
 - S8-6 regression in a rare case (`tracer/stepscope_tracer/tracer.py`, `only_reraises` and `has_handler`): on 3.11+ the exception table is flat, so the cleanup block that `only_reraises` ignores is itself covered by the entry of any enclosing try or with. When the converting `try ... except IndexError: raise StopIteration` sits inside an outer handler that swallows StopIteration (`except StopIteration: item = None`, or `with contextlib.suppress(StopIteration)`), `has_handler` returns False, `ends_loop` marks the raise as the end of the loop, but `__next__` catches it and returns. The student's caught StopIteration row is lost and that `__next__` call has no return value (checked on 3.11, 3.12, 3.14). Fix: when an entry's target only re-raises, look up the entry that covers that target and repeat, so a real enclosing handler still counts; add a test with a nested try whose outer clause catches StopIteration (its rows stay, the call keeps its return value). An outer finally, or a with that does not suppress, is already correct. Minor: not ordinary student code.
 
 Candidates: none.
+
+## Cleanup L2: tracer: status and candidates
+
+Closed: C2-1, C2-2, C2-3. All points closed.
+
+- C2-2, P6 (`tracer/stepscope_tracer/store.py:120-124`): the full traceback text is now built inside `with self.lock` in `Store.add_exception`; before, it was built before the lock was taken. The background committer (`tracer.py:993-1007`) takes the same RLock, so it can wait while a traceback is built. This happens only for the first row of a group, it is pure string building with no program code, and the output is the same. Nothing needs to change.
+- C2-2, P6: the plan's micro benchmark (`traceback_text` calls per unwind) was not measured. The new test `test_the_full_traceback_text_is_built_only_when_it_is_stored` checks the same property: the full text is built once per group.
+
+Candidates: none.
