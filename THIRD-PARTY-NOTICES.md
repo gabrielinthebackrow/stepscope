@@ -170,7 +170,7 @@ The npm package `dompurify` 3.4.17 is offered under `MPL-2.0 OR Apache-2.0`: Ste
 
 <!-- BEGIN GENERATED PACKAGES -->
 
-### Rust crates (420)
+### Rust crates (416)
 
 | Package | Version | Licence |
 | --- | --- | --- |
@@ -279,7 +279,6 @@ The npm package `dompurify` 3.4.17 is offered under `MPL-2.0 OR Apache-2.0`: Ste
 | gdkwayland-sys | 0.19.0 | MIT |
 | gdkx11 | 0.19.0 | MIT |
 | gdkx11-sys | 0.19.0 | MIT |
-| gethostname | 1.1.0 | Apache-2.0 |
 | getrandom | 0.2.17 | MIT OR Apache-2.0 |
 | getrandom | 0.3.4 | MIT OR Apache-2.0 |
 | getrandom | 0.4.3 | MIT OR Apache-2.0 |
@@ -399,7 +398,6 @@ The npm package `dompurify` 3.4.17 is offered under `MPL-2.0 OR Apache-2.0`: Ste
 | once_cell | 1.21.4 | MIT OR Apache-2.0 |
 | openssl-probe | 0.2.2 | MIT OR Apache-2.0 |
 | option-ext | 0.2.0 | MPL-2.0 |
-| os_info | 3.15.0 | MIT |
 | osakit | 0.3.1 | MIT OR Apache-2.0 |
 | pango | 0.22.9 | MIT |
 | pango-sys | 0.22.11 | MIT |
@@ -493,7 +491,6 @@ The npm package `dompurify` 3.4.17 is offered under `MPL-2.0 OR Apache-2.0`: Ste
 | syn | 3.0.10 | MIT OR Apache-2.0 |
 | sync_wrapper | 1.0.2 | Apache-2.0 |
 | synstructure | 0.14.0 | MIT |
-| sys-locale | 0.3.2 | MIT OR Apache-2.0 |
 | system-configuration | 0.7.0 | MIT OR Apache-2.0 |
 | system-configuration-sys | 0.6.0 | MIT OR Apache-2.0 |
 | tao | 0.38.0 | Apache-2.0 |
@@ -504,7 +501,6 @@ The npm package `dompurify` 3.4.17 is offered under `MPL-2.0 OR Apache-2.0`: Ste
 | tauri-macros | 2.8.0 | Apache-2.0 OR MIT |
 | tauri-plugin-dialog | 2.9.0 | Apache-2.0 OR MIT |
 | tauri-plugin-fs | 2.8.0 | Apache-2.0 OR MIT |
-| tauri-plugin-os | 2.4.0 | Apache-2.0 OR MIT |
 | tauri-plugin-updater | 2.14.1 | Apache-2.0 OR MIT |
 | tauri-runtime | 2.13.0 | Apache-2.0 OR MIT |
 | tauri-runtime-wry | 2.13.0 | Apache-2.0 OR MIT |
@@ -627,7 +623,7 @@ The npm package `dompurify` 3.4.17 is offered under `MPL-2.0 OR Apache-2.0`: Ste
 | zlib-rs | 0.6.9 | Zlib |
 | zmij | 1.0.23 | MIT |
 
-### npm packages (30)
+### npm packages (26)
 
 | Package | Version | Licence |
 | --- | --- | --- |
@@ -640,10 +636,8 @@ The npm package `dompurify` 3.4.17 is offered under `MPL-2.0 OR Apache-2.0`: Ste
 | @tauri-apps/api | 2.13.0 | Apache-2.0 OR MIT |
 | @tauri-apps/plugin-dialog | 2.9.0 | MIT OR Apache-2.0 |
 | @tauri-apps/plugin-fs | 2.8.0 | MIT OR Apache-2.0 |
-| @tauri-apps/plugin-os | 2.4.0 | MIT OR Apache-2.0 |
 | @types/trusted-types | 2.0.7 | MIT |
 | @vscode/diff | 0.0.2-145 | MIT |
-| class-variance-authority | 0.7.1 | Apache-2.0 |
 | clsx | 2.1.1 | MIT |
 | dompurify | 3.4.17 | (MPL-2.0 OR Apache-2.0) |
 | html-parse-stringify | 4.0.1 | MIT |
@@ -658,8 +652,6 @@ The npm package `dompurify` 3.4.17 is offered under `MPL-2.0 OR Apache-2.0`: Ste
 | react-resizable-panels | 4.27.0 | MIT |
 | scheduler | 0.28.0 | MIT |
 | state-local | 1.0.7 | MIT |
-| tailwind-merge | 3.7.3 | MIT |
-| tw-animate-css | 1.4.0 | MIT |
 | zustand | 5.1.0 | MIT |
 
 <!-- END GENERATED PACKAGES -->
