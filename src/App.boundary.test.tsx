@@ -26,6 +26,27 @@ vi.mock("@/panels/Packages", () => ({
   },
 }));
 
+// Render counters: a wrapper renders again only when its parent does (it has no state of its own).
+const renders = vi.hoisted(() => ({ topBar: 0, problems: 0 }));
+vi.mock("@/components/TopBar", async (original) => {
+  const { TopBar } = await original<typeof import("@/components/TopBar")>();
+  return {
+    TopBar: () => {
+      renders.topBar++;
+      return <TopBar />;
+    },
+  };
+});
+vi.mock("@/panels/Problems", async (original) => {
+  const { Problems } = await original<typeof import("@/panels/Problems")>();
+  return {
+    Problems: () => {
+      renders.problems++;
+      return <Problems />;
+    },
+  };
+});
+
 beforeAll(() => {
   vi.stubGlobal(
     "ResizeObserver",
@@ -44,6 +65,8 @@ beforeEach(() => {
   stopPlay();
   broken.on = true;
   broken.packages = false;
+  renders.topBar = 0;
+  renders.problems = 0;
   backendFor("recursion");
   useApp.setState({ tabs: [{ id: "t1", path: "/p/main.py", name: "main.py", text: "x", dirty: false, rev: 0, disk: "x" }], activeId: "t1" });
 });
@@ -72,6 +95,15 @@ test("the fallback resets on the next step", () => {
   broken.on = false;
   act(() => useApp.setState({ cur: 1 }));
   expect(screen.getByText("viz ok")).toBeInTheDocument();
+});
+
+test("a step re-renders neither the App shell nor the bottom tabs, only the boundaries reset", () => {
+  broken.on = false;
+  render(<App />);
+  const before = { ...renders };
+  act(() => useApp.setState({ cur: 1 }));
+  act(() => useApp.setState({ cur: 2 }));
+  expect(renders).toEqual(before);
 });
 
 test("a render error in a bottom panel leaves the other panels and the visualizer mounted", async () => {

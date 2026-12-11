@@ -1,6 +1,7 @@
 // A render error replaces only the panel it came from (Q31): the editor, the timeline and the other panels stay.
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useApp } from "@/store";
 
 interface Props {
   /** The fallback goes away when this changes (the next step). */
@@ -41,4 +42,10 @@ export class ErrorBoundary extends Component<Props, State> {
   render(): ReactNode {
     return this.state.failed ? <Fallback onRetry={() => this.setState({ failed: false })} /> : this.props.children;
   }
+}
+
+/** An ErrorBoundary that resets on every step. The step is read here, so the parent does not render on each one. */
+export function StepBoundary({ children }: { children: ReactNode }) {
+  const cur = useApp((s) => s.cur);
+  return <ErrorBoundary resetKey={cur}>{children}</ErrorBoundary>;
 }
