@@ -15,6 +15,13 @@ const RELEASE_PAGE = "https://github.com/gabrielinthebackrow/stepscope/releases/
 /** The notes as plain text (Q30): heading marks and backticks removed, `- ` turned into a bullet. GitHub keeps the Markdown. */
 const plainNotes = (md: string): string => md.replace(/^#{1,6}[ \t]+/gm, "").replace(/`/g, "").replace(/^([ \t]*)- /gm, "$1\u2022 ");
 
+/** The dialog of the known update, shown while the badge's `updateOpen` flag is set (rendered by App, outside the inert workspace). */
+export function UpdateDialogHost() {
+  const info = useUpdate((s) => s.info);
+  const open = useApp((s) => s.updateOpen);
+  return open && info ? <UpdateDialog info={info} onLater={() => useApp.setState({ updateOpen: false })} /> : null;
+}
+
 export function UpdateDialog({ info, onLater }: { info: UpdateInfo; onLater: () => void }) {
   const { t } = useTranslation();
   const [installing, setInstalling] = useState(false);

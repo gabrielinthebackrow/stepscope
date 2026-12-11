@@ -14,6 +14,7 @@ import { LimitBanner } from "@/components/LimitBanner";
 import { QuitDialog } from "@/components/QuitDialog";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { TopBar } from "@/components/TopBar";
+import { UpdateDialogHost } from "@/components/UpdateDialog";
 import * as ctl from "@/controller";
 import { EditorPane } from "@/editor/Editor";
 import { focusContext, resolveShortcut, type ShortcutAction } from "@/shortcuts";
@@ -144,6 +145,7 @@ export default function App() {
       <GoToDialog />
       <InterpreterDialog />
       <SettingsDialog />
+      <UpdateDialogHost />
       <CloseDialog />
       <ConflictDialog />
       <QuitDialog />

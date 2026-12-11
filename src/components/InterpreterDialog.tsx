@@ -20,7 +20,7 @@ function Form() {
     e.preventDefault();
     if (!valid) return;
     chooseInterpreter(path, true);
-    useApp.setState({ interpreterOpen: false });
+    close();
   };
   const browse = async (): Promise<void> => {
     try {

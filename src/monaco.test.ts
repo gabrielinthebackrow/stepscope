@@ -15,8 +15,6 @@ test("the Monaco loader resolves locally, without remote scripts", async () => {
 }, 5000);
 
 test("the editor has search (F1) and undo work: find action, find controller, typing and undo", async () => {
-  // jsdom lacks matchMedia, which the editor reads for the color scheme and accessibility settings.
-  window.matchMedia ??= ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as never;
   const monaco = await loader.init();
   const host = document.createElement("div");
   document.body.append(host);

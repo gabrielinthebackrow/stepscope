@@ -74,7 +74,6 @@ export function Problems() {
     if (wait <= 0) return load(runId);
     const timer = setTimeout(() => load(runId), wait);
     return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `load` only reads refs
   }, [runId, status, steps]);
 
   const origin = selected && selected.runId === runId ? selected.origin : null;

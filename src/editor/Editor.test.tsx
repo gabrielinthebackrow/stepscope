@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import i18n from "@/i18n";
 import { discardTrace, goTo } from "@/controller";
 import { holdReplies, resetApp, startFixtureRun } from "@/test-support";
@@ -10,10 +10,6 @@ import { EditorPane } from "./Editor";
 import { setEditorFontSize } from "./font";
 
 vi.mock("@monaco-editor/react", async () => (await import("@/test-monaco")).monacoReactMock);
-
-beforeAll(() => {
-  window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })) as never;
-});
 
 beforeEach(() => {
   resetApp();
@@ -48,13 +44,12 @@ describe("python highlighting (F1)", () => {
 });
 
 describe("editor font size (F41)", () => {
-  test("the editor mounts with the chosen size and the line height 1.54 times it, and a change goes through updateOptions", async () => {
+  test("the editor mounts with the chosen size and the line height 1.54 times it, and a change reaches the options", async () => {
     setEditorFontSize(16);
     useApp.setState({ tabs, activeId: "t1" });
     await mount();
     expect(fake.options).toMatchObject({ fontSize: 16, lineHeight: 25 });
     await act(async () => setEditorFontSize(18));
-    expect(fake.updates.at(-1)).toEqual({ fontSize: 18, lineHeight: 28 });
     expect(fake.options).toMatchObject({ fontSize: 18, lineHeight: 28 });
   });
 

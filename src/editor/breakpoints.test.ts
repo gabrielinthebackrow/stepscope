@@ -11,7 +11,6 @@ let host: HTMLDivElement;
 let editor: Monaco.editor.IStandaloneCodeEditor;
 
 beforeEach(async () => {
-  window.matchMedia ??= ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as never;
   monaco = await loader.init();
   host = document.createElement("div");
   document.body.append(host);

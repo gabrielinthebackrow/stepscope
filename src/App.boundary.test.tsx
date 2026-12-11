@@ -48,15 +48,6 @@ vi.mock("@/panels/Problems", async (original) => {
 });
 
 beforeAll(() => {
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    },
-  );
-  window.matchMedia = ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })) as never;
   HTMLElement.prototype.setPointerCapture = vi.fn();
 });
 

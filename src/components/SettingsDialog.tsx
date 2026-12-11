@@ -52,10 +52,11 @@ function Form() {
   const previewOk = isInt(count(preview), 1, PREVIEW_MAX);
   const argsOk = closed(argLine);
   const fontOk = isInt(count(fontSize), 10, 24);
+  const canSave = !pending && limitOk && previewOk && argsOk && fontOk;
   const close = (): void => useApp.setState({ settingsOpen: false });
   const submit = async (e: FormEvent): Promise<void> => {
     e.preventDefault();
-    if (pending || !limitOk || !previewOk || !argsOk || !fontOk) return;
+    if (!canSave) return;
     // Only what differs from the settings the dialog opened with: another window may have saved the rest since its load (SD3).
     const all: Omit<Settings, "args" | "interpreter" | "customInterpreter"> = {
       limit: noLimit ? 0 : count(limit),
@@ -170,7 +171,7 @@ function Form() {
         {failed && <p className="mb-2 text-[11px] text-danger" role="alert">{t("settings.saveFailed")}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={close}>{t("settings.cancel")}</button>
-          <button type="submit" className="btn btn-primary" disabled={pending || !limitOk || !previewOk || !argsOk || !fontOk}>{t("settings.save")}</button>
+          <button type="submit" className="btn btn-primary" disabled={!canSave}>{t("settings.save")}</button>
         </div>
         {version !== null && <p className="mt-3 text-[11px] text-muted">{t("app.version", { version })}</p>}
       </form>
