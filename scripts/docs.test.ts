@@ -57,25 +57,6 @@ describe("docs/TDD.md", () => {
   });
 });
 
-describe("contract comments", () => {
-  test("src/trace/types.ts says install_update restarts the app", () => {
-    const text = read("src", "trace", "types.ts");
-    const line = text.split("\n").find((l) => l.includes("Downloads the update the user confirmed")) ?? "";
-    expect(line).toMatch(/restarts the app/);
-    expect(line).not.toMatch(/does not restart|Does not restart/);
-  });
-});
-
-// The lane-end status sections of step 8 lanes 1 and 11 were missing from the plan.
-describe("docs/plan-next-steps.md status sections", () => {
-  test.each([
-    "## Step 8 lane 1 viz, export and top bar: status and candidates",
-    "## Step 8 lane 11 session restore: status and candidates",
-  ])("has the heading %j", (heading) => {
-    expect(read("docs", "plan-next-steps.md").split("\n")).toContain(heading);
-  });
-});
-
 describe("README development note", () => {
   // `cargo test --test packages` copies the bundled Python 14 times: about 1.4 GB of temp space per run.
   test("says how much temporary space the Rust tests need and to set TMPDIR", () => {

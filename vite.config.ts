@@ -14,5 +14,13 @@ export default defineConfig(({ mode }) => ({
   // The jsdom tests of big heaps take 2-4 s idle: under load the 5 s default times out, and the state a timed-out test
   // leaves fails the tests after it (a cascade of unrelated failures).
   // e2e/*.spec.mjs are WebdriverIO specs (npm run e2e), not vitest tests.
-  test: { environment: "jsdom", setupFiles: ["./src/test-setup.ts"], testTimeout: 30_000, exclude: [...configDefaults.exclude, "e2e/**"] },
+  // src/** runs in jsdom with the test setup. scripts/** tests are plain Node and need neither.
+  test: {
+    testTimeout: 30_000,
+    exclude: [...configDefaults.exclude, "e2e/**"],
+    projects: [
+      { extends: true, test: { name: "src", include: ["src/**/*.test.{ts,tsx}"], environment: "jsdom", setupFiles: ["./src/test-setup.ts"] } },
+      { extends: true, test: { name: "scripts", include: ["scripts/**/*.test.ts"], environment: "node" } },
+    ],
+  },
 }));
