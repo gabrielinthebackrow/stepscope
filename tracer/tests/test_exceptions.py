@@ -1,14 +1,9 @@
 """Outcome (caught or not) of each raise occurrence in the exceptions table (F38)."""
-import os
 import signal
 import sqlite3
 import sys
 
 import pytest
-
-
-def printed_err(r):
-    return "".join(text for _, stream, text in r.trace().output() if stream == 2)
 
 
 def outcomes(trace):
@@ -174,7 +169,7 @@ def test_an_uncaught_exception_whose_context_raises_still_ends_the_run(trace_run
     row = r.trace().exceptions()[-1]
     assert row["type"] == "E" and row["message"] == "boom"
     assert 'line 5, in <module>' in row["traceback"] and "boom" in row["traceback"]
-    assert "boom" in printed_err(r)
+    assert "boom" in r.printed(2)
 
 
 def test_an_uncaught_cause_property_that_raises_still_ends_the_run(trace_run):
@@ -201,7 +196,7 @@ def test_a_program_frame_below_a_tracer_frame_stays_in_the_uncaught_traceback(tr
     assert r.done["status"] == "exception", r.stderr
     text = r.trace().exceptions()[-1]["traceback"]
     assert "line 3, in __str__" in text and "stepscope_tracer" not in text
-    assert "line 3, in __str__" in printed_err(r) and "stepscope_tracer" not in printed_err(r)
+    assert "line 3, in __str__" in r.printed(2) and "stepscope_tracer" not in r.printed(2)
 
 
 def test_library_frames_called_by_a_program_frame_below_a_tracer_frame_stay(trace_run):
@@ -215,7 +210,7 @@ def test_library_frames_called_by_a_program_frame_below_a_tracer_frame_stay(trac
     assert r.done["status"] == "exception", r.stderr
     text = r.trace().exceptions()[-1]["traceback"]
     assert "in __str__" in text and "decoder.py" in text and "stepscope_tracer" not in text
-    assert "decoder.py" in printed_err(r) and "stepscope_tracer" not in printed_err(r)
+    assert "decoder.py" in r.printed(2) and "stepscope_tracer" not in r.printed(2)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX signals")
@@ -227,7 +222,7 @@ def test_an_uncaught_traceback_after_sigint_at_an_input_wait_shows_only_program_
     text = r.trace().exceptions()[-1]["traceback"]
     files = [line.split('"')[1] for line in text.splitlines() if line.startswith("  File ")]
     assert files and set(files) == {r.entry}
-    assert "stepscope_tracer" not in printed_err(r)
+    assert "stepscope_tracer" not in r.printed(2)
     r.proc.wait(timeout=30)
 
 
@@ -239,7 +234,7 @@ def test_an_uncaught_traceback_at_eof_shows_only_program_frames(trace_run):
     assert r.done["status"] == "exception", r.stderr
     text = r.trace().exceptions()[-1]["traceback"]
     assert "EOFError" in text and "stepscope_tracer" not in text
-    assert "stepscope_tracer" not in printed_err(r) and 'line 2, in <module>' in printed_err(r)
+    assert "stepscope_tracer" not in r.printed(2) and 'line 2, in <module>' in r.printed(2)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX signals")
@@ -250,7 +245,7 @@ def test_an_uncaught_traceback_after_sigint_at_a_pause_shows_only_program_frames
     assert r.until("done")["status"] == "exception"
     text = r.trace().exceptions()[-1]["traceback"]
     assert "KeyboardInterrupt" in text and "stepscope_tracer" not in text
-    assert "stepscope_tracer" not in printed_err(r)
+    assert "stepscope_tracer" not in r.printed(2)
     files = [line.split('"')[1] for line in text.splitlines() if line.startswith("  File ")]
     assert set(files) == {r.entry}  # no threading.py frame under the module frame
     r.proc.wait(timeout=30)
@@ -266,7 +261,7 @@ def test_an_uncaught_chained_traceback_after_eof_shows_only_program_frames(trace
     assert r.done["status"] == "exception", r.stderr
     text = r.trace().exceptions()[-1]["traceback"]
     assert "During handling" in text and "EOFError" in text and "ValueError" in text
-    assert "stepscope_tracer" not in text and "stepscope_tracer" not in printed_err(r)
+    assert "stepscope_tracer" not in text and "stepscope_tracer" not in r.printed(2)
 
 
 def test_an_uncaught_traceback_through_cause_only_shows_only_program_frames(trace_run):
@@ -280,7 +275,7 @@ def test_an_uncaught_traceback_through_cause_only_shows_only_program_frames(trac
     assert r.done["status"] == "exception", r.stderr
     text = r.trace().exceptions()[-1]["traceback"]
     assert "direct cause" in text and "EOFError" in text and "ValueError" in text
-    assert "stepscope_tracer" not in text and "stepscope_tracer" not in printed_err(r)
+    assert "stepscope_tracer" not in text and "stepscope_tracer" not in r.printed(2)
 
 
 def test_an_uncaught_traceback_keeps_library_frames_before_the_tracer(trace_run):
@@ -291,11 +286,10 @@ def test_an_uncaught_traceback_keeps_library_frames_before_the_tracer(trace_run)
     assert r.done["status"] == "exception", r.stderr
     text = r.trace().exceptions()[-1]["traceback"]
     assert "decoder.py" in text and "stepscope_tracer" not in text
-    assert "decoder.py" in printed_err(r) and "stepscope_tracer" not in printed_err(r)
+    assert "decoder.py" in r.printed(2) and "stepscope_tracer" not in r.printed(2)
 
 
 def test_print_diagnostic_survives_an_exception_that_cannot_be_formatted():
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     from stepscope_tracer.tracer import print_diagnostic
 
     class E(Exception):
@@ -402,7 +396,7 @@ def test_an_uncaught_infinite_recursion_is_reported_in_a_few_lines_as_natively(t
     repeated = [line for line in lines if "Previous line repeated" in line]
     assert len(repeated) == 1 and int(repeated[0].split()[3]) > 900 and repeated[0].endswith("more times]")
     assert text.count("line 2, in f") == 3 and "line 3, in <module>" in text
-    assert printed_err(r).endswith(text)
+    assert r.printed(2).endswith(text)
     # The line the editor underlines: the earliest row of the trailing run of uncaught rows
     # with the type and message of the last one (Editor.tsx originStep).
     t = r.trace()
@@ -415,7 +409,7 @@ def test_an_uncaught_infinite_recursion_is_reported_in_a_few_lines_as_natively(t
     assert not last["caught"] and last["step"] == t.count() - 1
     origin = t.row(rows[first]["step"])
     assert (origin["file_id"], origin["line"]) == (0, 2)  # the recursive call, not the def
-    for shown in (text, "".join(o[2] for o in t.output() if o[1] == 2)):
+    for shown in (text, r.printed(2)):
         assert "stepscope_tracer" not in shown and "global_trace" not in shown
         assert "line 1, in f" not in shown  # the callee that never started
         frames = [x for x in shown.splitlines() if x.startswith("  File")]
@@ -590,7 +584,7 @@ def test_an_uncaught_taskgroup_failure_shows_the_exception_of_the_task(trace_run
         asyncio.run(main())
     """)
     assert r.done["status"] == "exception", r.stderr
-    for text in (r.trace().exceptions()[-1]["traceback"], printed_err(r)):
+    for text in (r.trace().exceptions()[-1]["traceback"], r.printed(2)):
         assert "ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)" in text
         assert "ValueError: wrong" in text and "line 3, in boom" in text and "raise ValueError" in text
         assert "<list>" not in text and "stepscope_tracer" not in text
@@ -885,7 +879,6 @@ def test_a_deep_unwind_stores_each_traceback_segment_once(trace_run):
 
 
 def test_the_full_traceback_text_is_built_only_when_it_is_stored(tmp_path):
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     from stepscope_tracer.store import Store
     store = Store(str(tmp_path / "t.sqlite"))
     built = []

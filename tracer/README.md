@@ -69,7 +69,7 @@ Schema as in TDD 4.7. Additional conventions:
   characters only for verified exact library types such as `Fraction` or `datetime`). Subclasses of builtin containers (`deque` is a `list`) add `cls` and `attrs`.
 - `exceptions.caught` is 1 when the exception was caught in or above the frame of that row.
 
-Known limits: a program reading `fd 0` directly sees EOF (raw stdin is not supported yet); `__del__` and weakref
+Known limits: a program reading `fd 0` directly sees EOF; `__del__` and weakref
 callbacks run one step late; a `finally` block after an exception is read as a catch.
 
 ## Tests

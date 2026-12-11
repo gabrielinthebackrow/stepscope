@@ -3,17 +3,14 @@ import gc
 import json
 import os
 import random
-import sys
 import time
 import zlib
 from collections import OrderedDict
 
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-
-from reconstruct import apply_delta  # noqa: E402
-from stepscope_tracer.encoder import NO_RET, Encoder  # noqa: E402
+from reconstruct import apply_delta
+from stepscope_tracer.encoder import NO_RET, Encoder
 
 
 def frames_for(values, depth):

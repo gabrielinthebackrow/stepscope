@@ -1,14 +1,10 @@
 """State model: heap objects, identity, deltas, primitives."""
 import json
-import os
-import sys
 import time
 import weakref
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-
-from reconstruct import EVENTS, deref, var  # noqa: E402
-from stepscope_tracer.tracer import LOCALS_WRITE_BACK_BUG  # noqa: E402
+from reconstruct import EVENTS, deref, var
+from stepscope_tracer.tracer import LOCALS_WRITE_BACK_BUG
 
 
 def test_aliasing_and_copy(trace_run):

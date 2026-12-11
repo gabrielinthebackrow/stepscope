@@ -343,5 +343,5 @@ def test_a_deep_stack_does_not_start_tracing_in_other_threads(trace_run):
         print(down(150))
     """})
     assert r.done["status"] == "ok", r.stderr
-    assert "150\n" in "".join(text for _, stream, text in r.trace().output() if stream == 1)
+    assert "150\n" in r.printed(1)
     assert "tick" not in {c["func"] for c in r.trace().calls()}
