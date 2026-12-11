@@ -13,6 +13,7 @@ use tauri::{AppHandle, Runtime};
 use tauri_plugin_updater::{Update, Updater, UpdaterBuilder, UpdaterExt};
 use tokio::sync::watch;
 
+use crate::interpreters::coded;
 use crate::runner::{Busy, Runner};
 use crate::trace::Res;
 
@@ -163,12 +164,6 @@ fn offer(update: Update) -> UpdateInfo {
         date: update.raw_json["pub_date"].as_str().map(str::to_owned),
         installable: installable(bundle_type()),
     }
-}
-
-/// A rejection as coded text, `{"code":..,"params":{..},"message":..}`.
-//NOTE: written inline here until the shared helper of EC1 lands; the format is the same.
-fn coded(code: &str, params: serde_json::Value, message: &str) -> String {
-    serde_json::json!({"code": code, "params": params, "message": message}).to_string()
 }
 
 /// The coded rejection of an update that failed to download, verify or install.

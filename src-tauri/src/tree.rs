@@ -32,6 +32,21 @@ impl Tree {
 
 pub use imp::process_alive;
 
+/// Windows `CREATE_NO_WINDOW`: a console program started by the app opens no console window.
+#[cfg(windows)]
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Sets what `Tree::new` depends on: a process group of its own (Unix, so the kill reaches
+/// every subprocess), or no console window and `CREATE_SUSPENDED` (Windows, so `Tree::new`
+/// puts the process in its job before it runs a single instruction). Call it on every command
+/// that is spawned into a `Tree`.
+pub(crate) fn contained(cmd: &mut tokio::process::Command) {
+    #[cfg(unix)]
+    cmd.process_group(0);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW | 0x0000_0004); // CREATE_SUSPENDED
+}
+
 #[cfg(unix)]
 mod imp {
     pub struct Handle {

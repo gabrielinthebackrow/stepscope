@@ -20,7 +20,6 @@ const TIMED_OUT: &str = "timed out";
 
 /// A user-facing error as JSON text, `{"code","params","message"}`: the UI translates by `code`
 /// and `params`, `message` is the English text.
-//NOTE: lives here because a new module needs `lib.rs`; the codes of the other modules import it.
 pub(crate) fn coded(code: &str, params: serde_json::Value, message: &str) -> String {
     serde_json::json!({"code": code, "params": params, "message": message}).to_string()
 }
@@ -46,11 +45,18 @@ fn parse(line: &str) -> Option<Probe> {
     })
 }
 
+/// The last non-empty line of a process's stderr, trimmed: the reason of its failure.
+pub(crate) fn last_line(stderr: &[u8]) -> Option<String> {
+    let stderr = String::from_utf8_lossy(stderr);
+    let line = stderr.lines().rev().find(|l| !l.trim().is_empty());
+    line.map(|l| l.trim().to_owned())
+}
+
 /// Runs a command with a null stdin and the 5 s limit; the process is killed when it is over.
 async fn output_within(mut cmd: Command) -> Res<std::process::Output> {
     cmd.stdin(Stdio::null()).kill_on_drop(true);
     #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    cmd.creation_flags(crate::tree::CREATE_NO_WINDOW);
     tokio::time::timeout(PROBE_TIMEOUT, cmd.output())
         .await
         .map_err(|_| TIMED_OUT.to_string())?
@@ -74,9 +80,7 @@ pub async fn probe(path: &Path, cwd: Option<&Path>) -> Res<Probe> {
     ]);
     let out = output_within(cmd).await?;
     if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let reason = stderr.lines().rev().find(|l| !l.trim().is_empty());
-        return Err(reason.map_or_else(|| out.status.to_string(), |l| l.trim().to_owned()));
+        return Err(last_line(&out.stderr).unwrap_or_else(|| out.status.to_string()));
     }
     let stdout = String::from_utf8_lossy(&out.stdout);
     let line = stdout.lines().next().unwrap_or_default();

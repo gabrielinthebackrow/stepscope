@@ -11,12 +11,12 @@ use tokio::process::Command;
 use tokio::sync::watch;
 
 use crate::trace::Res;
-use crate::tree::{process_alive, Tree, TAG_VAR};
+use crate::tree::{self, process_alive, Tree, TAG_VAR};
 
 /// Set to true when the app closes: `ensure_until` then refuses to start and ends its processes.
 pub type Stop = watch::Receiver<bool>;
 
-const CLOSING: &str = "the app is closing";
+pub(crate) const CLOSING: &str = "the app is closing";
 
 /// Resolves once `stop` is set.
 async fn stopped(mut stop: Stop) {
@@ -105,11 +105,7 @@ fn python_command(python: &Path, args: &[&str], cwd: &Path, tag: &str) -> Comman
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(unix)]
-    cmd.process_group(0);
-    // CREATE_NO_WINDOW | CREATE_SUSPENDED: `Tree::new` puts the process in its job first.
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000 | 0x0000_0004);
+    tree::contained(&mut cmd);
     cmd
 }
 
@@ -370,15 +366,10 @@ pub fn use_env(data: &Path, exclusive: bool) -> Res<std::fs::File> {
 ///
 /// Copying the runtime and making or repairing the env happen under `<data>/env.lock`, so two
 /// app instances that start cold do not race; readiness is checked again once the lock is taken.
-/// The lock is not held after `ensure` returns, so runs and installs do not hold it.
-pub async fn ensure(bundled: &Path, data: &Path) -> Res<PathBuf> {
-    // The sender stays alive here, so the receiver never reports a stop.
-    let (_never, stop) = watch::channel(false);
-    ensure_until(bundled, data, stop).await
-}
-
-/// `ensure`, which does nothing once `stop` is set and ends its processes (venv, ensurepip,
-/// pip) when it is set meanwhile. The app sets it at shutdown: the processes are gone before
+/// The lock is not held after `ensure_until` returns, so runs and installs do not hold it.
+///
+/// It does nothing once `stop` is set, and ends its processes (venv, ensurepip, pip) when it
+/// is set meanwhile. The app sets it at shutdown: the processes are gone before
 /// `env.lock` is released, so the next app instance does not work on the env beside them.
 pub async fn ensure_until(bundled: &Path, data: &Path, stop: Stop) -> Res<PathBuf> {
     if *stop.borrow() {
