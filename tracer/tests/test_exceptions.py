@@ -884,6 +884,26 @@ def test_a_deep_unwind_stores_each_traceback_segment_once(trace_run):
     assert sum(len(text) for text in stored) <= 3 * max(len(text) for text in assembled)
 
 
+def test_the_full_traceback_text_is_built_only_when_it_is_stored(tmp_path):
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    from stepscope_tracer.store import Store
+    store = Store(str(tmp_path / "t.sqlite"))
+    built = []
+
+    def text(label):
+        built.append(label)
+        return label
+
+    tail = "ValueError: x\n"
+    first = store.add_exception(1, "ValueError", "x", lambda: text("full"), None, (["  a\n"], tail))
+    store.add_exception(2, "ValueError", "x", lambda: text("again"), first, (["  b\n", "  a\n"], tail))
+    try:
+        assert built == ["full"]
+        assert store.exceptions[1][4].endswith("  b\n")
+    finally:
+        store.close()
+
+
 def test_a_throw_into_a_delegating_generator_that_catches_it_does_not_crash_the_tracer(trace_run):
     r = trace_run("""
         def inner():

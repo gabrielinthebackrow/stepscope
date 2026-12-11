@@ -26,7 +26,7 @@ CLASS_DICT = type.__dict__["__dict__"]
 # Class metadata through the descriptors of type: a metaclass property or __getattribute__ is bypassed.
 _MODULE = type.__dict__["__module__"]
 _NAME = type.__dict__["__name__"]
-_QUALNAME = type.__dict__["__qualname__"]
+QUALNAME = type.__dict__["__qualname__"]
 BASES_OF = type.__dict__["__bases__"]
 MRO_OF = type.__dict__["__mro__"]
 EXC_ARGS = BaseException.__dict__["args"]
@@ -71,18 +71,14 @@ def module_name(t):
     return m if type(m) is str else None
 
 
-def module_of(t):
-    return _MODULE.__get__(t)
-
-
 def name_of(t):
     return _NAME.__get__(t)
 
 
 def type_name(t):
-    module = module_of(t)
-    qualname = _QUALNAME.__get__(t)
-    if type(module) is str and module != "builtins":
+    module = module_name(t)
+    qualname = QUALNAME.__get__(t)
+    if module is not None and module != "builtins":
         return "%s.%s" % (module, qualname)
     return qualname
 

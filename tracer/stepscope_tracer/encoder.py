@@ -16,9 +16,9 @@ from types import CodeType, FrameType, FunctionType, GeneratorType, MemberDescri
 from types import BuiltinFunctionType
 
 from . import viewers
+from .viewers import CLASS_DICT, MAX_SAFE_INT, QUALNAME
 
 NO_RET = object()
-MAX_SAFE_INT = 2 ** 53
 STR_LIMIT = 1000
 # Contents (references included) of these exact types never change after creation.
 IMMUTABLE = frozenset(id(t) for t in (tuple, str, bytes, frozenset, range, int, float))
@@ -27,7 +27,6 @@ BASES = {"list": list, "tuple": tuple, "set": set, "frozenset": frozenset,
 MUTABLE_SIZED = ("list", "dict", "set", "deque")
 GEN_STATES = {"GEN_CREATED": "created", "GEN_RUNNING": "running",
               "GEN_SUSPENDED": "suspended", "GEN_CLOSED": "finished"}
-CLASS_DICT = type.__dict__["__dict__"]
 UNSET = object()
 SWEEP_ITEMS = 10000  # containers longer than this are not searched when an object leaves the display
 DROP_WORK = 300      # references looked at per step, for objects that just left the display
@@ -57,8 +56,6 @@ ODICT_KEY_TYPES = frozenset((str, int, float, bytes, bool, type(None)))
 ODICT_KEYS = 1000    # an OrderedDict with more keys is not iterated (the check reads every key)
 CONTAINERS = (list, tuple, dict, set, frozenset, deque)
 NOT_EXPANDED = (ModuleType, CodeType, BuiltinFunctionType)
-STOPS = NOT_EXPANDED + (type, FunctionType, FrameType)
-QUALNAME = type.__dict__["__qualname__"]
 
 
 def _refs(entry):
