@@ -1,0 +1,47 @@
+// Replays real traces (fixtures/traces) through `layout`, step by step, as the viewer does: the cards that a step makes
+// bigger must stay near where they were (TDD 6.2.3) and a step that is visited again must be drawn the same.
+import { describe, expect, test } from "vitest";
+import { fixtures } from "@/trace/fixtures";
+import { FixtureTrace } from "@/trace/mock";
+import { reconstruct, type Snapshot } from "@/trace/reconstruct";
+import { layout, slotXY, type Memory, type Slot } from "./layout";
+
+function snapshots(name: string): Snapshot[] {
+  const fx = fixtures.find((f) => f.name === name);
+  if (!fx) throw new Error(`missing fixture ${name}`);
+  const t = new FixtureTrace(fx);
+  return reconstruct(t.getSteps(0, t.n), 0);
+}
+
+/** Pixels between the corners of two slots. */
+const px = (a: Slot, b: Slot): number => Math.hypot(slotXY(a).x - slotXY(b).x, slotXY(a).y - slotXY(b).y);
+
+/** Lays the steps out in order; returns the slots of each step. */
+function replay(name: string): Map<number, Slot>[] {
+  const memory: Memory = new Map();
+  return snapshots(name).map(({ state }) => layout(state, memory));
+}
+
+describe("P1: replay of real traces", () => {
+  for (const [name, oid, step, max] of [
+    ["descrittori_meta", 5, 24, 240],
+    ["banca", 11, 78, 250],
+  ] as const) {
+    test(`${name}: oid ${oid} moves at most ${max} px at step ${step - 1} -> ${step} (was ${name === "banca" ? 1086 : 871} px)`, () => {
+      const slots = replay(name);
+      const [before, after] = [slots[step - 1]?.get(oid), slots[step]?.get(oid)];
+      expect(before).toBeDefined();
+      expect(after).toBeDefined();
+      expect(px(before as Slot, after as Slot)).toBeLessThanOrEqual(max);
+    });
+
+    test(`${name}: visiting ${step - 1}, ${step}, ${step - 1}, ${step} gives identical slots`, () => {
+      const snaps = snapshots(name);
+      const memory: Memory = new Map();
+      for (let i = 0; i < step - 1; i++) layout(snaps[i]?.state as Snapshot["state"], memory);
+      const visits = [step - 1, step, step - 1, step].map((i) => layout(snaps[i]?.state as Snapshot["state"], memory));
+      expect(visits[2]).toEqual(visits[0]);
+      expect(visits[3]).toEqual(visits[1]);
+    });
+  }
+});

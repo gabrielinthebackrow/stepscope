@@ -1,6 +1,59 @@
 // Browser-check section of the Layout lane (visualizer fix round, P1-P5): checks of where the cards go, from the real engine.
 // browser-check.mjs calls it at the end with its context { browser, url, check }; the helpers of scripts/viz-geometry.mjs read the
-// page. No check yet: the Layout lane fills it.
+// page.
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { cardMoves, collect, fit, key, openTrace, settle } from "./viz-geometry.mjs";
 
-/** @param {{ browser: import("playwright-core").Browser, url: string, check: (ok: boolean, what: string) => void }} _ctx */
-export async function checkLayout(_ctx) {}
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+/** The most a card may move between two consecutive steps, in px (P1: the nearest free slot, not a far lane). */
+const MAX_MOVE = 240;
+
+/**
+ * Steps forward through a trace, fitted to the window at each step: the moves of the cards between consecutive steps, and the
+ * lanes. A lane is a column that a variable's card (the target of a frame arrow) was first placed in; a card changes lane when
+ * it moves to the column of a lane, and a card that moved never opens one (a variable placed later in its column).
+ */
+async function walk(browser, url, name) {
+  const trace = JSON.parse(readFileSync(join(ROOT, "fixtures", "traces", `${name}.json`), "utf8"));
+  const { page } = await openTrace(browser, url, trace);
+  try {
+    const moves = [];
+    const lanes = new Set([0]);
+    const born = new Set();
+    let prev = null;
+    for (let i = 0; i < trace.steps.length; i++) {
+      if (i > 0) {
+        await key(page, "ArrowRight");
+        await settle(page);
+      }
+      await fit(page);
+      const geo = await collect(page);
+      if (!geo) continue;
+      const variables = new Set(geo.dots.filter((d) => d.src.startsWith("frame")).map((d) => d.to));
+      for (const c of geo.cards) {
+        if (!born.has(c.oid) && variables.has(c.oid)) lanes.add(c.sx);
+        born.add(c.oid);
+      }
+      if (prev) for (const m of cardMoves(prev.cards, geo.cards)) moves.push({ step: i, ...m, from: prev.cards.find((c) => c.oid === m.oid).sx, to: geo.cards.find((c) => c.oid === m.oid).sx });
+      prev = geo;
+    }
+    return { moves, lanes, steps: trace.steps.length };
+  } finally {
+    await page.close();
+  }
+}
+
+/** @param {{ browser: import("playwright-core").Browser, url: string, check: (ok: boolean, what: string) => void }} ctx */
+export async function checkLayout({ browser, url, check }) {
+  // P1: a card that grows where it is blocked goes to the nearest free slot, not to another lane (871, 1086 and 680 px before).
+  for (const name of ["descrittori_meta", "banca", "lru"]) {
+    const { moves, lanes, steps } = await walk(browser, url, name);
+    const far = moves.filter((m) => m.px > MAX_MOVE);
+    const worst = moves.reduce((a, m) => (m.px > a.px ? m : a), { px: 0 });
+    check(far.length === 0, `P1 ${name}: no card moves more than ${MAX_MOVE} px between consecutive steps over ${steps} steps (largest ${worst.px} px at step ${worst.step}, oid ${worst.oid}; over: ${far.map((m) => `${m.step}:${m.oid}:${m.px}`).join(" ") || "none"})`);
+    const lane = moves.filter((m) => m.to !== m.from && lanes.has(m.to));
+    check(lane.length === 0, `P1 ${name}: no card changes lane (lanes at x ${[...lanes].sort((a, b) => a - b).join(", ")}; a card moved into one: ${lane.map((m) => `${m.step}:${m.oid}:x${m.to}`).join(" ") || "none"})`);
+  }
+}

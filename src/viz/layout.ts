@@ -43,6 +43,12 @@ const CELL_ROW = 65536;
 /** Rows of a lane of variables: a new variable that would end below this starts a new lane to the right instead. */
 export const LANE_ROWS = 36;
 
+/** The window, in cells around the old corner, in which a card that cannot grow looks for the free slot nearest to it. */
+const NEAR_UP = 12;
+const NEAR_DOWN = 24;
+const NEAR_LEFT = 8;
+const NEAR_RIGHT = 16;
+
 /** Room kept for a sequence to grow into: at least this many px, and half again its width beyond that. */
 const GROWTH_MIN_W = 5 * UNIT_W;
 
@@ -104,7 +110,7 @@ export function rootRefs(state: State): Oid[] {
 }
 
 /**
- * Slots of every object of `state.heap`. Remembered objects keep their corner (and grow in place if they can). A new
+ * Slots of every object of `state.heap`. Remembered objects keep their corner (and grow in place if they can, else move to the free slot nearest it). A new
  * object that a variable refers to opens a new row, in column 0 (as in Python Tutor): variables stack downwards, until a lane of LANE_ROWS rows is full and
  * the next one starts a lane to the right. What a sequence or a dict reaches goes to the first free place after it,
  * to its right and then on the rows below. What an instance or a class reaches goes in the column right of it, at the
@@ -162,13 +168,17 @@ export function layout(state: State, memory: Memory): Map<Oid, Slot> {
     }
   }
   // It asks for more room and takes it only where it is free: it never pushes a neighbour away. If it cannot grow in
-  // place it is placed again like a new one, in a new slot (its old slot stays reserved).
+  // place it is a blocked grower: its old slot stays reserved and it gets a new slot (below).
+  const blocked: [Oid, Slot][] = [];
   for (const [oid, last] of growing) {
     const want = size(oid);
     const grown = { ...last, w: Math.max(last.w, want.w), h: Math.max(last.h, want.h) };
     take(last, false);
     if (free(grown)) put(oid, grown);
-    else take(last, true);
+    else {
+      take(last, true);
+      blocked.push([oid, last]);
+    }
   }
   // The other slots of a present object that no other object holds stay reserved while it exists (the biggest first,
   // also over the slot it uses now): a card that is away (it did not fit where it was) finds its home free again, and
@@ -181,6 +191,24 @@ export function layout(state: State, memory: Memory): Map<Oid, Slot> {
     if (at) take(at, false);
     for (const m of [...homes].sort((a, b) => b.w * b.h - a.w * a.h)) if (free(m)) take(m, true);
     if (at) take(at, true);
+  }
+  // A blocked grower takes the free slot nearest its old corner (within NEAR_ROWS x NEAR_COLS, ties in reading order); with
+  // none it is placed like a new object, below. The slots reserved above are not free: it never takes a home.
+  for (const [oid, last] of blocked) {
+    const { w, h } = size(oid);
+    let best: Slot | null = null;
+    let bestD = Infinity;
+    for (let row = Math.max(0, last.row - NEAR_UP); row <= last.row + NEAR_DOWN; row++) {
+      for (let col = Math.max(0, last.col - NEAR_LEFT); col <= Math.min(last.col + NEAR_RIGHT, Math.max(last.col, COLS - w)); col++) {
+        const d = Math.hypot((col - last.col) * UNIT_W, (row - last.row) * UNIT_H);
+        const s = { row, col, w, h };
+        if (d < bestD && free(s)) {
+          best = s;
+          bestD = d;
+        }
+      }
+    }
+    if (best) put(oid, best);
   }
 
   const visited = new Set<Oid>();
@@ -214,8 +242,9 @@ export function layout(state: State, memory: Memory): Map<Oid, Slot> {
     if (!state.heap[String(root)]) continue;
     if (!placed.has(root)) {
       const { w, h } = size(root);
-      // The lanes are the columns that roots already stand in: the first lane with room takes it, else a new lane opens.
-      const lanes = [...new Set([0, ...[...placed.entries()].filter(([o]) => roots.has(o)).map(([, p]) => p.col)])].sort((a, b) => a - b);
+      // The lanes are the columns that roots were first placed in (not where a card that moved went): the first lane with
+      // room takes it, else a new lane opens.
+      const lanes = [...new Set([0, ...[...placed.entries()].filter(([o]) => roots.has(o)).map(([o, p]) => memory.get(o)?.[0]?.col ?? p.col)])].sort((a, b) => a - b);
       let at: Slot | null = null;
       for (const lane of lanes) {
         if (lane + w > COLS) continue;

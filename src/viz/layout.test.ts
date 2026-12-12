@@ -265,6 +265,102 @@ describe("layout", () => {
     expect(again.get(1)).toEqual(after.get(1));
   });
 
+  describe("P1: a card that cannot grow where it is moves to the free slot nearest its old corner", () => {
+    const dist = (a: Slot, b: Slot): number => Math.hypot(slotXY(a).x - slotXY(b).x, slotXY(a).y - slotXY(b).y);
+    const inst = (extra: number) => ({
+      k: "instance" as const,
+      cls: "P",
+      attrs: { items: { r: 2 }, ...Object.fromEntries(Array.from({ length: extra }, (_, i) => [`a${i}`, { v: i }])) },
+    });
+    const frame = { fid: 1, name: "<module>", file_id: 0, line: 1, vars: { a: { r: 1 }, b: { r: 3 }, c: { r: 4 }, d: { r: 5 }, e: { r: 6 } } };
+    const heap = (extra: number): State["heap"] => ({ "1": inst(extra), "2": list(1), "3": inst(1), "4": list(1), "5": list(1), "6": list(1) });
+
+    test("an instance with its list child at col + w and a card below that grows lands within 240 px, and nothing else moves", () => {
+      const memory: Memory = new Map();
+      const before = layout({ frames: [frame], heap: heap(0) }, memory);
+      const home = before.get(1) as Slot;
+      expect(before.get(2)).toMatchObject({ row: home.row, col: home.col + home.w }); // the case is real: the child sits at col + w
+      expect((before.get(3) as Slot).row).toBe(home.row + home.h); // and the card below stops the growth
+      const after = layout({ frames: [frame], heap: heap(1) }, memory);
+      const moved = after.get(1) as Slot;
+      expect(moved.h).toBeGreaterThan(home.h);
+      expect(key(moved)).not.toBe(key(home));
+      expect(dist(moved, home)).toBeLessThanOrEqual(240);
+      for (const oid of [2, 3, 4, 5, 6]) expect(after.get(oid), `oid ${oid}`).toEqual(before.get(oid));
+      expect(disjoint(after)).toBe(true);
+    });
+
+    test("it takes the nearest free slot, and a tie goes to the first in reading order", () => {
+      const memory: Memory = new Map();
+      const before = layout({ frames: [frame], heap: heap(0) }, memory);
+      const home = before.get(1) as Slot;
+      const moved = layout({ frames: [frame], heap: heap(1) }, memory).get(1) as Slot;
+      const cells = new Set<string>();
+      for (const [oid, s] of layout({ frames: [frame], heap: heap(1) }, new Map(memory))) {
+        if (oid === 1) continue;
+        for (let r = s.row; r < s.row + s.h; r++) for (let c = s.col; c < s.col + s.w; c++) cells.add(`${r},${c}`);
+      }
+      for (let r = home.row; r < home.row + home.h; r++) for (let c = home.col; c < home.col + home.w; c++) cells.add(`${r},${c}`); // its old slot stays reserved
+      const best = dist(moved, home);
+      for (let row = 0; row <= home.row + 24; row++) {
+        for (let col = 0; col <= COLS - moved.w; col++) {
+          const cand = { row, col, w: moved.w, h: moved.h };
+          let ok = true;
+          for (let r = row; r < row + cand.h && ok; r++) for (let c = col; c < col + cand.w && ok; c++) ok = !cells.has(`${r},${c}`);
+          if (!ok) continue;
+          expect(dist(cand, home), `${row},${col}`).toBeGreaterThanOrEqual(best);
+          if (dist(cand, home) === best) expect(row * COLS + col).toBeGreaterThanOrEqual(moved.row * COLS + moved.col);
+        }
+      }
+    });
+
+    test("visiting the steps in the order small, big, small, big gives the same slots each time", () => {
+      const memory: Memory = new Map();
+      const visits = [0, 1, 0, 1].map((extra) => layout({ frames: [frame], heap: heap(extra) }, memory));
+      expect(visits[2]).toEqual(visits[0]);
+      expect(visits[3]).toEqual(visits[1]);
+    });
+
+    test("a root that moved does not open a lane: a new variable does not stack in its column", () => {
+      const more = Array.from({ length: 9 }, (_, i) => String(i + 7));
+      const vars = { ...frame.vars, ...Object.fromEntries(more.map((o) => [`g${o}`, { r: Number(o) }])) };
+      const full = { ...frame, vars };
+      const grown = (extra: number): State["heap"] => ({ ...heap(extra), ...Object.fromEntries(more.map((o) => [o, { k: "instance" as const, cls: "P", attrs: { x: { v: 1 } } }])) });
+      const memory: Memory = new Map();
+      const before = layout({ frames: [full], heap: grown(0) }, memory);
+      const home = before.get(1) as Slot;
+      const moved = layout({ frames: [full], heap: grown(1) }, memory).get(1) as Slot;
+      expect(moved.col).not.toBe(home.col); // the case is real: the root went to another column
+      const later = { ...full, vars: { ...vars, n: { r: 99 } } };
+      for (const extra of [1, 0, 1]) {
+        const slots = layout({ frames: [later], heap: { ...grown(extra), "99": list(1) } }, memory);
+        expect((slots.get(99) as Slot).col, `variable stacked in the column of the moved root (extra ${extra})`).not.toBe(moved.col);
+        expect(disjoint(slots)).toBe(true);
+      }
+    });
+
+    test("with no free slot in the window the card is placed by the rule for a new object (outside the window)", () => {
+      const wide = { k: "list" as const, items: Array.from({ length: 40 }, (_, i) => ({ v: i })), len: 40 };
+      const names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"];
+      const vars = Object.fromEntries(names.map((n, i) => [n, { r: i + 1 }]));
+      const wideHeap = (extra: number): State["heap"] => ({
+        "1": inst(extra),
+        "2": list(1),
+        ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [String(i + 3), wide])),
+      });
+      const full = { fid: 1, name: "<module>", file_id: 0, line: 1, vars };
+      const memory: Memory = new Map();
+      const before = layout({ frames: [full], heap: wideHeap(0) }, memory);
+      const after = layout({ frames: [full], heap: wideHeap(1) }, memory);
+      const home = before.get(1) as Slot;
+      const moved = after.get(1) as Slot;
+      expect(moved.h).toBeGreaterThan(home.h);
+      expect(moved.row).toBeGreaterThan(home.row + 24); // outside the window: every slot in it is taken
+      expect(disjoint(after)).toBe(true);
+      expect(after.get(3)).toEqual(before.get(3));
+    });
+  });
+
   test("an object created while a card is away does not take the home of that card", () => {
     const frame = roots("a", "b", "c");
     const memory: Memory = new Map();
