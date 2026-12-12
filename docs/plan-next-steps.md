@@ -3129,6 +3129,7 @@ Each point has its acceptance test; it must fail before the change. The list com
 - **Source:** known-issues "N2 is measured in Chromium only"; scout step8 PF2.
 - **Current state:** N2 is measured only by `scripts/browser-check.mjs` (headless Chromium); `tauri-driver` runs on Linux CI (`ci.yml:93-122`).
 - **What to do:** `e2e/n2.spec.mjs`: a program that builds the 621-object heap of TDD 6.2 and retargets a variable in a loop; ArrowRight dispatched in the page as browser-check does; p95 over 100 cached steps; budget `16 * STEPSCOPE_N2_SCALE` (CI scale 3, `ci.yml:88-91`); the numbers are printed.
+- **Update (visualizer decision Q8 = A, 12/12):** in GitHub CI the spec reports its p95 without failing: the e2e step of `ci.yml` sets `STEPSCOPE_N2_REPORT=1` and `n2Failure` of `e2e/n2.spec.mjs` then returns no failure for a p95 over the budget. That check failed on about 40% of GitHub e2e jobs since step 8 (median p95 32-114 ms against 48 ms on the same commit). Locally (`npm run e2e` on a developer machine) it fails as before; `browser-check` keeps its N2 checks; the budget is unchanged. Test: `scripts/viz-geometry.test.ts`.
 - **Acceptance test:** the spec; a mutant that makes `measure(false)` always run (`Viz.tsx:404`) must push it over the budget. Fails before (no spec).
 - **Area:** E2E.
 - **Files:** `e2e/n2.spec.mjs`, `docs/manual-checks.md`, `scripts/manual-checks.test.ts`.

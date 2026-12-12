@@ -1,7 +1,7 @@
 // The real-trace fixtures of the visualizer fix round (P12a): the programs of fixtures/programs, traced by scripts/gen_fixtures.py.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, test, vi } from "vitest";
 import type { RawFixture } from "../src/trace/fixtures";
 import {
   analyseStep,
@@ -264,5 +264,66 @@ describe("browser-check lane modules", () => {
     const calls: string[] = [];
     await (fns[0] as (ctx: unknown) => Promise<void>)({ check: (ok: boolean, what: string) => calls.push(what) });
     expect(calls).toEqual([]);
+  });
+});
+
+// Q8: in GitHub CI the N2 check of e2e/n2.spec.mjs reports its p95 and does not fail. The spec is a WebdriverIO file (its top level
+// calls `describe`): a no-op `describe` lets the test import it for the decision function.
+type N2Failure = (p95: number, budgetMs: number, env: Record<string, string>) => string | null;
+let n2Failure: N2Failure;
+beforeAll(async () => {
+  vi.stubGlobal("describe", () => undefined);
+  n2Failure = ((await import("../e2e/n2.spec.mjs")) as { n2Failure: N2Failure }).n2Failure;
+});
+afterAll(() => vi.unstubAllGlobals());
+
+const BUDGET = 48; // 16 ms at the scale 3 of CI
+
+describe("the budget decision of e2e/n2.spec.mjs (Q8)", () => {
+  test("a p95 over the budget fails without the report switch, and the message names both numbers", () => {
+    const failure = n2Failure(114.2, BUDGET, {});
+    expect(failure).toContain("114.2");
+    expect(failure).toContain("48");
+  });
+
+  test("the same p95 passes with STEPSCOPE_N2_REPORT=1", () => {
+    expect(n2Failure(114.2, BUDGET, { STEPSCOPE_N2_REPORT: "1" })).toBeNull();
+  });
+
+  test("a p95 under the budget passes with and without the switch; a p95 equal to the budget fails (the check is strict)", () => {
+    expect(n2Failure(31.9, BUDGET, {})).toBeNull();
+    expect(n2Failure(31.9, BUDGET, { STEPSCOPE_N2_REPORT: "1" })).toBeNull();
+    expect(n2Failure(BUDGET, BUDGET, {})).not.toBeNull();
+  });
+
+  test("only the value 1 turns the report mode on: 0, an empty value and true keep the check failing", () => {
+    for (const value of ["0", "", "true", "yes"]) expect(n2Failure(114.2, BUDGET, { STEPSCOPE_N2_REPORT: value }), value).not.toBeNull();
+  });
+
+  test("the spec decides with n2Failure and still prints its p95 line", () => {
+    const spec = readFileSync(join(ROOT, "e2e", "n2.spec.mjs"), "utf8");
+    expect(spec).toMatch(/export function n2Failure\(/);
+    expect(spec).toMatch(/n2Failure\(p95, N2_MS\)/);
+    expect(spec).not.toMatch(/assert\.ok\(p95 < N2_MS/);
+    expect(spec).toContain("N2 in the app:");
+  });
+});
+
+describe("the switch in the workflow", () => {
+  const ci = readFileSync(join(ROOT, ".github", "workflows", "ci.yml"), "utf8");
+  const jobs = ci
+    .split(/^jobs:\n/m)[1]!
+    .split(/^(?=  [a-z][a-z0-9-]*:$)/m)
+    .filter((text) => /^ {2}[a-z][a-z0-9-]*:\n/.test(text))
+    .map((text) => [text.split(":")[0]!.trim(), text] as const);
+
+  test("the e2e step of ci.yml sets STEPSCOPE_N2_REPORT to 1, next to its scale", () => {
+    const e2e = jobs.find(([name]) => name === "e2e")?.[1] ?? "";
+    expect(e2e).toMatch(/- run: npm run e2e\n {8}env:\n {10}STEPSCOPE_N2_SCALE: "3"\n {10}STEPSCOPE_N2_REPORT: "1"\n/);
+  });
+
+  test("no other job and no other workflow sets it: browser-check keeps its N2 checks, releases keep failing", () => {
+    for (const [name, text] of jobs) if (name !== "e2e") expect(text, name).not.toContain("STEPSCOPE_N2_REPORT");
+    for (const file of ["native.yml", "release.yml"]) expect(readFileSync(join(ROOT, ".github", "workflows", file), "utf8")).not.toContain("STEPSCOPE_N2_REPORT");
   });
 });
