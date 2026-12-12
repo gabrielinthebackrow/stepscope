@@ -8,6 +8,7 @@ details), so the reference is the bundled CPython 3.13. Run from the repository 
 uv run --no-project --python 3.13 --with numpy --with pandas python scripts/gen_fixtures.py [name ...]
 Without names every fixture is regenerated. A "source" that is a dict maps file names to sources
 (main.py is the entry, or the "entry" of the spec).
+The programs of the visualizer fix round (VIZBUGS) are read from fixtures/programs/<name>.py, one fixture per file.
 The "libs" program needs numpy and pandas in the interpreter that generates it.
 """
 import importlib.util
@@ -25,7 +26,17 @@ sys.path.insert(0, os.path.join(ROOT, "tracer", "tests"))
 from harness import Run  # noqa: E402
 
 OUT = os.path.join(ROOT, "fixtures", "traces")
+# The traced program is a child process: a fixed hash seed fixes the iteration order of a set of strings (grafo).
+os.environ["PYTHONHASHSEED"] = "0"
 PROJECT = "/project"
+PROGRAMS_DIR = os.path.join(ROOT, "fixtures", "programs")
+
+# Programs whose layout and arrows the visualizer checks replay (fixture name = program name).
+VIZBUGS = [
+    "descrittori_meta", "albero_bst", "ciclo_weakref_with", "banca", "lista_concatenata", "lru", "bst_da_lista",
+    "matrici", "record_json", "aliasing", "chiusure", "min_heap",
+    "hanoi", "gerarchia", "bst_passi", "lista_doppia", "pila_coda", "trie", "union_find", "grafo",
+]
 
 PROGRAMS = {
     "aliasing_copy": dict(source="""
@@ -171,6 +182,10 @@ PROGRAMS = {
         sr = pd.Series(range(60), name="n")
     """, requires=("numpy", "pandas")),
 }
+for _name in VIZBUGS:
+    # Text mode: a CRLF checkout (Windows) reads as LF.
+    with open(os.path.join(PROGRAMS_DIR, _name + ".py"), encoding="utf-8") as _f:
+        PROGRAMS[_name] = dict(source=_f.read())
 
 
 def missing_libs(spec):
