@@ -83,7 +83,9 @@ export function corridor(slots: Map<Oid, Slot>, a: Oid, b: Oid, heap?: Record<st
   const edges = new Set([sa.col, right, sb.col, sb.col + sb.w]);
   for (const s of near) edges.add(s.col).add(s.col + s.w);
   const lines = [...edges].sort((p, q) => p - q);
-  const onRight = lines.find((line) => line >= right && free(line) && reaches(sa, sa.w, sa.row + sa.h, line));
+  // A target wholly left on rows the source spans: the run back along its row would cross the source.
+  const behind = sb.col + sb.w <= sa.col && sa.row <= sb.row && sb.row < sa.row + sa.h;
+  const onRight = behind ? undefined : lines.find((line) => line >= right && free(line) && reaches(sa, sa.w, sa.row + sa.h, line));
   if (onRight !== undefined) return { line: onRight };
   // The gap above or below the source must have no card across it between the line and the gutter right of the source.
   const boundary = sb.row < sa.row ? sa.row : sa.row + sa.h;

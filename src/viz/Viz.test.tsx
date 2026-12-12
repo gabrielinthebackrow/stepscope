@@ -868,7 +868,7 @@ describe("arrows follow their dots (F25, review frontend#13)", () => {
     expect(inner).toBe(orthogonal(1));
   });
 
-  test("an arrow from an instance back to a card on its left is a curve, not an orthogonal route", async () => {
+  test("an arrow from an instance back to a card wholly on its left goes along a clear line and enters the card from its right edge", async () => {
     stub.world = { w: 800, h: 400 };
     stub.rect = (el) => {
       if (el.hasAttribute("data-to") && el.closest("[data-oid]")) return { x: 320, y: 210, width: 1, height: 1 };
@@ -883,8 +883,28 @@ describe("arrows follow their dots (F25, review frontend#13)", () => {
     const { container } = showState(node);
     await act(async () => undefined);
     const inner = [...container.querySelectorAll<SVGPathElement>("path.arrow")].map((p) => p.getAttribute("d") ?? "").find((d) => d.startsWith("M320.5,210.5"));
+    expect(inner).toMatch(/ [HV]/);
+    expect(inner).not.toMatch(/ C/);
+    expect(inner).toMatch(/ H131$/); // the right edge of the target (50 + 80) + 1
+  });
+
+  test("a target whose left edge is more than 20 px left of the dot is entered from its right edge, also by a curve", async () => {
+    stub.world = { w: 800, h: 400 };
+    stub.rect = (el) => {
+      if (el.hasAttribute("data-to") && el.closest("[data-oid]")) return { x: 320, y: 210, width: 1, height: 1 };
+      if (el.getAttribute("data-oid") === "1") return { x: 250, y: 40, width: 200, height: 60 };
+      if (el.getAttribute("data-oid") === "2") return { x: 300, y: 200, width: 82, height: 30 };
+      return null;
+    };
+    const node: State = {
+      frames: [frame({ a: { r: 2 } })],
+      heap: { "1": { k: "list", items: [{ v: 0 }], len: 1 }, "2": { k: "list", items: [{ r: 1 }], len: 1 } },
+    };
+    const { container } = showState(node);
+    await act(async () => undefined);
+    const inner = [...container.querySelectorAll<SVGPathElement>("path.arrow")].map((p) => p.getAttribute("d") ?? "").find((d) => d.startsWith("M320.5,210.5"));
     expect(inner).toMatch(/^M\S+ C/);
-    expect(inner).not.toMatch(/ [HV]/);
+    expect(inner).toMatch(/ 451,\S+$/); // the right edge of the target (250 + 200) + 1, not its left edge
   });
 
   test("an arrow between two nodes one under the other goes down the gap right of their column and enters from the right", async () => {

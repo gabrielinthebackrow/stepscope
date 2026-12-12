@@ -108,6 +108,18 @@ describe("P9: corridor rules, the line is on the right of the source whenever on
   });
 });
 
+describe("P10: corridor, a target to the left of the source", () => {
+  test("a target wholly left and below, nothing between: the line is the right edge of the source (9)", () => {
+    const slots = new Map([[1, card(0, 6, 3, 5)], [2, card(10, 0, 3, 5)]]);
+    expect(corridor(slots, 1, 2)).toEqual({ line: 9 });
+  });
+
+  test("a target wholly left on rows the source spans: no line right of the source (the run back would cross it), the way around on the left", () => {
+    const slots = new Map([[1, card(0, 6, 3, 5)], [2, card(1, 0, 3, 2)]]);
+    expect(corridor(slots, 1, 2)).toEqual({ line: 6, around: { right: 9, boundary: 5 } });
+  });
+});
+
 describe("P6: variableRoute, the corners of an arrow from a variable to a card of a further lane", () => {
   const from = { x: 10, y: 40, width: 8, height: 8 };
   const at = { x: 352, y: 20 };
