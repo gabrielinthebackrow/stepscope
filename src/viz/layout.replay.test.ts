@@ -45,3 +45,24 @@ describe("P1: replay of real traces", () => {
     });
   }
 });
+
+describe("P2: replay of real traces, the first item of an empty container", () => {
+  /** The oids whose slot differs between two consecutive steps. */
+  const moved = (name: string, step: number): number[] => {
+    const slots = replay(name);
+    const [before, after] = [slots[step - 1], slots[step]];
+    return [...(after ?? [])].filter(([oid, s]) => before?.has(oid) && px(before.get(oid) as Slot, s) > 0).map(([oid]) => oid);
+  };
+
+  test("descrittori_meta: oid 2 stays put at step 25 -> 26 (classi_create)", () => {
+    expect(moved("descrittori_meta", 26)).not.toContain(2);
+  });
+
+  test("matrici: no card moves at step 16 -> 17 (was 140 px)", () => {
+    expect(moved("matrici", 17)).toEqual([]);
+  });
+
+  test("record_json: no card moves at step 14 -> 15 (voti {}, was 673 px)", () => {
+    expect(moved("record_json", 15)).toEqual([]);
+  });
+});

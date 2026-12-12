@@ -196,7 +196,7 @@ describe("layout", () => {
     const seq = (k: "list" | "tuple" | "set" | "frozenset", n: number): HeapObject => ({ k, items: items(n), len: n }) as HeapObject;
     const dict = (n: number): HeapObject => ({ k: "dict", entries: items(n).map((v, i) => [{ v: 100 + i }, v] as [Value, Value]), len: n }) as HeapObject;
 
-    for (const k of ["list", "tuple", "set", "frozenset"] as const) {
+    for (const k of ["list", "set"] as const) {
       test(`${k}: a sequence wider than the minimum room keeps half its width again to grow into (factor 1.5)`, () => {
         for (const n of [5, 6, 7]) {
           const obj = seq(k, n);
@@ -209,6 +209,15 @@ describe("layout", () => {
       test(`${k}: a short sequence keeps at least 5 cells of room`, () => {
         expect(estimate(seq(k, 1)).w).toBeLessThan(5 * UNIT_W);
         expect(widthOf(seq(k, 1))).toBe(cells(5 * UNIT_W));
+      });
+    }
+
+    for (const k of ["tuple", "frozenset"] as const) {
+      test(`${k}: an immutable sequence keeps no room to grow: exactly the width of its content (P2)`, () => {
+        for (const n of [0, 1, 3, 6, 9]) {
+          const obj = seq(k, n);
+          expect(widthOf(obj), `${n} items`).toBe(cells(estimate(obj).w));
+        }
       });
     }
 
@@ -238,6 +247,35 @@ describe("layout", () => {
   const roots = (...names: string[]) => ({
     fid: 1, name: "<module>", file_id: 0, line: 1,
     vars: Object.fromEntries(names.map((n, i) => [n, { r: i + 1 }])),
+  });
+
+  describe("P2: the first item of an empty container moves nobody", () => {
+    const state = (a: HeapObject, b: HeapObject): State => ({
+      frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { a: { r: 1 }, b: { r: 2 } } }],
+      heap: { "1": a, "2": b },
+    });
+    const two = list(2);
+    const cases: [string, HeapObject, HeapObject][] = [
+      ["a list", { k: "list", items: [], len: 0 }, { k: "list", items: [{ v: 1 }], len: 1 }],
+      ["a set", { k: "set", items: [], len: 0 }, { k: "set", items: [{ v: 1 }], len: 1 }],
+      ["a dict", { k: "dict", entries: [], len: 0 }, { k: "dict", entries: [[{ v: 0 }, { v: 1 }]], len: 1 }],
+    ];
+    for (const [what, empty, one] of cases) {
+      test(`${what} gaining its first item keeps its slot, and the card below keeps its own`, () => {
+        const memory: Memory = new Map();
+        const before = layout(state(empty, two), memory);
+        const after = layout(state(one, two), memory);
+        expect(after.get(1)).toEqual(before.get(1));
+        expect(after.get(2)).toEqual(before.get(2));
+        expect(layout(state(empty, two), memory)).toEqual(before);
+      });
+    }
+    test("an empty list, set or dict takes the rows of one with an item", () => {
+      const height = (obj: HeapObject): number => (layout(state(obj, two), new Map()).get(1) as Slot).h;
+      expect(height({ k: "list", items: [], len: 0 })).toBe(height({ k: "list", items: [{ v: 0 }], len: 1 }));
+      expect(height({ k: "set", items: [], len: 0 })).toBe(height({ k: "set", items: [{ v: 0 }], len: 1 }));
+      expect(height({ k: "dict", entries: [], len: 0 })).toBe(height({ k: "dict", entries: [[{ v: 0 }, { v: 0 }]], len: 1 }));
+    });
   });
 
   test("a list that grows (append) keeps its corner, and takes the room on its right, which was kept free", () => {

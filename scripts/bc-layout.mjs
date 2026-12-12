@@ -56,4 +56,9 @@ export async function checkLayout({ browser, url, check }) {
     const lane = moves.filter((m) => m.to !== m.from && lanes.has(m.to));
     check(lane.length === 0, `P1 ${name}: no card changes lane (lanes at x ${[...lanes].sort((a, b) => a - b).join(", ")}; a card moved into one: ${lane.map((m) => `${m.step}:${m.oid}:x${m.to}`).join(" ") || "none"})`);
   }
+  // P2: the first item of an empty list or dict moves nothing (140 px in matrici, 673 px in record_json before).
+  for (const name of ["matrici", "record_json"]) {
+    const { moves, steps } = await walk(browser, url, name);
+    check(moves.length === 0, `P2 ${name}: no card moves between consecutive steps over ${steps} steps (${moves.length} moves: ${moves.map((m) => `${m.step}:${m.oid}:${m.px}`).join(" ") || "none"})`);
+  }
 }

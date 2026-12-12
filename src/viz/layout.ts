@@ -49,12 +49,14 @@ const NEAR_DOWN = 24;
 const NEAR_LEFT = 8;
 const NEAR_RIGHT = 16;
 
-/** Room kept for a sequence to grow into: at least this many px, and half again its width beyond that. */
+/** Room kept for a list or a set to grow into: at least this many px, and half again its width beyond that. */
 const GROWTH_MIN_W = 5 * UNIT_W;
 
 /**
- * Cells a card asks for. A sequence also asks for room to grow to the right (what it reaches is placed after that):
- * an `append` then does not run into the object beside it. A sequence wider than a row of items wraps downwards.
+ * Cells a card asks for. A list or a set also asks for room to grow to the right (what it reaches is placed after that):
+ * an `append` then does not run into the object beside it. An empty list, set or dict asks for the rows of one with an
+ * item, so its first item moves nothing. A tuple or a frozenset cannot grow and asks for its content only. A sequence
+ * wider than a row of items wraps downwards.
  */
 function span(obj: HeapObject): { w: number; h: number } {
   let known = spans.get(obj);
@@ -67,10 +69,17 @@ function span(obj: HeapObject): { w: number; h: number } {
 /** Cells of an object, kept while the object (the same value in the trace's states) lives: most steps change few objects. */
 const spans = new WeakMap<HeapObject, { w: number; h: number }>();
 
+/** An empty list, set or dict as if it held one item (its first item must not move it). */
+function asIfOne(obj: HeapObject): HeapObject {
+  if (obj.k === "dict" && obj.entries.length === 0) return { ...obj, entries: [[{ v: 0 }, { v: 0 }]], len: 1 };
+  if ((obj.k === "list" || obj.k === "set") && obj.items.length === 0) return { ...obj, items: [{ v: 0 }], len: 1 };
+  return obj;
+}
+
 function measure(obj: HeapObject): { w: number; h: number } {
-  const px = estimate(obj);
-  const flows = obj.k === "list" || obj.k === "tuple" || obj.k === "set" || obj.k === "frozenset";
-  const w = flows ? Math.min(BOX_MAX_W, px.w <= GROWTH_MIN_W ? GROWTH_MIN_W : px.w * 1.5) : px.w;
+  const px = estimate(asIfOne(obj));
+  const grows = obj.k === "list" || obj.k === "set";
+  const w = grows ? Math.min(BOX_MAX_W, px.w <= GROWTH_MIN_W ? GROWTH_MIN_W : px.w * 1.5) : px.w;
   return { w: Math.min(COLS, Math.ceil((w + GAP_X) / UNIT_W)), h: Math.ceil((px.h + GAP_Y) / UNIT_H) };
 }
 
