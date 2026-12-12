@@ -328,3 +328,68 @@ describe("a pan ends", () => {
     expect(selectStart(popover)).toBe(true);
   });
 });
+
+describe("the viewport never scrolls (focus reveal moves the camera)", () => {
+  test("the viewport clips, and a scroll of it is undone", async () => {
+    const { viewport } = await mount();
+    expect(viewport.style.overflow).toBe("clip");
+    viewport.scrollTop = 40;
+    viewport.scrollLeft = 70;
+    await act(async () => void fireEvent.scroll(viewport));
+    expect([viewport.scrollTop, viewport.scrollLeft]).toEqual([0, 0]);
+  });
+
+  const rects = (from: Element, to: { left: number; top: number; width: number; height: number }) =>
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const r = this === from ? to : { left: 0, top: 0, width: 600, height: 400 };
+      return { ...r, x: r.left, y: r.top, right: r.left + r.width, bottom: r.top + r.height, toJSON: () => ({}) } as DOMRect;
+    });
+
+  test.each([
+    ["the right edge", { left: 700, top: 100, width: 40, height: 20 }, { x: -(740 - 584), y: 0 }],
+    ["the left edge", { left: -90, top: 100, width: 40, height: 20 }, { x: 16 + 90, y: 0 }],
+    ["the bottom edge", { left: 100, top: 500, width: 40, height: 20 }, { x: 0, y: -(520 - 384) }],
+    ["the top edge", { left: 100, top: -50, width: 40, height: 20 }, { x: 0, y: 16 + 50 }],
+    ["no edge (it is in view)", { left: 100, top: 100, width: 40, height: 20 }, { x: 0, y: 0 }],
+  ])("a focused control at %s: the camera moves to bring it in", async (_edge, rect, delta) => {
+    const { viewport, q, world } = await mount();
+    const start = world();
+    const button = q("[data-oid]").appendChild(document.createElement("button"));
+    const spy = rects(button, rect);
+    viewport.scrollLeft = 30; // what the browser did to reveal it
+    await act(async () => void button.focus());
+    spy.mockRestore();
+    expect(world()).toEqual({ x: start.x + delta.x, y: start.y + delta.y });
+    expect([viewport.scrollTop, viewport.scrollLeft]).toEqual([0, 0]);
+  });
+
+  test("the focus that a press gives a control does not move the camera, a keyboard focus after the release does", async () => {
+    const { q, world } = await mount();
+    const start = world();
+    const button = q("[data-oid]").appendChild(document.createElement("button"));
+    const spy = rects(button, { left: 590, top: 100, width: 40, height: 20 }); // cut by the right edge
+    await act(async () => {
+      press(button); // the press focuses the button, then the click would land where the pointer is
+      button.focus();
+    });
+    expect(world()).toEqual(start);
+    await act(async () => {
+      release(button);
+      button.blur();
+      button.focus();
+    });
+    spy.mockRestore();
+    expect(world()).toEqual({ x: start.x - (630 - 584), y: start.y });
+  });
+
+  test("a focus on a control outside the world (the toolbar) does not move the camera", async () => {
+    const { viewport, world } = await mount();
+    const start = world();
+    const button = screen.getByRole("button", { name: "Zoom in" });
+    const spy = rects(button, { left: 900, top: 900, width: 20, height: 20 });
+    await act(async () => void button.focus());
+    spy.mockRestore();
+    expect(world()).toEqual(start);
+    expect(viewport.scrollLeft).toBe(0);
+  });
+});

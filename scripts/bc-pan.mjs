@@ -281,9 +281,105 @@ async function checkStuck(browser, url, check, name) {
   }
 }
 
+/** Page function: where the focus is, as far as the viz is concerned. */
+const focusState = () => {
+  const vp = document.querySelector(".dot-grid");
+  const a = document.activeElement;
+  let scroll = 0; // the largest scroll offset of the viewport and of every ancestor
+  for (let e = vp; e; e = e.parentElement) scroll = Math.max(scroll, Math.abs(e.scrollTop), Math.abs(e.scrollLeft));
+  const r = a?.getBoundingClientRect();
+  const v = vp.getBoundingClientRect();
+  const bar = [...vp.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Zoom in" || b.title === "Zoom in" || b.textContent === "Zoom in")?.parentElement;
+  const b = bar?.getBoundingClientRect();
+  return {
+    card: !!a?.closest("[data-oid]"),
+    visible: !!r && r.left >= v.left - 1 && r.right <= v.right + 1 && r.top >= v.top - 1 && r.bottom <= v.bottom + 1,
+    scroll,
+    bar: b ? [b.x, b.y, b.width, b.height].join() : null,
+  };
+};
+
+/**
+ * The viewport never scrolls: at 250%, Tab and Shift+Tab into card buttons that are off screen put the focus on a button that is
+ * visible (the camera moves, not the scroll offset), every scroll offset stays 0 and the zoom toolbar does not move.
+ */
+async function checkFocusReveal(browser, url, check, name) {
+  // The last case has `overflow: hidden` again (an engine that does not know `clip`, WebKitGTK before 2.38): the scroll is undone.
+  for (const [fixture, overflow] of [["value_kinds", "clip"], ["libs", "clip"], ["value_kinds", "hidden"]]) {
+    const { page } = await openTrace(browser, url, fixture, { size: SIZE, inject: false });
+    try {
+      await page.keyboard.press("End");
+      await page.waitForSelector("[data-oid]");
+      await page.evaluate((o) => (document.querySelector(".dot-grid").style.overflow = o), overflow);
+      const vp = await page.evaluate(() => document.querySelector(".dot-grid").getBoundingClientRect().toJSON());
+      await page.mouse.move(vp.x + 30, vp.y + 30);
+      for (let i = 0; i < 30; i++) await page.mouse.wheel(0, -200);
+      await settle(page);
+      await page.waitForTimeout(200);
+      const zoom = await page.evaluate(() => document.querySelector(".font-mono.w-10")?.textContent);
+      await page.getByRole("button", { name: "Zoom out" }).focus();
+      const before = await page.evaluate(focusState);
+      let cards = 0;
+      let hidden = 0;
+      let scrolled = 0;
+      let moved = 0;
+      for (const k of [...Array(10).fill("Shift+Tab"), ...Array(10).fill("Tab")]) {
+        await page.keyboard.press(k);
+        await settle(page);
+        const s = await page.evaluate(focusState);
+        if (!s.card) continue;
+        cards++;
+        if (!s.visible) hidden++;
+        if (s.scroll !== 0) scrolled++;
+        if (s.bar !== before.bar) moved++;
+      }
+      check(zoom === "250%" && cards >= 2 && hidden === 0 && scrolled === 0 && moved === 0, `${name}: ${fixture} (overflow: ${overflow}) at ${zoom}, Tab into card buttons: ${cards} focused, ${hidden} not visible, ${scrolled} with a scrolled ancestor, ${moved} with the zoom toolbar moved`);
+    } finally {
+      await page.close();
+    }
+  }
+}
+
+/**
+ * A mouse click on a card button that is partly outside the pane works and moves nothing: the focus that the press gives the button
+ * does not reveal it (only a keyboard focus does), so the button does not slide from under the pointer.
+ */
+async function checkClipClick(browser, url, check, name) {
+  for (const inside of [4, 10]) {
+    const { page } = await openTrace(browser, url, "value_kinds", { size: SIZE, inject: false });
+    try {
+      await page.keyboard.press("End");
+      await page.waitForSelector("[data-oid]");
+      await fit(page);
+      const t = await page.evaluate(targets);
+      const button = page.locator("[data-oid] button", { hasText: /Attributes/ }).first();
+      const rect = async () => button.evaluate((b) => b.getBoundingClientRect().toJSON());
+      const r = await rect();
+      const v = await page.evaluate(() => document.querySelector(".dot-grid").getBoundingClientRect().toJSON());
+      // pan so that the button starts 40 px inside the right edge: it is cut by the edge, and the click lands `inside` px from it
+      const [dx, dy] = [v.right - 40 - r.x, v.y + v.height / 2 - (r.y + r.height / 2)];
+      await drag(page, t.empty[0], dx, dy);
+      const at = await rect();
+      const x = v.right - inside;
+      const y = at.y + at.height / 2;
+      const setup = at.x < v.right - 20 && at.right > v.right && y > v.y && y < v.bottom;
+      const view = await page.evaluate(read);
+      await page.mouse.click(x, y);
+      await settle(page);
+      const after = await page.evaluate(read);
+      const opened = await page.locator("[data-inspector]").count();
+      check(setup && opened === 1 && after.x === view.x && after.y === view.y, `${name}: a click ${inside} px inside the edge on a button that the edge cuts opens it (${opened} inspector) and the view stays (${after.x - view.x}, ${after.y - view.y})`);
+    } finally {
+      await page.close();
+    }
+  }
+}
+
 /** @param {{ browser: import("playwright-core").Browser, url: string, check: (ok: boolean, what: string) => void }} ctx */
 export async function checkPan({ browser, url, check }) {
+  await checkClipClick(browser, url, check, "chromium");
   await checkSelection(browser, url, check, "chromium");
+  await checkFocusReveal(browser, url, check, "chromium");
   await checkStuck(browser, url, check, "chromium");
   await checkTouch(browser, url, check);
   const exe = webkit.executablePath();
@@ -295,6 +391,8 @@ export async function checkPan({ browser, url, check }) {
   try {
     await checkSelection(wk, url, check, "webkit");
     await checkStuck(wk, url, check, "webkit");
+    await checkFocusReveal(wk, url, check, "webkit");
+    await checkClipClick(wk, url, check, "webkit");
   } finally {
     await wk.close();
   }
