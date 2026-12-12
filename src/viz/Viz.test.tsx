@@ -1354,7 +1354,7 @@ describe("zoom and pan (F33)", () => {
     expect(label(container)).toBe("5%");
   });
 
-  test("a drag on the background moves the world, a drag that starts on a box or a variable does not", async () => {
+  test("a drag on the background moves the world, a drag with the right button does not (from a box: pan.test.tsx)", async () => {
     const { container } = showState(state);
     await settleFrame();
     const viewport = container.firstElementChild as HTMLElement;
@@ -1368,12 +1368,6 @@ describe("zoom and pan (F33)", () => {
     await drag(viewport);
     expect(transform(container)).toEqual({ ...start, x: start.x + 50, y: start.y + 20 });
     const moved = transform(container);
-    await drag(box(container, 1));
-    expect(transform(container)).toEqual(moved);
-    await drag(container.querySelector("[data-var]") as Element);
-    expect(transform(container)).toEqual(moved);
-    await drag(container.querySelector(".viz-frame") as Element);
-    expect(transform(container)).toEqual(moved);
     await act(async () => {
       fireEvent.pointerDown(viewport, { button: 2, clientX: 0, clientY: 0, pointerId: 1 });
       fireEvent.pointerMove(viewport, { clientX: 99, clientY: 99, pointerId: 1 });

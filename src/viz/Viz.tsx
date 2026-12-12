@@ -35,6 +35,9 @@ const FRAME_LIMIT_MS = 1000;
 const GRID = 22;
 /** Left edge of the object area in the world: the frame column (w-64) and the gap-24 after it. */
 const HEAP_X = 256 + 96;
+/** A press moves the view only after this many px (screen), so a click that shakes a little is still a click. */
+const PAN_THRESHOLD = 4;
+
 /** Objects this far (world px) outside the viewport are still drawn, so arrows and short pans have their ends. */
 const MARGIN = 300;
 
@@ -443,26 +446,61 @@ export function Viz() {
     return () => vp.removeEventListener("wheel", onWheel);
   }, []);
 
-  const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  // A drag pans from anywhere but a button, a popover (the inspector) and a Shift press, which keeps the native text selection.
+  // The pointer is captured only after PAN_THRESHOLD px, so a click on a variable stays a click (a captured pointer sends the
+  // click to the viewport). Until then the moves go where the pointer is, so the window follows them. (x, y) is the last point seen.
+  const drag = useRef<{ id: number; x: number; y: number; panning: boolean; empty: boolean } | null>(null);
   const onPointerDown = (e: PointerEvent<HTMLDivElement>): void => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest(".viz-box, .viz-frame, .popover, button")) return;
-    drag.current = { x: e.clientX, y: e.clientY, moved: false };
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
-  const onPointerMove = (e: PointerEvent<HTMLDivElement>): void => {
-    const d = drag.current;
-    if (!d) return;
-    const dx = e.clientX - d.x;
-    const dy = e.clientY - d.y;
-    if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true;
-    d.x = e.clientX;
-    d.y = e.clientY;
-    setView((v) => ({ ...v, x: v.x + dx, y: v.y + dy }));
-  };
-  const onPointerUp = (): void => {
-    if (drag.current && !drag.current.moved) useApp.setState({ selected: null });
     drag.current = null;
+    const target = e.target as HTMLElement;
+    if (e.button !== 0 || e.shiftKey || target.closest(".popover, button")) return;
+    // A press on selected text would start a native drag of it (the browser then cancels the pointer) instead of a pan.
+    window.getSelection()?.removeAllRanges();
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, panning: false, empty: !target.closest(".viz-box, .viz-frame") };
   };
+  useEffect(() => {
+    const vp = viewport.current;
+    if (!vp) return;
+    const onMove = (e: globalThis.PointerEvent): void => {
+      const d = drag.current;
+      if (!d || e.pointerId !== d.id) return;
+      if (!d.panning) {
+        if (Math.hypot(e.clientX - d.x, e.clientY - d.y) <= PAN_THRESHOLD) return;
+        d.panning = true;
+        vp.setPointerCapture(d.id);
+      }
+      const dx = e.clientX - d.x;
+      const dy = e.clientY - d.y;
+      d.x = e.clientX;
+      d.y = e.clientY;
+      setView((v) => ({ ...v, x: v.x + dx, y: v.y + dy }));
+    };
+    const onUp = (e: globalThis.PointerEvent): void => {
+      const d = drag.current;
+      if (!d || e.pointerId !== d.id) return;
+      // A touch pointer is captured by the element under the finger: when the capture moves to the viewport, that element loses it.
+      if (e.type === "lostpointercapture" && e.target !== vp) return;
+      if (d.empty && !d.panning && e.type === "pointerup") useApp.setState({ selected: null });
+      drag.current = null; // also a cancelled pointer or a lost capture (a native drag, a gesture, another window)
+    };
+    // A press or a pan selects no text. Only the selection is cancelled: the press keeps its default (the focus leaves the editor
+    // for the shortcuts, a menu that closes on mousedown closes). React has no prop for this event.
+    const onSelectStart = (e: Event): void => {
+      if (drag.current) e.preventDefault();
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    window.addEventListener("lostpointercapture", onUp);
+    vp.addEventListener("selectstart", onSelectStart);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("lostpointercapture", onUp);
+      vp.removeEventListener("selectstart", onSelectStart);
+    };
+  }, []);
 
   const saveAs = async (kind: ExportKind): Promise<void> => {
     stopPlay(); // the step of the name is the step of the image: playback does not move on while the dialog is open
@@ -526,8 +564,6 @@ export function Viz() {
       className="dot-grid relative h-full touch-none overflow-hidden bg-background"
       style={{ backgroundSize: `${grid}px ${grid}px`, backgroundPosition: `${view.x}px ${view.y}px` }}
       onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
     >
       {snap && slots ? (
         <div

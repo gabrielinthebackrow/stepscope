@@ -1,6 +1,242 @@
-// Browser-check section of the pan lane (visualizer fix round): the arrows must not depend on the view. Pan and zoom at one step
-// must leave the path of every arrow that is drawn in both views as it was (panRoutes of scripts/viz-geometry.mjs).
-// browser-check.mjs calls it at the end with its context { browser, url, check }. No check yet: the pan lane fills it.
+// Browser-check section of the pan lane (visualizer fix round). Q7: a drag pans from anywhere in the viz, Shift+drag selects text,
+// a pan leaves no selection, a click on a variable still highlights it (checked in Chromium, the engine of Windows' WebView2, and when
+// it is installed in Playwright's WebKit, the engine of Linux and macOS). Route stability under pan (panRoutes of
+// scripts/viz-geometry.mjs) is not checked here yet.
+// browser-check.mjs calls it at the end with its context { browser, url, check }.
 
-/** @param {{ browser: import("playwright-core").Browser, url: string, check: (ok: boolean, what: string) => void }} _ctx */
-export async function checkPan(_ctx) {}
+import { existsSync } from "node:fs";
+import { webkit } from "playwright-core";
+import { fit, openTrace, settle } from "./viz-geometry.mjs";
+
+const SIZE = [1400, 900];
+const DRAG = 120; // px of a drag
+const TOLERANCE = 1.5; // px: the view must follow the pointer
+
+/** Page function: the pane's translate, the selected text, and how many variables and arrows are highlighted. */
+const read = () => {
+  const m = /translate\(([-\d.e]+)px, ([-\d.e]+)px\)/.exec(document.querySelector(".dot-grid > div[style*='scale']").style.transform);
+  return {
+    x: Number(m[1]),
+    y: Number(m[2]),
+    text: window.getSelection().toString(),
+    vars: document.querySelectorAll("[data-var][data-selected='true']").length,
+    arrows: document.querySelectorAll("path.arrow[data-active='true']").length,
+  };
+};
+
+/** Page function: a point on each kind of thing a drag may start on (null for a kind that is not there), and many empty points. */
+const targets = () => {
+  const vp = document.querySelector(".dot-grid").getBoundingClientRect();
+  const on = (el, dx, selector) => {
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const x = r.left + dx;
+    const y = r.top + r.height / 2;
+    const hit = document.elementFromPoint(x, y);
+    return hit && hit.closest(selector) && !hit.closest("button, .popover") && x > vp.left && x < vp.right && y > vp.top && y < vp.bottom ? { x, y, w: r.width } : null;
+  };
+  const blocks = [...document.querySelectorAll("[data-oid], .viz-frame, .popover, button")].map((e) => e.getBoundingClientRect());
+  const empty = [];
+  for (let y = vp.top + 10; y < vp.bottom - 10; y += 61) {
+    for (let x = vp.left + 10; x < vp.right - 10; x += 67) {
+      const free = !blocks.some((r) => x >= r.left - 4 && x <= r.right + 4 && y >= r.top - 4 && y <= r.bottom + 4);
+      if (free && document.elementFromPoint(x, y)?.closest(".dot-grid")) empty.push({ x, y }); // not the splitter beside the pane
+    }
+  }
+  return {
+    vp: { x: vp.left + vp.width / 2, y: vp.top + vp.height / 2 },
+    empty,
+    card: on(document.querySelector("[data-oid] .viz-head"), 14, ".viz-box"),
+    frame: on(document.querySelector(".viz-frame > div"), 14, ".viz-frame"),
+    variable: on(document.querySelector("[data-var]"), 8, "[data-var]"),
+    ref: on(document.querySelector("[data-var]:has([data-to])"), 8, "[data-var]"),
+    row: on(document.querySelector("[data-oid] .viz-head"), 4, ".viz-box"),
+  };
+};
+
+/** A drag by (dx, dy) screen px with real mouse events, `shift` held when asked. */
+async function drag(page, p, dx, dy, shift = false) {
+  if (shift) await page.keyboard.down("Shift");
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.down();
+  await page.mouse.move(p.x + dx, p.y + dy, { steps: 8 });
+  await page.mouse.up();
+  if (shift) await page.keyboard.up("Shift");
+  await settle(page);
+}
+
+const clearSelection = (page) => page.evaluate(() => window.getSelection().removeAllRanges());
+
+/** The drag of DRAG px that stays inside the pane, away from the nearer edge. */
+const away = (p, vp) => [p.x < vp.x ? DRAG : -DRAG, p.y < vp.y ? DRAG / 2 : -DRAG / 2];
+
+/** Q7 in one engine. `name` says which in the messages. */
+async function checkSelection(browser, url, check, name) {
+  const { page } = await openTrace(browser, url, "class_instances", { size: SIZE, inject: false });
+  try {
+    await page.keyboard.press("End");
+    await page.waitForSelector("[data-oid]");
+    await fit(page);
+    const t = await page.evaluate(targets);
+
+    // A drag from each kind of start pans by the drag delta, selects no text and highlights nothing.
+    for (const kind of ["empty", "card", "frame", "variable"]) {
+      const p = kind === "empty" ? t.empty[0] : t[kind];
+      if (!p) {
+        check(false, `${name}: a point to start a drag on ${kind} exists`);
+        continue;
+      }
+      await fit(page);
+      await clearSelection(page);
+      const [dx, dy] = away(p, t.vp);
+      const before = await page.evaluate(read);
+      await drag(page, p, dx, dy);
+      const after = await page.evaluate(read);
+      const moved = Math.hypot(after.x - before.x - dx, after.y - before.y - dy);
+      check(moved <= TOLERANCE, `${name}: a drag from ${kind} pans by the drag delta (off by ${moved.toFixed(1)} px)`);
+      check(after.text === "", `${name}: a drag from ${kind} leaves no text selected (${JSON.stringify(after.text.slice(0, 30))})`);
+      check(after.vars === 0, `${name}: a drag from ${kind} selects no variable`);
+    }
+
+    // Many drags from empty points, six directions each: none leaves a selection (it did in 218 of 294 in Chromium before Q7).
+    let withText = 0;
+    let off = 0;
+    let drags = 0;
+    for (const p of t.empty.filter((_, i) => i % 4 === 0)) {
+      for (const [dx, dy] of [[160, 0], [-160, 0], [0, 120], [0, -120], [120, 90], [-120, -90]]) {
+        const q = { x: p.x + dx, y: p.y + dy };
+        if (q.x < 4 || q.y < 4 || q.x > SIZE[0] - 4 || q.y > SIZE[1] - 4) continue;
+        await fit(page);
+        await clearSelection(page);
+        const before = await page.evaluate(read);
+        await drag(page, p, dx, dy);
+        const after = await page.evaluate(read);
+        drags++;
+        if (after.text !== "") withText++;
+        if (Math.hypot(after.x - before.x - dx, after.y - before.y - dy) > TOLERANCE) off++;
+      }
+    }
+    check(drags >= 20 && withText === 0 && off === 0, `${name}: ${drags} drags from empty canvas, ${withText} left a selection, ${off} did not follow the pointer`);
+
+    // A double click on empty canvas selects nothing.
+    await fit(page);
+    await clearSelection(page);
+    await page.mouse.dblclick(t.empty[0].x, t.empty[0].y);
+    check((await page.evaluate(read)).text === "", `${name}: a double click on empty canvas selects nothing`);
+
+    // Shift+drag across a card heading selects its text and does not pan.
+    if (!t.row) check(false, `${name}: a card heading to select exists`);
+    else {
+      await fit(page);
+      await clearSelection(page);
+      const before = await page.evaluate(read);
+      await drag(page, t.row, Math.max(t.row.w - 12, 20), 0, true);
+      const after = await page.evaluate(read);
+      check(after.text.length > 0 && after.x === before.x && after.y === before.y, `${name}: Shift+drag in a card selects its text (${JSON.stringify(after.text.slice(0, 20))}) and does not pan`);
+    }
+
+    // A plain click on a variable that points to an object highlights it and its arrow (F33).
+    if (!t.ref) check(false, `${name}: a variable with a reference exists`);
+    else {
+      await fit(page);
+      await page.mouse.click(t.ref.x, t.ref.y);
+      await settle(page);
+      const after = await page.evaluate(read);
+      check(after.vars === 1 && after.arrows >= 1, `${name}: a click on a variable highlights it (${after.vars}) and its arrow (${after.arrows})`);
+    }
+
+    // The press keeps its default: the pane takes the focus from the editor (the arrow keys step) and a menu on the document closes.
+    // The editor is clicked right before the press (a click on Fit would take the focus too), so a blocked press keeps the focus there.
+    await fit(page);
+    const counter = () => page.evaluate(() => document.querySelector('[title^="Go to step"]')?.textContent);
+    const inEditor = () => page.evaluate(() => !!document.activeElement?.closest(".monaco-editor"));
+    const p = (await page.evaluate(targets)).empty[0];
+    const [dx, dy] = away(p, t.vp);
+    for (const how of ["pan", "click"]) {
+      await page.locator(".monaco-editor").first().click();
+      if (!(await inEditor())) check(false, `${name}: the editor has the focus before the ${how}`);
+      if (how === "pan") await drag(page, p, dx, dy);
+      else await page.mouse.click(p.x, p.y);
+      const was = await counter();
+      const focused = await inEditor();
+      await page.keyboard.press("ArrowLeft");
+      await page.waitForTimeout(150);
+      const now = await counter();
+      check(!focused && was !== now, `${name}: ArrowLeft after a ${how} on the canvas, the editor having had the focus, steps (${was} -> ${now}, editor focused: ${focused})`);
+    }
+
+    await page.getByRole("button", { name: "Recent" }).click();
+    const open = await page.locator('[role="menu"]').count();
+    const q = (await page.evaluate(targets)).empty[0];
+    await page.mouse.click(q.x, q.y);
+    await page.waitForTimeout(150);
+    const closed = await page.locator('[role="menu"]').count();
+    check(open === 1 && closed === 0, `${name}: the Recent menu closes on a click on the canvas (${open} -> ${closed})`);
+  } finally {
+    await page.close();
+  }
+}
+
+/** Page function: a point on the bare pane, one in the gap of the heap between cards, one on a card; each with the room to go left or right. */
+const touchStarts = () => {
+  const vp = document.querySelector(".dot-grid");
+  const r = vp.getBoundingClientRect();
+  const found = {};
+  for (let y = r.top + 12; y < r.bottom - 12; y += 11) {
+    for (let x = r.left + 12; x < r.right - 12; x += 13) {
+      const el = document.elementFromPoint(x, y);
+      if (!el || !el.closest(".dot-grid") || el.closest("button, .popover")) continue;
+      const kind = el === vp ? "pane" : el.matches("[data-heap]") ? "gap" : el.closest("[data-oid]") ? "card" : null;
+      if (kind && !found[kind]) found[kind] = { x, y, dx: x - r.left > r.right - x ? -100 : 100 };
+    }
+  }
+  return found;
+};
+
+/** Touch (Chromium, CDP touch events): a drag of 100 px in 10 moves pans by 100 px from the pane, the gap of the heap and a card. A touch pointer
+ * is captured by the element under the finger first, and the capture then moves to the pane: that must not end the pan. */
+async function checkTouch(browser, url, check) {
+  const { page } = await openTrace(browser, url, "class_instances", { size: SIZE, inject: false });
+  try {
+    await page.keyboard.press("End");
+    await page.waitForSelector("[data-oid]");
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+    const touch = (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+    for (const kind of ["pane", "gap", "card"]) {
+      await fit(page);
+      const p = (await page.evaluate(touchStarts))[kind];
+      if (!p) {
+        check(false, `chromium touch: a point to start a drag on ${kind} exists`);
+        continue;
+      }
+      const before = await page.evaluate(read);
+      await touch("touchStart", p.x, p.y);
+      for (let i = 1; i <= 10; i++) await touch("touchMove", p.x + (p.dx / 10) * i, p.y);
+      await touch("touchEnd");
+      await settle(page);
+      const after = await page.evaluate(read);
+      const moved = Math.hypot(after.x - before.x - p.dx, after.y - before.y);
+      check(moved <= TOLERANCE, `chromium touch: a drag from ${kind} pans by the drag delta (${after.x - before.x} of ${p.dx} px)`);
+    }
+  } finally {
+    await page.close();
+  }
+}
+
+/** @param {{ browser: import("playwright-core").Browser, url: string, check: (ok: boolean, what: string) => void }} ctx */
+export async function checkPan({ browser, url, check }) {
+  await checkSelection(browser, url, check, "chromium");
+  await checkTouch(browser, url, check);
+  const exe = webkit.executablePath();
+  if (!exe || !existsSync(exe)) {
+    console.log("skip the pan checks in WebKit: Playwright's WebKit is not installed (npx playwright-core install webkit)");
+    return;
+  }
+  const wk = await webkit.launch();
+  try {
+    await checkSelection(wk, url, check, "webkit");
+  } finally {
+    await wk.close();
+  }
+}

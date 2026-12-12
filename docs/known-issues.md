@@ -175,3 +175,7 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
 ## Console layout
 
 - **A long input prompt leaves a small console at the minimum window size.** The prompt area is capped at a fixed height (`max-h-28`), so with a long prompt at the minimum window size only a small part of the console output stays visible. The user can drag the panel border to give the console more room.
+
+## Visualizer pan and selection (Q7)
+
+- **Text in cards and frames is selected with Shift+drag only.** A plain drag pans from anywhere in the viz, and a double click on a card or on the canvas selects nothing (the press cancels `selectstart`, so a pan can never leave a selection). The inspector, popovers, the console and the editor keep the native selection. The pan checks of `npm run browser-check` (`scripts/bc-pan.mjs`) run in headless Chromium and Playwright's WebKit; the installed Windows build (WebView2) and the macOS WebKit were not tried by hand.
