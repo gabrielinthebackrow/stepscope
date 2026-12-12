@@ -2,8 +2,9 @@
 // cards of the lanes before it: the arrow leaves the frame, goes down the gap beside the heap, crosses the lanes along the
 // gap between two rows where no card is, and enters its target from the gutter on its left. Pure, from the slots only.
 // Also the vertical line of an orthogonal arrow between two cards. Slots (and measured boxes) in, x and corners out.
-import type { Oid } from "@/trace/types";
+import type { HeapObject, Oid } from "@/trace/types";
 import { GAP_X, GAP_Y, UNIT_H, UNIT_W, type Slot } from "./layout";
+import { estimate } from "./size";
 
 /** A measured box, in world px (a DOMRect fits). */
 interface Box {
@@ -45,13 +46,23 @@ export function crossingRow(slots: Map<Oid, Slot>, target: Oid): number | undefi
   return undefined;
 }
 
+/** A route between two cards: the vertical line (of the grid: the gutter on the left of that column) and, for a line left of the source, how it is reached. */
+export interface Corridor {
+  line: number;
+  /** The arrow leaves its dot to the right, down the gutter on the line `right`, along the gap between two rows (`boundary`: the line between rows `boundary - 1` and `boundary`, above or below the source), to `line`. */
+  around?: { right: number; boundary: number };
+}
+
 /**
- * x of the vertical line of an orthogonal arrow between two cards of the grid (`x0`: the world x of the heap): the edge of one
- * of the two cards that no card runs across between their rows, with no card on the rows where the arrow leaves the source and
- * enters the target between those cards and the line. The nearest such line to the source. None: the arrow stays a curve (it may
- * cross cards).
+ * The vertical line of an orthogonal arrow between two cards of the grid (`heap`, when given, gives the width of the target as
+ * drawn: the slot of a sequence also holds room to grow, which the arrow can pass through). The lines are edges of the cards
+ * between and around the two, nearest first, and a line on the right of the source comes first (the dots are on the right of
+ * their card): one that no card runs across between their rows, with no card on the rows where the arrow leaves the source and
+ * enters the target between those cards and the line. A line on the left of the source is the last resort: the arrow leaves the
+ * dot to the right and passes through the gap above the source (when the target is above, else below), never over its rows.
+ * None: the arrow stays a curve (it may cross cards).
  */
-export function corridorX(slots: Map<Oid, Slot>, a: Oid, b: Oid, x0: number): number | undefined {
+export function corridor(slots: Map<Oid, Slot>, a: Oid, b: Oid, heap?: Record<string, HeapObject>): Corridor | undefined {
   const sa = slots.get(a);
   const sb = slots.get(b);
   if (!sa || !sb) return undefined;
@@ -60,16 +71,30 @@ export function corridorX(slots: Map<Oid, Slot>, a: Oid, b: Oid, x0: number): nu
   const near: Slot[] = [];
   for (const [o, s] of slots) if (o !== a && o !== b && s.row < bottom && s.row + s.h > top) near.push(s);
   if (near.length > 200) return undefined;
+  const object = heap?.[b];
+  const wb = object ? Math.min(sb.w, Math.ceil((estimate(object).w + GAP_X) / UNIT_W)) : sb.w;
   // The line is outside the card, and no card is between them on the rows where the arrow touches that card.
-  const reaches = (card: Slot, r1: number, line: number): boolean => {
-    const [lo, hi] = line >= card.col + card.w ? [card.col + card.w, line] : [line, card.col];
-    return (line <= card.col || line >= card.col + card.w) && near.every((s) => s.row >= r1 || s.row + s.h <= card.row || s.col >= hi || s.col + s.w <= lo);
+  const reaches = (card: Slot, w: number, r1: number, line: number): boolean => {
+    const [lo, hi] = line >= card.col + w ? [card.col + w, line] : [line, card.col];
+    return (line <= card.col || line >= card.col + w) && near.every((s) => s.row >= r1 || s.row + s.h <= card.row || s.col >= hi || s.col + s.w <= lo);
   };
-  const clear = (line: number): boolean => near.every((s) => s.col >= line || s.col + s.w <= line) && reaches(sa, sa.row + sa.h, line) && reaches(sb, sb.row + 1, line);
-  const lines = [sa.col, sa.col + sa.w, sb.col, sb.col + sb.w];
-  const away = (line: number): number => Math.min(Math.abs(line - sa.col), Math.abs(line - sa.col - sa.w));
-  const line = lines.sort((p, q) => away(p) - away(q) || q - p).find(clear);
-  return line === undefined ? undefined : x0 + line * UNIT_W - GAP_X / 2;
+  const free = (line: number): boolean => near.every((s) => s.col >= line || s.col + s.w <= line) && reaches(sb, wb, sb.row + 1, line);
+  const right = sa.col + sa.w;
+  const edges = new Set([sa.col, right, sb.col, sb.col + sb.w]);
+  for (const s of near) edges.add(s.col).add(s.col + s.w);
+  const lines = [...edges].sort((p, q) => p - q);
+  const onRight = lines.find((line) => line >= right && free(line) && reaches(sa, sa.w, sa.row + sa.h, line));
+  if (onRight !== undefined) return { line: onRight };
+  // The gap above or below the source must have no card across it between the line and the gutter right of the source.
+  const boundary = sb.row < sa.row ? sa.row : sa.row + sa.h;
+  const open = (line: number): boolean => ![...slots].some(([o, s]) => o !== a && s.row < boundary && boundary < s.row + s.h && s.col < right && s.col + s.w > line);
+  const onLeft = lines.reverse().find((line) => line <= sa.col && free(line) && open(line));
+  return onLeft === undefined ? undefined : { line: onLeft, around: { right, boundary } };
+}
+
+/** The line of `corridor`, or none. */
+export function corridorLine(slots: Map<Oid, Slot>, a: Oid, b: Oid, heap?: Record<string, HeapObject>): number | undefined {
+  return corridor(slots, a, b, heap)?.line;
 }
 
 /**

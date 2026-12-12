@@ -9,9 +9,9 @@ import { VizContext, type VizCtx } from "./context";
 import { diffStates } from "./diff";
 import { EXPORT_FAILED, registerWorldExport, type WorldExport } from "./export";
 import { Frames } from "./Frames";
-import { childRefs, extent, layout, rootRefs, slotXY, UNIT_H, UNIT_W, type Memory, type Slot } from "./layout";
+import { childRefs, extent, GAP_X, GAP_Y, layout, rootRefs, slotXY, UNIT_H, UNIT_W, type Memory, type Slot } from "./layout";
 import { Inspector, ObjectBox } from "./objects";
-import { corridorX, variableRoute } from "./route";
+import { corridor, variableRoute, type Corridor } from "./route";
 import { saveWorld, type ExportKind } from "./save";
 import { estimate } from "./size";
 
@@ -78,17 +78,24 @@ const zoomAround = (v: View, factor: number, px: number, py: number): View => {
 
 /**
  * Path from a reference dot to the left edge of its object (or around, for a cycle). From an instance or class to
- * another card, when a free line exists (`corridor`, x of a vertical line, see `corridorX`), it is orthogonal: sideways
- * out of the dot to that line, along it to the row of the target, sideways into the target from the side where the line
- * is. Otherwise, and for an arrow to a card that is wholly on the left of its own card, it is a Bezier.
+ * another card, when a free line exists (`route`, see `corridor`), it is orthogonal: sideways out of the dot to that line
+ * (for a line on the left of the source: right, up or down the gutter to the gap above or below the source, along the gap),
+ * along it to the row of the target, sideways into the target from the side where the line is. Otherwise, and for an arrow to
+ * a card that is wholly on the left of its own card, it is a Bezier. `at`: the world origin of the heap.
  */
-function arrowPath(from: DOMRect, to: DOMRect, own: boolean, src: DOMRect | undefined, corridor: number | undefined): string {
+function arrowPath(from: DOMRect, to: DOMRect, own: boolean, src: DOMRect | undefined, route: Corridor | undefined, at: DOMRect): string {
   const x1 = from.x + from.width / 2;
   const y1 = from.y + from.height / 2;
   const ty = to.y + Math.min(16, to.height / 2);
-  if (!own && src && corridor !== undefined && to.x + to.width > src.x) {
+  if (!own && src && route && to.x + to.width > src.x) {
+    const corridor = at.x + route.line * UNIT_W - GAP_X / 2;
     const onRight = corridor > to.x + to.width / 2;
     const x2 = onRight ? to.x + to.width + 1 : to.x - 1;
+    if (route.around) {
+      const right = at.x + route.around.right * UNIT_W - GAP_X / 2;
+      const gap = at.y + route.around.boundary * UNIT_H - GAP_Y / 2;
+      return roundedPath([[x1, y1], [right, y1], [right, gap], [corridor, gap], [corridor, ty], [x2, ty]], 6);
+    }
     const r = Math.min(6, Math.abs(ty - y1) / 2);
     const s = Math.sign(ty - y1);
     const sx = Math.sign(corridor - x1);
@@ -322,7 +329,7 @@ export function Viz() {
       // Only the children of an instance or a class have a free gap on their left (TDD 6.2); items of a sequence do not.
       const kind = card ? geometry.current.heap?.[card.dataset.oid ?? ""]?.k : undefined;
       const column = card && (kind === "instance" || kind === "class") ? rel(card) : undefined;
-      const d = arrowPath(from, to, card === box, column, column && all ? corridorX(all, Number(card?.dataset.oid), Number(oid), heapAt.x) : undefined);
+      const d = arrowPath(from, to, card === box, column, column && all ? corridor(all, Number(card?.dataset.oid), Number(oid), geometry.current.heap) : undefined, heapAt);
       if (card) next.set(dot, d);
       out.push({ d, active: selKey !== null && dot.dataset.sel === selKey });
     });

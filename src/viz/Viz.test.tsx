@@ -1039,7 +1039,7 @@ describe("arrows follow their dots (F25, review frontend#13)", () => {
 describe("arrows of a linked list class with method cards, stepped from step 0 (D2: round-6 corridorOf)", () => {
   // The browser-check scene 7b in jsdom: class cards with their method cards beside them, and 8 nodes that first appear
   // through `self` in `__init__`, are stacked in the lane of the variables and are linked afterwards (F34). The geometry
-  // is the grid's: a card is the rectangle of its slot, a dot sits in the top left of its card.
+  // is the grid's: a card is the rectangle of its slot, a dot sits in the top right of its card, where an attribute's dot is.
   const methods = ["__init__", "append", "prepend", "find", "remove", "show"];
   const states = (): State[] => {
     const node = (cls: string, attrs: Record<string, Value>): HeapObject => ({ k: "instance", cls, attrs });
@@ -1069,13 +1069,22 @@ describe("arrows of a linked list class with method cards, stepped from step 0 (
     const style = (c.querySelector<HTMLElement>(`[data-oid="${oid}"]`)?.parentElement as HTMLElement).style;
     return { x: px(style.left), y: px(style.top), width: slot.w * UNIT_W - GAP_X, height: slot.h * UNIT_H - 12 };
   };
-  /** Points of an arrow: the corners of an orthogonal route, or 40 samples of a Bezier. */
+  /** Points of an arrow: along the corners of an orthogonal route (H, V and Q commands), or 40 samples of a Bezier. */
   const points = (d: string): [number, number][] => {
-    const o = /^M(\S+),(\S+) H\S+ Q(\S+),\S+ \S+ V\S+ Q\S+ \S+,(\S+) H(\S+)$/.exec(d);
-    if (o) {
-      const [x1, y1, line, ty, x2] = o.slice(1).map(Number) as [number, number, number, number, number];
+    if (!d.includes("C")) {
+      const corners: [number, number][] = [];
+      for (const [cmd, args] of [...d.matchAll(/([MHVQ])([^MHVQ]*)/g)].map((m) => [m[1], (m[2] ?? "").trim().split(/[ ,]+/).map(Number)] as const)) {
+        const [cx, cy] = corners.at(-1) ?? [0, 0];
+        if (cmd === "M") corners.push([args[0] as number, args[1] as number]);
+        else if (cmd === "H") corners.push([args[0] as number, cy]);
+        else if (cmd === "V") corners.push([cx, args[0] as number]);
+        else corners.push([args[0] as number, args[1] as number], [args[2] as number, args[3] as number]);
+      }
       const out: [number, number][] = [];
-      for (let t = 0; t <= 1; t += 0.025) out.push([x1 + (line - x1) * t, y1], [line, y1 + (ty - y1) * t], [line + (x2 - line) * t, ty]);
+      corners.forEach(([x, y], i) => {
+        const [px, py] = corners[i - 1] ?? [x, y];
+        for (let t = 0; t <= 1; t += 0.025) out.push([px + (x - px) * t, py + (y - py) * t]);
+      });
       return out;
     }
     const b = /^M(\S+),(\S+) C(\S+),(\S+) (\S+),(\S+) (\S+),(\S+)$/.exec(d);
@@ -1097,7 +1106,7 @@ describe("arrows of a linked list class with method cards, stepped from step 0 (
       const own = el.closest("[data-oid]");
       if (el.hasAttribute("data-to") && own && root) {
         const r = cardOf(root, Number((own as HTMLElement).dataset.oid));
-        return { x: r.x + 10, y: r.y + 10, width: 1, height: 1 };
+        return { x: r.x + r.width - 12, y: r.y + 10, width: 1, height: 1 };
       }
       return el.hasAttribute("data-oid") && root ? cardOf(root, Number((el as HTMLElement).dataset.oid)) : null;
     };

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
-import type { State } from "@/trace/types";
+import type { HeapObject, State } from "@/trace/types";
 import { GAP_X, GAP_Y, layout, UNIT_H, UNIT_W, type Slot } from "./layout";
-import { corridorX, crossingRow, variableRoute } from "./route";
+import { corridor, corridorLine, crossingRow, variableRoute } from "./route";
 
 const named = (count: number): State => ({
   frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: Object.fromEntries(Array.from({ length: count }, (_, i) => [`v${i}`, { r: i + 1 }])) }],
@@ -52,24 +52,59 @@ describe("D8: the row where an arrow from a variable crosses the lanes before it
 
 const card = (row: number, col: number, w = 1, h = 1): Slot => ({ row, col, w, h });
 
-describe("P6: corridorX, the vertical line of an orthogonal arrow between two cards", () => {
-  test("free way: the line is the gap right of the source, at x0", () => {
+describe("P6: corridorLine, the vertical line of an orthogonal arrow between two cards", () => {
+  test("free way: the line is the gap right of the source", () => {
     const slots = new Map([[1, card(0, 0)], [2, card(0, 2)]]);
-    expect(corridorX(slots, 1, 2, 100)).toBe(100 + UNIT_W - GAP_X / 2);
+    expect(corridorLine(slots, 1, 2)).toBe(1);
   });
 
   test("none when a card sits between the two on their rows", () => {
     const slots = new Map([[1, card(0, 0)], [2, card(0, 2)], [3, card(0, 1)]]);
-    expect(corridorX(slots, 1, 2, 0)).toBeUndefined();
+    expect(corridorLine(slots, 1, 2)).toBeUndefined();
   });
 
   test("a card on other rows does not block", () => {
     const slots = new Map([[1, card(0, 0)], [2, card(0, 2)], [3, card(5, 1)]]);
-    expect(corridorX(slots, 1, 2, 0)).toBe(UNIT_W - GAP_X / 2);
+    expect(corridorLine(slots, 1, 2)).toBe(1);
   });
 
   test("none for an unknown card", () => {
-    expect(corridorX(new Map([[1, card(0, 0)]]), 1, 2, 0)).toBeUndefined();
+    expect(corridorLine(new Map([[1, card(0, 0)]]), 1, 2)).toBeUndefined();
+  });
+});
+
+describe("P9: corridor rules, the line is on the right of the source whenever one is free", () => {
+  test("two functions above a class: the line is the right edge of the wider ones (5), not the left edge of the class (0)", () => {
+    const slots = new Map([[1, card(0, 0, 5, 3)], [2, card(3, 0, 5, 3)], [3, card(6, 0, 3, 6)]]);
+    expect(corridorLine(slots, 3, 1)).toBe(5);
+    expect(corridorLine(slots, 3, 2)).toBe(5);
+  });
+
+  test("an empty list above a class enters from its right edge: the line is the right edge of the class (4), inside the slot of the list", () => {
+    const slots = new Map([[1, card(3, 0, 6, 2)], [2, card(5, 0, 4, 4)]]);
+    const heap = { "1": { k: "list", items: [], len: 0 } as HeapObject, "2": { k: "class", name: "C", bases: [], attrs: {} } as HeapObject };
+    expect(corridorLine(slots, 2, 1, heap)).toBe(4);
+    // with the slot width the card would span the line: the next line is farther right
+    expect(corridorLine(slots, 2, 1)).toBe(6);
+  });
+
+  test("lista_concatenata at step 14: methods above the class; the line is right of the class, never on or left of its left edge", () => {
+    const slots = new Map([[1, card(0, 0, 2, 3)], [2, card(3, 0, 4, 3)], [3, card(6, 0, 6, 3)], [4, card(9, 0, 3, 3)], [5, card(12, 0, 4, 6)]]);
+    expect(corridorLine(slots, 5, 2)).toBe(6);
+    expect(corridorLine(slots, 5, 3)).toBe(6);
+    expect(corridorLine(slots, 5, 4)).toBe(4);
+  });
+
+  test("only a left line is free: it goes around the source, through the gap above it (target above) with no run over its rows", () => {
+    // a wide card between the two blocks the lines right of the source, and another one beside the source blocks the farther ones
+    const slots = new Map([[1, card(0, 2, 2, 2)], [2, card(3, 2, 8, 2)], [3, card(6, 2, 2, 2)], [4, card(6, 4, 2, 2)]]);
+    expect(corridor(slots, 3, 1)).toEqual({ line: 2, around: { right: 4, boundary: 6 } });
+  });
+
+  test("the same with the target below: through the gap under the source", () => {
+    const slots = new Map([[1, card(6, 2, 2, 2)], [2, card(3, 2, 8, 2)], [3, card(0, 2, 2, 2)], [4, card(0, 4, 2, 2)]]);
+    const found = corridor(slots, 3, 1);
+    expect(found).toEqual({ line: 2, around: { right: 4, boundary: 2 } });
   });
 });
 
