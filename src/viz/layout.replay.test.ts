@@ -86,3 +86,18 @@ describe("P3: same step, same drawing", () => {
     expect(count()).toBe(known);
   });
 });
+
+describe("P4: replay of real traces, continuity wins", () => {
+  test("bst_da_lista: nothing present at both step 106 and 107 moves", () => {
+    const slots = replay("bst_da_lista");
+    const [before, after] = [slots[106], slots[107]];
+    const moved = [...(after ?? [])].filter(([oid, s]) => before?.has(oid) && px(before.get(oid) as Slot, s) > 0).map(([oid]) => oid);
+    expect(moved).toEqual([]);
+  });
+
+  test("chiusure: moltiplicatori (oid 7) never moves", () => {
+    const at = replay("chiusure").flatMap((slots) => slots.get(7) ?? []);
+    expect(at.length).toBeGreaterThan(40); // the case is real: it is there at many steps
+    for (const s of at) expect(s).toEqual(at[0]);
+  });
+});
