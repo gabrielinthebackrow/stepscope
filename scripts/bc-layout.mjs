@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cardMoves, collect, fit, jump, key, openTrace, revisitDiffs, settle } from "./viz-geometry.mjs";
+import { buildArrows, cardMoves, collect, fit, jump, key, openTrace, revisitDiffs, settle, throughForeignCards } from "./viz-geometry.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** The most a card may move between two consecutive steps, in px (P1: the nearest free slot, not a far lane). */
@@ -50,6 +50,37 @@ async function walk(browser, url, name) {
   }
 }
 
+/**
+ * Steps forward through a trace, fitted at each step, and lists the arrows that leave a card (an item or an attribute, not a
+ * variable) and run through a card other than their own and their target: [{ step, arrow, cards }], `step` in the app's numbering
+ * (1 is the first). Only the steps in `only` are read when it is given.
+ */
+async function crossings(browser, url, name, only) {
+  const trace = JSON.parse(readFileSync(join(ROOT, "fixtures", "traces", `${name}.json`), "utf8"));
+  const { page } = await openTrace(browser, url, trace);
+  try {
+    const found = [];
+    for (let i = 0; i < trace.steps.length; i++) {
+      if (i > 0) {
+        await key(page, "ArrowRight");
+        await settle(page);
+      }
+      if (only && !only.includes(i + 1)) continue;
+      await fit(page);
+      const geo = await collect(page);
+      if (!geo) continue;
+      for (const a of buildArrows(geo)) {
+        if (!a.src || a.src.startsWith("frame")) continue;
+        const cards = throughForeignCards(a, geo.cards);
+        if (cards.length > 0) found.push({ step: i + 1, arrow: a.from.label, cards: cards.map((c) => c.oid).join("+") });
+      }
+    }
+    return found;
+  } finally {
+    await page.close();
+  }
+}
+
 /** @param {{ browser: import("playwright-core").Browser, url: string, check: (ok: boolean, what: string) => void }} ctx */
 export async function checkLayout({ browser, url, check }) {
   // P1: a card that grows where it is blocked goes to the nearest free slot, not to another lane (871, 1086 and 680 px before).
@@ -65,12 +96,20 @@ export async function checkLayout({ browser, url, check }) {
   for (const name of ["matrici", "record_json"]) {
     const { moves, steps } = await walk(browser, url, name);
     check(moves.length === 0, `P2 ${name}: no card moves between consecutive steps over ${steps} steps (${moves.length} moves: ${moves.map((m) => `${m.step}:${m.oid}:${m.px}`).join(" ") || "none"})`);
-  }  // P4: continuity wins: a card whose object did not change (the same text) never moves, even when another object comes back into view
+  }
+  // P4: continuity wins: a card whose object did not change (the same text) never moves, even when another object comes back into view
   // (chiusure: moltiplicatori jumped at every call, 420 px; gerarchia 47).
   for (const name of ["chiusure", "gerarchia"]) {
     const { moves, steps } = await walk(browser, url, name);
     const still = moves.filter((m) => m.same);
     check(still.length === 0, `P4 ${name}: no card whose object did not change moves over ${steps} steps (${moves.length} moves in all; unchanged: ${still.map((m) => `${m.step}:${m.oid}:${m.px}`).join(" ") || "none"})`);
+  }
+  // P5: a container of at most 8 children has them in a column on its right: at the steps where the arrows of items ran through
+  // their siblings (matrici, hanoi and min_heap of the visualizer review, V4; steps in the app's numbering), no item arrow runs
+  // through a card of its own container's children or any other card but its own and its target.
+  for (const [name, steps] of [["matrici", [5, 6, 17]], ["hanoi", [3, 40]], ["min_heap", [5, 6, 7, 8]]]) {
+    const found = await crossings(browser, url, name, steps);
+    check(found.length === 0, `P5 ${name}: at steps ${steps.join(", ")} no arrow of an item crosses a foreign card (${found.length} crossings: ${found.map((f) => `${f.step}:${f.arrow}>${f.cards}`).join(" ") || "none"})`);
   }
   // P3: the same step is drawn the same after jumps (ciclo_weakref_with: 41, 16, 31, 32, 31 in the app's numbering; the weakref card was
   // at y 448 on the first visit to 31 and at y 168 on the second).

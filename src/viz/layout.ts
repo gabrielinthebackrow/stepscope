@@ -53,6 +53,9 @@ const NEAR_DOWN = 24;
 const NEAR_LEFT = 8;
 const NEAR_RIGHT = 16;
 
+/** The most children of a list, tuple, set or dict that are laid out in a column right of it (more keep the row rule). */
+const COLUMN_MAX = 8;
+
 /** Room kept for a list or a set to grow into: at least this many px, and half again its width beyond that. */
 const GROWTH_MIN_W = 5 * UNIT_W;
 
@@ -302,9 +305,10 @@ export function layout(state: State, memory: Memory): Map<Oid, Slot> {
       if (!obj || !at) continue;
       const children = childRefs(obj).filter((c) => state.heap[String(c)]);
       // An instance or a class puts what it reaches in the column right of it (depth is the column, so a chain can pass
-      // COLS); a sequence or a dict, in the first free place after it. Each child looks from the place of the one before
-      // it (not from the parent): the cost is linear in the children.
-      const column = obj.k === "instance" || obj.k === "class";
+      // COLS), and so does a list, a tuple, a set or a dict of at most COLUMN_MAX different children; a longer one, in the
+      // first free place after it. Each child looks from the place of the one before it (not from the parent): the cost is
+      // linear in the children.
+      const column = obj.k === "instance" || obj.k === "class" || new Set(children).size <= COLUMN_MAX;
       let row = at.row;
       let col = at.col + at.w;
       for (const c of children) {
