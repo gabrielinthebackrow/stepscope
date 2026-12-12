@@ -36,7 +36,12 @@ async function walk(browser, url, name) {
         if (!born.has(c.oid) && variables.has(c.oid)) lanes.add(c.sx);
         born.add(c.oid);
       }
-      if (prev) for (const m of cardMoves(prev.cards, geo.cards)) moves.push({ step: i, ...m, from: prev.cards.find((c) => c.oid === m.oid).sx, to: geo.cards.find((c) => c.oid === m.oid).sx });
+      geo.texts = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll("[data-oid]")].map((el) => [el.dataset.oid, el.textContent])));
+      if (prev) {
+        for (const m of cardMoves(prev.cards, geo.cards)) {
+          moves.push({ step: i, ...m, from: prev.cards.find((c) => c.oid === m.oid).sx, to: geo.cards.find((c) => c.oid === m.oid).sx, same: prev.texts[m.oid] === geo.texts[m.oid] });
+        }
+      }
       prev = geo;
     }
     return { moves, lanes, steps: trace.steps.length };
@@ -60,7 +65,14 @@ export async function checkLayout({ browser, url, check }) {
   for (const name of ["matrici", "record_json"]) {
     const { moves, steps } = await walk(browser, url, name);
     check(moves.length === 0, `P2 ${name}: no card moves between consecutive steps over ${steps} steps (${moves.length} moves: ${moves.map((m) => `${m.step}:${m.oid}:${m.px}`).join(" ") || "none"})`);
-  }  // P3: the same step is drawn the same after jumps (ciclo_weakref_with: 41, 16, 31, 32, 31 in the app's numbering; the weakref card was
+  }  // P4: continuity wins: a card whose object did not change (the same text) never moves, even when another object comes back into view
+  // (chiusure: moltiplicatori jumped at every call, 420 px; gerarchia 47).
+  for (const name of ["chiusure", "gerarchia"]) {
+    const { moves, steps } = await walk(browser, url, name);
+    const still = moves.filter((m) => m.same);
+    check(still.length === 0, `P4 ${name}: no card whose object did not change moves over ${steps} steps (${moves.length} moves in all; unchanged: ${still.map((m) => `${m.step}:${m.oid}:${m.px}`).join(" ") || "none"})`);
+  }
+  // P3: the same step is drawn the same after jumps (ciclo_weakref_with: 41, 16, 31, 32, 31 in the app's numbering; the weakref card was
   // at y 448 on the first visit to 31 and at y 168 on the second).
   {
     const trace = JSON.parse(readFileSync(join(ROOT, "fixtures", "traces", "ciclo_weakref_with.json"), "utf8"));

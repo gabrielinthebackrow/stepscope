@@ -37,6 +37,10 @@ export function extent(slots: Iterable<Slot>): { width: number; height: number }
 /** Every slot each oid has had in this trace, oldest first. The caller owns one per run. */
 export type Memory = Map<Oid, Slot[]>;
 
+/** When each remembered slot was first remembered (a counter), so that of two objects that remember a place the newer wins. */
+const stamps = new WeakMap<Slot, number>();
+let clock = 0;
+
 /** Stride of a row in the key of a cell: wider than any chain of instances. */
 const CELL_ROW = 65536;
 
@@ -162,16 +166,79 @@ export function layout(state: State, memory: Memory): Map<Oid, Slot> {
   const present = Object.keys(state.heap)
     .map(Number)
     .sort((a, b) => a - b);
-  // A card uses its first remembered slot that is free and big enough. Older objects win a place that two present
-  // objects remember. Every such card is placed first, so what a card finds free does not depend on the other cards'
-  // undersized homes. Then one with no such slot reserves its last free one, to grow from.
+  // A card uses its first remembered slot that is free and big enough. Two present objects that remember overlapping places
+  // contest them slot by slot: the one whose stamp on its slot is newer wins, the lower oid on a tie. The stamp is when the object first
+  // remembered the slot, never when it last used it (that would draw a step by the order of the visits, F34): an object that took a
+  // place while another was away keeps it when the other comes back, and one that went back to its old place after another took
+  // it loses it to that other (docs/known-issues.md). A card waits while another that has not been placed has a free fitting slot over
+  // its choice with a newer stamp; with a cycle the newest choice goes first. Where nothing overlaps, every card gets its
+  // first free fitting slot. Every such card is placed first, so what a card finds free does not depend on the other
+  // cards' undersized homes. Then one with no such slot reserves its last free one, to grow from.
   const growing = new Map<Oid, Slot>();
   const unfit: Oid[] = [];
+  const fits = new Map<Oid, Slot[]>();
   for (const oid of present) {
     const want = size(oid);
-    const fit = (memory.get(oid) ?? []).filter(free).find((s) => s.w >= want.w && s.h >= want.h);
-    if (fit) put(oid, fit);
-    else unfit.push(oid);
+    fits.set(
+      oid,
+      (memory.get(oid) ?? []).filter((s) => s.w >= want.w && s.h >= want.h),
+    );
+  }
+  // cell -> the fitting remembered slots of present objects over it. Built only when two cards choose overlapping places (N2: a list
+  // that grew remembers a slot per growth, and stepping back must not index them all when nothing is contested).
+  let claims: Map<number, [Oid, Slot][]> | null = null;
+  const claimsIndex = (): Map<number, [Oid, Slot][]> => {
+    if (claims) return claims;
+    claims = new Map();
+    for (const [oid, homes] of fits) {
+      for (const s of homes) {
+        for (let r = s.row; r < s.row + s.h; r++) {
+          for (let c = s.col; c < s.col + s.w; c++) {
+            const over = claims.get(r * CELL_ROW + c);
+            if (over) over.push([oid, s]);
+            else claims.set(r * CELL_ROW + c, [[oid, s]]);
+          }
+        }
+      }
+    }
+    return claims;
+  };
+  /** No two of the chosen places share a cell: each card gets its choice, in any order. */
+  const apart = (chosen: [Oid, Slot][]): boolean => {
+    const byRow = chosen.map(([, s]) => s).sort((a, b) => a.row - b.row);
+    for (const [i, a] of byRow.entries()) {
+      for (let j = i + 1; j < byRow.length; j++) {
+        const b = byRow[j];
+        if (!b || b.row >= a.row + a.h) break;
+        if (a.col < b.col + b.w && b.col < a.col + a.w) return false;
+      }
+    }
+    return true;
+  };
+  const stampOf = (s: Slot): number => stamps.get(s) ?? 0;
+  /** `a` wins over `b` on a contested place. */
+  const wins = (a: [Oid, Slot], b: [Oid, Slot]): boolean => stampOf(a[1]) > stampOf(b[1]) || (stampOf(a[1]) === stampOf(b[1]) && a[0] < b[0]);
+  const beaten = (oid: Oid, at: Slot): boolean => {
+    for (let r = at.row; r < at.row + at.h; r++) {
+      for (let c = at.col; c < at.col + at.w; c++) {
+        for (const claim of claimsIndex().get(r * CELL_ROW + c) ?? []) {
+          if (claim[0] !== oid && !placed.has(claim[0]) && free(claim[1]) && wins(claim, [oid, at])) return true;
+        }
+      }
+    }
+    return false;
+  };
+  for (let waiting = present; waiting.length > 0; ) {
+    const chosen: [Oid, Slot][] = [];
+    for (const oid of waiting) {
+      const fit = (fits.get(oid) ?? []).find(free);
+      if (fit) chosen.push([oid, fit]);
+      else unfit.push(oid);
+    }
+    let ready = apart(chosen) ? chosen : chosen.filter(([oid, fit]) => !beaten(oid, fit));
+    if (ready.length === 0 && chosen.length > 0) ready = [chosen.reduce((a, b) => (wins(b, a) ? b : a))];
+    for (const [oid, fit] of ready) put(oid, fit);
+    waiting = chosen.filter(([oid]) => !placed.has(oid)).map(([oid]) => oid);
   }
   for (const oid of unfit) {
     const last = (memory.get(oid) ?? []).filter(free).at(-1);
@@ -286,7 +353,10 @@ export function layout(state: State, memory: Memory): Map<Oid, Slot> {
 
   for (const [oid, slot] of placed) {
     const seen = memory.get(oid) ?? [];
-    if (!seen.some((m) => m.row === slot.row && m.col === slot.col && m.w === slot.w && m.h === slot.h)) seen.push(slot);
+    if (!seen.some((m) => m.row === slot.row && m.col === slot.col && m.w === slot.w && m.h === slot.h)) {
+      seen.push(slot);
+      stamps.set(slot, ++clock);
+    }
     memory.set(oid, seen);
   }
   return placed;
