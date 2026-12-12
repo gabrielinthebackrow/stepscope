@@ -4959,3 +4959,23 @@ Minor findings:
 Candidates (outside the list):
 
 - `docs/known-issues.md:65` still says `e2e/n2.spec.mjs` runs in "CI at scale 3" and does not say that GitHub CI now only reports the p95 (Q8). Add "(report only in GitHub CI, Q8)".
+
+## Vizfix P: pan and viewport: status and candidates
+
+VP-1 (Q7: a drag pans from anywhere, Shift+drag selects, a pan leaves no selection; VP-1.1 touch capture), VP-2 (a pan ends on pointercancel and lostpointercapture) and VP-3 (the viewport never scrolls, Tab focus reveals by moving the camera, a mouse press does not) are closed. All points closed.
+
+Minor findings:
+
+- A plain press on a card or frame cancels `selectstart`, so a double or triple click there no longer selects a word. Q7 only asks for no selection on empty canvas and Shift+drag selecting. The TDD 6.2 sentence "Un doppio clic su una scheda non seleziona piu' una parola" and the `docs/known-issues.md` section "Visualizer pan and selection (Q7)" record it. Product call for the user: keep it, or in `onPointerDown` skip the cancel for `e.detail >= 2` on a card or frame.
+- `src/viz/Viz.tsx` `onPointerDown` calls `removeAllRanges()` on every plain press in the viz, so a Shift+drag selection in a card is lost at the next plain click there. It follows "a pan leaves no selection".
+- `src/viz/Viz.tsx` `pressed` is set on every pointerdown, right and middle buttons included, and cleared only by a window `pointerup` or `pointercancel`. A context menu or a press that ends outside the window (WebKitGTK, macOS) can swallow the `pointerup`: Tab then stops revealing controls until the next click (the scroll reset still works). Not reproduced (headless engines open no native menu). Fix: `pressed.current = e.button === 0` and clear it on window `blur`.
+- `scripts/bc-pan.mjs` `checkStuck`: in WebKit the Shift+drag between two empty-canvas points selects nothing (13 of the 14 tries; Chromium selects 234 characters), and the check never asserts that a selection exists before the press, so the message "after 14 pans over a selection" is too strong. Assert `getSelection().toString() !== ''` after the Shift+drag and count only those tries.
+- `scripts/bc-pan.mjs` `checkFocusReveal`: it does not assert that the zoom toolbar was found (`before.bar` null makes "toolbar moved === 0" pass), nor that a reveal happened (count the focuses where the translate changed, at least 1). The two `clip` cases inject `style.overflow = "clip"` themselves, so only the vitest test covers that the app sets it.
+- `src/viz/pan.test.tsx`: the case named "a focused control at no edge (it is in view): the camera moves to bring it in" asserts that the camera stays. Rename it ("a focused control in view: the camera stays").
+- `scripts/bc-pan.mjs` `checkTouch` runs in Chromium only (Playwright's WebKit has no CDP touch dispatch) and does not assert that the selection is empty after a touch pan; `docs/known-issues.md` says the pan checks run in Chromium and WebKit, which is not true of the touch part (WebView2, the touch platform, is Chromium).
+- Not tested: the Windows WebView2 path of the stuck pan (OLE DoDragDrop through wry's IDropTarget, the plausible source of the reported glitch) and the black area of bug 2b, which was never reproduced. Native installers were not tried.
+
+Candidates (outside the list):
+
+- Merge: `scripts/viz-geometry.test.ts` (the `"bc-pan"` entry removed from the "checks nothing yet" module test) and `src/viz/Viz.test.tsx` (the box, variable and frame "does not pan" cases moved to `src/viz/pan.test.tsx`) were edited outside the lane's list, since the point needs both. The `bc-layout` and `bc-routing` lanes edit the same module list (trivial conflict), and lane R may edit `Viz.test.tsx`.
+- In Playwright's WebKit (Linux, macOS) a Shift+drag that starts on empty canvas and crosses cards selects nothing, while Chromium selects their text; a Shift+drag that starts on text selects in both. Neither TDD 6.2 nor `docs/known-issues.md` says that a multi-card selection cannot start from the background there.
