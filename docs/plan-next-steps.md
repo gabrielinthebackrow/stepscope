@@ -4938,3 +4938,24 @@ Minor findings:
 Candidates (outside the list):
 
 - PRD N7 (`docs/PRD.md:126`) still lists msi among the installers under the 40-60 MB budget, but `check-bundle.mjs` no longer accepts or budgets `.msi` and no build produces one (`tauri.windows.conf.json` targets nsis only). Dropping msi from the PRD wording needs the user's approval.
+
+## Vizfix A: fixtures, geometry checks, CI: status and candidates
+
+Closed: VA-1 (20 real-trace fixtures of the vizbugs programs, `fixtures/programs/*.py`, `scripts/gen_fixtures.py`), VA-2 (`scripts/viz-geometry.mjs` helpers and CLI, stubs `bc-layout.mjs`, `bc-routing.mjs`, `bc-pan.mjs` called from `browser-check.mjs`), VA-3 (Q8: the e2e n2 spec only reports its p95 in GitHub CI, `n2Failure` in `e2e/n2.spec.mjs`). All points closed.
+
+Minor findings:
+
+- `scripts/gen_fixtures.py:30` sets `os.environ["PYTHONHASHSEED"] = "0"` at import. `tracer/tests/test_fixtures.py` imports the module, so every tracer test child started by `harness.Run` (`harness.py:69` copies `os.environ`) runs with a fixed hash seed, unlike the app. Setting it only around `build()` keeps the fixtures deterministic without the leak.
+- The 20 fixture names are listed twice, `VIZBUGS` in `scripts/gen_fixtures.py` and `VIZBUGS_FIXTURES` in `scripts/viz-geometry.test.ts`, and nothing checks that they match or that every `fixtures/programs/*.py` is listed. `VIZBUGS_FIXTURES` is also exported from a `*.test.ts` file, so a later import of it would run that file's tests.
+- `scripts/viz-geometry.test.ts` checks the structure of the fixtures only, not byte-identical regeneration (checked by hand: two runs leave `git status` empty). A later non-deterministic fixture would not be caught there.
+- `routeChanges` (`scripts/viz-geometry.mjs:210`) compares the path strings exactly. The `--pan 75` run on `lista_concatenata` reported 23 changed views, but the first change is float noise (`45.703125` against `45.7031223424387`, 3e-6 px); with Ctrl+G instead of ArrowRight the same sweep gives 0. The claim that the pan check found a real change is not shown, and a `bc-pan` section built on `panRoutes` would fail on this noise. Compare sampled points or numbers rounded to about 0.01 px, with a synthetic test where only float noise differs.
+- The vitest case "browser-check lane modules" in `scripts/viz-geometry.test.ts` calls each stub with only `{ check }` and expects no check call: it fails as soon as a lane fills its `bc-*.mjs`. Keep the export-shape check and drop the call.
+- The CLI counter `revisitDifferences` revisits with ArrowLeft, so it cannot see V12, which shows only after Go to step jumps (`jump` plus `revisitDiffs` with 40, 15, 30, 31, 30 on `ciclo_weakref_with` gives `[{step: 30, oid: "5", px: 280}]` on the current head). Add a jump-sequence option, or say in the header that the counter covers ArrowLeft revisits only.
+- `jump(page, step, total)` waits for `^N/undefined` and times out after 30 s when `total` is missing, which is what `openTrace(..., { inject: false })` returns. Read the total from the counter, or throw at once.
+- The port has no "every endpoint is on the right oid" probe (`badEnd` of `render.mjs`, needed by the P7 section) and no lane or column change probe (P1, "no card changes lane"). A quick check at `ciclo_weakref_with` step 30 found 0 wrong ends out of 10 arrows, so the world-coordinate alignment is right.
+- The report-only branch of `e2e/n2.spec.mjs` (the "reported only" console line) is not covered by a test, and the real spec was not run under WebKitGTK or in a GitHub run with the switch.
+- Two tests in `scripts/viz-geometry.test.ts` match source text by regex (the spec's use of `n2Failure`, the exact text and indentation of the e2e step in `ci.yml`): a harmless reformat breaks them.
+
+Candidates (outside the list):
+
+- `docs/known-issues.md:65` still says `e2e/n2.spec.mjs` runs in "CI at scale 3" and does not say that GitHub CI now only reports the p95 (Q8). Add "(report only in GitHub CI, Q8)".
