@@ -254,7 +254,6 @@ describe("browser-check lane modules", () => {
   const modules: Record<string, () => Promise<Record<string, unknown>>> = {
     "bc-layout": () => import("./bc-layout.mjs"),
     "bc-routing": () => import("./bc-routing.mjs"),
-    "bc-pan": () => import("./bc-pan.mjs"),
   };
   it.each(Object.keys(modules))("%s exports one async function that checks nothing yet", async (name) => {
     const mod = await modules[name]!();
