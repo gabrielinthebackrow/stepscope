@@ -41,6 +41,9 @@
 //       environment: "Custom path..." and "Refresh" are not options it passes (IN1).
 //   24. Hovering the caught underline at step 8 of `exception`, and the uncaught marker at its last step, shows `IndexError: list index
 //       out of range` (S8-2: Monaco's hover is bundled).
+//   25-27. The checks of the visualizer fix round, one module each, with the helpers of scripts/viz-geometry.mjs: where the cards
+//       go (bc-layout.mjs, P1-P5), where the arrows run (bc-routing.mjs, P6-P11), and that panning and zooming change no route
+//       (bc-pan.mjs).
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -50,6 +53,9 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, webkit } from "playwright-core";
+import { checkLayout } from "./bc-layout.mjs";
+import { checkPan } from "./bc-pan.mjs";
+import { checkRouting } from "./bc-routing.mjs";
 import { median, percentile } from "./stats.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -1805,6 +1811,12 @@ try {
     }
     await page.close();
   }
+
+  // 25. Layout, 26. Routing, 27. Pan: one module each (the lanes of the visualizer fix round fill them).
+  const lane = { browser, url: served.url, check };
+  await checkLayout(lane);
+  await checkRouting(lane);
+  await checkPan(lane);
 } finally {
   await browser?.close();
   server?.close();
