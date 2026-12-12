@@ -224,9 +224,67 @@ async function checkTouch(browser, url, check) {
   }
 }
 
+/**
+ * A pan never gets stuck: with text selected (Shift+drag, across the cards or inside one), a press on empty canvas or on the selected
+ * text, a drag and a release, then a move with no button must not move the view, and no native drag of the text (`dragstart`) may start.
+ * Before, the press landed on the selection, the browser began a native drag (pointercancel, lostpointercapture) and the pan never ended.
+ */
+async function checkStuck(browser, url, check, name) {
+  const { page } = await openTrace(browser, url, "class_instances", { size: SIZE, inject: false });
+  try {
+    await page.keyboard.press("End");
+    await page.waitForSelector("[data-oid]");
+    await fit(page);
+    const t = await page.evaluate(targets);
+    await page.evaluate(() => {
+      window.__dragstarts = 0;
+      window.addEventListener("dragstart", () => window.__dragstarts++, true);
+    });
+    const first = t.empty[0];
+    const last = t.empty.at(-1);
+    let tries = 0;
+    let stuck = 0;
+    // [where the selection is made, where the next press lands]
+    const cases = [[first, last, (p) => p], ...t.empty.filter((_, i) => i % 3 === 0).map((p) => [first, last, () => p])];
+    for (const [from, to, press] of cases.slice(0, 13)) {
+      await fit(page);
+      await clearSelection(page);
+      await drag(page, from, to.x - from.x, to.y - from.y, true); // Shift+drag selects the text between the two points
+      const p = press(from);
+      const [dx, dy] = away(p, t.vp);
+      await drag(page, p, dx, dy);
+      const settled = await page.evaluate(read);
+      for (let i = 1; i <= 5; i++) await page.mouse.move(p.x + dx - i * 40, p.y + dy + i * 20); // no button
+      await settle(page);
+      const later = await page.evaluate(read);
+      tries++;
+      if (later.x !== settled.x || later.y !== settled.y) stuck++;
+    }
+    // A selection inside a card, then a press on that text.
+    if (t.row) {
+      await fit(page);
+      await clearSelection(page);
+      await drag(page, t.row, Math.max(t.row.w - 12, 20), 0, true);
+      const [dx, dy] = away(t.row, t.vp);
+      await drag(page, t.row, dx, dy);
+      const settled = await page.evaluate(read);
+      for (let i = 1; i <= 5; i++) await page.mouse.move(t.row.x + dx - i * 40, t.row.y + dy + i * 20);
+      await settle(page);
+      const later = await page.evaluate(read);
+      tries++;
+      if (later.x !== settled.x || later.y !== settled.y) stuck++;
+    }
+    const starts = await page.evaluate(() => window.__dragstarts);
+    check(tries >= 10 && stuck === 0 && starts === 0, `${name}: after ${tries} pans over a selection, ${stuck} followed a mouse with no button, ${starts} native text drags started`);
+  } finally {
+    await page.close();
+  }
+}
+
 /** @param {{ browser: import("playwright-core").Browser, url: string, check: (ok: boolean, what: string) => void }} ctx */
 export async function checkPan({ browser, url, check }) {
   await checkSelection(browser, url, check, "chromium");
+  await checkStuck(browser, url, check, "chromium");
   await checkTouch(browser, url, check);
   const exe = webkit.executablePath();
   if (!exe || !existsSync(exe)) {
@@ -236,6 +294,7 @@ export async function checkPan({ browser, url, check }) {
   const wk = await webkit.launch();
   try {
     await checkSelection(wk, url, check, "webkit");
+    await checkStuck(wk, url, check, "webkit");
   } finally {
     await wk.close();
   }
