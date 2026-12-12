@@ -4959,3 +4959,32 @@ Minor findings:
 Candidates (outside the list):
 
 - `docs/known-issues.md:65` still says `e2e/n2.spec.mjs` runs in "CI at scale 3" and does not say that GitHub CI now only reports the p95 (Q8). Add "(report only in GitHub CI, Q8)".
+
+## Vizfix L: layout: status and candidates
+
+Closed: VL-1 (P1, nearest relocation), VL-2 (P2, growth room for empty containers, none for tuples), VL-3 (P3, same step, same drawing), VL-4 (P4, continuity wins; decision Q3 = A).
+
+Parked: VL-5 (P5, short containers lay out children in a column) on `wip/vizfix-l-VL-5`, on a requirement conflict:
+
+> CONFLICT: with P5 as decided (Q5 = A), the existing browser-check section "P2 record_json: no card moves between consecutive steps" fails at app step 11. TDD 6.2.2 and known-issues are not updated. Which should give way: that P2 check, or the "dicts get no room to grow" rule? Proposed option: keep P5 as implemented and relax that one P2 check as described below.
+>
+> - Step 11 of record_json adds a second entry to dict oid 4 (`aggiungi_voto(studenti[1], "fis", 9)`). Dict 4 is a child of dict 3 and sits in the new column, at row 7, col 10, 3x3; its sibling list 5 is directly below at row 10. The dict grows from 3 to 4 rows, finds the cell taken, and moves under the P1 rule to row 10, col 7: 166.7 px, under MAX_MOVE (240). The failing line is `FAIL P2 record_json: ... (1 moves: 10:4:166.7)`; it is the only browser-check failure (the other 193 checks pass, routing and pan included). Replaying all 32 fixtures with and without the column rule, this is the only card whose corner differs.
+> - A column packs siblings with no gap, so a dict that gains an entry is always blocked by the sibling under it; in the old row layout it was free. The move cannot be removed without adding product behavior: reserving a growth row for dicts contradicts the D3.5 rule and test "a dict gets no room to grow" (TDD 6.2.2) and changes the look of every dict; a gap between column children contradicts "rows 0, h, 2h"; changing the P2 check is forbidden by the point.
+> - Proposed option: relax only the record_json P2 check: moves are allowed if they are at most MAX_MOVE and are a blocked card growing (P1). matrici keeps "0 moves", and the P2 vitest tests keep covering "the first item of an empty container moves nothing". Alternative, not recommended (it needs a user decision on the look and a TDD 6.2.2 change): reserve one extra row for dicts, like the room lists keep to the right.
+> - On the branch: `COLUMN_MAX = 8` in `src/viz/layout.ts` (`walk`: a list, tuple, set or dict of at most 8 different children uses the column rule; more keep the row rule; nothing wraps), a `P5` describe block of 5 tests, the `:357` dict test and the `:565` chain test changed to more than 8 children (they pass on the base too), and the `P5` check in `scripts/bc-layout.mjs` (crossings of foreign cards at the V4 steps: matrici 4, hanoi 3, min_heap 6 on the base, 0 with the fix). Vitest 1739 pass; typecheck and lint green; the full gate was not run.
+
+Minor findings:
+
+- `src/viz/layout.ts`: the comment above the blocked-grower loop says "within NEAR_ROWS x NEAR_COLS"; the constants are NEAR_UP, NEAR_DOWN, NEAR_LEFT and NEAR_RIGHT.
+- `src/viz/layout.ts` (blocked-grower loop): the right edge of the window is `Math.min(last.col + NEAR_RIGHT, Math.max(last.col, COLS - w))`, so a card never goes right past `COLS - w` and a card already beyond it (deep in a chain) cannot move right. TDD 6.2.3 and known-issues say "16 a destra" with no COLS limit: state the limit or follow the text.
+- `docs/known-issues.md`: the timing of the 16 growing dicts changed from "12 ms per step (first step 0.5 ms)" to "3 ms (first step 1 ms)" in VL-1; confirm that the new numbers were measured.
+- `scripts/bc-layout.mjs:68`: the P4 comment starts on the line of the closing brace of the P2 loop (`}  // P4: ...`). Cosmetic.
+- `scripts/bc-layout.mjs`: the P1 "no card changes lane" check only counts moves into the column of a lane that a variable's card was first placed in. On the lane base it passes for descrittori_meta and banca (the card opens a new lane itself); only the 240 px check catches the V2 teleport there.
+- `src/viz/layout.ts`: the unfit pass reserves every undersized home before growth in place (the point lists growth first). The reason (a grower must not take a younger grower's home) is in the code comment; the outcome the point asks for holds.
+- `src/viz/layout.replay.test.ts`: the disjointness check `expect(cells.size === cells.add(...).size).toBe(false)` works because the left side is evaluated before `add`, and it calls `expect` once per cell. Count the duplicate cells and assert 0.
+- `src/viz/layout.ts` `apart()` (VL-4) is quadratic when many chosen slots share a row band (it sorts by row only). A chain of instances laid out on one row, per step, base vs fix: 1000 nodes 3.1 to 6.0 ms, 3000 nodes 7.4 to 17.9 ms (over the 16 ms N2 budget), 10000 nodes 32 to 101 ms; the 621-object reference heap is not affected (1.29 to 1.10 ms). Fix: sort by (row, col) and sweep with a column check, or skip `apart()` when every chosen slot is the slot the oid held at the previous layout.
+
+Candidates (outside the list):
+
+- Lanes (VL-1): lanes come from each root's first remembered column, for the roots of the current step only, and a blocked grower that is a root becomes a lane for later new roots. In lru (steps 40 to 105) new nodes 11, 12 and 13 now open lanes on row 0 at (0,7), (0,11) and (0,15) instead of stacking at (6,6), (12,6) and (18,6); lista_doppia shows the same at col 4. TDD 6.2.2 says variables after the one that opened a lane "si impilano in quella corsia". Nothing overlaps; it matters only when lane 0 is full. Look at it when the lanes are touched again.
+- `src/viz/layout.ts` (VL-4): the module-level `stamps` (a `WeakMap<Slot, number>`) and `clock` make the result of `layout(state, memory)` depend on hidden global state keyed by the identity of the Slot objects, while the file header says the layout is "Pure" and `Memory` is all the caller owns per run. A copy of the slots (structuredClone, JSON, a rebuilt `Memory`) drops every stamp to 0 and the contest falls back to the oid tie-break, which is the old "older wins" (V3 returns, with no error). Keep the stamp in `Memory` (a field of the remembered slot, or a map stored with it) and fix the "Pure" comment.
