@@ -163,15 +163,19 @@ export function layout(state: State, memory: Memory): Map<Oid, Slot> {
     .map(Number)
     .sort((a, b) => a - b);
   // A card uses its first remembered slot that is free and big enough. Older objects win a place that two present
-  // objects remember. One with no such slot reserves its last free one, to grow from.
+  // objects remember. Every such card is placed first, so what a card finds free does not depend on the other cards'
+  // undersized homes. Then one with no such slot reserves its last free one, to grow from.
   const growing = new Map<Oid, Slot>();
+  const unfit: Oid[] = [];
   for (const oid of present) {
     const want = size(oid);
-    const homes = (memory.get(oid) ?? []).filter(free);
-    const fit = homes.find((s) => s.w >= want.w && s.h >= want.h);
-    const last = homes.at(-1);
+    const fit = (memory.get(oid) ?? []).filter(free).find((s) => s.w >= want.w && s.h >= want.h);
     if (fit) put(oid, fit);
-    else if (last) {
+    else unfit.push(oid);
+  }
+  for (const oid of unfit) {
+    const last = (memory.get(oid) ?? []).filter(free).at(-1);
+    if (last) {
       take(last, true);
       growing.set(oid, last);
     }

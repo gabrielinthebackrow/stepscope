@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cardMoves, collect, fit, key, openTrace, settle } from "./viz-geometry.mjs";
+import { cardMoves, collect, fit, jump, key, openTrace, revisitDiffs, settle } from "./viz-geometry.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** The most a card may move between two consecutive steps, in px (P1: the nearest free slot, not a far lane). */
@@ -60,5 +60,23 @@ export async function checkLayout({ browser, url, check }) {
   for (const name of ["matrici", "record_json"]) {
     const { moves, steps } = await walk(browser, url, name);
     check(moves.length === 0, `P2 ${name}: no card moves between consecutive steps over ${steps} steps (${moves.length} moves: ${moves.map((m) => `${m.step}:${m.oid}:${m.px}`).join(" ") || "none"})`);
+  }  // P3: the same step is drawn the same after jumps (ciclo_weakref_with: 41, 16, 31, 32, 31 in the app's numbering; the weakref card was
+  // at y 448 on the first visit to 31 and at y 168 on the second).
+  {
+    const trace = JSON.parse(readFileSync(join(ROOT, "fixtures", "traces", "ciclo_weakref_with.json"), "utf8"));
+    const { page, total } = await openTrace(browser, url, trace);
+    try {
+      const visits = [];
+      for (const step of [40, 15, 30, 31, 30]) {
+        await jump(page, step, total);
+        await fit(page);
+        const geo = await collect(page);
+        if (geo) visits.push({ step, cards: geo.cards });
+      }
+      const diffs = revisitDiffs(visits);
+      check(visits.length === 5 && diffs.length === 0, `P3 ciclo_weakref_with: Go to step 41, 16, 31, 32, 31 draws step 31 twice with the same card corners (${visits.length} visits, ${diffs.length} differences: ${diffs.map((d) => `${d.step}:${d.oid}:${d.px}`).join(" ") || "none"})`);
+    } finally {
+      await page.close();
+    }
   }
 }

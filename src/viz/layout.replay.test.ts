@@ -66,3 +66,23 @@ describe("P2: replay of real traces, the first item of an empty container", () =
     expect(moved("record_json", 15)).toEqual([]);
   });
 });
+
+describe("P3: same step, same drawing", () => {
+  test("ciclo_weakref_with: after jumps 40, 15, 30, 31, 30 oid 5 is in the same slot at both visits of 30 and at 31", () => {
+    const snaps = snapshots("ciclo_weakref_with");
+    const memory: Memory = new Map();
+    const visits = [40, 15, 30, 31, 30].map((i) => layout(snaps[i]?.state as Snapshot["state"], memory));
+    const first = visits[2];
+    expect(visits[4]?.get(5)).toEqual(first?.get(5));
+    expect(visits[3]?.get(5)).toEqual(first?.get(5));
+    expect(visits[4]).toEqual(first);
+    for (const slots of visits) {
+      const cells = new Set<string>();
+      for (const s of slots.values()) for (let r = s.row; r < s.row + s.h; r++) for (let c = s.col; c < s.col + s.w; c++) expect(cells.size === cells.add(`${r},${c}`).size).toBe(false);
+    }
+    const count = (): number => [...memory.values()].reduce((n, slots) => n + slots.length, 0);
+    const known = count();
+    for (const i of [40, 15, 30, 31, 30]) layout(snaps[i]?.state as Snapshot["state"], memory);
+    expect(count()).toBe(known);
+  });
+});
