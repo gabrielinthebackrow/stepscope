@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { State } from "@/trace/types";
-import { layout, type Slot } from "./layout";
-import { crossingRow } from "./route";
+import { GAP_X, GAP_Y, layout, UNIT_H, UNIT_W, type Slot } from "./layout";
+import { corridorX, crossingRow, variableRoute } from "./route";
 
 const named = (count: number): State => ({
   frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: Object.fromEntries(Array.from({ length: count }, (_, i) => [`v${i}`, { r: i + 1 }])) }],
@@ -47,5 +47,54 @@ describe("D8: the row where an arrow from a variable crosses the lanes before it
       [2, { row: 200, col: 5, w: 2, h: 3 }],
     ]);
     expect(crossingRow(slots, 2)).toBeUndefined();
+  });
+});
+
+const card = (row: number, col: number, w = 1, h = 1): Slot => ({ row, col, w, h });
+
+describe("P6: corridorX, the vertical line of an orthogonal arrow between two cards", () => {
+  test("free way: the line is the gap right of the source, at x0", () => {
+    const slots = new Map([[1, card(0, 0)], [2, card(0, 2)]]);
+    expect(corridorX(slots, 1, 2, 100)).toBe(100 + UNIT_W - GAP_X / 2);
+  });
+
+  test("none when a card sits between the two on their rows", () => {
+    const slots = new Map([[1, card(0, 0)], [2, card(0, 2)], [3, card(0, 1)]]);
+    expect(corridorX(slots, 1, 2, 0)).toBeUndefined();
+  });
+
+  test("a card on other rows does not block", () => {
+    const slots = new Map([[1, card(0, 0)], [2, card(0, 2)], [3, card(5, 1)]]);
+    expect(corridorX(slots, 1, 2, 0)).toBe(UNIT_W - GAP_X / 2);
+  });
+
+  test("none for an unknown card", () => {
+    expect(corridorX(new Map([[1, card(0, 0)]]), 1, 2, 0)).toBeUndefined();
+  });
+});
+
+describe("P6: variableRoute, the corners of an arrow from a variable to a card of a further lane", () => {
+  const from = { x: 10, y: 40, width: 8, height: 8 };
+  const at = { x: 352, y: 20 };
+  const slots = new Map([[1, card(0, 0)], [2, card(0, 3)]]);
+  const to = { x: at.x + 3 * UNIT_W, y: at.y, width: 80, height: 40 };
+
+  test("goes down the gap beside the heap, along the crossing row and into the gutter left of the target", () => {
+    const b = crossingRow(slots, 2) as number;
+    const lane = at.x + 3 * UNIT_W - GAP_X / 2;
+    const line = at.y + b * UNIT_H - GAP_Y / 2;
+    expect(variableRoute(slots, 2, from, to, at, 0)).toEqual([[14, 44], [at.x - 8, 44], [at.x - 8, line], [lane, line], [lane, at.y + 16], [to.x - 1, at.y + 16]]);
+  });
+
+  test("each arrow has its own line beside the heap, seven in all", () => {
+    const gapOf = (n: number): number => (variableRoute(slots, 2, from, to, at, n) as [number, number][])[1]?.[0] as number;
+    expect(gapOf(1)).toBe(gapOf(0) - 12);
+    expect(gapOf(7)).toBe(gapOf(0));
+  });
+
+  test("none for a card of the first lane, an unknown card, or when the frame is too close to the gap", () => {
+    expect(variableRoute(slots, 1, from, { ...to, x: at.x }, at, 0)).toBeUndefined();
+    expect(variableRoute(slots, 9, from, to, at, 0)).toBeUndefined();
+    expect(variableRoute(slots, 2, { ...from, x: at.x }, to, at, 0)).toBeUndefined();
   });
 });

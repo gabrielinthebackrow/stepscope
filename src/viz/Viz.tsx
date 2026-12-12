@@ -9,9 +9,9 @@ import { VizContext, type VizCtx } from "./context";
 import { diffStates } from "./diff";
 import { EXPORT_FAILED, registerWorldExport, type WorldExport } from "./export";
 import { Frames } from "./Frames";
-import { childRefs, extent, GAP_X, GAP_Y, layout, rootRefs, slotXY, UNIT_H, UNIT_W, type Memory, type Slot } from "./layout";
+import { childRefs, extent, layout, rootRefs, slotXY, UNIT_H, UNIT_W, type Memory, type Slot } from "./layout";
 import { Inspector, ObjectBox } from "./objects";
-import { crossingRow } from "./route";
+import { corridorX, variableRoute } from "./route";
 import { saveWorld, type ExportKind } from "./save";
 import { estimate } from "./size";
 
@@ -78,7 +78,7 @@ const zoomAround = (v: View, factor: number, px: number, py: number): View => {
 
 /**
  * Path from a reference dot to the left edge of its object (or around, for a cycle). From an instance or class to
- * another card, when a free line exists (`corridor`, x of a vertical line, see `corridorOf`), it is orthogonal: sideways
+ * another card, when a free line exists (`corridor`, x of a vertical line, see `corridorX`), it is orthogonal: sideways
  * out of the dot to that line, along it to the row of the target, sideways into the target from the side where the line
  * is. Otherwise, and for an arrow to a card that is wholly on the left of its own card, it is a Bezier.
  */
@@ -265,7 +265,7 @@ export function Viz() {
   // Paths of the arrows that start in a card, as last measured, by dot. A step that moves no card and changes no object keeps
   // them: only the arrows that start in a frame (the variables) are measured again (D7).
   const known = useRef(new Map<Element, string>());
-  // Arrows: measure the dots and the boxes in world coordinates. The track offsets come first. With `reuse`, the arrows of
+  // Arrows: measure the dots and the boxes in world coordinates. With `reuse`, the arrows of
   // the dots in cards keep their last path.
   const measure = useCallback((reuse: boolean) => {
     const w = world.current;
@@ -282,47 +282,8 @@ export function Viz() {
     w.querySelectorAll("[data-oid]").forEach((b) => boxes.set((b as HTMLElement).dataset.oid ?? "", b));
     const key = useApp.getState().selected;
     const selKey = key ? `${key.fid}:${key.name}` : null;
-    // x of the vertical line of an orthogonal arrow between two cards of the grid: the edge of one of the two cards that no
-    // card runs across between their rows, with no card on the rows where the arrow leaves the source and enters the target
-    // between those cards and the line. The nearest such line to the source. None: the arrow stays a curve (it may cross cards).
     const all = geometry.current.slots;
-    const slotList = [...(all ?? [])];
-    const corridorOf = (a: number, b: number, x0: number): number | undefined => {
-      const sa = all?.get(a);
-      const sb = all?.get(b);
-      if (!all || !sa || !sb) return undefined;
-      const top = Math.min(sa.row, sb.row);
-      const bottom = Math.max(sa.row + sa.h, sb.row + 1);
-      const near = slotList.filter(([o, s]) => o !== a && o !== b && s.row < bottom && s.row + s.h > top).map(([, s]) => s);
-      if (near.length > 200) return undefined;
-      // The line is outside the card, and no card is between them on the rows where the arrow touches that card.
-      const reaches = (card: typeof sa, r1: number, line: number): boolean => {
-        const [lo, hi] = line >= card.col + card.w ? [card.col + card.w, line] : [line, card.col];
-        return (line <= card.col || line >= card.col + card.w) && near.every((s) => s.row >= r1 || s.row + s.h <= card.row || s.col >= hi || s.col + s.w <= lo);
-      };
-      const clear = (line: number): boolean =>
-        near.every((s) => s.col >= line || s.col + s.w <= line) && reaches(sa, sa.row + sa.h, line) && reaches(sb, sb.row + 1, line);
-      const lines = [sa.col, sa.col + sa.w, sb.col, sb.col + sb.w];
-      const away = (line: number): number => Math.min(Math.abs(line - sa.col), Math.abs(line - sa.col - sa.w));
-      const line = lines.sort((p, q) => away(p) - away(q) || q - p).find(clear);
-      return line === undefined ? undefined : x0 + line * UNIT_W - GAP_X / 2;
-    };
     let frameDots = 0;
-    const variableRoute = (from: DOMRect, to: DOMRect, oid: number, at: DOMRect, n: number): string | undefined => {
-      const slots = geometry.current.slots;
-      const slot = slots?.get(oid);
-      const b = slots ? crossingRow(slots, oid) : undefined;
-      if (!slot || b === undefined) return undefined;
-      const x1 = from.x + from.width / 2;
-      const y1 = from.y + from.height / 2;
-      const x2 = to.x - 1;
-      const gap = at.x - 8 - (n % 7) * 12; // the vertical line beside the heap: one per arrow, so that two do not run together
-      const lane = at.x + slot.col * UNIT_W - GAP_X / 2; // the gutter left of the target
-      if (gap <= x1 + 6 || lane >= x2) return undefined;
-      const line = at.y + b * UNIT_H - GAP_Y / 2;
-      const ty = to.y + Math.min(16, to.height / 2);
-      return roundedPath([[x1, y1], [gap, y1], [gap, line], [lane, line], [lane, ty], [x2, ty]], 6);
-    };
     const out: Arrow[] = [];
     const last = known.current;
     const next = new Map<Element, string>();
@@ -352,16 +313,16 @@ export function Viz() {
       // An arrow from a variable to a card of a further lane goes down the gap beside the heap, across the lanes between two
       // rows where no card is, and into its target from the gutter on its left: it crosses no card (TDD 6.2).
       if (!card && box) {
-        const route = variableRoute(from, to, Number(oid), heapAt, frameDots++);
-        if (route) {
-          out.push({ d: route, active: selKey !== null && dot.dataset.sel === selKey });
+        const corners = geometry.current.slots && variableRoute(geometry.current.slots, Number(oid), from, to, heapAt, frameDots++);
+        if (corners) {
+          out.push({ d: roundedPath(corners, 6), active: selKey !== null && dot.dataset.sel === selKey });
           return;
         }
       }
       // Only the children of an instance or a class have a free gap on their left (TDD 6.2); items of a sequence do not.
       const kind = card ? geometry.current.heap?.[card.dataset.oid ?? ""]?.k : undefined;
       const column = card && (kind === "instance" || kind === "class") ? rel(card) : undefined;
-      const d = arrowPath(from, to, card === box, column, column ? corridorOf(Number(card?.dataset.oid), Number(oid), heapAt.x) : undefined);
+      const d = arrowPath(from, to, card === box, column, column && all ? corridorX(all, Number(card?.dataset.oid), Number(oid), heapAt.x) : undefined);
       if (card) next.set(dot, d);
       out.push({ d, active: selKey !== null && dot.dataset.sel === selKey });
     });
