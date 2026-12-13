@@ -46,6 +46,19 @@ describe("P1: replay of real traces", () => {
   }
 });
 
+describe("P5: replay of real traces, a list with a column of children grows within the P1 limit", () => {
+  test("hanoi: mosse (oid 6) moves at most 240 px at any step (432 px at step 85 when its own children blocked it)", () => {
+    const slots = replay("hanoi");
+    for (const [i, after] of slots.entries()) {
+      const before = slots[i - 1];
+      for (const [oid, s] of after) {
+        const was = before?.get(oid);
+        if (was) expect(px(was, s), `step ${i}, oid ${oid}`).toBeLessThanOrEqual(240);
+      }
+    }
+  });
+});
+
 describe("P2: replay of real traces, the first item of an empty container", () => {
   /** The oids whose slot differs between two consecutive steps. */
   const moved = (name: string, step: number): number[] => {
