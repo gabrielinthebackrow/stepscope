@@ -121,8 +121,8 @@ export function assignTracks(runs: Run[], tracks = new Tracks()): (number | unde
 /** The x of the tracks of `line` once its arrows are allocated (see `gutterXs`). */
 const laid = (tracks: Tracks, line: number): number[] => gutterXs(line, tracks.at(line).length);
 
-/** A variable points down the gap beside the heap, not along a curve, to a card of the first lane that is this far below its dot (px). */
-const FAR_DOWN = 4 * UNIT_H;
+/** A variable points along a line of the gap beside the heap, not along a curve, to a card of the first lane whose row is more than this many rows above or below the row of its dot. */
+const FAR_ROWS = 3;
 
 /** How many row boundaries are tried on each side of the target's top. */
 const REACH = 40;
@@ -314,7 +314,8 @@ export function variableRoute(slots: Map<Oid, Slot>, target: Oid, from: Box, to:
   const gapXs = lanes.gutters.room(0);
   if (slot.col === 0) {
     // A card of the first lane is entered from the gap beside the heap itself: straight down it, when the target is far below the dot.
-    if (Math.abs(ty - y1) <= FAR_DOWN) return undefined;
+    const rowOf = (y: number): number => Math.floor((y - at.y) / UNIT_H);
+    if (Math.abs(rowOf(ty) - rowOf(y1)) <= FAR_ROWS) return undefined;
     const down: Run = { line: 0, y: [Math.min(y1, ty) - at.y, Math.max(y1, ty) - at.y], to: target };
     const d = lanes.gutters.fit(down, gapXs);
     const gap = d === undefined ? x1 : at.x + (gapXs[d] as number);

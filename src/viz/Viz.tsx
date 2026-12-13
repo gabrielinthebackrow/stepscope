@@ -88,6 +88,9 @@ const LEFT_EDGE = 20;
 const SEQUENCE_REST = 70;
 /** How far under its dot the arrow from a cell of a sequence first goes (P11): the dots of the cells are in one row, 36 px apart. */
 const CELL_EXIT = 30;
+/** The curves of variables to different cards of one column beyond the first lane are bent this much farther apart each (px of the first control point; 12 px of the middle), up to CURVE_BENDS of them. The first lane has none: its curves are short, and a bend would take them into the tracks of the gap. */
+const CURVE_BEND = 32;
+const CURVE_BENDS = 3;
 
 /** The routes between cards of the last heap drawn (see `cardRoutes`), with the tracks they take: the same heap and slots have the same ones. */
 let lastRoutes: { slots: Map<number, Slot>; heap: State["heap"]; routes: Map<string, CardRoute>; lanes: Lanes } | null = null;
@@ -106,9 +109,11 @@ function routesOf(slots: Map<number, Slot>, heap: State["heap"]): NonNullable<ty
  * for an arrow to a card on its left with no route, it is a Bezier, into the right edge of a target whose left edge is more than
  * `LEFT_EDGE` px left of the dot. `src`: the card of the dot, and `leaves`: it is an instance or a class (see the curve below).
  * From a cell of a list, tuple or set (`down`: the dots of the cells are in one row) the Bezier first goes `CELL_EXIT` px down, out
- * of the row of dots, not along it over the dots of the neighbouring cells. `at`: the world origin of the heap.
+ * of the row of dots, not along it over the dots of the neighbouring cells. `at`: the world origin of the heap. `bend`: the first
+ * control point of a Bezier to a card on the right is this much farther out, so that the curves of two variables to cards of one
+ * column, which would run together along the same middle, are apart.
  */
-function arrowPath(from: DOMRect, to: DOMRect, own: boolean, route: CardRoute | undefined, at: DOMRect, src?: DOMRect, leaves = false, down = false): string {
+function arrowPath(from: DOMRect, to: DOMRect, own: boolean, route: CardRoute | undefined, at: DOMRect, src?: DOMRect, leaves = false, down = false, bend = 0): string {
   const x1 = from.x + from.width / 2;
   const y1 = from.y + from.height / 2;
   const ty = to.y + Math.min(16, to.height / 2);
@@ -148,7 +153,7 @@ function arrowPath(from: DOMRect, to: DOMRect, own: boolean, route: CardRoute | 
     const low = ty < y1 + CELL_EXIT;
     return `M${x1},${y1} C${x1},${y1 + CELL_EXIT} ${x2 - (low ? 20 : dx)},${Math.max(ty, y1 + CELL_EXIT)} ${x2},${ty}`;
   }
-  return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${ty} ${x2},${ty}`;
+  return `M${x1},${y1} C${x1 + dx + bend},${y1} ${x2 - dx},${ty} ${x2},${ty}`;
 }
 
 /** A path along the points, alternating horizontal and vertical segments, with rounded corners. */
@@ -335,6 +340,7 @@ export function Viz() {
     // The arrows that must cross the lanes (a curve would run over cards) take their tracks first, those down the first lane what is left.
     const toFirstLane = (d: HTMLElement): number => (!d.closest("[data-oid]") && all?.get(Number(d.dataset.to))?.col === 0 ? 1 : 0);
     const dots = [...w.querySelectorAll<HTMLElement>("[data-to]")];
+    const bent = new Map<number, string[]>(); // the targets of the curves of the variables, by the x of their column, in the order drawn
     dots.map((_, n) => n).sort((a, b) => toFirstLane(dots[a] as HTMLElement) - toFirstLane(dots[b] as HTMLElement) || a - b).forEach((n) => {
       const dot = dots[n] as HTMLElement;
       const card = dot.closest<HTMLElement>("[data-oid]");
@@ -372,7 +378,14 @@ export function Viz() {
       const kind = card ? geometry.current.heap?.[card.dataset.oid ?? ""]?.k : undefined;
       const route = card ? between?.routes.get(`${card.dataset.oid}>${oid}`) : undefined;
       const cell = kind === "list" || kind === "tuple" || kind === "set" || kind === "frozenset";
-      const d = arrowPath(from, to, card === box, route, heapAt, card ? rel(card) : undefined, kind === "instance" || kind === "class", cell);
+      let bend = 0;
+      if (!card && all?.get(Number(oid))?.col !== 0) {
+        const column = bent.get(Math.round(to.x)) ?? [];
+        if (!column.includes(oid)) column.push(oid);
+        bent.set(Math.round(to.x), column);
+        bend = CURVE_BEND * (column.indexOf(oid) % CURVE_BENDS);
+      }
+      const d = arrowPath(from, to, card === box, route, heapAt, card ? rel(card) : undefined, kind === "instance" || kind === "class", cell, bend);
       if (card) next.set(dot, d);
       drawn[n] = { d, active: selKey !== null && dot.dataset.sel === selKey };
     });
