@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { fixtures } from "@/trace/fixtures";
 import { FixtureTrace } from "@/trace/mock";
 import { reconstruct, type Snapshot } from "@/trace/reconstruct";
-import type { HeapObject, State, Value } from "@/trace/types";
+import type { HeapObject, Oid, State, Value } from "@/trace/types";
 import { BOX_MAX_W, estimate } from "./size";
 import { COLS, extent, GAP_X, GAP_Y, LANE_ROWS, layout, slotXY, UNIT_H, UNIT_W, type Memory, type Slot } from "./layout";
 
@@ -477,18 +477,107 @@ describe("layout", () => {
     });
   }
 
-  test("what a dict reaches keeps the flow: on the row of the dict, with increasing columns", () => {
+  test("what a dict of more than 8 children reaches keeps the flow: on the row of the dict, with increasing columns", () => {
+    const oids = Array.from({ length: 9 }, (_, i) => i + 2);
     const heap: State["heap"] = {
-      "1": { k: "dict", entries: [1, 2, 3].map((o) => [{ v: `k${o}` }, { r: o + 1 }] as [Value, Value]), len: 3 },
-      "2": node(null),
-      "3": node(null),
-      "4": node(null),
+      "1": { k: "dict", entries: oids.map((o) => [{ v: `k${o}` }, { r: o }] as [Value, Value]), len: 9 },
+      ...Object.fromEntries(oids.map((o) => [String(o), node(null)])),
     };
     const slots = layout({ frames: [roots("d")], heap }, new Map());
-    const kids = [2, 3, 4].map((o) => slots.get(o) as Slot);
+    const kids = oids.slice(0, 3).map((o) => slots.get(o) as Slot);
     for (const k of kids) expect(k.row).toBe(0);
     expect(kids[0]?.col).toBeLessThan(kids[1]?.col as number);
     expect(kids[1]?.col).toBeLessThan(kids[2]?.col as number);
+  });
+
+  describe("P5: a container of at most 8 children puts them in the column right of it", () => {
+    const pair = (a: number): HeapObject => ({ k: "list", items: [{ v: a }, { v: a + 1 }], len: 2 });
+    /** `n` lists of two ints, referenced by one container made by `make`. */
+    const nested = (n: number, make: (refs: Oid[]) => HeapObject): State => {
+      const oids = Array.from({ length: n }, (_, i) => i + 2);
+      return { frames: [roots("m")], heap: { "1": make(oids), ...Object.fromEntries(oids.map((o) => [String(o), pair(o)])) } };
+    };
+    const asList = (refs: Oid[]): HeapObject => ({ k: "list", items: refs.map((r) => ({ r })), len: refs.length });
+    const asDict = (refs: Oid[]): HeapObject => ({ k: "dict", entries: refs.map((r) => [{ v: `k${r}` }, { r }] as [Value, Value]), len: refs.length });
+    const asTuple = (refs: Oid[]): HeapObject => ({ k: "tuple", items: refs.map((r) => ({ r })), len: refs.length });
+    const asSet = (refs: Oid[]): HeapObject => ({ k: "set", items: refs.map((r) => ({ r })), len: refs.length });
+
+    /** Every child is in the column right of the parent, one under the other with no gap. */
+    function expectColumn(state: State, n: number): void {
+      const slots = layout(state, new Map());
+      const parent = slots.get(1) as Slot;
+      const kids = Array.from({ length: n }, (_, i) => slots.get(i + 2) as Slot);
+      let row = parent.row;
+      for (const [i, k] of kids.entries()) {
+        expect(k.col, `child ${i}`).toBe(parent.col + parent.w);
+        expect(k.row, `child ${i}`).toBe(row);
+        row += k.h;
+      }
+      expect(disjoint(slots)).toBe(true);
+    }
+
+    test("m = [[1,2],[3,4],[5,6]]: the children are at col m.col + m.w, on rows 0, h, 2h", () => {
+      const state = nested(3, asList);
+      expectColumn(state, 3);
+      const slots = layout(state, new Map());
+      const h = (slots.get(2) as Slot).h;
+      expect([2, 3, 4].map((o) => (slots.get(o) as Slot).row)).toEqual([0, h, 2 * h]);
+    });
+
+    test("a dict of 3 dicts, a tuple, a set: the same", () => {
+      expectColumn(nested(3, asDict), 3);
+      expectColumn(nested(3, asTuple), 3);
+      expectColumn(nested(3, asSet), 3);
+    });
+
+    test("8 children make a column, 9 keep the row rule (on the row of the container, increasing columns)", () => {
+      expectColumn(nested(8, asList), 8);
+      const slots = layout(nested(9, asList), new Map());
+      const parent = slots.get(1) as Slot;
+      const kids = Array.from({ length: 9 }, (_, i) => slots.get(i + 2) as Slot);
+      expect(kids.slice(0, 2).every((k) => k.row === parent.row)).toBe(true);
+      expect(kids.some((k) => k.col !== parent.col + parent.w)).toBe(true);
+    });
+
+    test("references to the same object count once", () => {
+      const state = nested(2, (refs) => asList([...refs, ...refs, ...refs, ...refs, ...refs]));
+      expectColumn(state, 2);
+    });
+
+    // Lists as children stop at 15: the 16th makes the list taller (13 references wrap its card) and the children after the 8th (the
+    // row rule) have wrapped onto the rows below it, so it moves 252 px (168 px on the base; docs/known-issues.md).
+    for (const [kind, max] of [["tuple", 20], ["list", 15]] as const) {
+      test(`a list that appends ${max} ${kind}s one at a time (past 8 references too), with another variable below it, never moves more than 240 px`, () => {
+        const memory: Memory = new Map();
+        let before: Map<Oid, Slot> | undefined;
+        for (let n = 0; n <= max; n++) {
+          const heap: State["heap"] = { "1": { k: "list", items: Array.from({ length: n }, (_, i) => ({ r: i + 10 })), len: n }, "2": { k: "list", items: [{ v: 1 }], len: 1 } };
+          for (let i = 0; i < n; i++) heap[String(i + 10)] = { k: kind, items: [{ v: i }, { v: i }], len: 2 };
+          const slots = layout({ frames: [roots("mosse", "other")], heap }, memory);
+          for (const [oid, s] of slots) {
+            const was = before?.get(oid);
+            if (was) expect(Math.hypot(slotXY(s).x - slotXY(was).x, slotXY(s).y - slotXY(was).y), `n=${n} oid ${oid}`).toBeLessThanOrEqual(240);
+          }
+          const [list, first] = [slots.get(1) as Slot, slots.get(10)];
+          if (first) expect(first.col).toBe(list.col + list.w);
+          before = slots;
+        }
+      });
+    }
+
+    test("the column does not wrap back to column 0, even when it is far to the right (a deep nesting)", () => {
+      // l1 -> l2 -> ... -> l12, each a list of one list: depth is the column, as for a chain of instances.
+      const heap: State["heap"] = Object.fromEntries(
+        Array.from({ length: 12 }, (_, i) => [String(i + 1), { k: "list" as const, items: i < 11 ? [{ r: i + 2 }] : [], len: i < 11 ? 1 : 0 }]),
+      );
+      const slots = layout({ frames: [roots("m")], heap }, new Map());
+      for (let i = 1; i < 12; i++) {
+        const [p, c] = [slots.get(i) as Slot, slots.get(i + 1) as Slot];
+        expect(c.col).toBe(p.col + p.w);
+        expect(c.row).toBe(p.row);
+      }
+      expect(extent(slots.values()).width).toBeGreaterThan(COLS * UNIT_W);
+    });
   });
 
   const node = (next: number | null) => ({ k: "instance" as const, cls: "Node", attrs: { val: { v: 0 }, next: next === null ? { v: null } : { r: next } } });
@@ -752,17 +841,22 @@ describe("layout", () => {
 });
 
 describe("wrapping (review frontend#13)", () => {
-  const chain = (n: number): State => ({
-    frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { head: { r: 1 } } }],
-    heap: Object.fromEntries(
-      Array.from({ length: n }, (_, i) => [String(i + 1), i + 1 < n ? { k: "list", items: [{ r: i + 2 }], len: 1 } : { k: "list", items: [], len: 0 }]),
-    ) as State["heap"],
-  });
+  /** A chain of `n` lists; each also refers to 9 empty lists, so it has more than 8 children (P5: a column is for 8 at most). */
+  const chain = (n: number): State => {
+    const heap: State["heap"] = {};
+    for (let i = 0; i < n; i++) {
+      const leaves = Array.from({ length: 9 }, (_, k) => n + 1 + i * 9 + k);
+      const items = [...(i + 1 < n ? [{ r: i + 2 }] : []), ...leaves.map((r) => ({ r }))];
+      heap[String(i + 1)] = { k: "list", items, len: items.length };
+      for (const o of leaves) heap[String(o)] = { k: "list", items: [], len: 0 };
+    }
+    return { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars: { head: { r: 1 } } }], heap };
+  };
 
   test("what an object reaches continues on the rows below after COLS columns, never in one long row", () => {
     const slots = layout(chain(40), new Map());
     expect(disjoint(slots)).toBe(true);
-    expect(slots.size).toBe(40);
+    expect(slots.size).toBe(40 * 10);
     expect(extent(slots.values()).width).toBeLessThanOrEqual(COLS * UNIT_W - GAP_X);
     expect(Math.max(...[...slots.values()].map((s) => s.row))).toBeGreaterThan(0);
   });
