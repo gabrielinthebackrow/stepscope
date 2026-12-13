@@ -19,6 +19,11 @@
 // P7 (one track allocator): at the steps where arrows to different cards used to share a line, no two arrows to different targets
 // run on one line for 12 px or more, no arrowhead is within 5 px of an arrow to another target, every arrow still ends on its
 // target; and an arrow route does not change with the pan and the zoom (the cards in the DOM change with them, the routes do not).
+//
+// P8 (lane-0 variable routes): at lista_concatenata 41, 57 and 75, pila_coda 26, trie 25, bst_passi 87 and bst_da_lista 110, and at every state of a linked list of 15
+// nodes stepped from step 0 (the synthetic list of section 7b of browser-check.mjs, with `n` and `tail`), no two arrows from variables
+// to different cards run on one line for 12 px or more (every variable arrow: those into the first lane are routed, and the curves that
+// stay when the tracks are taken are spread).
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -224,6 +229,7 @@ export async function checkRouting({ browser, url, check }) {
   if (!browser || !url) return; // the test of the lane modules calls them with the check function only
   await checkOwnText(browser, url, check);
   await checkTracks(browser, url, check);
+  await checkVariableRuns(browser, url, check);
   await checkCells(browser, url, check);
 }
 
@@ -409,5 +415,75 @@ async function checkCells(browser, url, check) {
       }
     });
     check(arrows > 0 && near.length === 0, `${name}: no arrow runs within ${CELL_RADIUS} px of another dot of its own card, at any of ${total} steps, except the arrows to a target more than ${FAR_ABOVE} px above the dot (${arrows} arrows from cards; ${farAbove} arrow-steps to a target far above, not asserted; ${near.length} arrow-steps near a dot of the own card: ${near.slice(0, 4).join("; ")}; not asserted, V4/P5: ${crossing} arrow-steps near a dot of another card)`);
+  }
+}
+
+/** [fixture, 0-based steps]: where `nuovo` and `cur`, `q` and `self`, `t` and `nodo` ran on one line into the first lane (V8). */
+const VARIABLE_RUNS = [
+  ["lista_concatenata", [41, 57, 75]],
+  ["pila_coda", [26]],
+  ["trie", [25]],
+  ["bst_passi", [87]], // the curves to the first lane keep their shape (a bend would move them into the tracks of the gap)
+  ["bst_da_lista", [110]],
+];
+
+/** A trace of the linked list of section 7b of browser-check.mjs: 15 nodes built with `n = Node(i); tail.next = n`, two states per node. */
+function linkedListTrace() {
+  const heapOf = (n, linked) =>
+    Object.fromEntries(Array.from({ length: n }, (_, i) => [String(i + 1), { k: "instance", cls: "Node", attrs: { val: { v: i + 1 }, next: i + 1 < linked ? { r: i + 2 } : { v: null } } }]));
+  const steps = [];
+  for (let i = 1; i <= 15; i++) {
+    const vars = { head: { r: 1 }, n: { r: i }, ...(i > 1 ? { tail: { r: i - 1 } } : {}) };
+    for (const linked of [i - 1, i]) {
+      const data = { frames: [{ fid: 1, name: "<module>", file_id: 0, line: 1, vars }], heap: heapOf(i, linked) };
+      steps.push({ idx: steps.length, event: 1, file_id: 0, line: 1, depth: 1, call_id: 1, keyframe: 1, data });
+    }
+  }
+  return { ...traceOf("aliasing"), steps, output: [], calls: [], exceptions: [], messages: [{ t: "done", status: "ok", steps: steps.length }], expected_states: {} };
+}
+
+/** The runs of 12 px or more on one line between arrows from variables to different cards, as [label / label px]. */
+function variableRuns(geo) {
+  const arrows = buildArrows(geo).filter((a) => String(a.src ?? "").startsWith("frame"));
+  const label = new Map(arrows.map((a) => [a.key, a.from?.label ?? a.key]));
+  return { arrows: arrows.length, runs: sharedRuns(arrows).map((r) => `${label.get(r.a)} / ${label.get(r.b)} ${r.px}px`) };
+}
+
+/** P8: the arrows from variables to different cards do not run together. */
+async function checkVariableRuns(browser, url, check) {
+  for (const [name, steps] of VARIABLE_RUNS) {
+    const { page } = await openTrace(browser, url, traceOf(name), { size: [2420, 1380] });
+    try {
+      let at = 0;
+      for (const step of steps) {
+        for (; at < step; at++) {
+          await key(page, "ArrowRight");
+          await settle(page);
+        }
+        await fit(page);
+        const { arrows, runs } = variableRuns(await collect(page));
+        check(arrows >= 2 && runs.length === 0, `${name} step ${step}: no two variable arrows to different cards run on one line for 12 px or more (${arrows} such arrows; ${runs.join("; ")})`);
+      }
+    } finally {
+      await page.close();
+    }
+  }
+  const { page, total } = await openTrace(browser, url, linkedListTrace(), { size: [2420, 1380] });
+  try {
+    const bad = [];
+    let arrows = 0;
+    for (let step = 0; step < total; step++) {
+      if (step > 0) {
+        await key(page, "ArrowRight");
+        await settle(page);
+      }
+      await fit(page);
+      const r = variableRuns(await collect(page));
+      arrows += r.arrows;
+      if (r.runs.length > 0) bad.push(`${step}: ${r.runs.join("; ")}`);
+    }
+    check(arrows > 0 && bad.length === 0, `a linked list of 15 nodes stepped from step 0: no two variable arrows to different cards run on one line for 12 px or more, at any of ${total} steps (${arrows} arrow-steps; ${bad.slice(0, 3).join(" | ")})`);
+  } finally {
+    await page.close();
   }
 }

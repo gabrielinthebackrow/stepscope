@@ -326,6 +326,17 @@ describe("P7: variableRoute, the corners of an arrow from a variable to a card o
     expect(variableRoute(slots, 1, { ...from, y: 340 }, far, at, lanes())).toBeUndefined();
   });
 
+  test("P8: a card of the first lane is routed when its row is more than 3 rows from the row of the dot, not at 3 rows", () => {
+    // the dot is in row 0 of the heap (y 44 - 20 = 24 px); the top of a card of row r is at.y + 28 r, its entry 16 px below
+    const entry = (r: number) => ({ ...to, x: at.x, y: at.y + 28 * r });
+    expect(variableRoute(slots, 1, from, entry(3), at, lanes())).toBeUndefined();
+    expect(variableRoute(slots, 1, from, entry(4), at, lanes())).toEqual([[14, 44], [at.x - 15, 44], [at.x - 15, at.y + 28 * 4 + 16], [at.x - 1, at.y + 28 * 4 + 16]]);
+    // above the dot: the same, by rows
+    const low = { ...from, y: at.y + 28 * 6 }; // row 6
+    expect(variableRoute(slots, 1, low, entry(3), at, lanes())).toBeUndefined();
+    expect(variableRoute(slots, 1, low, entry(2), at, lanes())).toBeDefined();
+  });
+
   test("9 variables, the 1st and the 8th routed: distinct lines in the gap, neither on the col-0 corridor", () => {
     const l = lanes();
     const [corridor] = assignTracks([{ line: 0, y: [0, 500], to: 99 }], l.gutters) as [number];

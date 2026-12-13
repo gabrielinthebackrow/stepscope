@@ -889,6 +889,21 @@ describe("arrows follow their dots (F25, review frontend#13)", () => {
     expect(inner).toMatch(/ H131$/); // the right edge of the target (50 + 80) + 1
   });
 
+  test("the curves of variables to cards of the first lane are not bent: the gap between them and the dots holds the routed tracks (P8)", async () => {
+    stub.world = { w: 800, h: 400 };
+    stub.rect = (el) => {
+      if (el.hasAttribute("data-to") && !el.closest("[data-oid]")) return { x: 10, y: 100 + 30 * Number(el.getAttribute("data-to")), width: 2, height: 2 };
+      if (el.hasAttribute("data-oid")) return { x: 300, y: 100 * Number(el.getAttribute("data-oid")), width: 80, height: 40 };
+      return null;
+    };
+    const state: State = { frames: [frame({ a: { r: 1 }, b: { r: 2 }, c: { r: 2 }, d: { r: 3 } })], heap: { "1": list(1), "2": list(2), "3": list(3) } };
+    const { container } = showState(state);
+    await act(async () => undefined);
+    const paths = [...container.querySelectorAll<SVGPathElement>("path.arrow")].map((p) => p.getAttribute("d") ?? "");
+    // x1 = 11, the target's left edge 299: the first control point is 144 px on for every target of the column (the three lists are in lane 0)
+    expect(paths).toEqual(["M11,131 C155,131 155,116 299,116", "M11,161 C155,161 155,216 299,216", "M11,161 C155,161 155,216 299,216", "M11,191 C155,191 155,316 299,316"]);
+  });
+
   test("a target whose left edge is more than 20 px left of the dot is entered from its right edge, also by a curve", async () => {
     stub.world = { w: 800, h: 400 };
     stub.rect = (el) => {
