@@ -11,6 +11,11 @@
 // is entered from its right edge (lru), also on the routes of the tracks (P7), and an arrow from the item of a wide list to a card on
 // its left does not run along the items of its own list.
 //
+// P11 (arrows leave cells downward): in matrici, hanoi and record_json no arrow comes within 5 px of the centre of another dot of its own
+// card (the neighbouring cells), farther than 9 px from its own dot, at any step, except the arrows to a target far above the dot (its
+// top more than FAR_ABOVE px higher: the curve climbs back across the row, known-issues). The dots of other cards, which an arrow to a
+// card beyond its siblings on the row runs over, are counted and not asserted (V4, P5).
+//
 // P7 (one track allocator): at the steps where arrows to different cards used to share a line, no two arrows to different targets
 // run on one line for 12 px or more, no arrowhead is within 5 px of an arrow to another target, every arrow still ends on its
 // target; and an arrow route does not change with the pan and the zoom (the cards in the DOM change with them, the routes do not).
@@ -207,11 +212,19 @@ async function routesAfterPan(page) {
   return { changed, views, fewest, refit, total: base.size };
 }
 
+/** Programs with lists of references in a row (V5: matrici 6 and 17, hanoi from 30, record_json 4 and 12). */
+const CELLS = ["matrici", "hanoi", "record_json"];
+/** A target whose top is more than this above the dot is far above: the curve from a cell has to climb back across the row of dots (P11, known-issues). */
+const FAR_ABOVE = 60;
+/** Distance from the centre of another dot of the own card that no sample comes within (P11). */
+const CELL_RADIUS = 5;
+
 /** @param {{ browser?: import("playwright-core").Browser, url?: string, check: (ok: boolean, what: string) => void }} ctx */
 export async function checkRouting({ browser, url, check }) {
   if (!browser || !url) return; // the test of the lane modules calls them with the check function only
   await checkOwnText(browser, url, check);
   await checkTracks(browser, url, check);
+  await checkCells(browser, url, check);
 }
 
 /** P9: no arrow from a card runs over the text of its own card. */
@@ -368,5 +381,33 @@ async function checkTracks(browser, url, check) {
     } finally {
       await page.close();
     }
+  }
+}
+
+/** P11: no arrow leaves a cell along the row of the dots of its neighbours. */
+async function checkCells(browser, url, check) {
+  for (const name of CELLS) {
+    const near = [];
+    let arrows = 0;
+    let farAbove = 0;
+    let crossing = 0;
+    const total = await walk(browser, url, name, (geo, step) => {
+      for (const a of buildArrows(geo)) {
+        const card = geo.cards.find((c) => c.oid === a.src);
+        if (!card) continue; // only the arrows that start in a card
+        const target = geo.cards.find((c) => c.oid === a.to);
+        const [, y0] = a.pts[0] ?? [0, 0];
+        const own = geo.dots.filter((d) => d.cx >= card.x && d.cx <= card.x + card.w && d.cy >= card.y && d.cy <= card.y + card.h);
+        if (target && target.y < y0 - FAR_ABOVE) {
+          farAbove++;
+          continue;
+        }
+        arrows++;
+        const px = nearForeignDots(a, own, { skip: DOT_SKIP, radius: CELL_RADIUS });
+        if (px > 0) near.push(`${step}: ${a.from?.label} ${px}px`);
+        if (nearForeignDots(a, geo.dots.filter((d) => !own.includes(d)), { skip: DOT_SKIP, radius: CELL_RADIUS }) > 0) crossing++;
+      }
+    });
+    check(arrows > 0 && near.length === 0, `${name}: no arrow runs within ${CELL_RADIUS} px of another dot of its own card, at any of ${total} steps, except the arrows to a target more than ${FAR_ABOVE} px above the dot (${arrows} arrows from cards; ${farAbove} arrow-steps to a target far above, not asserted; ${near.length} arrow-steps near a dot of the own card: ${near.slice(0, 4).join("; ")}; not asserted, V4/P5: ${crossing} arrow-steps near a dot of another card)`);
   }
 }

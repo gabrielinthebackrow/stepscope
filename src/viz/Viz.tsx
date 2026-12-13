@@ -84,8 +84,10 @@ const zoomAround = (v: View, factor: number, px: number, py: number): View => {
 
 /** A target whose left edge is farther than this left of the dot is entered from its right edge. */
 const LEFT_EDGE = 20;
-/** A curve from the item of a sequence leaves its card by a long first segment only if the card ends this close (px) to the right of the dot: farther it would run along the other items. */
+/** A curve from the entry of a dict leaves its card by a long first segment only if the card ends this close (px) to the right of the dot: farther it would run along the other entries. */
 const SEQUENCE_REST = 70;
+/** How far under its dot the arrow from a cell of a sequence first goes (P11): the dots of the cells are in one row, 36 px apart. */
+const CELL_EXIT = 30;
 
 /** The routes between cards of the last heap drawn (see `cardRoutes`), with the tracks they take: the same heap and slots have the same ones. */
 let lastRoutes: { slots: Map<number, Slot>; heap: State["heap"]; routes: Map<string, CardRoute>; lanes: Lanes } | null = null;
@@ -103,9 +105,10 @@ function routesOf(slots: Map<number, Slot>, heap: State["heap"]): NonNullable<ty
  * along the gap), along it to the row of the target, sideways into the target from the side where the line is. Otherwise, and
  * for an arrow to a card on its left with no route, it is a Bezier, into the right edge of a target whose left edge is more than
  * `LEFT_EDGE` px left of the dot. `src`: the card of the dot, and `leaves`: it is an instance or a class (see the curve below).
- * `at`: the world origin of the heap.
+ * From a cell of a list, tuple or set (`down`: the dots of the cells are in one row) the Bezier first goes `CELL_EXIT` px down, out
+ * of the row of dots, not along it over the dots of the neighbouring cells. `at`: the world origin of the heap.
  */
-function arrowPath(from: DOMRect, to: DOMRect, own: boolean, route: CardRoute | undefined, at: DOMRect, src?: DOMRect, leaves = false): string {
+function arrowPath(from: DOMRect, to: DOMRect, own: boolean, route: CardRoute | undefined, at: DOMRect, src?: DOMRect, leaves = false, down = false): string {
   const x1 = from.x + from.width / 2;
   const y1 = from.y + from.height / 2;
   const ty = to.y + Math.min(16, to.height / 2);
@@ -126,15 +129,25 @@ function arrowPath(from: DOMRect, to: DOMRect, own: boolean, route: CardRoute | 
   }
   if (to.x + to.width < x1 || to.x < x1 - LEFT_EDGE) {
     const x2 = to.x + to.width + 1;
-    // From an instance or a class (`leaves`), or from the item of a sequence whose card ends within SEQUENCE_REST px of the dot: the first
-    // control point is out of the own card, farther for a steeper climb, so the curve does not climb over its header. From the item of a
-    // wider sequence the items sit in a row, and a long first segment would run along their text.
-    // The end is as long as the first segment only for an instance or a class: an item of a sequence enters its target by the last 50 px, as before.
+    if (down) {
+      // A target level with the exit or above it: out under the row of dots, 120 px right of the target (clear of its own card and of those above it), then up.
+      const low = ty < y1 + CELL_EXIT;
+      return `M${x1},${y1} C${x1},${y1 + CELL_EXIT} ${x2 + (low ? 120 : 50)},${low ? y1 + CELL_EXIT : ty} ${x2},${ty}`;
+    }
+    // From an instance or a class (`leaves`), or from the entry of a dict whose card ends within SEQUENCE_REST px of the dot: the first
+    // control point is out of the own card, farther for a steeper climb, so the curve does not climb over its header. From the entry of a
+    // wider dict a long first segment would run along the text of its entries.
+    // The end is as long as the first segment only for an instance or a class: a dict entry enters its target by the last 50 px, as before.
     const dx = src && (leaves || src.x + src.width - x1 <= SEQUENCE_REST) ? Math.max(50, src.x + src.width - x1 + 40 + Math.abs(ty - y1) / 10) : 50;
     return `M${x1},${y1} C${x1 + dx},${y1} ${x2 + (leaves ? dx : 50)},${ty} ${x2},${ty}`;
   }
   const x2 = to.x - 1;
   const dx = Math.max(40, Math.abs(x2 - x1) / 2);
+  if (down) {
+    // A target level with the exit or above it: the curve stays under the row of dots until just before the target.
+    const low = ty < y1 + CELL_EXIT;
+    return `M${x1},${y1} C${x1},${y1 + CELL_EXIT} ${x2 - (low ? 20 : dx)},${Math.max(ty, y1 + CELL_EXIT)} ${x2},${ty}`;
+  }
   return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${ty} ${x2},${ty}`;
 }
 
@@ -358,7 +371,8 @@ export function Viz() {
       // Only the children of an instance or a class have a route between the cards (TDD 6.2); items of a sequence do not.
       const kind = card ? geometry.current.heap?.[card.dataset.oid ?? ""]?.k : undefined;
       const route = card ? between?.routes.get(`${card.dataset.oid}>${oid}`) : undefined;
-      const d = arrowPath(from, to, card === box, route, heapAt, card ? rel(card) : undefined, kind === "instance" || kind === "class");
+      const cell = kind === "list" || kind === "tuple" || kind === "set" || kind === "frozenset";
+      const d = arrowPath(from, to, card === box, route, heapAt, card ? rel(card) : undefined, kind === "instance" || kind === "class", cell);
       if (card) next.set(dot, d);
       drawn[n] = { d, active: selKey !== null && dot.dataset.sel === selKey };
     });
