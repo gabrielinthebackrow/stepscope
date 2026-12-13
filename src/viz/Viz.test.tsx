@@ -926,6 +926,47 @@ describe("arrows follow their dots (F25, review frontend#13)", () => {
     expect(inner).toMatch(/^M100\.5,50\.5 C/);
   });
 
+  describe("P11: an arrow from a cell of a sequence leaves it downward, not sideways along the dots of its neighbours", () => {
+    const itemArrow = async (card: HeapObject, dot: { x: number; y: number }, target: { x: number; y: number; width: number }): Promise<string | undefined> => {
+      stub.world = { w: 800, h: 400 };
+      stub.rect = (el) => {
+        if (el.hasAttribute("data-to") && el.closest("[data-oid]")) return { x: dot.x, y: dot.y, width: 1, height: 1 };
+        if (el.getAttribute("data-oid") === "1") return { x: 50, y: 40, width: 200, height: 60 };
+        if (el.getAttribute("data-oid") === "2") return { x: target.x, y: target.y, width: target.width, height: 30 };
+        return null;
+      };
+      const { container } = showState({ frames: [frame({ a: { r: 1 } })], heap: { "1": card, "2": list(2) } });
+      await act(async () => undefined);
+      return [...container.querySelectorAll<SVGPathElement>("path.arrow")].map((p) => p.getAttribute("d") ?? "").find((d) => d.startsWith(`M${dot.x + 0.5},${dot.y + 0.5}`));
+    };
+
+    test("to a card on the right: the first control point is 30 px under the dot", async () => {
+      expect(await itemArrow({ k: "list", items: [{ r: 2 }], len: 1 }, { x: 100, y: 50 }, { x: 400, y: 200, width: 82 })).toMatch(/^M100\.5,50\.5 C100\.5,80\.5 /);
+    });
+
+    test("to a card just above the exit: the curve stays under the row of dots, then rises into the target", async () => {
+      const d = await itemArrow({ k: "list", items: [{ r: 2 }], len: 1 }, { x: 100, y: 50 }, { x: 400, y: 40, width: 82 });
+      expect(d).toBe("M100.5,50.5 C100.5,80.5 379,80.5 399,55");
+    });
+
+    test("to a card far above: under the row of dots, then up the gutter left of the target", async () => {
+      const d = await itemArrow({ k: "list", items: [{ r: 2 }], len: 1 }, { x: 100, y: 50 }, { x: 400, y: -100, width: 82 });
+      expect(d).toMatch(/^M100\.5,50\.5 V\S+ Q100\.5,64\.5 /);
+      expect(d).toMatch(/ H399$/);
+    });
+
+    test("to a card on the left: the same, and the curve enters the right edge of the target", async () => {
+      const d = await itemArrow({ k: "tuple", items: [{ r: 2 }], len: 1 }, { x: 200, y: 50 }, { x: 60, y: 200, width: 82 });
+      expect(d).toMatch(/^M200\.5,50\.5 C200\.5,80\.5 /);
+      expect(d).toMatch(/ 143,\S+$/);
+    });
+
+    test("the items of a dict are one under the other: its arrows still leave sideways", async () => {
+      const d = await itemArrow({ k: "dict", entries: [[{ v: "a" }, { r: 2 }]], len: 1 }, { x: 100, y: 50 }, { x: 400, y: 200, width: 82 });
+      expect(d).toMatch(/^M100\.5,50\.5 C2\d\d(\.\d+)?,50\.5 /);
+    });
+  });
+
   test("D2: a jump between two steps where nothing changes still moves the arrow when the card was drawn with another width before", async () => {
     // A value before the reference gets wider: the dot moves inside a card whose structure is the same, and the step
     // before the target step is the same as the target (the jump does not come from a neighbour): nothing in the diff

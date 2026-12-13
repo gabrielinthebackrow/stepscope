@@ -76,14 +76,20 @@ const zoomAround = (v: View, factor: number, px: number, py: number): View => {
   return { k, x: px - ((px - v.x) / v.k) * k, y: py - ((py - v.y) / v.k) * k };
 };
 
+/** How far under its dot the arrow from a cell of a sequence first goes. */
+const CELL_EXIT = 30;
+/** How far under the row of dots a route from a cell runs, to a target far above. */
+const ROW_CLEAR = 14;
+
 /**
  * Path from a reference dot to the left edge of its object (or around, for a cycle). From an instance or class to
  * another card, when a free line exists (`route`, see `corridor`), it is orthogonal: sideways out of the dot to that line
  * (for a line on the left of the source: right, up or down the gutter to the gap above or below the source, along the gap),
  * along it to the row of the target, sideways into the target from the side where the line is. Otherwise, and for an arrow to
- * a card that is wholly on the left of its own card, it is a Bezier. `at`: the world origin of the heap.
+ * a card that is wholly on the left of its own card, it is a Bezier. From a cell of a sequence (`down`: the dots of the cells are
+ * in one row) the Bezier first goes 30 px down, out of the row of dots. `at`: the world origin of the heap.
  */
-function arrowPath(from: DOMRect, to: DOMRect, own: boolean, src: DOMRect | undefined, route: Corridor | undefined, at: DOMRect): string {
+function arrowPath(from: DOMRect, to: DOMRect, own: boolean, src: DOMRect | undefined, route: Corridor | undefined, at: DOMRect, down: boolean): string {
   const x1 = from.x + from.width / 2;
   const y1 = from.y + from.height / 2;
   const ty = to.y + Math.min(16, to.height / 2);
@@ -109,10 +115,17 @@ function arrowPath(from: DOMRect, to: DOMRect, own: boolean, src: DOMRect | unde
   if (to.x + to.width < x1) {
     const x2 = to.x + to.width + 1;
     const dx = 50;
-    return `M${x1},${y1} C${x1 + dx},${y1} ${x2 + dx},${ty} ${x2},${ty}`;
+    return `M${x1},${y1} C${down ? x1 : x1 + dx},${down ? y1 + CELL_EXIT : y1} ${x2 + dx},${ty} ${x2},${ty}`;
   }
   const x2 = to.x - 1;
   const dx = Math.max(40, Math.abs(x2 - x1) / 2);
+  if (down) {
+    // A target far above the exit: under the row of dots, then up the gutter left of the target. A target just above it: the curve
+    // stays under the row until just before the target, then rises into it.
+    if (ty < y1 - CELL_EXIT * 2) return roundedPath([[x1, y1], [x1, y1 + ROW_CLEAR], [x2 - ROW_CLEAR, y1 + ROW_CLEAR], [x2 - ROW_CLEAR, ty], [x2, ty]], 6);
+    const low = ty < y1 + CELL_EXIT;
+    return `M${x1},${y1} C${x1},${y1 + CELL_EXIT} ${x2 - (low ? 20 : dx)},${Math.max(ty, y1 + CELL_EXIT)} ${x2},${ty}`;
+  }
   return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${ty} ${x2},${ty}`;
 }
 
@@ -329,7 +342,8 @@ export function Viz() {
       // Only the children of an instance or a class have a free gap on their left (TDD 6.2); items of a sequence do not.
       const kind = card ? geometry.current.heap?.[card.dataset.oid ?? ""]?.k : undefined;
       const column = card && (kind === "instance" || kind === "class") ? rel(card) : undefined;
-      const d = arrowPath(from, to, card === box, column, column && all ? corridor(all, Number(card?.dataset.oid), Number(oid), geometry.current.heap) : undefined, heapAt);
+      const cell = kind === "list" || kind === "tuple" || kind === "set" || kind === "frozenset";
+      const d = arrowPath(from, to, card === box, column, column && all ? corridor(all, Number(card?.dataset.oid), Number(oid), geometry.current.heap) : undefined, heapAt, cell);
       if (card) next.set(dot, d);
       out.push({ d, active: selKey !== null && dot.dataset.sel === selKey });
     });
