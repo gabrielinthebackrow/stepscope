@@ -254,11 +254,13 @@ describe("browser-check lane modules", () => {
   const modules: Record<string, () => Promise<Record<string, unknown>>> = {
     "bc-routing": () => import("./bc-routing.mjs"),
   };
-  it.each(Object.keys(modules))("%s exports one async function that checks nothing yet", async (name) => {
+  const filled = new Set(["bc-routing"]); // the lanes that have their checks: they need a browser
+  it.each(Object.keys(modules))("%s exports one async function (that checks nothing yet, while its lane has none)", async (name) => {
     const mod = await modules[name]!();
     const fns = Object.values(mod).filter((v) => typeof v === "function") as (() => Promise<void>)[];
     expect(fns).toHaveLength(1);
     expect(fns[0]!.constructor.name).toBe("AsyncFunction");
+    if (filled.has(name)) return;
     const calls: string[] = [];
     await (fns[0] as (ctx: unknown) => Promise<void>)({ check: (ok: boolean, what: string) => calls.push(what) });
     expect(calls).toEqual([]);
