@@ -3,7 +3,8 @@
 // page.
 //
 // P9 (corridor rules): an arrow from a card never runs over the text of its own card, at any step of the programs with classes whose
-// method cards stand above the class (not the arrows to a card wholly on its left: P10).
+// method cards stand above the class (not the arrows to a card wholly on its left: P10, and not the arrows from a list, tuple, set or
+// dict: those have no corridor, TDD 6.2.4, so a target placed over their columns gets a curve).
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,6 +20,8 @@ export async function checkRouting({ browser, url, check }) {
   if (!browser || !url) return; // the test of the lane modules calls them with the check function only
   for (const name of OWN_TEXT) {
     const trace = JSON.parse(readFileSync(join(ROOT, "fixtures", "traces", `${name}.json`), "utf8"));
+    const kinds = new Map(); // oid -> kind of its object, from the heap deltas of every step
+    for (const st of trace.steps) for (const [oid, o] of Object.entries(st.data?.hset ?? {})) kinds.set(oid, o.k);
     const { page, total } = await openTrace(browser, url, trace, { size: [2420, 1380] });
     try {
       const over = [];
@@ -34,6 +37,7 @@ export async function checkRouting({ browser, url, check }) {
         if (!geo) continue;
         for (const a of buildArrows(geo)) {
           if (a.src === null || String(a.src).startsWith("frame")) continue; // only the arrows that start in a card
+          if (!["instance", "class"].includes(kinds.get(String(a.src)))) continue; // only instances and classes have a corridor
           // An arrow to a card wholly on the left of its dot is a curve over its own card, whatever the line: the targets on the left are P10 (V6).
           const target = geo.cards.find((c) => c.oid === a.to);
           if (a.d.includes("C") && target && target.x + target.w < (a.pts[0]?.[0] ?? 0)) {
