@@ -5029,3 +5029,20 @@ Minor findings:
 - VR-4, `docs/TDD.md` 6.2.4: the opening clause still says the route is orthogonal "se uno dei bordi delle due schede e' una linea verticale", while the code and the later sentence use the edges of the cards between the two rows. Reword the opening clause.
 - VR-1: `docs/plan-next-steps.md:16` (decision D1) still says "`corridorOf` in `Viz.tsx`"; the function is now `corridor` in `route.ts`. A note is the orchestrator's call (historical text).
 - VR-1: `Viz.tsx` `measure` calls `geometry.current.slots && variableRoute(geometry.current.slots, ...)` although `all` already holds the slots; using `all` in both places is cosmetic.
+
+## Vizfix L2: layout, parked points: status and candidates
+
+Closed: VL-5 (P5: a list, tuple, set or dict with at most 8 reference children lays them out in a column right of it; a list or set with references reserves `BOX_MAX_W` so its children do not block it, also past the 8th reference). All points closed.
+
+Minor findings:
+
+- `src/viz/layout.test.ts`, P5 test "a dict of 3 dicts, a tuple, a set: the same": `nested(3, asDict)` builds a dict of 3 lists (`pair()` returns lists), not the dict of 3 dicts the point names. The rule does not depend on the child's kind, and a scratch check with real dicts passes (col 3 = d.col + d.w, rows 0, 4, 8; fails on base), but dict children grow downward and block each other, which is what makes `record_json` move. Build the children as dicts or rename the test.
+- `src/viz/layout.test.ts`, "8 children make a column, 9 keep the row rule": it asserts only that the first two of the 9 children share the parent's row and that one child is off the column, so a weaker row rule would pass. The browser-check P5 steps (matrici 5, 6, 17; hanoi 3, 40; min_heap 5-8) are the stronger check.
+- `docs/known-issues.md`, entry "A grown card may jump": "A dict that sits in such a column" refers to a column that entry never introduces (it is in "Some arrows still cross cards"). Write "in the column of a container with at most 8 referenced objects (Q5)".
+- `docs/TDD.md` 6.2.2 and the comment in `measure()` (`layout.ts`) overstate: "un `append` non la sposta piu' di 240 px" and "so no append moves it" are false once the list gets taller (more than 12 references) and its row-rule children, wrapped onto the rows below it, block it. `xs`/`ys` (two lists appending tuples in one loop): 252 and 308 px at n=16, step 51, 2 moves over 240 px (base 224 px, none); a list appending lists: 392 px at n=31 (base 308). Qualify the TDD sentence (up to 12 references, see known-issues) and the comment. Nit: `BOX_MAX_W` is 560 px; 576 px (12 columns) is the slot with the gap.
+
+Candidates (outside the list):
+
+- Children after the 8th of a column-laid list follow the row rule: they start from the 8th child's place and wrap back to column 0 onto the rows just below the parent (between `xs` and `ys`). They are what blocks a list that gets taller, the source of the remaining moves over 240 px (a list of 16 lists beside another variable: 252 px, 168 px on base). Starting the row rule below or right of the column would likely remove them; outside VL-5.1 because the decision keeps the row rule beyond 8.
+- Visual cost of the reserve: every list or set with references reserves 576 px, so the children of a short list sit further right (matrici step 17: the column about 400 px right of a 2-item `m`; banca: second lane from x 480 to 768). Arrows are longer and pack closer: hanoi with 4 discs, `sharedSegments` 1417 to 1764, `arrowsThroughForeignCards` 1168 to 310. Q5 does not specify it; the user may want to see it before 1.0, and no test measures the width.
+- Deep nesting of at most 8 children per level (cons lists `node = [val, node]`, `[[[...]]]`) grows one column per level and passes 32 columns, like a chain of instances. The old "never in one long row" wrapping test was rewritten to 9+ children per list, so the 1-child chain is covered only for 12 levels; a very deep case (200 levels) is unmeasured. Fit makes it small; known-issues does not mention it (one line there).
