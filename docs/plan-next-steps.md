@@ -5097,3 +5097,17 @@ Closed: VC-1 (VR-5 follow-up, after P5). The aliasing check of `scripts/bc-routi
 ## Vizfix VC-2: literal cell-arrow dot check
 
 Closed: VC-2 (VR-6 follow-up, after P5). `checkCells` in `scripts/bc-routing.mjs` also prints, not asserted, the literal P11 sentence over every arrow from a card (far-above targets included) against every other dot. matrici, hanoi and record_json: 0 arrow-steps each now; on 0643cdd (before the vizfix round) 294 (83 steps), 183 (65 steps) and 109 (39 steps). So no residual remains and the `known-issues.md` text about hanoi from step 85 and record_json is replaced by that result. Option B (an orthogonal route for cells to a target far above) has no case left in these programs: hanoi has no far-above target now, record_json has 108 arrow-steps and none near a dot. Screenshots before/after: `/root/.cache/stepscope-work/vizfix/shots/hanoi-step{85,90,94}-*.png` and `lista_doppia-step{54,60,66}-*.png`.
+
+## Vizfix C: rechecks after P5: status and candidates
+
+Closed: VC-1 (aliasing heads check over all arrows, asserted), VC-2 (literal cell-arrow dot check, reported). All points closed.
+
+Minor findings:
+
+- `docs/known-issues.md`, "Some arrows still cross cards": "before P5: 294, 183 and 109 arrow-steps" are the counts on 0643cdd (before the whole vizfix round, so also before P11). Before P5 (d144c80, VR-6 without P5) they are matrici 0, hanoi 10 (steps 85-94, `listlen 7.item -> 7`), record_json 70 (39 steps, `dictlen 3."tag" -> 7`). Relabel as "before the vizfix round (0643cdd)" or quote 0, 10 and 70. `docs/plan-next-steps.md` (VC-2) labels them correctly.
+- `scripts/bc-routing.mjs`: the comments of `FAR_ABOVE` and the P11 paragraph still say the far-above exclusion is in known-issues; VC-2 removed that text, so the pointer leads nowhere. The P10 paragraph of the header has one over-long line.
+- VC-1 has no red run against a lane base in the report (the new check passes on the current code); the pre-P5 red case is 7d6dfee (VR-5 without P5): 15 arrow-steps over a head at 11 steps, 0 now. The "144 with the whole card rectangle" figure in the VC-1 section is a mutation test.
+- The VC-1 edit changed one candidate line in "Vizfix R3" ("Not in `docs/known-issues.md`" is now "Now in ... (VC-1)").
+- hanoi pairs (steps 85, 90, 94 of 95), one line each: before (0643cdd, 75%) the 7 tuples sit in a row above and right of `mosse` and the item curves climb back across the dot row; after (96%) the tuples are in a column right of the list and every cell arrow drops below its dot and goes right without touching another dot; 90 and 94 differ from 85 only in the frames (a `Returns None` row, then the global frame alone).
+
+Candidates: none.
