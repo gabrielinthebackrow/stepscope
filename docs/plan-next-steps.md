@@ -5087,5 +5087,27 @@ Candidates (outside the list):
 
 - `cardRoutes` (`src/viz/route.ts`) keeps only the first attribute per target (`seen`) and allocates its run from that dot's row; `Viz.tsx` gives every dot of the same source and target that route key. A second attribute to the same card 3 or more rows lower (more than `RUN_PAD`, 56 px) runs on that track over a range never allocated and can share it with an arrow to another card. Rare. Fix: allocate the union of the y-ranges of all dots to the target.
 - Arrowheads still within 5 px of an arrow to another card, not asserted and no worse than the base: lru 115 (`Nodo.prec` near `Nodo.succ` 0.1 px, `put.vecchio` 0.8 px), bst_da_lista 148 (`Nodo.dx` near `Nodo.sx` 0.5 px), descrittori_meta 22 (dict entries near `class.saldo` 0.3 px). They come from curves (chains, trees, dict entries), not tracks. lru 115 also has curve/orthogonal runs of 18 and 22 px.
-- bst_da_lista steps 107-109 (on the base too): the curve of `__init__.sx` to a card in a further lane (`C390.5,376.7 390.5,660 543,660`) runs 17 px along the routed track of `dx` beside the heap, against Q4's 6 px between parallel arrows to different targets. Not in `docs/known-issues.md`.
+- bst_da_lista steps 107-109 (on the base too): the curve of `__init__.sx` to a card in a further lane (`C390.5,376.7 390.5,660 543,660`) runs 17 px along the routed track of `dx` beside the heap, against Q4's 6 px between parallel arrows to different targets. Now in `docs/known-issues.md` (VC-1).
 - Nothing checks that a bent curve (first control point 32 or 64 px farther) avoids other cards; sections 5-7 report 0 crossings, and trees may cross cards (TDD).
+
+## Vizfix VC-1: aliasing heads check over all arrows
+
+Closed: VC-1 (VR-5 follow-up, after P5). The aliasing check of `scripts/bc-routing.mjs` runs over every arrow at every step and is asserted: no arrow has more than 6 px of samples inside the `.viz-head` of a card other than its target. VR-5 had 15 arrow-steps at 11 of the 30 steps (arrows going right from list and dict items, before P5); now 0 of 282 arrow-steps at 30 steps. The check can fail: with the rectangle of the whole card instead of the head it reports 144. Nothing remains, so `docs/known-issues.md` lists no head crossing. The bst_da_lista steps 107-109 residual (17 px shared by `__init__.sx` and `__init__.dx`, re-measured with `node scripts/viz-geometry.mjs --dist <bench build> bst_da_lista --steps 105-110`) is now in the "Some arrows still cross cards" entry.
+
+## Vizfix VC-2: literal cell-arrow dot check
+
+Closed: VC-2 (VR-6 follow-up, after P5). `checkCells` in `scripts/bc-routing.mjs` also prints, not asserted, the literal P11 sentence over every arrow from a card (far-above targets included) against every other dot. matrici, hanoi and record_json: 0 arrow-steps each now; on 0643cdd (before the vizfix round) 294 (83 steps), 183 (65 steps) and 109 (39 steps). So no residual remains and the `known-issues.md` text about hanoi from step 85 and record_json is replaced by that result. Option B (an orthogonal route for cells to a target far above) has no case left in these programs: hanoi has no far-above target now, record_json has 108 arrow-steps and none near a dot. Screenshots before/after: `/root/.cache/stepscope-work/vizfix/shots/hanoi-step{85,90,94}-*.png` and `lista_doppia-step{54,60,66}-*.png`.
+
+## Vizfix C: rechecks after P5: status and candidates
+
+Closed: VC-1 (aliasing heads check over all arrows, asserted), VC-2 (literal cell-arrow dot check, reported). All points closed.
+
+Minor findings:
+
+- `docs/known-issues.md`, "Some arrows still cross cards": "before P5: 294, 183 and 109 arrow-steps" are the counts on 0643cdd (before the whole vizfix round, so also before P11). Before P5 (d144c80, VR-6 without P5) they are matrici 0, hanoi 10 (steps 85-94, `listlen 7.item -> 7`), record_json 70 (39 steps, `dictlen 3."tag" -> 7`). Relabel as "before the vizfix round (0643cdd)" or quote 0, 10 and 70. `docs/plan-next-steps.md` (VC-2) labels them correctly.
+- `scripts/bc-routing.mjs`: the comments of `FAR_ABOVE` and the P11 paragraph still say the far-above exclusion is in known-issues; VC-2 removed that text, so the pointer leads nowhere. The P10 paragraph of the header has one over-long line.
+- VC-1 has no red run against a lane base in the report (the new check passes on the current code); the pre-P5 red case is 7d6dfee (VR-5 without P5): 15 arrow-steps over a head at 11 steps, 0 now. The "144 with the whole card rectangle" figure in the VC-1 section is a mutation test.
+- The VC-1 edit changed one candidate line in "Vizfix R3" ("Not in `docs/known-issues.md`" is now "Now in ... (VC-1)").
+- hanoi pairs (steps 85, 90, 94 of 95), one line each: before (0643cdd, 75%) the 7 tuples sit in a row above and right of `mosse` and the item curves climb back across the dot row; after (96%) the tuples are in a column right of the list and every cell arrow drops below its dot and goes right without touching another dot; 90 and 94 differ from 85 only in the frames (a `Returns None` row, then the global frame alone).
+
+Candidates: none.
