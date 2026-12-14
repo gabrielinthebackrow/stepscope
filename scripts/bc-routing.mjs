@@ -13,7 +13,8 @@
 // P11 (arrows leave cells downward): in matrici, hanoi and record_json no arrow comes within 5 px of the centre of another dot of its own
 // card (the neighbouring cells), farther than 9 px from its own dot, at any step, except the arrows to a target far above the dot (its
 // top more than FAR_ABOVE px higher: the curve climbs back across the row, known-issues). The dots of other cards, which an arrow to a
-// card beyond its siblings on the row runs over, are counted and not asserted (V4, P5).
+// card beyond its siblings on the row runs over, are counted and not asserted (V4, P5). VC-2 reports the literal sentence (every arrow
+// from a card, every target, every other dot) and does not assert it.
 //
 // P7 (one track allocator): at the steps where arrows to different cards used to share a line, no two arrows to different targets
 // run on one line for 12 px or more, no arrowhead is within 5 px of an arrow to another target, every arrow still ends on its
@@ -387,10 +388,13 @@ async function checkCells(browser, url, check) {
     let arrows = 0;
     let farAbove = 0;
     let crossing = 0;
+    const literal = []; // VC-2: every arrow from a card, every target, against every other dot
     const total = await walk(browser, url, name, (geo, step) => {
       for (const a of buildArrows(geo)) {
         const card = geo.cards.find((c) => c.oid === a.src);
         if (!card) continue; // only the arrows that start in a card
+        const lit = nearForeignDots(a, geo.dots, { skip: DOT_SKIP, radius: CELL_RADIUS });
+        if (lit > 0) literal.push(`${step}: ${a.from?.label} -> ${a.to} ${lit}px`);
         const target = geo.cards.find((c) => c.oid === a.to);
         const [, y0] = a.pts[0] ?? [0, 0];
         const own = geo.dots.filter((d) => d.cx >= card.x && d.cx <= card.x + card.w && d.cy >= card.y && d.cy <= card.y + card.h);
@@ -405,6 +409,9 @@ async function checkCells(browser, url, check) {
       }
     });
     check(arrows > 0 && near.length === 0, `${name}: no arrow runs within ${CELL_RADIUS} px of another dot of its own card, at any of ${total} steps, except the arrows to a target more than ${FAR_ABOVE} px above the dot (${arrows} arrows from cards; ${farAbove} arrow-steps to a target far above, not asserted; ${near.length} arrow-steps near a dot of the own card: ${near.slice(0, 4).join("; ")}; not asserted, V4/P5: ${crossing} arrow-steps near a dot of another card)`);
+    // The literal P11 sentence, reported and not asserted (VC-2): the residuals are in known-issues.
+    const steps = new Set(literal.map((l) => l.split(":")[0]));
+    check(true, `${name}: literal P11 (no sample more than ${DOT_SKIP} px from its own dot within ${CELL_RADIUS} px of any other dot), not asserted: ${literal.length} arrow-steps at ${steps.size} steps${literal.length > 0 ? ` (${literal.slice(0, 6).join("; ")})` : ""}`);
   }
 }
 
