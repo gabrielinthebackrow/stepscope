@@ -1346,7 +1346,8 @@ describe("a big heap draws only what is in view (review frontend#13)", () => {
   test("a visible dot whose target is not drawn still has its arrow, to where the target is (review frontend#13)", async () => {
     stub.viewport = { w: 800, h: 500 };
     stub.world = { w: 100, h: 50 }; // fits: 100%
-    stub.rect = (el) => ((el as HTMLElement).hasAttribute("data-heap") ? { x: 352, y: 10, width: 1, height: 1 } : null);
+    // (the first render has no viewport size and draws every card: a card measured at 40 px high, as a real one, is kept for the arrow)
+    stub.rect = (el) => ((el as HTMLElement).hasAttribute("data-heap") ? { x: 352, y: 10, width: 1, height: 1 } : (el as HTMLElement).hasAttribute("data-oid") ? { x: 0, y: 0, width: 100, height: 40 } : null);
     const { container } = show(snap(chain(100), 0));
     await settleFrame();
     expect(transform(container).k).toBe(1);
@@ -1362,6 +1363,51 @@ describe("a big heap draws only what is in view (review frontend#13)", () => {
     // (a routed arrow, from the slots: it ends with a corner at the row of the target, then a horizontal line to the edge)
     expect(nums.at(-1)).toBe(352 + slotXY(slot).x - 1);
     expect(nums.at(-2)).toBe(10 + slotXY(slot).y + 16);
+  });
+
+  test("a target that leaves the DOM keeps the arrow end of its measured size (VN-1)", async () => {
+    // list 2 refers to list 1, which is the first card of its column: the arrow enters list 1 by its right edge
+    const state: State = {
+      frames: [frame({ a: { r: 1 }, b: { r: 2 } })],
+      heap: Object.fromEntries(Array.from({ length: 100 }, (_, i) => [String(i + 1), i === 0 ? list(1) : list(i + 1, { r: 1 })])),
+    };
+    const MEASURED_W = 321; // the real card is wider than any estimate of a list of one item
+    stub.viewport = { w: 800, h: 500 };
+    stub.world = { w: 100, h: 50 }; // fits: 100%
+    stub.rect = (el) => {
+      const h = el as HTMLElement;
+      if (h.hasAttribute("data-heap")) return { x: 352, y: 10, width: 1, height: 1 };
+      const own = h.closest<HTMLElement>("[data-oid]");
+      if (!own) return null;
+      const s = slotXY(slotOf(Number(own.dataset.oid)));
+      return h === own ? { x: 352 + s.x, y: 10 + s.y, width: MEASURED_W, height: 24 } : { x: 352 + s.x + 100, y: 10 + s.y + 4, width: 14, height: 14 };
+    };
+    const { container } = show(snap(state, 0));
+    await settleFrame();
+    const endOf = (): string => {
+      const dots = [...container.querySelectorAll<HTMLElement>("[data-to]")];
+      const n = dots.findIndex((d) => d.dataset.to === "1" && d.closest("[data-oid]")?.getAttribute("data-oid") === "2");
+      expect(n).toBeGreaterThanOrEqual(0);
+      return (container.querySelectorAll("path.arrow")[n]?.getAttribute("d") ?? "").split(" ").slice(-2).join(" ");
+    };
+    expect(drawn(container)).toContain(1);
+    const fit = endOf();
+    expect(fit).toContain(String(352 + slotXY(slotOf(1)).x + MEASURED_W + 1));
+    // pan down until list 1 is out of the DOM and list 2 still in
+    const viewport = container.firstElementChild as HTMLElement;
+    const dy = 32 + 300 + 4 * UNIT_H; // top of the range: row 4, past the three rows of list 1
+    await act(async () => {
+      fireEvent.pointerDown(viewport, { button: 0, clientX: 0, clientY: 0, pointerId: 1 });
+      fireEvent.pointerMove(viewport, { clientX: 0, clientY: -dy, pointerId: 1 });
+      fireEvent.pointerUp(viewport, { pointerId: 1 });
+    });
+    expect(drawn(container)).not.toContain(1);
+    expect(drawn(container)).toContain(2);
+    expect(endOf()).toBe(fit);
+    // the next step decodes the same objects again (a new batch of steps): they are other references, and the end stays
+    await moveTo(structuredClone(state), 1);
+    expect(drawn(container)).not.toContain(1);
+    expect(endOf()).toBe(fit);
   });
 
   test("an object that refers to one in view is drawn, so that its arrow has a start", async () => {

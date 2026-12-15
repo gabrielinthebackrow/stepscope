@@ -20,6 +20,12 @@
 // run on one line for 12 px or more, no arrowhead is within 5 px of an arrow to another target, every arrow still ends on its
 // target; and an arrow route does not change with the pan and the zoom (the cards in the DOM change with them, the routes do not).
 //
+// VN-1 (arrows to cards out of the DOM): at every step of banca, bst_passi and lru, at Fit and in views that take cards out of the DOM (far
+// pans, with and without 3 zoom-in clicks), every arrow in the DOM has the path it has at Fit (0.05 px), and after Fit again every path is
+// the Fit one: an arrow to a card out of the DOM ends at the size the card had when it was in the DOM. The older pan check below (banca 53,
+// descrittori_meta 31) stays, with the same comparison. Also lru stepped from 15 to 66 while panned, with a keyframe every 20 steps (the
+// objects decoded again, as a new batch of steps gives them): every arrow still has the Fit path of its step.
+//
 // P8 (lane-0 variable routes): at lista_concatenata 41, 57 and 75, pila_coda 26, trie 25, bst_passi 87 and bst_da_lista 110, and at every state of a linked list of 15
 // nodes stepped from step 0 (the synthetic list of section 7b of browser-check.mjs, with `n` and `tail`), no two arrows from variables
 // to different cards run on one line for 12 px or more (every variable arrow: those into the first lane are routed, and the curves that
@@ -27,7 +33,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildArrows, cardMoves, collect, fit, headsNearForeign, key, nearForeignDots, openTrace, overOwnText, panDrag, settle, sharedRuns } from "./viz-geometry.mjs";
+import { buildArrows, cardMoves, collect, fit, headsNearForeign, key, nearForeignDots, openTrace, overOwnText, panDrag, pathKeys, samePath, settle, sharedRuns } from "./viz-geometry.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -131,7 +137,6 @@ const PAN_STEPS = [
 const CROSSING_PX = 30; // a curve and an orthogonal arrow that stay together this long share a line
 const PAN_PX = 300;
 const PAN_COUNT = 3;
-const EPS = 0.05; // px: world coordinates come from rects of a scaled world and carry noise of about 1e-5
 
 /** Samples of orthogonal arrows (not their first and last 9) that run closer than `nearest` px outside a card: a line along its border. [label], at least 12 samples. */
 function alongCards(arrows, cards, nearest = 3) {
@@ -160,26 +165,8 @@ function strayEnds(arrows, cards) {
   return stray;
 }
 
-const commands = (d) => d.split(/(?=[A-Za-z])/);
-const numbers = (c) => (c.match(/-?\d*\.?\d+(?:e-?\d+)?/g) ?? []).map(Number);
-
-/**
- * The same route: the same commands with the same numbers (within EPS), except the last command. Where an arrow ends is read from its
- * card when the card is in the DOM and estimated from its slot when it is not: only the last segment may differ.
- */
-function sameRoute(a, b) {
-  const [ca, cb] = [commands(a), commands(b)];
-  if (ca.length !== cb.length) return false;
-  for (let i = 0; i < ca.length - 1; i++) {
-    if (ca[i][0] !== cb[i][0]) return false;
-    const [na, nb] = [numbers(ca[i]), numbers(cb[i])];
-    if (na.length !== nb.length || na.some((v, j) => Math.abs(v - nb[j]) > EPS)) return false;
-  }
-  return ca[ca.length - 1][0] === cb[cb.length - 1][0];
-}
-
 /** Arrows of the page by start point (a dot has one arrow). */
-const byStart = (geo) => new Map(geo.arrows.map((a) => [a.d.match(/^M\S+/)?.[0] ?? a.d, a.d]));
+const byStart = (geo) => new Map(pathKeys(geo).map((a) => [a.key, a.d]));
 
 /** The routes at Fit, then at three zoom levels and 3 x 4 pans of 300 px each: the arrows in the DOM in both have the same route. */
 async function routesAfterPan(page) {
@@ -194,7 +181,7 @@ async function routesAfterPan(page) {
     fewest = Math.min(fewest, geo.cards.length);
     for (const [start, d] of byStart(geo)) {
       const was = base.get(start);
-      if (was !== undefined && !sameRoute(was, d)) changed.push(`${view}: ${start}`);
+      if (was !== undefined && !samePath(was, d)) changed.push(`${view}: ${start}`);
     }
   };
   for (const zoomIns of [0, 3]) {
@@ -213,8 +200,198 @@ async function routesAfterPan(page) {
     await fit(page);
   }
   const after = byStart(await collect(page));
-  const refit = [...after].filter(([start, d]) => base.has(start) && !sameRoute(base.get(start), d)).length;
+  const refit = [...after].filter(([start, d]) => base.has(start) && !samePath(base.get(start), d)).length;
   return { changed, views, fewest, refit, total: base.size };
+}
+
+/** VN-1: the programs whose every step is checked, and the viewport of their page (small, so that the views take cards out of the DOM). */
+const ROUTE_FIXTURES = ["banca", "bst_passi", "lru"];
+const ROUTE_SIZE = [2420, 1380];
+/** The views, from Fit: [zoom in clicks, [dx, dy] of each pan (screen px) from the view before]. Far pans that take cards out of the DOM (those of the pan reports of the round). */
+const ROUTE_VIEWS = [
+  [0, [[0, -600], [0, -300], [-900, 900]]],
+  [3, [[0, -600], [0, -300]]],
+];
+
+/** Page function: the cards in the DOM and the path of every arrow. */
+const readPaths = () => ({ cards: document.querySelectorAll("[data-oid]").length, arrows: [...document.querySelectorAll("path.arrow")].map((p) => ({ d: p.getAttribute("d") })) });
+
+/** Fit without the wait of `fit` of viz-geometry (the paths are read after the two frames that measure the arrows). */
+async function refit(page) {
+  await page.getByRole("button", { name: "Fit to window" }).click();
+  await settle(page);
+}
+
+/** A drag by (dx, dy) screen px around the centre of the viz pane, from the point of a coarse grid nearest to where it starts that is not a button or the inspector. */
+async function pan(page, dx, dy) {
+  if (dx === 0 && dy === 0) return;
+  const start = await page.evaluate(([dx, dy]) => {
+    const vp = document.querySelector(".dot-grid").getBoundingClientRect();
+    const want = [vp.x + vp.width / 2 - dx / 2, vp.y + vp.height / 2 - dy / 2];
+    let best = null;
+    for (let u = 0.1; u < 0.95; u += 0.1) {
+      for (let v = 0.1; v < 0.95; v += 0.1) {
+        const [x, y] = [vp.x + vp.width * u, vp.y + vp.height * v];
+        const el = document.elementFromPoint(x, y);
+        const dist = Math.hypot(x - want[0], y - want[1]);
+        if (el?.closest(".dot-grid") && !el.closest("button, .popover") && (!best || dist < best.dist)) best = { x, y, dist };
+      }
+    }
+    return best;
+  }, [dx, dy]);
+  if (!start) throw new Error("pan: no point of the viz pane to drag from");
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + dx, start.y + dy);
+  await page.mouse.up();
+  await settle(page);
+}
+
+/**
+ * Walks every step of `name`: at Fit, then in the views of ROUTE_VIEWS, every arrow in the DOM has the path it has at Fit (an arrow
+ * to a card out of the DOM ends where the card is, with the size it had when it was last in the DOM), and after Fit again every
+ * path is the Fit one. Returns the counts and the changed paths as "step view: start".
+ */
+async function routesOverSteps(browser, url, name) {
+  const { page, total } = await openTrace(browser, url, traceOf(name), { size: ROUTE_SIZE });
+  const r = { total, views: 0, culled: 0, culledSteps: 0, arrows: 0, unmatched: 0, changed: [], refit: [] };
+  try {
+    for (let step = 0; step < total; step++) {
+      if (step > 0) {
+        await key(page, "ArrowRight");
+        await settle(page);
+      }
+      await refit(page);
+      const fitted = await page.evaluate(readPaths);
+      const base = new Map(pathKeys(fitted).map((a) => [a.key, a.d]));
+      let culledHere = false;
+      const compare = (geo, view, changed) => {
+        for (const a of pathKeys(geo)) {
+          const was = base.get(a.key);
+          if (was === undefined) r.unmatched++;
+          else if (!samePath(was, a.d)) changed.push(`${step} ${view}: ${a.key}`);
+        }
+      };
+      for (const [zoomIns, pans] of ROUTE_VIEWS) {
+        for (let i = 0; i < zoomIns; i++) await page.getByRole("button", { name: "Zoom in" }).click();
+        let at = [0, 0];
+        for (const [dx, dy] of pans) {
+          await pan(page, dx, dy);
+          at = [at[0] + dx, at[1] + dy];
+          const geo = await page.evaluate(readPaths);
+          r.views++;
+          r.arrows += geo.arrows.length;
+          if (geo.cards < fitted.cards) {
+            r.culled += fitted.cards - geo.cards;
+            culledHere = true;
+          }
+          compare(geo, `zoom +${zoomIns} pan ${at}`, r.changed);
+        }
+        await refit(page);
+        compare(await page.evaluate(readPaths), `refit after zoom +${zoomIns}`, r.refit);
+      }
+      if (culledHere) r.culledSteps++;
+    }
+  } finally {
+    await page.close();
+  }
+  return r;
+}
+
+/** The trace with a keyframe at every `every`th step, holding a fresh copy of the whole state: what a new batch of steps gives the app (the same objects, decoded again). */
+function withKeyframes(trace, every) {
+  const byFid = new Map();
+  let stack = [];
+  const heap = {};
+  const steps = trace.steps.map((st) => {
+    if (st.keyframe) {
+      byFid.clear();
+      for (const f of st.data.frames) byFid.set(f.fid, f);
+      stack = st.data.frames.map((f) => f.fid);
+      for (const k of Object.keys(heap)) delete heap[k];
+      Object.assign(heap, st.data.heap);
+      return st;
+    }
+    const d = st.data;
+    if (d.frames) stack = d.frames;
+    for (const [fid, f] of Object.entries(d.fset ?? {})) byFid.set(Number(fid), f);
+    Object.assign(heap, d.hset);
+    for (const oid of d.hdel ?? []) delete heap[String(oid)];
+    if (st.idx % every !== 0) return st;
+    return { ...st, keyframe: 1, data: structuredClone({ frames: stack.map((fid) => byFid.get(fid)), heap }) };
+  });
+  return { ...trace, steps };
+}
+
+/** The steps stepped while panned in VN-1's second check (lru: keyframes every 20 steps, the walk crosses 20, 40 and 60). */
+const KEYFRAME_STEPS = [15, 66];
+
+/**
+ * VN-1: a step that gives the cards new object references (a new batch of steps, a keyframe) keeps the arrows to cards out of the DOM
+ * where they are. The Fit path of each step is read first; then the same steps are walked again with the view panned (no Fit between),
+ * and every arrow in the DOM has the Fit path of its step.
+ */
+async function checkRoutesAcrossKeyframes(browser, url, check) {
+  const trace = withKeyframes(traceOf("lru"), 20);
+  const [from, to] = KEYFRAME_STEPS;
+  const fitted = new Map();
+  const first = await openTrace(browser, url, trace, { size: ROUTE_SIZE });
+  try {
+    for (let step = 0; step <= to; step++) {
+      if (step > 0) {
+        await key(first.page, "ArrowRight");
+        await settle(first.page);
+      }
+      if (step >= from) {
+        await refit(first.page);
+        const geo = await first.page.evaluate(readPaths);
+        fitted.set(step, { cards: geo.cards, paths: new Map(pathKeys(geo).map((a) => [a.key, a.d])) });
+      }
+    }
+  } finally {
+    await first.page.close();
+  }
+  const { page } = await openTrace(browser, url, trace, { size: ROUTE_SIZE });
+  let compared = 0;
+  let culled = 0;
+  const changed = [];
+  try {
+    for (let step = 0; step <= to; step++) {
+      if (step > 0) {
+        await key(page, "ArrowRight");
+        await settle(page);
+      }
+      if (step === from) {
+        await refit(page);
+        await pan(page, 0, -600);
+      }
+      if (step < from) continue;
+      const geo = await page.evaluate(readPaths);
+      const was = fitted.get(step);
+      if (geo.cards < was.cards) culled++;
+      for (const a of pathKeys(geo)) {
+        const d = was.paths.get(a.key);
+        if (d === undefined) continue;
+        compared++;
+        if (!samePath(d, a.d)) changed.push(`${step}: ${a.key}`);
+      }
+    }
+  } finally {
+    await page.close();
+  }
+  check(culled > 0 && compared > 0, `lru with a keyframe every 20 steps, panned: cards are out of the DOM at ${culled} of ${to - from + 1} steps (${compared} arrow-steps compared)`);
+  check(changed.length === 0, `lru with a keyframe every 20 steps, steps ${from} to ${to} stepped while panned: every arrow in the DOM has the Fit path of its step (${changed.length} differ by more than 0.05 px: ${changed.slice(0, 3).join("; ")})`);
+}
+
+/** VN-1: arrows to cards out of the DOM end at the size the card had in the DOM, so no route depends on the view (the three programs in parallel). */
+async function checkRoutesOverSteps(browser, url, check) {
+  const results = await Promise.all(ROUTE_FIXTURES.map((name) => routesOverSteps(browser, url, name)));
+  ROUTE_FIXTURES.forEach((name, i) => {
+    const r = results[i];
+    check(r.culledSteps > 0, `${name}: the views take cards out of the DOM at ${r.culledSteps} of ${r.total} steps (${r.culled} card-views out of ${r.views} views)`);
+    check(r.changed.length === 0, `${name}: at any of ${r.total} steps every arrow in the DOM has its route of Fit in ${r.views} views, ${r.arrows} arrow-views (${r.changed.length} differ by more than 0.05 px: ${r.changed.slice(0, 3).join("; ")})`);
+    check(r.refit.length === 0, `${name}: after Fit again every route is the Fit one at any of ${r.total} steps (${r.refit.length} differ: ${r.refit.slice(0, 3).join("; ")}; ${r.unmatched} arrows unmatched by start)`);
+  });
 }
 
 /** Programs with lists of references in a row (V5: matrici 6 and 17, hanoi from 30, record_json 4 and 12). */
@@ -229,6 +406,8 @@ export async function checkRouting({ browser, url, check }) {
   if (!browser || !url) return; // the test of the lane modules calls them with the check function only
   await checkOwnText(browser, url, check);
   await checkTracks(browser, url, check);
+  await checkRoutesOverSteps(browser, url, check);
+  await checkRoutesAcrossKeyframes(browser, url, check);
   await checkVariableRuns(browser, url, check);
   await checkCells(browser, url, check);
 }
