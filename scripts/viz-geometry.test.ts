@@ -190,6 +190,13 @@ describe("moves, revisits and routes between views", () => {
     expect(routeChanges(base, view)).toEqual(["20,20"]);
     expect(routeChanges(base, base)).toEqual([]);
   });
+
+  it("routeChanges ignores a difference of 0.05 px or less in any number and reports one of 0.1 px", () => {
+    const base = [{ key: "10,10", d: "M10,10 C60,10 40,60 238,60" }];
+    expect(routeChanges(base, [{ key: "10,10", d: "M10.0000113,10 C60,10.04 40,60 238.0000113,60" }])).toEqual([]);
+    expect(routeChanges(base, [{ key: "10,10", d: "M10,10 C60,10 40,60 238.1,60" }])).toEqual(["10,10"]);
+    expect(routeChanges(base, [{ key: "10,10", d: "M10,10 C60,10 40,60 238,60 H300" }])).toEqual(["10,10"]);
+  });
 });
 
 describe("analyseStep and buildArrows", () => {

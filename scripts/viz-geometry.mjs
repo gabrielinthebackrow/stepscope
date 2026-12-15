@@ -206,10 +206,28 @@ export function revisitDiffs(visits) {
   return diffs;
 }
 
-/** The keys of the arrows, in `view`, whose path differs from the one with the same start in `base` ([{ key, d }]). */
+/** The tolerance (px) of a path comparison: the coordinates come from rects of a scaled world and carry noise of about 1e-5 (up to 0.013 under a translated camera). */
+export const PATH_EPS = 0.05;
+
+const commands = (d) => d.split(/(?=[A-Za-z])/);
+const numbers = (c) => (c.match(/-?\d*\.?\d+(?:e-?\d+)?/g) ?? []).map(Number);
+
+/** Whether two paths have the same commands with the same numbers within PATH_EPS. */
+export function samePath(a, b) {
+  const [ca, cb] = [commands(a), commands(b)];
+  if (ca.length !== cb.length) return false;
+  for (let i = 0; i < ca.length; i++) {
+    if (ca[i][0] !== cb[i][0]) return false;
+    const [na, nb] = [numbers(ca[i]), numbers(cb[i])];
+    if (na.length !== nb.length || na.some((v, j) => Math.abs(v - nb[j]) > PATH_EPS)) return false;
+  }
+  return true;
+}
+
+/** The keys of the arrows, in `view`, whose path differs (by more than PATH_EPS) from the one with the same start in `base` ([{ key, d }]). */
 export function routeChanges(base, view) {
   const was = new Map(base.map((a) => [a.key, a.d]));
-  return view.filter((a) => was.has(a.key) && was.get(a.key) !== a.d).map((a) => a.key);
+  return view.filter((a) => was.has(a.key) && !samePath(was.get(a.key), a.d)).map((a) => a.key);
 }
 
 const startKey = (d) => {

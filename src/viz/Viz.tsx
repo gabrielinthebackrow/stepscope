@@ -6,7 +6,7 @@ import { report, stopPlay } from "@/controller";
 import { activeTab, useApp } from "@/store";
 import type { HeapObject, State } from "@/trace/types";
 import { VizContext, type VizCtx } from "./context";
-import { diffStates } from "./diff";
+import { diffStates, same } from "./diff";
 import { EXPORT_FAILED, registerWorldExport, type WorldExport } from "./export";
 import { Frames } from "./Frames";
 import { childRefs, extent, layout, rootRefs, slotXY, UNIT_H, UNIT_W, type Memory, type Slot } from "./layout";
@@ -312,6 +312,10 @@ export function Viz() {
   // Paths of the arrows that start in a card, as last measured, by dot. A step that moves no card and changes no object keeps
   // them: only the arrows that start in a frame (the variables) are measured again (D7).
   const known = useRef(new Map<Element, string>());
+  // The size each card had when it was last in the DOM, by oid, for the run. The object it was measured for is kept: a step that
+  // gives the same object content again (a new batch of steps decodes it again, so the reference differs) keeps the entry; an
+  // object that changes is measured again when it is drawn. The size comes from the content, not from the slot: a moved slot keeps it.
+  const measuredSize = useRef<{ run: number | null; at: Map<string, { obj: HeapObject; w: number; h: number }> }>({ run: null, at: new Map() });
   // Arrows: measure the dots and the boxes in world coordinates. With `reuse`, the arrows of
   // the dots in cards keep their last path.
   const measure = useCallback((reuse: boolean) => {
@@ -326,7 +330,21 @@ export function Viz() {
     const origin = w.querySelector("[data-heap]");
     const heapAt = origin ? rel(origin) : new DOMRect();
     const boxes = new Map<string, Element>();
-    w.querySelectorAll("[data-oid]").forEach((b) => boxes.set((b as HTMLElement).dataset.oid ?? "", b));
+    if (measuredSize.current.run !== runNow.current) measuredSize.current = { run: runNow.current, at: new Map() };
+    const sizes = measuredSize.current.at;
+    w.querySelectorAll("[data-oid]").forEach((b) => {
+      const oid = (b as HTMLElement).dataset.oid ?? "";
+      boxes.set(oid, b);
+      // A card is measured again when the arrows are (a size change calls `measure(false)`) or when its object is not the one measured.
+      const obj = geometry.current.heap?.[oid];
+      const was = sizes.get(oid);
+      if (!obj) return;
+      if (reuse && was && same(was.obj, obj)) was.obj = obj;
+      else {
+        const r = rel(b);
+        sizes.set(oid, { obj, w: r.width, h: r.height });
+      }
+    });
     const key = useApp.getState().selected;
     const selKey = key ? `${key.fid}:${key.name}` : null;
     // Where the arrows run is allocated from the slots and the references of all the objects, not from the cards in the DOM: panning
@@ -356,12 +374,14 @@ export function Viz() {
       if (box) {
         to = rel(box);
       } else {
-        // Not in the DOM (out of view): the arrow ends at where its card is, from its slot and its estimated size.
+        // Not in the DOM (out of view): the arrow ends at where its card is, from its slot and the size it last had in the DOM
+        // (its estimate if it has not been drawn since it changed).
         const slot = geometry.current.slots?.get(Number(oid));
         const obj = geometry.current.heap?.[oid];
         if (!slot || !obj) return; // no such object
         const { x, y } = slotXY(slot);
-        const px = estimate(obj);
+        const seen = sizes.get(oid);
+        const px = seen && same(seen.obj, obj) ? seen : estimate(obj);
         to = new DOMRect(heapAt.x + x, heapAt.y + y, px.w, px.h);
       }
       const from = rel(dot);
