@@ -127,7 +127,7 @@ Il conteggio 12 = b1 (1) + b2 (2) + b3 (2) + b4 (4) + b5 (1) + b6 (1) + b7 (1).
 
 ## 4. Dove sta tutto
 
-Tutto in `/root/.cache/stepscope-work/verify/wt/verify/` (branch `verify/oracle`, da main 7f41f99, non committato), tranne le immagini.
+Tutto in `/root/.cache/stepscope-work/verify/wt/verify/` (branch `verify/oracle` da main 7f41f99, committato e pushato su origin), tranne le immagini.
 
 | cosa | percorso |
 |---|---|
