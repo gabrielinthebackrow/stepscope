@@ -1,0 +1,115 @@
+== 01_trappole_gabriele
+oracle: 47 steps, ok
+pt_trace: 46 steps, last event return
+== 02_chiusura_contatori
+oracle: 34 steps, ok
+pt_trace: 33 steps, last event return
+== 03_ciclo_nodi
+oracle: 28 steps, ok
+pt_trace: 23 steps, last event return
+== 04_default_mutabile
+oracle: 20 steps, ok
+pt_trace: 19 steps, last event return
+== 05_default_none
+oracle: 26 steps, ok
+pt_trace: 25 steps, last event return
+== 06_chiusura_nonlocal
+oracle: 26 steps, ok
+pt_trace: 25 steps, last event return
+== 07_chiusure_lista_funzioni
+oracle: 34 steps, ok
+pt_trace: 33 steps, last event return
+== 08_lambda_ciclo_late
+oracle: 48 steps, ok
+pt_trace: 47 steps, last event return
+== 09_lambda_funzione_ciclo
+oracle: 45 steps, ok
+pt_trace: 44 steps, last event return
+== 10_comprehension_modulo
+oracle: 27 steps, ok
+pt_trace: 26 steps, last event return
+== 11_comprehension_funzione
+oracle: 27 steps, ok
+pt_trace: 26 steps, last event return
+== 12_comprehension_classe
+oracle: 19 steps, ok
+pt_trace: 3 steps, last event return
+== 13_comprehension_annidata
+oracle: 32 steps, ok
+pt_trace: 31 steps, last event return
+== 14_comprehension_walrus
+oracle: 17 steps, ok
+pt_trace: 16 steps, last event return
+== 15_generatori_espressione
+oracle: 24 steps, ok
+pt_trace: 23 steps, last event return
+== 16_generatore_send
+oracle: 32 steps, ok
+pt_trace: 31 steps, last event return
+== 17_yield_from
+oracle: 30 steps, ok
+pt_trace: 28 steps, last event return
+== 18_global
+oracle: 22 steps, ok
+pt_trace: 21 steps, last event return
+== 19_classe_vs_istanza
+oracle: 21 steps, ok
+pt_trace: 14 steps, last event return
+== 20_ereditarieta_super
+oracle: 32 steps, ok
+pt_trace: 21 steps, last event return
+== 21_property
+oracle: 37 steps, ok
+pt_trace: 24 steps, last event return
+== 22_aliasing
+oracle: 16 steps, ok
+pt_trace: 15 steps, last event return
+== 23_copia_shallow_deep
+oracle: 9 steps, ok
+pt_trace: 8 steps, last event return
+== 24_lista_per_n
+oracle: 10 steps, ok
+pt_trace: 9 steps, last event return
+== 25_tuple_mutabili
+oracle: 12 steps, ok
+pt_trace: 11 steps, last event return
+== 26_stringhe
+oracle: 13 steps, ok
+pt_trace: 12 steps, last event return
+== 27_del_rebinding
+oracle: 15 steps, ok
+pt_trace: 14 steps, last event return
+== 28_eccezioni_finally
+oracle: 29 steps, ok
+pt_trace: 28 steps, last event return
+== 29_eccezioni_custom_from
+oracle: 26 steps, ok
+pt_trace: 21 steps, last event return
+== 30_ricorsione_fib
+oracle: 66 steps, ok
+pt_trace: 65 steps, last event return
+== 31_ricorsione_accumulatore
+oracle: 95 steps, ok
+pt_trace: 94 steps, last event return
+== 32_dict_set_iterazione
+oracle: 27 steps, ok
+pt_trace: 26 steps, last event return
+== 33_is_vs_uguale
+oracle: 11 steps, ok
+pt_trace: 10 steps, last event return
+== 34_unpacking_star
+oracle: 12 steps, ok
+pt_trace: 11 steps, last event return
+== 35_with_contesto
+oracle: 41 steps, ok
+pt_trace: 34 steps, last event return
+== 36_fstring
+oracle: 9 steps, ok
+pt_trace: 8 steps, last event return
+== 37_ordinamento_key
+oracle: 30 steps, ok
+pt_trace: 29 steps, last event return
+== 38_accumulatore_condiviso
+oracle: 47 steps, ok
+pt_trace: 46 steps, last event return
+DONE

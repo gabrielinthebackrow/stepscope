@@ -1,0 +1,2386 @@
+[
+ {
+  "program": "01_trappole_gabriele",
+  "trap": "Mutable default (aggiungi(x, target=[])), lambda i=i default vs late-binding free variable i, and module-level comprehensions (PEP 709). The comment says 'steps inside lines 7, 8'; in the corpus copy those are lines 8 and 9 (the comment line shifts them). The globals must stay visible during those steps.",
+  "steps_total": 47,
+  "key_steps": [
+   {
+    "step": 0,
+    "why": "first step: call of the module"
+   },
+   {
+    "step": 2,
+    "why": "representative (a) 01#2: aggiungi defined, default target=[] missing (range 2-12)"
+   },
+   {
+    "step": 6,
+    "why": "first aggiungi(1) returns target, the default list [1]; the default object itself is never shown"
+   },
+   {
+    "step": 12,
+    "why": "line 8 before the comprehension: all globals still visible (aggiungi, r1, r2)"
+   },
+   {
+    "step": 13,
+    "why": "TRAP / first (a) step of the comprehension bug: Global frame = {i: 0}, heap empty; Python still holds aggiungi, r1, r2 (01#3, 01#5, 01#6)"
+   },
+   {
+    "step": 16,
+    "why": "representative (a) 01#7-01#10: funcs built, the three lambdas show no default i=0/1/2"
+   },
+   {
+    "step": 17,
+    "why": "representative (a) 01#11/12/14/15: line-9 comprehension, globals dropped again (17-19)"
+   },
+   {
+    "step": 20,
+    "why": "trap output step: print(r1, r2, r1 is r2) -> '[1, 2] [1, 2] True' (mutable default); representative (a) 01#16-01#22: defaults of funcs and cells of funcs_bug (all i=2) missing (20-21)"
+   },
+   {
+    "step": 22,
+    "why": "representative (a) 01#23, 01#25-01#29: calls of funcs[k]() inside the line-12 comprehension, Global frame shows only f, f's default missing (22-45)"
+   },
+   {
+    "step": 34,
+    "why": "representative (a) 01#30: funcs_bug[0]() runs, f's closure cell i=2 missing (34-45); late binding is the point here"
+   },
+   {
+    "step": 45,
+    "why": "last step of the line-12 comprehension: still only f in the Global frame"
+   },
+   {
+    "step": 46,
+    "why": "last step (module return); representative (a) 01#31-01#37: defaults and cells still missing at the end"
+   }
+  ],
+  "items": [
+   {
+    "diff_id": "01#1",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     0,
+     0
+    ],
+    "python_has": "the event 'call L1 depth 1' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "call L1 depth 1",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "01#2",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     2,
+     12
+    ],
+    "python_has": "<module>.aggiungi.__defaults__ gives target = [] then [1] then [1, 2]",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no default value and no arrow to the target object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.aggiungi.<defaults>.target",
+    "stepscope_count": 11,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#3",
+    "class": "a",
+    "severity": 1,
+    "steps": [
+     13,
+     15
+    ],
+    "python_has": "aggiungi is still bound in the module globals (f_globals) throughout: function aggiungi(x, target) defaults{target=[1, 2]}",
+    "stepscope_shows": "absent. The Global frame lists only the comprehension variable(s) ['i'], and every object reachable only from the globals is removed from the heap (hdel), then re-added with the same oid when the comprehension ends",
+    "cause": "tracer.py:360-368 Entry.variables() returns frame.f_locals for a module frame; _record (tracer.py:985-986) passes it as the module frame's vars and Encoder.snapshot (encoder.py:683-692) encodes only those names. On CPython 3.13+ (PEP 667), while an inlined comprehension (PEP 709) runs in module code, frame.f_locals is a FrameLocalsProxy over the fast locals only (the comprehension variables), not f_globals (probe: 3.13.18 and 3.14.10 give the proxy with ['x'], 3.12.16 gives a dict with ['a', 'x']). The globals vanish from the frame, and the objects reachable only from them leave the heap through hdel (encoder.py:719-721), then come back with the same oid. The only special case, LOCALS_WRITE_BACK_BUG (tracer.py:81-85, 364-367), keeps the namespace dict on 3.12.0-3.12.9 only. Same tracer on 3.12.16: matrice/trasposta stay visible in 13_comprehension_annidata; on 3.13 and 3.14 they do not.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value runs a module-level comprehension (CI runs it on 3.13 and 3.14, ci.yml:144) but asserts only the loop variable i, never that g/xs stay in the Global frame. test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output asserts only stdout and stderr. scripts/gen_fixtures.py has no module-level comprehension, so the fixture replay tests (tracer/tests/test_fixtures.py, src/**) cannot see it either.",
+    "rule": "TDD 4.4 (docs/TDD.md:121) 'Frame globale': every variable defined by user code is shown; PRD F24 (global frame with its variables), F25 (objects reachable from the variables), F31/F34 (every global and object flashes as removed, then re-added).",
+    "kind": "var",
+    "loc": "<module>.aggiungi",
+    "stepscope_count": 3,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#4",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     13,
+     15
+    ],
+    "python_has": "0 then 1 then 2",
+    "stepscope_shows": "0",
+    "cause": "PT shows only f_globals at module level, so it never shows an inlined comprehension variable (verify/ref/README.md). The oracle merges f_globals with the 3.13 proxy and agrees with Stepscope.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "var",
+    "loc": "<module>.i",
+    "stepscope_count": 3,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "01#5",
+    "class": "a",
+    "severity": 1,
+    "steps": [
+     13,
+     15
+    ],
+    "python_has": "r1 is still bound in the module globals (f_globals) throughout: [1, 2]",
+    "stepscope_shows": "absent. The Global frame lists only the comprehension variable(s) ['i'], and every object reachable only from the globals is removed from the heap (hdel), then re-added with the same oid when the comprehension ends",
+    "cause": "tracer.py:360-368 Entry.variables() returns frame.f_locals for a module frame; _record (tracer.py:985-986) passes it as the module frame's vars and Encoder.snapshot (encoder.py:683-692) encodes only those names. On CPython 3.13+ (PEP 667), while an inlined comprehension (PEP 709) runs in module code, frame.f_locals is a FrameLocalsProxy over the fast locals only (the comprehension variables), not f_globals (probe: 3.13.18 and 3.14.10 give the proxy with ['x'], 3.12.16 gives a dict with ['a', 'x']). The globals vanish from the frame, and the objects reachable only from them leave the heap through hdel (encoder.py:719-721), then come back with the same oid. The only special case, LOCALS_WRITE_BACK_BUG (tracer.py:81-85, 364-367), keeps the namespace dict on 3.12.0-3.12.9 only. Same tracer on 3.12.16: matrice/trasposta stay visible in 13_comprehension_annidata; on 3.13 and 3.14 they do not.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value runs a module-level comprehension (CI runs it on 3.13 and 3.14, ci.yml:144) but asserts only the loop variable i, never that g/xs stay in the Global frame. test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output asserts only stdout and stderr. scripts/gen_fixtures.py has no module-level comprehension, so the fixture replay tests (tracer/tests/test_fixtures.py, src/**) cannot see it either.",
+    "rule": "TDD 4.4 (docs/TDD.md:121) 'Frame globale': every variable defined by user code is shown; PRD F24 (global frame with its variables), F25 (objects reachable from the variables), F31/F34 (every global and object flashes as removed, then re-added).",
+    "kind": "var",
+    "loc": "<module>.r1",
+    "stepscope_count": 3,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#6",
+    "class": "a",
+    "severity": 1,
+    "steps": [
+     13,
+     15
+    ],
+    "python_has": "r2 is still bound in the module globals (f_globals) throughout: [1, 2]",
+    "stepscope_shows": "absent. The Global frame lists only the comprehension variable(s) ['i'], and every object reachable only from the globals is removed from the heap (hdel), then re-added with the same oid when the comprehension ends",
+    "cause": "tracer.py:360-368 Entry.variables() returns frame.f_locals for a module frame; _record (tracer.py:985-986) passes it as the module frame's vars and Encoder.snapshot (encoder.py:683-692) encodes only those names. On CPython 3.13+ (PEP 667), while an inlined comprehension (PEP 709) runs in module code, frame.f_locals is a FrameLocalsProxy over the fast locals only (the comprehension variables), not f_globals (probe: 3.13.18 and 3.14.10 give the proxy with ['x'], 3.12.16 gives a dict with ['a', 'x']). The globals vanish from the frame, and the objects reachable only from them leave the heap through hdel (encoder.py:719-721), then come back with the same oid. The only special case, LOCALS_WRITE_BACK_BUG (tracer.py:81-85, 364-367), keeps the namespace dict on 3.12.0-3.12.9 only. Same tracer on 3.12.16: matrice/trasposta stay visible in 13_comprehension_annidata; on 3.13 and 3.14 they do not.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value runs a module-level comprehension (CI runs it on 3.13 and 3.14, ci.yml:144) but asserts only the loop variable i, never that g/xs stay in the Global frame. test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output asserts only stdout and stderr. scripts/gen_fixtures.py has no module-level comprehension, so the fixture replay tests (tracer/tests/test_fixtures.py, src/**) cannot see it either.",
+    "rule": "TDD 4.4 (docs/TDD.md:121) 'Frame globale': every variable defined by user code is shown; PRD F24 (global frame with its variables), F25 (objects reachable from the variables), F31/F34 (every global and object flashes as removed, then re-added).",
+    "kind": "var",
+    "loc": "<module>.r2",
+    "stepscope_count": 3,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#7",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     16,
+     16
+    ],
+    "python_has": "<module>.aggiungi.__defaults__ gives target = [1, 2]",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no default value and no arrow to the target object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.aggiungi.<defaults>.target",
+    "stepscope_count": 1,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#8",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     16,
+     16
+    ],
+    "python_has": "<module>.funcs[0].__defaults__ gives i = 0",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no default value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.funcs[0].<defaults>.i",
+    "stepscope_count": 1,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#9",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     16,
+     16
+    ],
+    "python_has": "<module>.funcs[1].__defaults__ gives i = 1",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no default value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.funcs[1].<defaults>.i",
+    "stepscope_count": 1,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#10",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     16,
+     16
+    ],
+    "python_has": "<module>.funcs[2].__defaults__ gives i = 2",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no default value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.funcs[2].<defaults>.i",
+    "stepscope_count": 1,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#11",
+    "class": "a",
+    "severity": 1,
+    "steps": [
+     17,
+     19
+    ],
+    "python_has": "aggiungi is still bound in the module globals (f_globals) throughout: function aggiungi(x, target) defaults{target=[1, 2]}",
+    "stepscope_shows": "absent. The Global frame lists only the comprehension variable(s) ['i'], and every object reachable only from the globals is removed from the heap (hdel), then re-added with the same oid when the comprehension ends",
+    "cause": "tracer.py:360-368 Entry.variables() returns frame.f_locals for a module frame; _record (tracer.py:985-986) passes it as the module frame's vars and Encoder.snapshot (encoder.py:683-692) encodes only those names. On CPython 3.13+ (PEP 667), while an inlined comprehension (PEP 709) runs in module code, frame.f_locals is a FrameLocalsProxy over the fast locals only (the comprehension variables), not f_globals (probe: 3.13.18 and 3.14.10 give the proxy with ['x'], 3.12.16 gives a dict with ['a', 'x']). The globals vanish from the frame, and the objects reachable only from them leave the heap through hdel (encoder.py:719-721), then come back with the same oid. The only special case, LOCALS_WRITE_BACK_BUG (tracer.py:81-85, 364-367), keeps the namespace dict on 3.12.0-3.12.9 only. Same tracer on 3.12.16: matrice/trasposta stay visible in 13_comprehension_annidata; on 3.13 and 3.14 they do not.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value runs a module-level comprehension (CI runs it on 3.13 and 3.14, ci.yml:144) but asserts only the loop variable i, never that g/xs stay in the Global frame. test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output asserts only stdout and stderr. scripts/gen_fixtures.py has no module-level comprehension, so the fixture replay tests (tracer/tests/test_fixtures.py, src/**) cannot see it either.",
+    "rule": "TDD 4.4 (docs/TDD.md:121) 'Frame globale': every variable defined by user code is shown; PRD F24 (global frame with its variables), F25 (objects reachable from the variables), F31/F34 (every global and object flashes as removed, then re-added).",
+    "kind": "var",
+    "loc": "<module>.aggiungi",
+    "stepscope_count": 3,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#12",
+    "class": "a",
+    "severity": 1,
+    "steps": [
+     17,
+     19
+    ],
+    "python_has": "funcs is still bound in the module globals (f_globals) throughout: [function <lambda>(i) defaults{i=0}, function <lambda>(i) defaults{i=1}, function <lamb...",
+    "stepscope_shows": "absent. The Global frame lists only the comprehension variable(s) ['i'], and every object reachable only from the globals is removed from the heap (hdel), then re-added with the same oid when the comprehension ends",
+    "cause": "tracer.py:360-368 Entry.variables() returns frame.f_locals for a module frame; _record (tracer.py:985-986) passes it as the module frame's vars and Encoder.snapshot (encoder.py:683-692) encodes only those names. On CPython 3.13+ (PEP 667), while an inlined comprehension (PEP 709) runs in module code, frame.f_locals is a FrameLocalsProxy over the fast locals only (the comprehension variables), not f_globals (probe: 3.13.18 and 3.14.10 give the proxy with ['x'], 3.12.16 gives a dict with ['a', 'x']). The globals vanish from the frame, and the objects reachable only from them leave the heap through hdel (encoder.py:719-721), then come back with the same oid. The only special case, LOCALS_WRITE_BACK_BUG (tracer.py:81-85, 364-367), keeps the namespace dict on 3.12.0-3.12.9 only. Same tracer on 3.12.16: matrice/trasposta stay visible in 13_comprehension_annidata; on 3.13 and 3.14 they do not.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value runs a module-level comprehension (CI runs it on 3.13 and 3.14, ci.yml:144) but asserts only the loop variable i, never that g/xs stay in the Global frame. test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output asserts only stdout and stderr. scripts/gen_fixtures.py has no module-level comprehension, so the fixture replay tests (tracer/tests/test_fixtures.py, src/**) cannot see it either.",
+    "rule": "TDD 4.4 (docs/TDD.md:121) 'Frame globale': every variable defined by user code is shown; PRD F24 (global frame with its variables), F25 (objects reachable from the variables), F31/F34 (every global and object flashes as removed, then re-added).",
+    "kind": "var",
+    "loc": "<module>.funcs",
+    "stepscope_count": 3,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#13",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     17,
+     19
+    ],
+    "python_has": "0 then 1 then 2",
+    "stepscope_shows": "0",
+    "cause": "PT shows only f_globals at module level, so it never shows an inlined comprehension variable (verify/ref/README.md). The oracle merges f_globals with the 3.13 proxy and agrees with Stepscope.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "var",
+    "loc": "<module>.i",
+    "stepscope_count": 3,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "01#14",
+    "class": "a",
+    "severity": 1,
+    "steps": [
+     17,
+     19
+    ],
+    "python_has": "r1 is still bound in the module globals (f_globals) throughout: [1, 2]",
+    "stepscope_shows": "absent. The Global frame lists only the comprehension variable(s) ['i'], and every object reachable only from the globals is removed from the heap (hdel), then re-added with the same oid when the comprehension ends",
+    "cause": "tracer.py:360-368 Entry.variables() returns frame.f_locals for a module frame; _record (tracer.py:985-986) passes it as the module frame's vars and Encoder.snapshot (encoder.py:683-692) encodes only those names. On CPython 3.13+ (PEP 667), while an inlined comprehension (PEP 709) runs in module code, frame.f_locals is a FrameLocalsProxy over the fast locals only (the comprehension variables), not f_globals (probe: 3.13.18 and 3.14.10 give the proxy with ['x'], 3.12.16 gives a dict with ['a', 'x']). The globals vanish from the frame, and the objects reachable only from them leave the heap through hdel (encoder.py:719-721), then come back with the same oid. The only special case, LOCALS_WRITE_BACK_BUG (tracer.py:81-85, 364-367), keeps the namespace dict on 3.12.0-3.12.9 only. Same tracer on 3.12.16: matrice/trasposta stay visible in 13_comprehension_annidata; on 3.13 and 3.14 they do not.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value runs a module-level comprehension (CI runs it on 3.13 and 3.14, ci.yml:144) but asserts only the loop variable i, never that g/xs stay in the Global frame. test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output asserts only stdout and stderr. scripts/gen_fixtures.py has no module-level comprehension, so the fixture replay tests (tracer/tests/test_fixtures.py, src/**) cannot see it either.",
+    "rule": "TDD 4.4 (docs/TDD.md:121) 'Frame globale': every variable defined by user code is shown; PRD F24 (global frame with its variables), F25 (objects reachable from the variables), F31/F34 (every global and object flashes as removed, then re-added).",
+    "kind": "var",
+    "loc": "<module>.r1",
+    "stepscope_count": 3,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#15",
+    "class": "a",
+    "severity": 1,
+    "steps": [
+     17,
+     19
+    ],
+    "python_has": "r2 is still bound in the module globals (f_globals) throughout: [1, 2]",
+    "stepscope_shows": "absent. The Global frame lists only the comprehension variable(s) ['i'], and every object reachable only from the globals is removed from the heap (hdel), then re-added with the same oid when the comprehension ends",
+    "cause": "tracer.py:360-368 Entry.variables() returns frame.f_locals for a module frame; _record (tracer.py:985-986) passes it as the module frame's vars and Encoder.snapshot (encoder.py:683-692) encodes only those names. On CPython 3.13+ (PEP 667), while an inlined comprehension (PEP 709) runs in module code, frame.f_locals is a FrameLocalsProxy over the fast locals only (the comprehension variables), not f_globals (probe: 3.13.18 and 3.14.10 give the proxy with ['x'], 3.12.16 gives a dict with ['a', 'x']). The globals vanish from the frame, and the objects reachable only from them leave the heap through hdel (encoder.py:719-721), then come back with the same oid. The only special case, LOCALS_WRITE_BACK_BUG (tracer.py:81-85, 364-367), keeps the namespace dict on 3.12.0-3.12.9 only. Same tracer on 3.12.16: matrice/trasposta stay visible in 13_comprehension_annidata; on 3.13 and 3.14 they do not.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value runs a module-level comprehension (CI runs it on 3.13 and 3.14, ci.yml:144) but asserts only the loop variable i, never that g/xs stay in the Global frame. test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output asserts only stdout and stderr. scripts/gen_fixtures.py has no module-level comprehension, so the fixture replay tests (tracer/tests/test_fixtures.py, src/**) cannot see it either.",
+    "rule": "TDD 4.4 (docs/TDD.md:121) 'Frame globale': every variable defined by user code is shown; PRD F24 (global frame with its variables), F25 (objects reachable from the variables), F31/F34 (every global and object flashes as removed, then re-added).",
+    "kind": "var",
+    "loc": "<module>.r2",
+    "stepscope_count": 3,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#16",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     20,
+     21
+    ],
+    "python_has": "<module>.aggiungi.__defaults__ gives target = [1, 2]",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no default value and no arrow to the target object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.aggiungi.<defaults>.target",
+    "stepscope_count": 2,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#17",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     20,
+     21
+    ],
+    "python_has": "<module>.funcs[0].__defaults__ gives i = 0",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no default value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.funcs[0].<defaults>.i",
+    "stepscope_count": 2,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#18",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     20,
+     21
+    ],
+    "python_has": "<module>.funcs[1].__defaults__ gives i = 1",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no default value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.funcs[1].<defaults>.i",
+    "stepscope_count": 2,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#19",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     20,
+     21
+    ],
+    "python_has": "<module>.funcs[2].__defaults__ gives i = 2",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no default value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.funcs[2].<defaults>.i",
+    "stepscope_count": 2,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#20",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     20,
+     21
+    ],
+    "python_has": "<module>.funcs_bug[0].__closure__ (co_freevars) gives i = 2 (one cell shared by all the lambdas of the loop: they all see its last value)",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no captured cell value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.funcs_bug[0].<cells>.i",
+    "stepscope_count": 2,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#21",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     20,
+     21
+    ],
+    "python_has": "<module>.funcs_bug[1].__closure__ (co_freevars) gives i = 2 (one cell shared by all the lambdas of the loop: they all see its last value)",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no captured cell value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.funcs_bug[1].<cells>.i",
+    "stepscope_count": 2,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#22",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     20,
+     21
+    ],
+    "python_has": "<module>.funcs_bug[2].__closure__ (co_freevars) gives i = 2 (one cell shared by all the lambdas of the loop: they all see its last value)",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no captured cell value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.funcs_bug[2].<cells>.i",
+    "stepscope_count": 2,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#23",
+    "class": "a",
+    "severity": 1,
+    "steps": [
+     22,
+     45
+    ],
+    "python_has": "aggiungi is still bound in the module globals (f_globals) throughout: function aggiungi(x, target) defaults{target=[1, 2]}",
+    "stepscope_shows": "absent. The Global frame lists only the comprehension variable(s) ['f'], and every object reachable only from the globals is removed from the heap (hdel), then re-added with the same oid when the comprehension ends",
+    "cause": "tracer.py:360-368 Entry.variables() returns frame.f_locals for a module frame; _record (tracer.py:985-986) passes it as the module frame's vars and Encoder.snapshot (encoder.py:683-692) encodes only those names. On CPython 3.13+ (PEP 667), while an inlined comprehension (PEP 709) runs in module code, frame.f_locals is a FrameLocalsProxy over the fast locals only (the comprehension variables), not f_globals (probe: 3.13.18 and 3.14.10 give the proxy with ['x'], 3.12.16 gives a dict with ['a', 'x']). The globals vanish from the frame, and the objects reachable only from them leave the heap through hdel (encoder.py:719-721), then come back with the same oid. The only special case, LOCALS_WRITE_BACK_BUG (tracer.py:81-85, 364-367), keeps the namespace dict on 3.12.0-3.12.9 only. Same tracer on 3.12.16: matrice/trasposta stay visible in 13_comprehension_annidata; on 3.13 and 3.14 they do not.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value runs a module-level comprehension (CI runs it on 3.13 and 3.14, ci.yml:144) but asserts only the loop variable i, never that g/xs stay in the Global frame. test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output asserts only stdout and stderr. scripts/gen_fixtures.py has no module-level comprehension, so the fixture replay tests (tracer/tests/test_fixtures.py, src/**) cannot see it either.",
+    "rule": "TDD 4.4 (docs/TDD.md:121) 'Frame globale': every variable defined by user code is shown; PRD F24 (global frame with its variables), F25 (objects reachable from the variables), F31/F34 (every global and object flashes as removed, then re-added).",
+    "kind": "var",
+    "loc": "<module>.aggiungi",
+    "stepscope_count": 24,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#24",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     22,
+     45
+    ],
+    "python_has": "function <lambda>(i) then function <lambda>()",
+    "stepscope_shows": "function <lambda>(i)",
+    "cause": "PT shows only f_globals at module level, so it never shows an inlined comprehension variable (verify/ref/README.md). The oracle merges f_globals with the 3.13 proxy and agrees with Stepscope.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "var",
+    "loc": "<module>.f",
+    "stepscope_count": 24,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "01#25",
+    "class": "a",
+    "severity": 1,
+    "steps": [
+     22,
+     45
+    ],
+    "python_has": "funcs is still bound in the module globals (f_globals) throughout: [function <lambda>(i) defaults{i=0}, function <lambda>(i) defaults{i=1}, function <lamb...",
+    "stepscope_shows": "absent. The Global frame lists only the comprehension variable(s) ['f'], and every object reachable only from the globals is removed from the heap (hdel), then re-added with the same oid when the comprehension ends",
+    "cause": "tracer.py:360-368 Entry.variables() returns frame.f_locals for a module frame; _record (tracer.py:985-986) passes it as the module frame's vars and Encoder.snapshot (encoder.py:683-692) encodes only those names. On CPython 3.13+ (PEP 667), while an inlined comprehension (PEP 709) runs in module code, frame.f_locals is a FrameLocalsProxy over the fast locals only (the comprehension variables), not f_globals (probe: 3.13.18 and 3.14.10 give the proxy with ['x'], 3.12.16 gives a dict with ['a', 'x']). The globals vanish from the frame, and the objects reachable only from them leave the heap through hdel (encoder.py:719-721), then come back with the same oid. The only special case, LOCALS_WRITE_BACK_BUG (tracer.py:81-85, 364-367), keeps the namespace dict on 3.12.0-3.12.9 only. Same tracer on 3.12.16: matrice/trasposta stay visible in 13_comprehension_annidata; on 3.13 and 3.14 they do not.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value runs a module-level comprehension (CI runs it on 3.13 and 3.14, ci.yml:144) but asserts only the loop variable i, never that g/xs stay in the Global frame. test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output asserts only stdout and stderr. scripts/gen_fixtures.py has no module-level comprehension, so the fixture replay tests (tracer/tests/test_fixtures.py, src/**) cannot see it either.",
+    "rule": "TDD 4.4 (docs/TDD.md:121) 'Frame globale': every variable defined by user code is shown; PRD F24 (global frame with its variables), F25 (objects reachable from the variables), F31/F34 (every global and object flashes as removed, then re-added).",
+    "kind": "var",
+    "loc": "<module>.funcs",
+    "stepscope_count": 24,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#26",
+    "class": "a",
+    "severity": 1,
+    "steps": [
+     22,
+     45
+    ],
+    "python_has": "funcs_bug is still bound in the module globals (f_globals) throughout: [function <lambda>() cells{i=2}, function <lambda>() cells{i=2}, function <lambda>() ce...",
+    "stepscope_shows": "absent. The Global frame lists only the comprehension variable(s) ['f'], and every object reachable only from the globals is removed from the heap (hdel), then re-added with the same oid when the comprehension ends",
+    "cause": "tracer.py:360-368 Entry.variables() returns frame.f_locals for a module frame; _record (tracer.py:985-986) passes it as the module frame's vars and Encoder.snapshot (encoder.py:683-692) encodes only those names. On CPython 3.13+ (PEP 667), while an inlined comprehension (PEP 709) runs in module code, frame.f_locals is a FrameLocalsProxy over the fast locals only (the comprehension variables), not f_globals (probe: 3.13.18 and 3.14.10 give the proxy with ['x'], 3.12.16 gives a dict with ['a', 'x']). The globals vanish from the frame, and the objects reachable only from them leave the heap through hdel (encoder.py:719-721), then come back with the same oid. The only special case, LOCALS_WRITE_BACK_BUG (tracer.py:81-85, 364-367), keeps the namespace dict on 3.12.0-3.12.9 only. Same tracer on 3.12.16: matrice/trasposta stay visible in 13_comprehension_annidata; on 3.13 and 3.14 they do not.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value runs a module-level comprehension (CI runs it on 3.13 and 3.14, ci.yml:144) but asserts only the loop variable i, never that g/xs stay in the Global frame. test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output asserts only stdout and stderr. scripts/gen_fixtures.py has no module-level comprehension, so the fixture replay tests (tracer/tests/test_fixtures.py, src/**) cannot see it either.",
+    "rule": "TDD 4.4 (docs/TDD.md:121) 'Frame globale': every variable defined by user code is shown; PRD F24 (global frame with its variables), F25 (objects reachable from the variables), F31/F34 (every global and object flashes as removed, then re-added).",
+    "kind": "var",
+    "loc": "<module>.funcs_bug",
+    "stepscope_count": 24,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#27",
+    "class": "a",
+    "severity": 1,
+    "steps": [
+     22,
+     45
+    ],
+    "python_has": "r1 is still bound in the module globals (f_globals) throughout: [1, 2]",
+    "stepscope_shows": "absent. The Global frame lists only the comprehension variable(s) ['f'], and every object reachable only from the globals is removed from the heap (hdel), then re-added with the same oid when the comprehension ends",
+    "cause": "tracer.py:360-368 Entry.variables() returns frame.f_locals for a module frame; _record (tracer.py:985-986) passes it as the module frame's vars and Encoder.snapshot (encoder.py:683-692) encodes only those names. On CPython 3.13+ (PEP 667), while an inlined comprehension (PEP 709) runs in module code, frame.f_locals is a FrameLocalsProxy over the fast locals only (the comprehension variables), not f_globals (probe: 3.13.18 and 3.14.10 give the proxy with ['x'], 3.12.16 gives a dict with ['a', 'x']). The globals vanish from the frame, and the objects reachable only from them leave the heap through hdel (encoder.py:719-721), then come back with the same oid. The only special case, LOCALS_WRITE_BACK_BUG (tracer.py:81-85, 364-367), keeps the namespace dict on 3.12.0-3.12.9 only. Same tracer on 3.12.16: matrice/trasposta stay visible in 13_comprehension_annidata; on 3.13 and 3.14 they do not.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value runs a module-level comprehension (CI runs it on 3.13 and 3.14, ci.yml:144) but asserts only the loop variable i, never that g/xs stay in the Global frame. test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output asserts only stdout and stderr. scripts/gen_fixtures.py has no module-level comprehension, so the fixture replay tests (tracer/tests/test_fixtures.py, src/**) cannot see it either.",
+    "rule": "TDD 4.4 (docs/TDD.md:121) 'Frame globale': every variable defined by user code is shown; PRD F24 (global frame with its variables), F25 (objects reachable from the variables), F31/F34 (every global and object flashes as removed, then re-added).",
+    "kind": "var",
+    "loc": "<module>.r1",
+    "stepscope_count": 24,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#28",
+    "class": "a",
+    "severity": 1,
+    "steps": [
+     22,
+     45
+    ],
+    "python_has": "r2 is still bound in the module globals (f_globals) throughout: [1, 2]",
+    "stepscope_shows": "absent. The Global frame lists only the comprehension variable(s) ['f'], and every object reachable only from the globals is removed from the heap (hdel), then re-added with the same oid when the comprehension ends",
+    "cause": "tracer.py:360-368 Entry.variables() returns frame.f_locals for a module frame; _record (tracer.py:985-986) passes it as the module frame's vars and Encoder.snapshot (encoder.py:683-692) encodes only those names. On CPython 3.13+ (PEP 667), while an inlined comprehension (PEP 709) runs in module code, frame.f_locals is a FrameLocalsProxy over the fast locals only (the comprehension variables), not f_globals (probe: 3.13.18 and 3.14.10 give the proxy with ['x'], 3.12.16 gives a dict with ['a', 'x']). The globals vanish from the frame, and the objects reachable only from them leave the heap through hdel (encoder.py:719-721), then come back with the same oid. The only special case, LOCALS_WRITE_BACK_BUG (tracer.py:81-85, 364-367), keeps the namespace dict on 3.12.0-3.12.9 only. Same tracer on 3.12.16: matrice/trasposta stay visible in 13_comprehension_annidata; on 3.13 and 3.14 they do not.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value runs a module-level comprehension (CI runs it on 3.13 and 3.14, ci.yml:144) but asserts only the loop variable i, never that g/xs stay in the Global frame. test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output asserts only stdout and stderr. scripts/gen_fixtures.py has no module-level comprehension, so the fixture replay tests (tracer/tests/test_fixtures.py, src/**) cannot see it either.",
+    "rule": "TDD 4.4 (docs/TDD.md:121) 'Frame globale': every variable defined by user code is shown; PRD F24 (global frame with its variables), F25 (objects reachable from the variables), F31/F34 (every global and object flashes as removed, then re-added).",
+    "kind": "var",
+    "loc": "<module>.r2",
+    "stepscope_count": 24,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#29",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     22,
+     33
+    ],
+    "python_has": "<module>.f.__defaults__ gives i = 0 then 1 then 2",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no default value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.f.<defaults>.i",
+    "stepscope_count": 12,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#30",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     34,
+     45
+    ],
+    "python_has": "<module>.f.__closure__ (co_freevars) gives i = 2 (one cell shared by all the lambdas of the loop: they all see its last value)",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no captured cell value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.f.<cells>.i",
+    "stepscope_count": 12,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#31",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     46,
+     46
+    ],
+    "python_has": "<module>.aggiungi.__defaults__ gives target = [1, 2]",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no default value and no arrow to the target object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.aggiungi.<defaults>.target",
+    "stepscope_count": 1,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#32",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     46,
+     46
+    ],
+    "python_has": "<module>.funcs[0].__defaults__ gives i = 0",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no default value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.funcs[0].<defaults>.i",
+    "stepscope_count": 1,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#33",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     46,
+     46
+    ],
+    "python_has": "<module>.funcs[1].__defaults__ gives i = 1",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no default value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.funcs[1].<defaults>.i",
+    "stepscope_count": 1,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#34",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     46,
+     46
+    ],
+    "python_has": "<module>.funcs[2].__defaults__ gives i = 2",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no default value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.funcs[2].<defaults>.i",
+    "stepscope_count": 1,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#35",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     46,
+     46
+    ],
+    "python_has": "<module>.funcs_bug[0].__closure__ (co_freevars) gives i = 2 (one cell shared by all the lambdas of the loop: they all see its last value)",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no captured cell value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.funcs_bug[0].<cells>.i",
+    "stepscope_count": 1,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#36",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     46,
+     46
+    ],
+    "python_has": "<module>.funcs_bug[1].__closure__ (co_freevars) gives i = 2 (one cell shared by all the lambdas of the loop: they all see its last value)",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no captured cell value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.funcs_bug[1].<cells>.i",
+    "stepscope_count": 1,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "01#37",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     46,
+     46
+    ],
+    "python_has": "<module>.funcs_bug[2].__closure__ (co_freevars) gives i = 2 (one cell shared by all the lambdas of the loop: they all see its last value)",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no captured cell value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.funcs_bug[2].<cells>.i",
+    "stepscope_count": 1,
+    "first_pass_class": "a"
+   }
+  ],
+  "outside_diff": []
+ },
+ {
+  "program": "05_default_none",
+  "trap": "Default evaluated once at def time: valore is 5 when ora is defined, then rebound to 99. d2 = ora() still gets x=5. lista=None is the safe sentinel against the mutable-default trap.",
+  "steps_total": 26,
+  "key_steps": [
+   {
+    "step": 0,
+    "why": "first step"
+   },
+   {
+    "step": 3,
+    "why": "first (a) step (05#2, 05#3): ora is defined (with defaults x=5, lista=None in Python), valore about to become 99; Stepscope shows ora(x, lista) only (range 3-25)"
+   },
+   {
+    "step": 18,
+    "why": "TRAP: line 12 'd2 = ora()' with valore=99 in the Global frame"
+   },
+   {
+    "step": 19,
+    "why": "call of ora: x=5 appears, but nothing on screen says where 5 comes from (the stored default)"
+   },
+   {
+    "step": 24,
+    "why": "d3 = ora(lista=d1): d1 is d3 (same list [5, 5])"
+   },
+   {
+    "step": 25,
+    "why": "last step"
+   }
+  ],
+  "items": [
+   {
+    "diff_id": "05#1",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     0,
+     0
+    ],
+    "python_has": "the event 'call L1 depth 1' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "call L1 depth 1",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "05#2",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     3,
+     25
+    ],
+    "python_has": "<module>.ora.__defaults__ gives lista = None",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no default value and no arrow to the lista object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.ora.<defaults>.lista",
+    "stepscope_count": 23,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "05#3",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     3,
+     25
+    ],
+    "python_has": "<module>.ora.__defaults__ gives x = 5",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no default value and no arrow to the x object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.ora.<defaults>.x",
+    "stepscope_count": 23,
+    "first_pass_class": "a"
+   }
+  ],
+  "outside_diff": []
+ },
+ {
+  "program": "09_lambda_funzione_ciclo",
+  "trap": "Lambdas created in a loop inside crea() share the cell of i and see its final value 2. The trap is the call fs[0]() after the loop (102, not 100). crea2 fixes it with a default i=i.",
+  "steps_total": 45,
+  "key_steps": [
+   {
+    "step": 0,
+    "why": "first step"
+   },
+   {
+    "step": 7,
+    "why": "first (a) step 09#2: fs[0] exists, Python links it to the cell i (=0, then 1, 2); Stepscope shows a bare lambda() (range 7-13)"
+   },
+   {
+    "step": 12,
+    "why": "end of the loop in crea: i=2, three lambdas, no visible link to the shared cell"
+   },
+   {
+    "step": 14,
+    "why": "representative (a) 09#5-09#7: back at module level, fs[0..2] all hold cell i=2 in Python; not shown (14-31)"
+   },
+   {
+    "step": 15,
+    "why": "TRAP: call fs[0](): the lambda frame shows i=2 (free variable, read from f_locals, oracle agrees); PT hides it (09#8, c)"
+   },
+   {
+    "step": 17,
+    "why": "fs[0]() returns 102"
+   },
+   {
+    "step": 31,
+    "why": "representative (a) 09#9-09#11: crea2 returns lambdas with defaults i=0/1/2; not shown"
+   },
+   {
+    "step": 32,
+    "why": "representative (a) 09#12, 09#13, 09#15, 09#16: line-12 module comprehension; Global frame shows only f (crea, crea2, fs dropped) and f's default i is missing (32-43)"
+   },
+   {
+    "step": 43,
+    "why": "last step of the comprehension"
+   },
+   {
+    "step": 44,
+    "why": "last step; representative (a) 09#17-09#19: fs cells still missing"
+   }
+  ],
+  "items": [
+   {
+    "diff_id": "09#1",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     0,
+     0
+    ],
+    "python_has": "the event 'call L1 depth 1' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "call L1 depth 1",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "09#2",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     7,
+     13
+    ],
+    "python_has": "crea@1.fs[0].__closure__ (co_freevars) gives i = 0 then 1 then 2 (one cell shared by all the lambdas of the loop: they all see its last value)",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no captured cell value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "crea@1.fs[0].<cells>.i",
+    "stepscope_count": 7,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "09#3",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     9,
+     13
+    ],
+    "python_has": "crea@1.fs[1].__closure__ (co_freevars) gives i = 1 then 2 (one cell shared by all the lambdas of the loop: they all see its last value)",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no captured cell value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "crea@1.fs[1].<cells>.i",
+    "stepscope_count": 5,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "09#4",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     11,
+     13
+    ],
+    "python_has": "crea@1.fs[2].__closure__ (co_freevars) gives i = 2 (one cell shared by all the lambdas of the loop: they all see its last value)",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no captured cell value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "crea@1.fs[2].<cells>.i",
+    "stepscope_count": 3,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "09#5",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     14,
+     31
+    ],
+    "python_has": "<module>.fs[0].__closure__ (co_freevars) gives i = 2 (one cell shared by all the lambdas of the loop: they all see its last value)",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no captured cell value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.fs[0].<cells>.i",
+    "stepscope_count": 18,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "09#6",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     14,
+     31
+    ],
+    "python_has": "<module>.fs[1].__closure__ (co_freevars) gives i = 2 (one cell shared by all the lambdas of the loop: they all see its last value)",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no captured cell value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.fs[1].<cells>.i",
+    "stepscope_count": 18,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "09#7",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     14,
+     31
+    ],
+    "python_has": "<module>.fs[2].__closure__ (co_freevars) gives i = 2 (one cell shared by all the lambdas of the loop: they all see its last value)",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no captured cell value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.fs[2].<cells>.i",
+    "stepscope_count": 18,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "09#8",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     15,
+     23
+    ],
+    "python_has": "2",
+    "stepscope_shows": "2",
+    "cause": "PT does not show the free variables of a closure in its frame. On 3.13 frame.f_locals of the lambda contains the free variable i; the oracle agrees with Stepscope.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "var",
+    "loc": "<lambda>@1.i",
+    "stepscope_count": 9,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "09#9",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     31,
+     31
+    ],
+    "python_has": "return value[0].__defaults__ gives i = 0",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no default value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "return value[0].<defaults>.i",
+    "stepscope_count": 1,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "09#10",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     31,
+     31
+    ],
+    "python_has": "return value[1].__defaults__ gives i = 1",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no default value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "return value[1].<defaults>.i",
+    "stepscope_count": 1,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "09#11",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     31,
+     31
+    ],
+    "python_has": "return value[2].__defaults__ gives i = 2",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no default value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "return value[2].<defaults>.i",
+    "stepscope_count": 1,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "09#12",
+    "class": "a",
+    "severity": 1,
+    "steps": [
+     32,
+     43
+    ],
+    "python_has": "crea is still bound in the module globals (f_globals) throughout: function crea()",
+    "stepscope_shows": "absent. The Global frame lists only the comprehension variable(s) ['f'], and every object reachable only from the globals is removed from the heap (hdel), then re-added with the same oid when the comprehension ends",
+    "cause": "tracer.py:360-368 Entry.variables() returns frame.f_locals for a module frame; _record (tracer.py:985-986) passes it as the module frame's vars and Encoder.snapshot (encoder.py:683-692) encodes only those names. On CPython 3.13+ (PEP 667), while an inlined comprehension (PEP 709) runs in module code, frame.f_locals is a FrameLocalsProxy over the fast locals only (the comprehension variables), not f_globals (probe: 3.13.18 and 3.14.10 give the proxy with ['x'], 3.12.16 gives a dict with ['a', 'x']). The globals vanish from the frame, and the objects reachable only from them leave the heap through hdel (encoder.py:719-721), then come back with the same oid. The only special case, LOCALS_WRITE_BACK_BUG (tracer.py:81-85, 364-367), keeps the namespace dict on 3.12.0-3.12.9 only. Same tracer on 3.12.16: matrice/trasposta stay visible in 13_comprehension_annidata; on 3.13 and 3.14 they do not.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value runs a module-level comprehension (CI runs it on 3.13 and 3.14, ci.yml:144) but asserts only the loop variable i, never that g/xs stay in the Global frame. test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output asserts only stdout and stderr. scripts/gen_fixtures.py has no module-level comprehension, so the fixture replay tests (tracer/tests/test_fixtures.py, src/**) cannot see it either.",
+    "rule": "TDD 4.4 (docs/TDD.md:121) 'Frame globale': every variable defined by user code is shown; PRD F24 (global frame with its variables), F25 (objects reachable from the variables), F31/F34 (every global and object flashes as removed, then re-added).",
+    "kind": "var",
+    "loc": "<module>.crea",
+    "stepscope_count": 12,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "09#13",
+    "class": "a",
+    "severity": 1,
+    "steps": [
+     32,
+     43
+    ],
+    "python_has": "crea2 is still bound in the module globals (f_globals) throughout: function crea2()",
+    "stepscope_shows": "absent. The Global frame lists only the comprehension variable(s) ['f'], and every object reachable only from the globals is removed from the heap (hdel), then re-added with the same oid when the comprehension ends",
+    "cause": "tracer.py:360-368 Entry.variables() returns frame.f_locals for a module frame; _record (tracer.py:985-986) passes it as the module frame's vars and Encoder.snapshot (encoder.py:683-692) encodes only those names. On CPython 3.13+ (PEP 667), while an inlined comprehension (PEP 709) runs in module code, frame.f_locals is a FrameLocalsProxy over the fast locals only (the comprehension variables), not f_globals (probe: 3.13.18 and 3.14.10 give the proxy with ['x'], 3.12.16 gives a dict with ['a', 'x']). The globals vanish from the frame, and the objects reachable only from them leave the heap through hdel (encoder.py:719-721), then come back with the same oid. The only special case, LOCALS_WRITE_BACK_BUG (tracer.py:81-85, 364-367), keeps the namespace dict on 3.12.0-3.12.9 only. Same tracer on 3.12.16: matrice/trasposta stay visible in 13_comprehension_annidata; on 3.13 and 3.14 they do not.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value runs a module-level comprehension (CI runs it on 3.13 and 3.14, ci.yml:144) but asserts only the loop variable i, never that g/xs stay in the Global frame. test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output asserts only stdout and stderr. scripts/gen_fixtures.py has no module-level comprehension, so the fixture replay tests (tracer/tests/test_fixtures.py, src/**) cannot see it either.",
+    "rule": "TDD 4.4 (docs/TDD.md:121) 'Frame globale': every variable defined by user code is shown; PRD F24 (global frame with its variables), F25 (objects reachable from the variables), F31/F34 (every global and object flashes as removed, then re-added).",
+    "kind": "var",
+    "loc": "<module>.crea2",
+    "stepscope_count": 12,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "09#14",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     32,
+     43
+    ],
+    "python_has": "function <lambda>(x, i)",
+    "stepscope_shows": "function <lambda>(x, i)",
+    "cause": "PT shows only f_globals at module level, so it never shows an inlined comprehension variable (verify/ref/README.md). The oracle merges f_globals with the 3.13 proxy and agrees with Stepscope.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "var",
+    "loc": "<module>.f",
+    "stepscope_count": 12,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "09#15",
+    "class": "a",
+    "severity": 1,
+    "steps": [
+     32,
+     43
+    ],
+    "python_has": "fs is still bound in the module globals (f_globals) throughout: [function <lambda>() cells{i=2}, function <lambda>() cells{i=2}, function <lambda>() ce...",
+    "stepscope_shows": "absent. The Global frame lists only the comprehension variable(s) ['f'], and every object reachable only from the globals is removed from the heap (hdel), then re-added with the same oid when the comprehension ends",
+    "cause": "tracer.py:360-368 Entry.variables() returns frame.f_locals for a module frame; _record (tracer.py:985-986) passes it as the module frame's vars and Encoder.snapshot (encoder.py:683-692) encodes only those names. On CPython 3.13+ (PEP 667), while an inlined comprehension (PEP 709) runs in module code, frame.f_locals is a FrameLocalsProxy over the fast locals only (the comprehension variables), not f_globals (probe: 3.13.18 and 3.14.10 give the proxy with ['x'], 3.12.16 gives a dict with ['a', 'x']). The globals vanish from the frame, and the objects reachable only from them leave the heap through hdel (encoder.py:719-721), then come back with the same oid. The only special case, LOCALS_WRITE_BACK_BUG (tracer.py:81-85, 364-367), keeps the namespace dict on 3.12.0-3.12.9 only. Same tracer on 3.12.16: matrice/trasposta stay visible in 13_comprehension_annidata; on 3.13 and 3.14 they do not.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value runs a module-level comprehension (CI runs it on 3.13 and 3.14, ci.yml:144) but asserts only the loop variable i, never that g/xs stay in the Global frame. test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output asserts only stdout and stderr. scripts/gen_fixtures.py has no module-level comprehension, so the fixture replay tests (tracer/tests/test_fixtures.py, src/**) cannot see it either.",
+    "rule": "TDD 4.4 (docs/TDD.md:121) 'Frame globale': every variable defined by user code is shown; PRD F24 (global frame with its variables), F25 (objects reachable from the variables), F31/F34 (every global and object flashes as removed, then re-added).",
+    "kind": "var",
+    "loc": "<module>.fs",
+    "stepscope_count": 12,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "09#16",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     32,
+     43
+    ],
+    "python_has": "<module>.f.__defaults__ gives i = 0 then 1 then 2",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no default value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.f.<defaults>.i",
+    "stepscope_count": 12,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "09#17",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     44,
+     44
+    ],
+    "python_has": "<module>.fs[0].__closure__ (co_freevars) gives i = 2 (one cell shared by all the lambdas of the loop: they all see its last value)",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no captured cell value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.fs[0].<cells>.i",
+    "stepscope_count": 1,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "09#18",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     44,
+     44
+    ],
+    "python_has": "<module>.fs[1].__closure__ (co_freevars) gives i = 2 (one cell shared by all the lambdas of the loop: they all see its last value)",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no captured cell value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.fs[1].<cells>.i",
+    "stepscope_count": 1,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "09#19",
+    "class": "a",
+    "severity": 2,
+    "steps": [
+     44,
+     44
+    ],
+    "python_has": "<module>.fs[2].__closure__ (co_freevars) gives i = 2 (one cell shared by all the lambdas of the loop: they all see its last value)",
+    "stepscope_shows": "the function card shows only name(params) (and the line). There is no captured cell value and no arrow to the i object",
+    "cause": "encoder.py:334-344 Encoder._function encodes only name, qualname, params and line; it never reads __defaults__/__kwdefaults__/__closure__. The frontend type and renderer have no room for them either: src/trace/types.ts:90-92, src/trace/key-tables.ts:78, src/viz/objects.tsx:305-313 (card = 'name(params)'). _referents (encoder.py:456-457) also does not follow defaults or cells.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:239 test_instances_classes_functions defines method(self, a, *args, k=1, **kw) and asserts only params (not k=1). src/viz/Viz.test.tsx:1176/1610 build function objects without defaults or cells. The spec is the gap.",
+    "rule": "Spec gap, not a design decision: TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ definition line for lambdas), so the tracer follows the TDD. PRD F26 asks for a dedicated representation of functions and lambdas without saying what it holds. Gabriele reported the gap as a bug (feedback/notes.md).",
+    "kind": "content",
+    "loc": "<module>.fs[2].<cells>.i",
+    "stepscope_count": 1,
+    "first_pass_class": "a"
+   }
+  ],
+  "outside_diff": [
+   "Not a diff (the oracle reads f_locals the same way): in the frames, a free variable (lambda frame at 15-23 shows i=2, a cell of crea) and a default parameter (lambda frame at 32-42 shows i=0/1/2) look identical. That is the indistinguishability Gabriele reported. Severity 3 (presentation); fixing 09#2-09#7 (cells on the function card) would make it readable."
+  ]
+ },
+ {
+  "program": "13_comprehension_annidata",
+  "trap": "Nested module-level comprehensions: transpose (the inner comprehension runs once per j), flatten, dict of lists. Every step of lines 3-5 is inside an inlined comprehension, so the comprehension bug hits the whole point of the program.",
+  "steps_total": 32,
+  "key_steps": [
+   {
+    "step": 0,
+    "why": "first step"
+   },
+   {
+    "step": 2,
+    "why": "line 3 before the comprehension: matrice visible"
+   },
+   {
+    "step": 3,
+    "why": "TRAP / first (a) step 13#3: inner comprehension, Global frame = {j, riga}; matrice (which riga comes from) is missing (3-11)"
+   },
+   {
+    "step": 12,
+    "why": "line 4: matrice and trasposta visible again; trasposta = [[1, 4], [2, 5], [3, 6]]"
+   },
+   {
+    "step": 13,
+    "why": "representative (a) 13#7, 13#9: flatten comprehension, Global frame = {riga, x}; matrice, trasposta missing (13-20)"
+   },
+   {
+    "step": 22,
+    "why": "representative (a) 13#13-13#15: dict comprehension, Global frame = {j, i}; matrice, trasposta, piatta missing (22-29)"
+   },
+   {
+    "step": 30,
+    "why": "line 6: all four results visible, print"
+   },
+   {
+    "step": 31,
+    "why": "last step"
+   }
+  ],
+  "items": [
+   {
+    "diff_id": "13#1",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     0,
+     0
+    ],
+    "python_has": "the event 'call L1 depth 1' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "call L1 depth 1",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "13#2",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     3,
+     11
+    ],
+    "python_has": "0 then 1 then 2",
+    "stepscope_shows": "0",
+    "cause": "PT shows only f_globals at module level, so it never shows an inlined comprehension variable (verify/ref/README.md). The oracle merges f_globals with the 3.13 proxy and agrees with Stepscope.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "var",
+    "loc": "<module>.j",
+    "stepscope_count": 9,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "13#3",
+    "class": "a",
+    "severity": 1,
+    "steps": [
+     3,
+     11
+    ],
+    "python_has": "matrice is still bound in the module globals (f_globals) throughout: [[1, 2, 3], [4, 5, 6]]",
+    "stepscope_shows": "absent. The Global frame lists only the comprehension variable(s) ['j', 'riga'], and every object reachable only from the globals is removed from the heap (hdel), then re-added with the same oid when the comprehension ends",
+    "cause": "tracer.py:360-368 Entry.variables() returns frame.f_locals for a module frame; _record (tracer.py:985-986) passes it as the module frame's vars and Encoder.snapshot (encoder.py:683-692) encodes only those names. On CPython 3.13+ (PEP 667), while an inlined comprehension (PEP 709) runs in module code, frame.f_locals is a FrameLocalsProxy over the fast locals only (the comprehension variables), not f_globals (probe: 3.13.18 and 3.14.10 give the proxy with ['x'], 3.12.16 gives a dict with ['a', 'x']). The globals vanish from the frame, and the objects reachable only from them leave the heap through hdel (encoder.py:719-721), then come back with the same oid. The only special case, LOCALS_WRITE_BACK_BUG (tracer.py:81-85, 364-367), keeps the namespace dict on 3.12.0-3.12.9 only. Same tracer on 3.12.16: matrice/trasposta stay visible in 13_comprehension_annidata; on 3.13 and 3.14 they do not.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value runs a module-level comprehension (CI runs it on 3.13 and 3.14, ci.yml:144) but asserts only the loop variable i, never that g/xs stay in the Global frame. test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output asserts only stdout and stderr. scripts/gen_fixtures.py has no module-level comprehension, so the fixture replay tests (tracer/tests/test_fixtures.py, src/**) cannot see it either.",
+    "rule": "TDD 4.4 (docs/TDD.md:121) 'Frame globale': every variable defined by user code is shown; PRD F24 (global frame with its variables), F25 (objects reachable from the variables), F31/F34 (every global and object flashes as removed, then re-added).",
+    "kind": "var",
+    "loc": "<module>.matrice",
+    "stepscope_count": 9,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "13#4",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     3,
+     4
+    ],
+    "python_has": "[1, 2, 3] then [4, 5, 6]",
+    "stepscope_shows": "[1, 2, 3]",
+    "cause": "PT shows only f_globals at module level, so it never shows an inlined comprehension variable (verify/ref/README.md). The oracle merges f_globals with the 3.13 proxy and agrees with Stepscope.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "var",
+    "loc": "<module>.riga",
+    "stepscope_count": 2,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "13#5",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     6,
+     7
+    ],
+    "python_has": "[1, 2, 3] then [4, 5, 6]",
+    "stepscope_shows": "[1, 2, 3]",
+    "cause": "PT shows only f_globals at module level, so it never shows an inlined comprehension variable (verify/ref/README.md). The oracle merges f_globals with the 3.13 proxy and agrees with Stepscope.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "var",
+    "loc": "<module>.riga",
+    "stepscope_count": 2,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "13#6",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     9,
+     10
+    ],
+    "python_has": "[1, 2, 3] then [4, 5, 6]",
+    "stepscope_shows": "[1, 2, 3]",
+    "cause": "PT shows only f_globals at module level, so it never shows an inlined comprehension variable (verify/ref/README.md). The oracle merges f_globals with the 3.13 proxy and agrees with Stepscope.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "var",
+    "loc": "<module>.riga",
+    "stepscope_count": 2,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "13#7",
+    "class": "a",
+    "severity": 1,
+    "steps": [
+     13,
+     20
+    ],
+    "python_has": "matrice is still bound in the module globals (f_globals) throughout: [[1, 2, 3], [4, 5, 6]]",
+    "stepscope_shows": "absent. The Global frame lists only the comprehension variable(s) ['riga', 'x'], and every object reachable only from the globals is removed from the heap (hdel), then re-added with the same oid when the comprehension ends",
+    "cause": "tracer.py:360-368 Entry.variables() returns frame.f_locals for a module frame; _record (tracer.py:985-986) passes it as the module frame's vars and Encoder.snapshot (encoder.py:683-692) encodes only those names. On CPython 3.13+ (PEP 667), while an inlined comprehension (PEP 709) runs in module code, frame.f_locals is a FrameLocalsProxy over the fast locals only (the comprehension variables), not f_globals (probe: 3.13.18 and 3.14.10 give the proxy with ['x'], 3.12.16 gives a dict with ['a', 'x']). The globals vanish from the frame, and the objects reachable only from them leave the heap through hdel (encoder.py:719-721), then come back with the same oid. The only special case, LOCALS_WRITE_BACK_BUG (tracer.py:81-85, 364-367), keeps the namespace dict on 3.12.0-3.12.9 only. Same tracer on 3.12.16: matrice/trasposta stay visible in 13_comprehension_annidata; on 3.13 and 3.14 they do not.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value runs a module-level comprehension (CI runs it on 3.13 and 3.14, ci.yml:144) but asserts only the loop variable i, never that g/xs stay in the Global frame. test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output asserts only stdout and stderr. scripts/gen_fixtures.py has no module-level comprehension, so the fixture replay tests (tracer/tests/test_fixtures.py, src/**) cannot see it either.",
+    "rule": "TDD 4.4 (docs/TDD.md:121) 'Frame globale': every variable defined by user code is shown; PRD F24 (global frame with its variables), F25 (objects reachable from the variables), F31/F34 (every global and object flashes as removed, then re-added).",
+    "kind": "var",
+    "loc": "<module>.matrice",
+    "stepscope_count": 8,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "13#8",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     13,
+     20
+    ],
+    "python_has": "[1, 2, 3] then [4, 5, 6]",
+    "stepscope_shows": "[1, 2, 3]",
+    "cause": "PT shows only f_globals at module level, so it never shows an inlined comprehension variable (verify/ref/README.md). The oracle merges f_globals with the 3.13 proxy and agrees with Stepscope.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "var",
+    "loc": "<module>.riga",
+    "stepscope_count": 8,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "13#9",
+    "class": "a",
+    "severity": 1,
+    "steps": [
+     13,
+     20
+    ],
+    "python_has": "trasposta is still bound in the module globals (f_globals) throughout: [[1, 4], [2, 5], [3, 6]]",
+    "stepscope_shows": "absent. The Global frame lists only the comprehension variable(s) ['riga', 'x'], and every object reachable only from the globals is removed from the heap (hdel), then re-added with the same oid when the comprehension ends",
+    "cause": "tracer.py:360-368 Entry.variables() returns frame.f_locals for a module frame; _record (tracer.py:985-986) passes it as the module frame's vars and Encoder.snapshot (encoder.py:683-692) encodes only those names. On CPython 3.13+ (PEP 667), while an inlined comprehension (PEP 709) runs in module code, frame.f_locals is a FrameLocalsProxy over the fast locals only (the comprehension variables), not f_globals (probe: 3.13.18 and 3.14.10 give the proxy with ['x'], 3.12.16 gives a dict with ['a', 'x']). The globals vanish from the frame, and the objects reachable only from them leave the heap through hdel (encoder.py:719-721), then come back with the same oid. The only special case, LOCALS_WRITE_BACK_BUG (tracer.py:81-85, 364-367), keeps the namespace dict on 3.12.0-3.12.9 only. Same tracer on 3.12.16: matrice/trasposta stay visible in 13_comprehension_annidata; on 3.13 and 3.14 they do not.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value runs a module-level comprehension (CI runs it on 3.13 and 3.14, ci.yml:144) but asserts only the loop variable i, never that g/xs stay in the Global frame. test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output asserts only stdout and stderr. scripts/gen_fixtures.py has no module-level comprehension, so the fixture replay tests (tracer/tests/test_fixtures.py, src/**) cannot see it either.",
+    "rule": "TDD 4.4 (docs/TDD.md:121) 'Frame globale': every variable defined by user code is shown; PRD F24 (global frame with its variables), F25 (objects reachable from the variables), F31/F34 (every global and object flashes as removed, then re-added).",
+    "kind": "var",
+    "loc": "<module>.trasposta",
+    "stepscope_count": 8,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "13#10",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     13,
+     20
+    ],
+    "python_has": "1 then 2 then 3 then 4",
+    "stepscope_shows": "1",
+    "cause": "PT shows only f_globals at module level, so it never shows an inlined comprehension variable (verify/ref/README.md). The oracle merges f_globals with the 3.13 proxy and agrees with Stepscope.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "var",
+    "loc": "<module>.x",
+    "stepscope_count": 8,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "13#11",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     22,
+     29
+    ],
+    "python_has": "0 then 1",
+    "stepscope_shows": "0",
+    "cause": "PT shows only f_globals at module level, so it never shows an inlined comprehension variable (verify/ref/README.md). The oracle merges f_globals with the 3.13 proxy and agrees with Stepscope.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "var",
+    "loc": "<module>.i",
+    "stepscope_count": 8,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "13#12",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     22,
+     24
+    ],
+    "python_has": "0 then 1 then 2",
+    "stepscope_shows": "0",
+    "cause": "PT shows only f_globals at module level, so it never shows an inlined comprehension variable (verify/ref/README.md). The oracle merges f_globals with the 3.13 proxy and agrees with Stepscope.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "var",
+    "loc": "<module>.j",
+    "stepscope_count": 3,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "13#13",
+    "class": "a",
+    "severity": 1,
+    "steps": [
+     22,
+     29
+    ],
+    "python_has": "matrice is still bound in the module globals (f_globals) throughout: [[1, 2, 3], [4, 5, 6]]",
+    "stepscope_shows": "absent. The Global frame lists only the comprehension variable(s) ['j', 'i'], and every object reachable only from the globals is removed from the heap (hdel), then re-added with the same oid when the comprehension ends",
+    "cause": "tracer.py:360-368 Entry.variables() returns frame.f_locals for a module frame; _record (tracer.py:985-986) passes it as the module frame's vars and Encoder.snapshot (encoder.py:683-692) encodes only those names. On CPython 3.13+ (PEP 667), while an inlined comprehension (PEP 709) runs in module code, frame.f_locals is a FrameLocalsProxy over the fast locals only (the comprehension variables), not f_globals (probe: 3.13.18 and 3.14.10 give the proxy with ['x'], 3.12.16 gives a dict with ['a', 'x']). The globals vanish from the frame, and the objects reachable only from them leave the heap through hdel (encoder.py:719-721), then come back with the same oid. The only special case, LOCALS_WRITE_BACK_BUG (tracer.py:81-85, 364-367), keeps the namespace dict on 3.12.0-3.12.9 only. Same tracer on 3.12.16: matrice/trasposta stay visible in 13_comprehension_annidata; on 3.13 and 3.14 they do not.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value runs a module-level comprehension (CI runs it on 3.13 and 3.14, ci.yml:144) but asserts only the loop variable i, never that g/xs stay in the Global frame. test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output asserts only stdout and stderr. scripts/gen_fixtures.py has no module-level comprehension, so the fixture replay tests (tracer/tests/test_fixtures.py, src/**) cannot see it either.",
+    "rule": "TDD 4.4 (docs/TDD.md:121) 'Frame globale': every variable defined by user code is shown; PRD F24 (global frame with its variables), F25 (objects reachable from the variables), F31/F34 (every global and object flashes as removed, then re-added).",
+    "kind": "var",
+    "loc": "<module>.matrice",
+    "stepscope_count": 8,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "13#14",
+    "class": "a",
+    "severity": 1,
+    "steps": [
+     22,
+     29
+    ],
+    "python_has": "piatta is still bound in the module globals (f_globals) throughout: [1, 2, 3, 4, 5, 6]",
+    "stepscope_shows": "absent. The Global frame lists only the comprehension variable(s) ['j', 'i'], and every object reachable only from the globals is removed from the heap (hdel), then re-added with the same oid when the comprehension ends",
+    "cause": "tracer.py:360-368 Entry.variables() returns frame.f_locals for a module frame; _record (tracer.py:985-986) passes it as the module frame's vars and Encoder.snapshot (encoder.py:683-692) encodes only those names. On CPython 3.13+ (PEP 667), while an inlined comprehension (PEP 709) runs in module code, frame.f_locals is a FrameLocalsProxy over the fast locals only (the comprehension variables), not f_globals (probe: 3.13.18 and 3.14.10 give the proxy with ['x'], 3.12.16 gives a dict with ['a', 'x']). The globals vanish from the frame, and the objects reachable only from them leave the heap through hdel (encoder.py:719-721), then come back with the same oid. The only special case, LOCALS_WRITE_BACK_BUG (tracer.py:81-85, 364-367), keeps the namespace dict on 3.12.0-3.12.9 only. Same tracer on 3.12.16: matrice/trasposta stay visible in 13_comprehension_annidata; on 3.13 and 3.14 they do not.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value runs a module-level comprehension (CI runs it on 3.13 and 3.14, ci.yml:144) but asserts only the loop variable i, never that g/xs stay in the Global frame. test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output asserts only stdout and stderr. scripts/gen_fixtures.py has no module-level comprehension, so the fixture replay tests (tracer/tests/test_fixtures.py, src/**) cannot see it either.",
+    "rule": "TDD 4.4 (docs/TDD.md:121) 'Frame globale': every variable defined by user code is shown; PRD F24 (global frame with its variables), F25 (objects reachable from the variables), F31/F34 (every global and object flashes as removed, then re-added).",
+    "kind": "var",
+    "loc": "<module>.piatta",
+    "stepscope_count": 8,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "13#15",
+    "class": "a",
+    "severity": 1,
+    "steps": [
+     22,
+     29
+    ],
+    "python_has": "trasposta is still bound in the module globals (f_globals) throughout: [[1, 4], [2, 5], [3, 6]]",
+    "stepscope_shows": "absent. The Global frame lists only the comprehension variable(s) ['j', 'i'], and every object reachable only from the globals is removed from the heap (hdel), then re-added with the same oid when the comprehension ends",
+    "cause": "tracer.py:360-368 Entry.variables() returns frame.f_locals for a module frame; _record (tracer.py:985-986) passes it as the module frame's vars and Encoder.snapshot (encoder.py:683-692) encodes only those names. On CPython 3.13+ (PEP 667), while an inlined comprehension (PEP 709) runs in module code, frame.f_locals is a FrameLocalsProxy over the fast locals only (the comprehension variables), not f_globals (probe: 3.13.18 and 3.14.10 give the proxy with ['x'], 3.12.16 gives a dict with ['a', 'x']). The globals vanish from the frame, and the objects reachable only from them leave the heap through hdel (encoder.py:719-721), then come back with the same oid. The only special case, LOCALS_WRITE_BACK_BUG (tracer.py:81-85, 364-367), keeps the namespace dict on 3.12.0-3.12.9 only. Same tracer on 3.12.16: matrice/trasposta stay visible in 13_comprehension_annidata; on 3.13 and 3.14 they do not.",
+    "test_that_should_catch": "none covers it. Nearest: tracer/tests/test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value runs a module-level comprehension (CI runs it on 3.13 and 3.14, ci.yml:144) but asserts only the loop variable i, never that g/xs stay in the Global frame. test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output asserts only stdout and stderr. scripts/gen_fixtures.py has no module-level comprehension, so the fixture replay tests (tracer/tests/test_fixtures.py, src/**) cannot see it either.",
+    "rule": "TDD 4.4 (docs/TDD.md:121) 'Frame globale': every variable defined by user code is shown; PRD F24 (global frame with its variables), F25 (objects reachable from the variables), F31/F34 (every global and object flashes as removed, then re-added).",
+    "kind": "var",
+    "loc": "<module>.trasposta",
+    "stepscope_count": 8,
+    "first_pass_class": "a"
+   },
+   {
+    "diff_id": "13#16",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     26,
+     28
+    ],
+    "python_has": "0 then 1 then 2",
+    "stepscope_shows": "0",
+    "cause": "PT shows only f_globals at module level, so it never shows an inlined comprehension variable (verify/ref/README.md). The oracle merges f_globals with the 3.13 proxy and agrees with Stepscope.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "var",
+    "loc": "<module>.j",
+    "stepscope_count": 3,
+    "first_pass_class": "c"
+   }
+  ],
+  "outside_diff": [
+   "Related, outside this batch: the same FrameLocalsProxy cause hits class bodies, where the oracle is NOT independent: verify/ref/oracle.py:166 uses dict(frame.f_locals) for non-module frames. In 12_comprehension_classe (0 diffs in the report) Stepscope's Prova frame shows only v at steps 7-9 and 12-13, and base, valori, ok disappear (3.13 probe: the class frame's f_locals is a FrameLocalsProxy with ['v']). The '12: identical' result is therefore an oracle blind spot, not a pass."
+  ]
+ },
+ {
+  "program": "17_yield_from",
+  "trap": "yield from delegates to interno() and receives its return value: r = yield from interno() gets 'fine'.",
+  "steps_total": 29,
+  "key_steps": [
+   {
+    "step": 0,
+    "why": "first step"
+   },
+   {
+    "step": 4,
+    "why": "esterno starts (list() drives it)"
+   },
+   {
+    "step": 18,
+    "why": "TRAP: interno returns 'fine' (return value shown)"
+   },
+   {
+    "step": 19,
+    "why": "(b) 17#2 is just before this step: the oracle has the exception event StopIteration('fine') at line 8 of esterno, which Stepscope skips; esterno line 9 now shows r='fine'"
+   },
+   {
+    "step": 22,
+    "why": "yield from [10, 20]"
+   },
+   {
+    "step": 28,
+    "why": "last step"
+   }
+  ],
+  "items": [
+   {
+    "diff_id": "17#1",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     0,
+     0
+    ],
+    "python_has": "the event 'call L1 depth 1' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "call L1 depth 1",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "17#2",
+    "class": "b",
+    "severity": 3,
+    "steps": null,
+    "python_has": "an 'exception' trace event in esterno at line 8 (depth 2), StopIteration('fine'): the interpreter's synthetic end of the yield from delegation, whose .value 'fine' becomes r (oracle step 19, between Stepscope steps 18 and 19)",
+    "stepscope_shows": "no step. It goes from interno's return 'fine' (18) straight to esterno line 9 with r='fine' (19), and there is no Problems row",
+    "cause": "Intentional: tracer.py:98 ends_iteration() + _on_exception (tracer.py:756-759) skip a StopIteration that is the synthetic completion of a yield from/await (delegation opcode at f_lasti).",
+    "test_that_should_catch": "n/a (intended). The skip is enforced by tracer/tests/test_exceptions.py:703 test_a_finished_yield_from_and_await_are_not_exceptions",
+    "rule": "No TDD/PRD rule. The letter of TDD 4.3 (docs/TDD.md:109, 'exception: eccezione sollevata in un frame utente' = a step) says the opposite. The decision lives in docs/plan-next-steps.md S8 (lines 1157-1161, 'Successful yield from and await are not problems'), which targets fake caught rows in Problems. The trap is still visible (return 'fine' at 18, r='fine' at 19). Gabriele may want the TDD 4.3 table updated, or the step kept without a Problems row.",
+    "kind": "step",
+    "loc": "exception L8 depth 2",
+    "stepscope_count": 0,
+    "first_pass_class": "b",
+    "oracle_steps": [
+     19,
+     19
+    ]
+   }
+  ],
+  "outside_diff": []
+ },
+ {
+  "program": "21_property",
+  "trap": "A property hides the private attribute _gradi and runs the setter on assignment. The trap: c.gradi = -300 raises ValueError in the setter, which is caught, and _gradi stays 25.",
+  "steps_total": 37,
+  "key_steps": [
+   {
+    "step": 0,
+    "why": "first step"
+   },
+   {
+    "step": 2,
+    "why": "class body of Temperatura starts (PT does not show class bodies: c)"
+   },
+   {
+    "step": 9,
+    "why": "representative (b) 21#9: class-body local gradi is a property, shown as an opaque '<property>' card (9-13)"
+   },
+   {
+    "step": 14,
+    "why": "representative (b) 21#15: Temperatura.gradi shown as '<property>' with no link to its getter/setter (14-36)"
+   },
+   {
+    "step": 19,
+    "why": "c.gradi = 25 calls the setter gradi(self, v)"
+   },
+   {
+    "step": 28,
+    "why": "TRAP: ValueError('troppo freddo') raised in the setter (exception step), c._gradi still 25"
+   },
+   {
+    "step": 30,
+    "why": "the exception reaches line 17, caught"
+   },
+   {
+    "step": 35,
+    "why": "getter returns 25"
+   },
+   {
+    "step": 36,
+    "why": "last step"
+   }
+  ],
+  "items": [
+   {
+    "diff_id": "21#1",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     0,
+     0
+    ],
+    "python_has": "the event 'call L1 depth 1' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "call L1 depth 1",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "21#2",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     2,
+     2
+    ],
+    "python_has": "the event 'call L2 depth 2' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "call L2 depth 2",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "21#3",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     3,
+     3
+    ],
+    "python_has": "the event 'line L2 depth 2' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "line L2 depth 2",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "21#4",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     4,
+     4
+    ],
+    "python_has": "the event 'line L3 depth 2' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "line L3 depth 2",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "21#5",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     5,
+     5
+    ],
+    "python_has": "the event 'line L5 depth 2' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "line L5 depth 2",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "21#6",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     6,
+     6
+    ],
+    "python_has": "the event 'line L6 depth 2' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "line L6 depth 2",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "21#7",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     7,
+     7
+    ],
+    "python_has": "the event 'line L5 depth 2' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "line L5 depth 2",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "21#8",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     8,
+     8
+    ],
+    "python_has": "the event 'line L6 depth 2' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "line L6 depth 2",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "21#9",
+    "class": "b",
+    "severity": 3,
+    "steps": [
+     9,
+     13
+    ],
+    "python_has": "class-body local gradi = a property object (fget = the getter at line 6; from step 11, fset = the setter at line 9). Oracle text: '<property object>'",
+    "stepscope_shows": "opaque card '<property>' (type only, no attributes, no link to the getter/setter functions)",
+    "cause": "encoder.py _kind -> 'opaque' for a library type that is not on FROZEN_LIBRARY/REPR_LIBRARY (encoder.py:42-49); viewers.opaque (viewers.py:187-209) gives '<%s>' % type name. property has no __dict__, so no attributes.",
+    "test_that_should_catch": "n/a (intended). Same convention asserted by tracer/tests/test_state.py:1042 test_weakrefs_never_run_user_code ('<type>' repr)",
+    "rule": "TDD 4.4 'Oggetti senza vista dedicata' (docs/TDD.md:144): opaque with type and public attributes, repr only for verified exact library types; PRD F29. Text-only difference from the oracle. Neither source shows fget/fset, which is where the program's point (code runs on assignment) lives, but the setter call is visible as steps 19-22/25-29.",
+    "kind": "content",
+    "loc": "Temperatura@1.gradi",
+    "stepscope_count": 5,
+    "first_pass_class": "b"
+   },
+   {
+    "diff_id": "21#10",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     9,
+     9
+    ],
+    "python_has": "the event 'line L8 depth 2' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "line L8 depth 2",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "21#11",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     10,
+     10
+    ],
+    "python_has": "the event 'line L9 depth 2' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "line L9 depth 2",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "21#12",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     11,
+     11
+    ],
+    "python_has": "the event 'line L8 depth 2' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "line L8 depth 2",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "21#13",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     12,
+     12
+    ],
+    "python_has": "the event 'line L9 depth 2' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "line L9 depth 2",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "21#14",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     13,
+     13
+    ],
+    "python_has": "the event 'return L9 depth 2' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "return L9 depth 2",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "21#15",
+    "class": "b",
+    "severity": 3,
+    "steps": [
+     14,
+     36
+    ],
+    "python_has": "Temperatura.__dict__['gradi'] = a property object with fget and fset (the two gradi functions). Oracle text: '<property object>'",
+    "stepscope_shows": "class card attr gradi -> opaque '<property>' card, no getter/setter shown",
+    "cause": "as 21#9 (opaque library object, viewers.py:187-209)",
+    "test_that_should_catch": "n/a (intended); see 21#9",
+    "rule": "TDD 4.4 'Oggetti senza vista dedicata' (docs/TDD.md:144), PRD F29.",
+    "kind": "content",
+    "loc": "<module>.Temperatura.gradi",
+    "stepscope_count": 23,
+    "first_pass_class": "b"
+   },
+   {
+    "diff_id": "21#16",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     32,
+     35
+    ],
+    "python_has": "ValueError('troppo freddo')",
+    "stepscope_shows": "ValueError('troppo freddo')",
+    "cause": "PT encodes exception objects with str() (only the message). Stepscope and the oracle show Type(args).",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "content",
+    "loc": "<module>.e",
+    "stepscope_count": 4,
+    "first_pass_class": "c"
+   }
+  ],
+  "outside_diff": [
+   "Not a diff (the oracle applies the same dunder filter, verify/ref/oracle.py:109/167): the class card of Temperatura and the class-body frame never show __init__ (encoder.py:426-427 and snapshot encoder.py:686 drop every dunder name). TDD 4.4 limits the dunder exclusion to the 'Frame globale' (docs/TDD.md:121), while the 'class' row says 'metodi e attributi di classe'. So hiding __init__/__str__ from class cards is a spec-vs-implementation gap the oracle cannot detect. Not classified here; Gabriele should decide."
+  ]
+ },
+ {
+  "program": "25_tuple_mutabili",
+  "trap": "t[0] += [3] mutates the list in place, then fails to store it back into the tuple. TypeError is raised, but the list already holds [1, 2, 3].",
+  "steps_total": 12,
+  "key_steps": [
+   {
+    "step": 0,
+    "why": "first step"
+   },
+   {
+    "step": 3,
+    "why": "line 4 (inside try) before t[0] += [3]: t = ([1, 2], 'x')"
+   },
+   {
+    "step": 4,
+    "why": "TRAP: TypeError exception step; t[0] is already [1, 2, 3] in Stepscope (matches the oracle)"
+   },
+   {
+    "step": 6,
+    "why": "e bound to the TypeError (PT shows it with str(): 25#2, c)"
+   },
+   {
+    "step": 7,
+    "why": "t[0].append(4) about to run; errore is the message"
+   },
+   {
+    "step": 11,
+    "why": "last step"
+   }
+  ],
+  "items": [
+   {
+    "diff_id": "25#1",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     0,
+     0
+    ],
+    "python_has": "the event 'call L1 depth 1' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "call L1 depth 1",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "25#2",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     6,
+     6
+    ],
+    "python_has": "TypeError(\"'tuple' object does not support item assignment\")",
+    "stepscope_shows": "TypeError(\"'tuple' object does not support item assignment\")",
+    "cause": "PT encodes exception objects with str() (only the message). Stepscope and the oracle show Type(args).",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "content",
+    "loc": "<module>.e",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   }
+  ],
+  "outside_diff": []
+ },
+ {
+  "program": "29_eccezioni_custom_from",
+  "trap": "Custom exception class; raise ErroreConfig(k) from e keeps the KeyError as __cause__. Trap: in the except block err.__cause__ is the KeyError (causa = err.__cause__).",
+  "steps_total": 26,
+  "key_steps": [
+   {
+    "step": 0,
+    "why": "first step"
+   },
+   {
+    "step": 5,
+    "why": "representative (b) 29#5: return of the ErroreConfig class body, return value is the __classcell__ cell, shown '<cell>'"
+   },
+   {
+    "step": 12,
+    "why": "KeyError('b') raised in leggi (caught)"
+   },
+   {
+    "step": 15,
+    "why": "representative (b, was d) 29#8: ErroreConfig.__init__ called, self shown as an instance with no attributes; Python holds args=('b',) (15-16)"
+   },
+   {
+    "step": 17,
+    "why": "representative (b, was d) 29#9: after super().__init__: Python holds args=('manca b',), not shown"
+   },
+   {
+    "step": 18,
+    "why": "representative (b, was d) 29#10: self.chiave set, self = ErroreConfig(chiave='b')"
+   },
+   {
+    "step": 19,
+    "why": "ErroreConfig raised from leggi (exception step)"
+   },
+   {
+    "step": 23,
+    "why": "representative (b, was d) 29#11: err bound in the module's except block"
+   },
+   {
+    "step": 24,
+    "why": "TRAP: causa = err.__cause__ is KeyError('b'), the same object (oid 5) as e in leggi; Stepscope shows no err -> __cause__ link (neither does the oracle)"
+   },
+   {
+    "step": 25,
+    "why": "last step: err is deleted at the end of the except block, causa remains"
+   }
+  ],
+  "items": [
+   {
+    "diff_id": "29#1",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     0,
+     0
+    ],
+    "python_has": "the event 'call L1 depth 1' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "call L1 depth 1",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "29#2",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     2,
+     2
+    ],
+    "python_has": "the event 'call L2 depth 2' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "call L2 depth 2",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "29#3",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     3,
+     3
+    ],
+    "python_has": "the event 'line L2 depth 2' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "line L2 depth 2",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "29#4",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     4,
+     4
+    ],
+    "python_has": "the event 'line L3 depth 2' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "line L3 depth 2",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "29#5",
+    "class": "b",
+    "severity": 3,
+    "steps": [
+     5,
+     5
+    ],
+    "python_has": "the class body of ErroreConfig returns its __classcell__: a cell that is still EMPTY (type.__new__ fills it with the class afterwards), because __init__ uses super(). Oracle text: '<cell: empty>'",
+    "stepscope_shows": "return value = opaque card '<cell>' (type only; empty or not is not said)",
+    "cause": "opaque library object (viewers.py:187-209, '<%s>' % type name); the class-body return event is recorded like any return (TDD 4.3).",
+    "test_that_should_catch": "n/a (intended); '<type>' convention asserted by tracer/tests/test_state.py:1042",
+    "rule": "TDD 4.4 'Oggetti senza vista dedicata' (docs/TDD.md:144). A CPython detail that shows up as a puzzling '<cell>' return value of a class. Gabriele may want class-body return values hidden or labelled.",
+    "kind": "content",
+    "loc": "return value",
+    "stepscope_count": 1,
+    "first_pass_class": "b"
+   },
+   {
+    "diff_id": "29#6",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     5,
+     5
+    ],
+    "python_has": "the event 'return L3 depth 2' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "return L3 depth 2",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "29#7",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     14,
+     19
+    ],
+    "python_has": "KeyError('b')",
+    "stepscope_shows": "KeyError('b')",
+    "cause": "PT encodes exception objects with str() (only the message). Stepscope and the oracle show Type(args).",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "content",
+    "loc": "leggi@1.e",
+    "stepscope_count": 6,
+    "first_pass_class": "c"
+   },
+   {
+    "diff_id": "29#8",
+    "class": "b",
+    "severity": 3,
+    "steps": [
+     15,
+     16
+    ],
+    "python_has": "self = ErroreConfig instance, __dict__ = {}, args = ('b',) (BaseException.__new__ stores the constructor args)",
+    "stepscope_shows": "instance card ErroreConfig with no attributes (normalized 'ErroreConfig()')",
+    "cause": "ErroreConfig is a user class, so Encoder._kind gives 'instance' (encoder.py:260) and _instance/_attrs (encoder.py:406-421) read only __dict__ and __slots__. BaseException.args/__cause__/__context__ are C-level fields, not in __dict__. A library exception (KeyError) goes through viewers.opaque (viewers.py:195), which reads args safely with EXC_ARGS = BaseException.__dict__['args'] (viewers.py:32); a user subclass never gets that.",
+    "test_that_should_catch": "n/a (intended encoding). No test asserts the args of a user exception either way",
+    "rule": "TDD 4.4 'instance' row (docs/TDD.md:129: attrs from __dict__ and __slots__) and 'Nessun codice utente durante la codifica' (docs/TDD.md:142: no repr of user-class instances). The oracle's repr encoding is its own choice, not a truer state, so this is not unclear: b. Note: args (the message 'manca b') could be shown safely through the same EXC_ARGS descriptor already used for library exceptions; Gabriele may want that. The program's real trap, err.__cause__ -> KeyError, is invisible in Stepscope AND in the oracle (see outside_diff).",
+    "kind": "content",
+    "loc": "__init__@2.self",
+    "stepscope_count": 2,
+    "first_pass_class": "d"
+   },
+   {
+    "diff_id": "29#9",
+    "class": "b",
+    "severity": 3,
+    "steps": [
+     17,
+     17
+    ],
+    "python_has": "after super().__init__('manca b'): args = ('manca b',), __dict__ still {}",
+    "stepscope_shows": "instance card ErroreConfig with no attributes; the message is not on the card",
+    "cause": "ErroreConfig is a user class, so Encoder._kind gives 'instance' (encoder.py:260) and _instance/_attrs (encoder.py:406-421) read only __dict__ and __slots__. BaseException.args/__cause__/__context__ are C-level fields, not in __dict__. A library exception (KeyError) goes through viewers.opaque (viewers.py:195), which reads args safely with EXC_ARGS = BaseException.__dict__['args'] (viewers.py:32); a user subclass never gets that.",
+    "test_that_should_catch": "n/a (intended encoding). No test asserts the args of a user exception either way",
+    "rule": "TDD 4.4 'instance' row (docs/TDD.md:129: attrs from __dict__ and __slots__) and 'Nessun codice utente durante la codifica' (docs/TDD.md:142: no repr of user-class instances). The oracle's repr encoding is its own choice, not a truer state, so this is not unclear: b. Note: args (the message 'manca b') could be shown safely through the same EXC_ARGS descriptor already used for library exceptions; Gabriele may want that. The program's real trap, err.__cause__ -> KeyError, is invisible in Stepscope AND in the oracle (see outside_diff).",
+    "kind": "content",
+    "loc": "__init__@2.self",
+    "stepscope_count": 1,
+    "first_pass_class": "d"
+   },
+   {
+    "diff_id": "29#10",
+    "class": "b",
+    "severity": 3,
+    "steps": [
+     18,
+     18
+    ],
+    "python_has": "args = ('manca b',), __dict__ = {'chiave': 'b'}",
+    "stepscope_shows": "instance card ErroreConfig(chiave='b'); no args/message",
+    "cause": "ErroreConfig is a user class, so Encoder._kind gives 'instance' (encoder.py:260) and _instance/_attrs (encoder.py:406-421) read only __dict__ and __slots__. BaseException.args/__cause__/__context__ are C-level fields, not in __dict__. A library exception (KeyError) goes through viewers.opaque (viewers.py:195), which reads args safely with EXC_ARGS = BaseException.__dict__['args'] (viewers.py:32); a user subclass never gets that.",
+    "test_that_should_catch": "n/a (intended encoding). No test asserts the args of a user exception either way",
+    "rule": "TDD 4.4 'instance' row (docs/TDD.md:129: attrs from __dict__ and __slots__) and 'Nessun codice utente durante la codifica' (docs/TDD.md:142: no repr of user-class instances). The oracle's repr encoding is its own choice, not a truer state, so this is not unclear: b. Note: args (the message 'manca b') could be shown safely through the same EXC_ARGS descriptor already used for library exceptions; Gabriele may want that. The program's real trap, err.__cause__ -> KeyError, is invisible in Stepscope AND in the oracle (see outside_diff).",
+    "kind": "content",
+    "loc": "__init__@2.self",
+    "stepscope_count": 1,
+    "first_pass_class": "d"
+   },
+   {
+    "diff_id": "29#11",
+    "class": "b",
+    "severity": 3,
+    "steps": [
+     23,
+     24
+    ],
+    "python_has": "err: args = ('manca b',), chiave = 'b', __cause__ = __context__ = the KeyError('b') object (the one bound to causa at the next step), __traceback__ set",
+    "stepscope_shows": "instance card ErroreConfig(chiave='b'); no message, no __cause__ arrow",
+    "cause": "ErroreConfig is a user class, so Encoder._kind gives 'instance' (encoder.py:260) and _instance/_attrs (encoder.py:406-421) read only __dict__ and __slots__. BaseException.args/__cause__/__context__ are C-level fields, not in __dict__. A library exception (KeyError) goes through viewers.opaque (viewers.py:195), which reads args safely with EXC_ARGS = BaseException.__dict__['args'] (viewers.py:32); a user subclass never gets that.",
+    "test_that_should_catch": "n/a (intended encoding). No test asserts the args of a user exception either way",
+    "rule": "TDD 4.4 'instance' row (docs/TDD.md:129: attrs from __dict__ and __slots__) and 'Nessun codice utente durante la codifica' (docs/TDD.md:142: no repr of user-class instances). The oracle's repr encoding is its own choice, not a truer state, so this is not unclear: b. Note: args (the message 'manca b') could be shown safely through the same EXC_ARGS descriptor already used for library exceptions; Gabriele may want that. The program's real trap, err.__cause__ -> KeyError, is invisible in Stepscope AND in the oracle (see outside_diff).",
+    "kind": "content",
+    "loc": "<module>.err",
+    "stepscope_count": 2,
+    "first_pass_class": "d"
+   },
+   {
+    "diff_id": "29#12",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     24,
+     25
+    ],
+    "python_has": "KeyError('b')",
+    "stepscope_shows": "KeyError('b')",
+    "cause": "PT encodes exception objects with str() (only the message). Stepscope and the oracle show Type(args).",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "content",
+    "loc": "<module>.causa",
+    "stepscope_count": 2,
+    "first_pass_class": "c"
+   }
+  ],
+  "outside_diff": [
+   "Not a diff (the oracle also encodes exceptions without __cause__): err.__cause__ -> KeyError('b') is the trap of the program and is shown by no source. Python: err.__cause__ is causa (same object as e in leggi, oid 5). Severity 2 if counted.",
+   "Same dunder filter as 21: ErroreConfig's class card shows no __init__ (attrs {})."
+  ]
+ },
+ {
+  "program": "33_is_vs_uguale",
+  "trap": "is vs ==: a == b but a is not b (two lists), c is a. Small int/str identity is a CPython detail. Trap: 'a is b' on equal lists is False.",
+  "steps_total": 11,
+  "key_steps": [
+   {
+    "step": 0,
+    "why": "first step"
+   },
+   {
+    "step": 4,
+    "why": "c = a done: two arrows to the same list"
+   },
+   {
+    "step": 8,
+    "why": "TRAP: line 9 print(a == b, a is b, a is c): a and b are distinct list objects, c aliases a"
+   },
+   {
+    "step": 9,
+    "why": "x is y / s1 == s2 (ints and strs are inline values by default, F32, so their identity is not visible)"
+   },
+   {
+    "step": 10,
+    "why": "last step"
+   }
+  ],
+  "items": [
+   {
+    "diff_id": "33#1",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     0,
+     0
+    ],
+    "python_has": "the event 'call L1 depth 1' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "call L1 depth 1",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   }
+  ],
+  "outside_diff": []
+ },
+ {
+  "program": "37_ordinamento_key",
+  "trap": "list.sort() sorts in place and returns None; sorted() returns a new list. Trap: ordinata = parole.sort() is None.",
+  "steps_total": 30,
+  "key_steps": [
+   {
+    "step": 0,
+    "why": "first step"
+   },
+   {
+    "step": 3,
+    "why": "TRAP: after line 3, ordinata = None and parole already sorted in place"
+   },
+   {
+    "step": 5,
+    "why": "key lambda called by sorted (traced callback)"
+   },
+   {
+    "step": 19,
+    "why": "key lambda of studenti.sort"
+   },
+   {
+    "step": 28,
+    "why": "print"
+   },
+   {
+    "step": 29,
+    "why": "last step"
+   }
+  ],
+  "items": [
+   {
+    "diff_id": "37#1",
+    "class": "c",
+    "severity": null,
+    "steps": [
+     0,
+     0
+    ],
+    "python_has": "the event 'call L1 depth 1' really happens (sys.settrace fires it; the oracle has it)",
+    "stepscope_shows": "the step (present)",
+    "cause": "PT has no step for the call event of the module and does not trace class bodies. sys.settrace really fires these events, and the oracle has them too.",
+    "test_that_should_catch": null,
+    "rule": null,
+    "kind": "step",
+    "loc": "call L1 depth 1",
+    "stepscope_count": 1,
+    "first_pass_class": "c"
+   }
+  ],
+  "outside_diff": []
+ }
+]

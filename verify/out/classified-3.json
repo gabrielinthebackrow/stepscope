@@ -1,0 +1,1381 @@
+{
+ "note": "Classification of every grouped difference of diffs.json for 9 programs, plus 4 items marked '#newN' that diffs.json cannot contain because the oracle shares the blind spot (found by reading the traces and probing CPython 3.13.18). Steps are 0-based Stepscope step indices [first, last] of the grouped range; key_steps holds one representative per (a)/(b) range. Severity (a/b only): 1 wrong state, 2 missing information that hides the trap, 3 confusing presentation.",
+ "counts": {
+  "c": 46,
+  "a": 22,
+  "b": 3,
+  "d": 4
+ },
+ "counts_from_diffs_json": {
+  "a": 21,
+  "b": 1,
+  "c": 46,
+  "d": 3
+ },
+ "new_items": [
+  "12#new1",
+  "16#new1",
+  "20#new1",
+  "20#new2"
+ ],
+ "programs": [
+  {
+   "program": "04_default_mutabile",
+   "trap": "mutable default argument shared between calls; trap: second call of aggiungi (lista already holds 'mela')",
+   "key_steps": [
+    {
+     "step": 0,
+     "why": "first (module call)"
+    },
+    {
+     "step": 2,
+     "why": "after def: Python holds aggiungi.__defaults__ = ([],); Stepscope heap has only the function (04#2 representative)"
+    },
+    {
+     "step": 7,
+     "why": "between calls: a and the default are the same list ['mela']; Stepscope shows a, but no link from aggiungi to it (04#2)"
+    },
+    {
+     "step": 8,
+     "why": "TRAP: second call, lista already ['mela'] - its origin (the default) is invisible"
+    },
+    {
+     "step": 19,
+     "why": "last (return of module); line 10 prints aggiungi.__defaults__ which the state never showed"
+    }
+   ],
+   "items": [
+    {
+     "diff_id": "04#1",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      0,
+      0
+     ],
+     "python_has": "the call L1 depth 1 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "04#2",
+     "class": "a",
+     "severity": 2,
+     "steps": [
+      2,
+      19
+     ],
+     "python_has": "<module>.aggiungi.<defaults>.lista = [] -> ['mela'] -> ['mela', 'pera'] over the range (oracle); the same list as a and b from step 12",
+     "stepscope_shows": "absent: the function card has no defaults/cells and the object is not in the heap unless something else references it",
+     "cause": "tracer/stepscope_tracer/encoder.py:335-344 _function encodes only name, qualname, params and line; __defaults__, __kwdefaults__ and __closure__ are never read or queued as children, so a default (or cell) object reachable only from the function is not in the heap at all. The change fingerprint (encoder.py:271-272) also ignores __defaults__, so a fix must add it there too (defaults can be reassigned).",
+     "test_that_should_catch": "None. src/trace/types.contract.test.ts checks the FunctionObject shape of src/trace/types.ts:89-97, which has no defaults or cells; tracer/tests/test_state.py:485 test_oid_survives_while_the_object_is_alive_but_not_displayed (line 515) checks only the closure variable inside the inner frame.",
+     "rule": "Spec gap, not a documented design choice: the TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ line for lambdas) and src/trace/types.ts:89-97 mirrors it; PRD F25 (objects reachable from the variables, docs/PRD.md:85) is what is violated. Classified (a) because Gabriele reported it as missing state."
+    }
+   ]
+  },
+  {
+   "program": "08_lambda_ciclo_late",
+   "trap": "lambda in a loop, late binding (free i is 2 for all) vs default i=i; trap: the print line, tardi gives [2, 2, 2]",
+   "key_steps": [
+    {
+     "step": 0,
+     "why": "first"
+    },
+    {
+     "step": 6,
+     "why": "subito[0] created: Python holds default i=0; Stepscope shows lambda(i) with no value (08#2-4 rep)"
+    },
+    {
+     "step": 13,
+     "why": "TRAP line 7 about to run: last step where Stepscope still shows global i=2"
+    },
+    {
+     "step": 15,
+     "why": "TRAP inside tardi[k](): the lambda reads global i=2 but Stepscope's global frame shows only f, heap 1 object instead of 8 (08#6-8 rep, steps 14-25)"
+    },
+    {
+     "step": 26,
+     "why": "line 8: subito defaults i=0,1,2 absent (08#9-11)"
+    },
+    {
+     "step": 28,
+     "why": "inside subito[0](): globals dropped again and f has no visible default (08#13-16 rep, steps 27-38)"
+    },
+    {
+     "step": 43,
+     "why": "after i = 50: tardi[0]() returns 50 (late binding visible only through the return value) (08#17-19 rep, steps 39-47)"
+    },
+    {
+     "step": 47,
+     "why": "last"
+    }
+   ],
+   "items": [
+    {
+     "diff_id": "08#1",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      0,
+      0
+     ],
+     "python_has": "the call L1 depth 1 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "08#2",
+     "class": "a",
+     "severity": 2,
+     "steps": [
+      6,
+      13
+     ],
+     "python_has": "<module>.subito[0].<defaults>.i = 0 over the range (oracle); tardi lambdas have no default and no cell (module-level i is a global)",
+     "stepscope_shows": "absent: the function card has no defaults/cells and the object is not in the heap unless something else references it",
+     "cause": "tracer/stepscope_tracer/encoder.py:335-344 _function encodes only name, qualname, params and line; __defaults__, __kwdefaults__ and __closure__ are never read or queued as children, so a default (or cell) object reachable only from the function is not in the heap at all. The change fingerprint (encoder.py:271-272) also ignores __defaults__, so a fix must add it there too (defaults can be reassigned).",
+     "test_that_should_catch": "None. src/trace/types.contract.test.ts checks the FunctionObject shape of src/trace/types.ts:89-97, which has no defaults or cells; tracer/tests/test_state.py:485 test_oid_survives_while_the_object_is_alive_but_not_displayed (line 515) checks only the closure variable inside the inner frame.",
+     "rule": "Spec gap, not a documented design choice: the TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ line for lambdas) and src/trace/types.ts:89-97 mirrors it; PRD F25 (objects reachable from the variables, docs/PRD.md:85) is what is violated. Classified (a) because Gabriele reported it as missing state."
+    },
+    {
+     "diff_id": "08#3",
+     "class": "a",
+     "severity": 2,
+     "steps": [
+      9,
+      13
+     ],
+     "python_has": "<module>.subito[1].<defaults>.i = 1 over the range (oracle); tardi lambdas have no default and no cell (module-level i is a global)",
+     "stepscope_shows": "absent: the function card has no defaults/cells and the object is not in the heap unless something else references it",
+     "cause": "tracer/stepscope_tracer/encoder.py:335-344 _function encodes only name, qualname, params and line; __defaults__, __kwdefaults__ and __closure__ are never read or queued as children, so a default (or cell) object reachable only from the function is not in the heap at all. The change fingerprint (encoder.py:271-272) also ignores __defaults__, so a fix must add it there too (defaults can be reassigned).",
+     "test_that_should_catch": "None. src/trace/types.contract.test.ts checks the FunctionObject shape of src/trace/types.ts:89-97, which has no defaults or cells; tracer/tests/test_state.py:485 test_oid_survives_while_the_object_is_alive_but_not_displayed (line 515) checks only the closure variable inside the inner frame.",
+     "rule": "Spec gap, not a documented design choice: the TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ line for lambdas) and src/trace/types.ts:89-97 mirrors it; PRD F25 (objects reachable from the variables, docs/PRD.md:85) is what is violated. Classified (a) because Gabriele reported it as missing state."
+    },
+    {
+     "diff_id": "08#4",
+     "class": "a",
+     "severity": 2,
+     "steps": [
+      12,
+      13
+     ],
+     "python_has": "<module>.subito[2].<defaults>.i = 2 over the range (oracle); tardi lambdas have no default and no cell (module-level i is a global)",
+     "stepscope_shows": "absent: the function card has no defaults/cells and the object is not in the heap unless something else references it",
+     "cause": "tracer/stepscope_tracer/encoder.py:335-344 _function encodes only name, qualname, params and line; __defaults__, __kwdefaults__ and __closure__ are never read or queued as children, so a default (or cell) object reachable only from the function is not in the heap at all. The change fingerprint (encoder.py:271-272) also ignores __defaults__, so a fix must add it there too (defaults can be reassigned).",
+     "test_that_should_catch": "None. src/trace/types.contract.test.ts checks the FunctionObject shape of src/trace/types.ts:89-97, which has no defaults or cells; tracer/tests/test_state.py:485 test_oid_survives_while_the_object_is_alive_but_not_displayed (line 515) checks only the closure variable inside the inner frame.",
+     "rule": "Spec gap, not a documented design choice: the TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ line for lambdas) and src/trace/types.ts:89-97 mirrors it; PRD F25 (objects reachable from the variables, docs/PRD.md:85) is what is violated. Classified (a) because Gabriele reported it as missing state."
+    },
+    {
+     "diff_id": "08#5",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      14,
+      25
+     ],
+     "python_has": "<module>.f = function <lambda>() (oracle)",
+     "stepscope_shows": "function <lambda>() (same as oracle)",
+     "cause": "PT reads only f_globals, so it never shows the inlined comprehension variable f",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "08#6",
+     "class": "a",
+     "severity": 1,
+     "steps": [
+      14,
+      25
+     ],
+     "python_has": "<module>.i = 2 (oracle; PT agrees); global i=2 is exactly what every tardi lambda returns at this moment",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 FrameEntry.variables() returns frame.f_locals; on CPython 3.13 (PEP 667) a non-optimized frame (module or class body) running an inlined comprehension (PEP 709) gives a FrameLocalsProxy that holds only the comprehension's fast locals (checked: probe on 3.13.18 shows ['_'] and f_locals is not f_globals). _record (tracer.py:961-967) passes it as the frame's variables and never reads f_globals for a module frame (e.module); encoder.snapshot (encoder.py:683-690) then encodes only that proxy, so the globals and every object reachable only from them leave the heap for those steps. The LOCALS_WRITE_BACK_BUG path (tracer.py:81-85, 364-367) that keeps the namespace dict only applies to 3.12.0-3.12.9.",
+     "test_that_should_catch": "None asserts it. Closest: tracer/tests/test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output (runs module-level and class-body multi-line comprehensions but asserts only output and stderr) and test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value (asserts only the loop variable). tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces is a golden self-comparison: the min_heap, banca and chiusure fixtures already contain the dropped globals.",
+     "rule": "TDD 4.4 'Frame globale' (docs/TDD.md:121: 'si mostrano solo le variabili definite dal codice utente') and PRD F24/F25 (docs/PRD.md:84-85: frame with its variables, objects reachable from the variables): violated, not a design choice."
+    },
+    {
+     "diff_id": "08#7",
+     "class": "a",
+     "severity": 1,
+     "steps": [
+      14,
+      25
+     ],
+     "python_has": "<module>.subito = [function <lambda>(i) defaults{i=0}, function <lambda>(i) defaults{i=1}, function <lamb... (oracle; PT agrees); global i=2 is exactly what every tardi lambda returns at this moment",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 FrameEntry.variables() returns frame.f_locals; on CPython 3.13 (PEP 667) a non-optimized frame (module or class body) running an inlined comprehension (PEP 709) gives a FrameLocalsProxy that holds only the comprehension's fast locals (checked: probe on 3.13.18 shows ['_'] and f_locals is not f_globals). _record (tracer.py:961-967) passes it as the frame's variables and never reads f_globals for a module frame (e.module); encoder.snapshot (encoder.py:683-690) then encodes only that proxy, so the globals and every object reachable only from them leave the heap for those steps. The LOCALS_WRITE_BACK_BUG path (tracer.py:81-85, 364-367) that keeps the namespace dict only applies to 3.12.0-3.12.9.",
+     "test_that_should_catch": "None asserts it. Closest: tracer/tests/test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output (runs module-level and class-body multi-line comprehensions but asserts only output and stderr) and test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value (asserts only the loop variable). tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces is a golden self-comparison: the min_heap, banca and chiusure fixtures already contain the dropped globals.",
+     "rule": "TDD 4.4 'Frame globale' (docs/TDD.md:121: 'si mostrano solo le variabili definite dal codice utente') and PRD F24/F25 (docs/PRD.md:84-85: frame with its variables, objects reachable from the variables): violated, not a design choice."
+    },
+    {
+     "diff_id": "08#8",
+     "class": "a",
+     "severity": 1,
+     "steps": [
+      14,
+      25
+     ],
+     "python_has": "<module>.tardi = [function <lambda>(), function <lambda>(), function <lambda>()] (oracle; PT agrees); global i=2 is exactly what every tardi lambda returns at this moment",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 FrameEntry.variables() returns frame.f_locals; on CPython 3.13 (PEP 667) a non-optimized frame (module or class body) running an inlined comprehension (PEP 709) gives a FrameLocalsProxy that holds only the comprehension's fast locals (checked: probe on 3.13.18 shows ['_'] and f_locals is not f_globals). _record (tracer.py:961-967) passes it as the frame's variables and never reads f_globals for a module frame (e.module); encoder.snapshot (encoder.py:683-690) then encodes only that proxy, so the globals and every object reachable only from them leave the heap for those steps. The LOCALS_WRITE_BACK_BUG path (tracer.py:81-85, 364-367) that keeps the namespace dict only applies to 3.12.0-3.12.9.",
+     "test_that_should_catch": "None asserts it. Closest: tracer/tests/test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output (runs module-level and class-body multi-line comprehensions but asserts only output and stderr) and test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value (asserts only the loop variable). tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces is a golden self-comparison: the min_heap, banca and chiusure fixtures already contain the dropped globals.",
+     "rule": "TDD 4.4 'Frame globale' (docs/TDD.md:121: 'si mostrano solo le variabili definite dal codice utente') and PRD F24/F25 (docs/PRD.md:84-85: frame with its variables, objects reachable from the variables): violated, not a design choice."
+    },
+    {
+     "diff_id": "08#9",
+     "class": "a",
+     "severity": 2,
+     "steps": [
+      26,
+      26
+     ],
+     "python_has": "<module>.subito[0].<defaults>.i = 0 over the range (oracle)",
+     "stepscope_shows": "absent: the function card has no defaults/cells and the object is not in the heap unless something else references it",
+     "cause": "tracer/stepscope_tracer/encoder.py:335-344 _function encodes only name, qualname, params and line; __defaults__, __kwdefaults__ and __closure__ are never read or queued as children, so a default (or cell) object reachable only from the function is not in the heap at all. The change fingerprint (encoder.py:271-272) also ignores __defaults__, so a fix must add it there too (defaults can be reassigned).",
+     "test_that_should_catch": "None. src/trace/types.contract.test.ts checks the FunctionObject shape of src/trace/types.ts:89-97, which has no defaults or cells; tracer/tests/test_state.py:485 test_oid_survives_while_the_object_is_alive_but_not_displayed (line 515) checks only the closure variable inside the inner frame.",
+     "rule": "Spec gap, not a documented design choice: the TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ line for lambdas) and src/trace/types.ts:89-97 mirrors it; PRD F25 (objects reachable from the variables, docs/PRD.md:85) is what is violated. Classified (a) because Gabriele reported it as missing state."
+    },
+    {
+     "diff_id": "08#10",
+     "class": "a",
+     "severity": 2,
+     "steps": [
+      26,
+      26
+     ],
+     "python_has": "<module>.subito[1].<defaults>.i = 1 over the range (oracle)",
+     "stepscope_shows": "absent: the function card has no defaults/cells and the object is not in the heap unless something else references it",
+     "cause": "tracer/stepscope_tracer/encoder.py:335-344 _function encodes only name, qualname, params and line; __defaults__, __kwdefaults__ and __closure__ are never read or queued as children, so a default (or cell) object reachable only from the function is not in the heap at all. The change fingerprint (encoder.py:271-272) also ignores __defaults__, so a fix must add it there too (defaults can be reassigned).",
+     "test_that_should_catch": "None. src/trace/types.contract.test.ts checks the FunctionObject shape of src/trace/types.ts:89-97, which has no defaults or cells; tracer/tests/test_state.py:485 test_oid_survives_while_the_object_is_alive_but_not_displayed (line 515) checks only the closure variable inside the inner frame.",
+     "rule": "Spec gap, not a documented design choice: the TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ line for lambdas) and src/trace/types.ts:89-97 mirrors it; PRD F25 (objects reachable from the variables, docs/PRD.md:85) is what is violated. Classified (a) because Gabriele reported it as missing state."
+    },
+    {
+     "diff_id": "08#11",
+     "class": "a",
+     "severity": 2,
+     "steps": [
+      26,
+      26
+     ],
+     "python_has": "<module>.subito[2].<defaults>.i = 2 over the range (oracle)",
+     "stepscope_shows": "absent: the function card has no defaults/cells and the object is not in the heap unless something else references it",
+     "cause": "tracer/stepscope_tracer/encoder.py:335-344 _function encodes only name, qualname, params and line; __defaults__, __kwdefaults__ and __closure__ are never read or queued as children, so a default (or cell) object reachable only from the function is not in the heap at all. The change fingerprint (encoder.py:271-272) also ignores __defaults__, so a fix must add it there too (defaults can be reassigned).",
+     "test_that_should_catch": "None. src/trace/types.contract.test.ts checks the FunctionObject shape of src/trace/types.ts:89-97, which has no defaults or cells; tracer/tests/test_state.py:485 test_oid_survives_while_the_object_is_alive_but_not_displayed (line 515) checks only the closure variable inside the inner frame.",
+     "rule": "Spec gap, not a documented design choice: the TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ line for lambdas) and src/trace/types.ts:89-97 mirrors it; PRD F25 (objects reachable from the variables, docs/PRD.md:85) is what is violated. Classified (a) because Gabriele reported it as missing state."
+    },
+    {
+     "diff_id": "08#12",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      27,
+      38
+     ],
+     "python_has": "<module>.f = function <lambda>(i) (oracle)",
+     "stepscope_shows": "function <lambda>(i) (same as oracle)",
+     "cause": "PT reads only f_globals, so it never shows the inlined comprehension variable f",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "08#13",
+     "class": "a",
+     "severity": 1,
+     "steps": [
+      27,
+      38
+     ],
+     "python_has": "<module>.i = 2 (oracle; PT agrees)",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 FrameEntry.variables() returns frame.f_locals; on CPython 3.13 (PEP 667) a non-optimized frame (module or class body) running an inlined comprehension (PEP 709) gives a FrameLocalsProxy that holds only the comprehension's fast locals (checked: probe on 3.13.18 shows ['_'] and f_locals is not f_globals). _record (tracer.py:961-967) passes it as the frame's variables and never reads f_globals for a module frame (e.module); encoder.snapshot (encoder.py:683-690) then encodes only that proxy, so the globals and every object reachable only from them leave the heap for those steps. The LOCALS_WRITE_BACK_BUG path (tracer.py:81-85, 364-367) that keeps the namespace dict only applies to 3.12.0-3.12.9.",
+     "test_that_should_catch": "None asserts it. Closest: tracer/tests/test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output (runs module-level and class-body multi-line comprehensions but asserts only output and stderr) and test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value (asserts only the loop variable). tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces is a golden self-comparison: the min_heap, banca and chiusure fixtures already contain the dropped globals.",
+     "rule": "TDD 4.4 'Frame globale' (docs/TDD.md:121: 'si mostrano solo le variabili definite dal codice utente') and PRD F24/F25 (docs/PRD.md:84-85: frame with its variables, objects reachable from the variables): violated, not a design choice."
+    },
+    {
+     "diff_id": "08#14",
+     "class": "a",
+     "severity": 1,
+     "steps": [
+      27,
+      38
+     ],
+     "python_has": "<module>.subito = [function <lambda>(i) defaults{i=0}, function <lambda>(i) defaults{i=1}, function <lamb... (oracle; PT agrees)",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 FrameEntry.variables() returns frame.f_locals; on CPython 3.13 (PEP 667) a non-optimized frame (module or class body) running an inlined comprehension (PEP 709) gives a FrameLocalsProxy that holds only the comprehension's fast locals (checked: probe on 3.13.18 shows ['_'] and f_locals is not f_globals). _record (tracer.py:961-967) passes it as the frame's variables and never reads f_globals for a module frame (e.module); encoder.snapshot (encoder.py:683-690) then encodes only that proxy, so the globals and every object reachable only from them leave the heap for those steps. The LOCALS_WRITE_BACK_BUG path (tracer.py:81-85, 364-367) that keeps the namespace dict only applies to 3.12.0-3.12.9.",
+     "test_that_should_catch": "None asserts it. Closest: tracer/tests/test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output (runs module-level and class-body multi-line comprehensions but asserts only output and stderr) and test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value (asserts only the loop variable). tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces is a golden self-comparison: the min_heap, banca and chiusure fixtures already contain the dropped globals.",
+     "rule": "TDD 4.4 'Frame globale' (docs/TDD.md:121: 'si mostrano solo le variabili definite dal codice utente') and PRD F24/F25 (docs/PRD.md:84-85: frame with its variables, objects reachable from the variables): violated, not a design choice."
+    },
+    {
+     "diff_id": "08#15",
+     "class": "a",
+     "severity": 1,
+     "steps": [
+      27,
+      38
+     ],
+     "python_has": "<module>.tardi = [function <lambda>(), function <lambda>(), function <lambda>()] (oracle; PT agrees)",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 FrameEntry.variables() returns frame.f_locals; on CPython 3.13 (PEP 667) a non-optimized frame (module or class body) running an inlined comprehension (PEP 709) gives a FrameLocalsProxy that holds only the comprehension's fast locals (checked: probe on 3.13.18 shows ['_'] and f_locals is not f_globals). _record (tracer.py:961-967) passes it as the frame's variables and never reads f_globals for a module frame (e.module); encoder.snapshot (encoder.py:683-690) then encodes only that proxy, so the globals and every object reachable only from them leave the heap for those steps. The LOCALS_WRITE_BACK_BUG path (tracer.py:81-85, 364-367) that keeps the namespace dict only applies to 3.12.0-3.12.9.",
+     "test_that_should_catch": "None asserts it. Closest: tracer/tests/test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output (runs module-level and class-body multi-line comprehensions but asserts only output and stderr) and test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value (asserts only the loop variable). tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces is a golden self-comparison: the min_heap, banca and chiusure fixtures already contain the dropped globals.",
+     "rule": "TDD 4.4 'Frame globale' (docs/TDD.md:121: 'si mostrano solo le variabili definite dal codice utente') and PRD F24/F25 (docs/PRD.md:84-85: frame with its variables, objects reachable from the variables): violated, not a design choice."
+    },
+    {
+     "diff_id": "08#16",
+     "class": "a",
+     "severity": 2,
+     "steps": [
+      27,
+      38
+     ],
+     "python_has": "<module>.f.<defaults>.i = 0 -> 1 -> 2 over the range (oracle); f is the comprehension variable, its default i is the captured value it returns",
+     "stepscope_shows": "absent: the function card has no defaults/cells and the object is not in the heap unless something else references it",
+     "cause": "tracer/stepscope_tracer/encoder.py:335-344 _function encodes only name, qualname, params and line; __defaults__, __kwdefaults__ and __closure__ are never read or queued as children, so a default (or cell) object reachable only from the function is not in the heap at all. The change fingerprint (encoder.py:271-272) also ignores __defaults__, so a fix must add it there too (defaults can be reassigned).",
+     "test_that_should_catch": "None. src/trace/types.contract.test.ts checks the FunctionObject shape of src/trace/types.ts:89-97, which has no defaults or cells; tracer/tests/test_state.py:485 test_oid_survives_while_the_object_is_alive_but_not_displayed (line 515) checks only the closure variable inside the inner frame.",
+     "rule": "Spec gap, not a documented design choice: the TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ line for lambdas) and src/trace/types.ts:89-97 mirrors it; PRD F25 (objects reachable from the variables, docs/PRD.md:85) is what is violated. Classified (a) because Gabriele reported it as missing state."
+    },
+    {
+     "diff_id": "08#17",
+     "class": "a",
+     "severity": 2,
+     "steps": [
+      39,
+      47
+     ],
+     "python_has": "<module>.subito[0].<defaults>.i = 0 over the range (oracle)",
+     "stepscope_shows": "absent: the function card has no defaults/cells and the object is not in the heap unless something else references it",
+     "cause": "tracer/stepscope_tracer/encoder.py:335-344 _function encodes only name, qualname, params and line; __defaults__, __kwdefaults__ and __closure__ are never read or queued as children, so a default (or cell) object reachable only from the function is not in the heap at all. The change fingerprint (encoder.py:271-272) also ignores __defaults__, so a fix must add it there too (defaults can be reassigned).",
+     "test_that_should_catch": "None. src/trace/types.contract.test.ts checks the FunctionObject shape of src/trace/types.ts:89-97, which has no defaults or cells; tracer/tests/test_state.py:485 test_oid_survives_while_the_object_is_alive_but_not_displayed (line 515) checks only the closure variable inside the inner frame.",
+     "rule": "Spec gap, not a documented design choice: the TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ line for lambdas) and src/trace/types.ts:89-97 mirrors it; PRD F25 (objects reachable from the variables, docs/PRD.md:85) is what is violated. Classified (a) because Gabriele reported it as missing state."
+    },
+    {
+     "diff_id": "08#18",
+     "class": "a",
+     "severity": 2,
+     "steps": [
+      39,
+      47
+     ],
+     "python_has": "<module>.subito[1].<defaults>.i = 1 over the range (oracle)",
+     "stepscope_shows": "absent: the function card has no defaults/cells and the object is not in the heap unless something else references it",
+     "cause": "tracer/stepscope_tracer/encoder.py:335-344 _function encodes only name, qualname, params and line; __defaults__, __kwdefaults__ and __closure__ are never read or queued as children, so a default (or cell) object reachable only from the function is not in the heap at all. The change fingerprint (encoder.py:271-272) also ignores __defaults__, so a fix must add it there too (defaults can be reassigned).",
+     "test_that_should_catch": "None. src/trace/types.contract.test.ts checks the FunctionObject shape of src/trace/types.ts:89-97, which has no defaults or cells; tracer/tests/test_state.py:485 test_oid_survives_while_the_object_is_alive_but_not_displayed (line 515) checks only the closure variable inside the inner frame.",
+     "rule": "Spec gap, not a documented design choice: the TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ line for lambdas) and src/trace/types.ts:89-97 mirrors it; PRD F25 (objects reachable from the variables, docs/PRD.md:85) is what is violated. Classified (a) because Gabriele reported it as missing state."
+    },
+    {
+     "diff_id": "08#19",
+     "class": "a",
+     "severity": 2,
+     "steps": [
+      39,
+      47
+     ],
+     "python_has": "<module>.subito[2].<defaults>.i = 2 over the range (oracle)",
+     "stepscope_shows": "absent: the function card has no defaults/cells and the object is not in the heap unless something else references it",
+     "cause": "tracer/stepscope_tracer/encoder.py:335-344 _function encodes only name, qualname, params and line; __defaults__, __kwdefaults__ and __closure__ are never read or queued as children, so a default (or cell) object reachable only from the function is not in the heap at all. The change fingerprint (encoder.py:271-272) also ignores __defaults__, so a fix must add it there too (defaults can be reassigned).",
+     "test_that_should_catch": "None. src/trace/types.contract.test.ts checks the FunctionObject shape of src/trace/types.ts:89-97, which has no defaults or cells; tracer/tests/test_state.py:485 test_oid_survives_while_the_object_is_alive_but_not_displayed (line 515) checks only the closure variable inside the inner frame.",
+     "rule": "Spec gap, not a documented design choice: the TDD 4.4 'function' row (docs/TDD.md:131) lists only name, params, qualname (+ line for lambdas) and src/trace/types.ts:89-97 mirrors it; PRD F25 (objects reachable from the variables, docs/PRD.md:85) is what is violated. Classified (a) because Gabriele reported it as missing state."
+    }
+   ]
+  },
+  {
+   "program": "12_comprehension_classe",
+   "trap": "comprehension in a class body cannot see class variables (except the first iterable); trap: line with lista2, NameError caught",
+   "key_steps": [
+    {
+     "step": 0,
+     "why": "first"
+    },
+    {
+     "step": 6,
+     "why": "line 5 before the comprehension: Prova = {base, valori}"
+    },
+    {
+     "step": 7,
+     "why": "inside the first class-body comprehension: Stepscope (and the oracle) show Prova = {v: 1} only (12#new1 rep, steps 7-9)"
+    },
+    {
+     "step": 11,
+     "why": "TRAP line 7 (lista2) about to run"
+    },
+    {
+     "step": 12,
+     "why": "TRAP exception NameError: name 'base' is not defined, while Stepscope shows Prova = {v: 1} instead of the namespace that does hold base (12#new1, steps 12-13)"
+    },
+    {
+     "step": 15,
+     "why": "except branch: e bound to the NameError"
+    },
+    {
+     "step": 18,
+     "why": "last"
+    }
+   ],
+   "items": [
+    {
+     "diff_id": "12#1",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      0,
+      0
+     ],
+     "python_has": "the call L1 depth 1 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "12#2",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      2,
+      2
+     ],
+     "python_has": "the call L2 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "12#3",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      3,
+      3
+     ],
+     "python_has": "the line L2 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "12#4",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      4,
+      4
+     ],
+     "python_has": "the line L3 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "12#5",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      5,
+      5
+     ],
+     "python_has": "the line L4 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "12#6",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      6,
+      9
+     ],
+     "python_has": "the line L5 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "12#7",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      10,
+      10
+     ],
+     "python_has": "the line L6 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "12#8",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      11,
+      11
+     ],
+     "python_has": "the line L7 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "12#9",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      12,
+      12
+     ],
+     "python_has": "the exception L7 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "12#10",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      13,
+      13
+     ],
+     "python_has": "the line L7 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "12#11",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      14,
+      14
+     ],
+     "python_has": "the line L8 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "12#12",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      15,
+      15
+     ],
+     "python_has": "the line L9 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "12#13",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      16,
+      16
+     ],
+     "python_has": "the return L9 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "12#new1",
+     "class": "a",
+     "severity": 1,
+     "steps": [
+      7,
+      9
+     ],
+     "python_has": "class namespace of Prova = {base: 10, valori: [1, 2, 3]} (+ ok: [2, 3, 4] at steps 12-13) while the inlined comprehension runs (probe on 3.13.18: the namespace dict keeps them, f_locals is a FrameLocalsProxy with only v)",
+     "stepscope_shows": "frame Prova = {v: 1|2|3} only; the list valori leaves the heap (heap 0). Same at steps 12-13 (the NameError step and the line after it)",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 FrameEntry.variables() returns frame.f_locals; on CPython 3.13 (PEP 667) a non-optimized frame (module or class body) running an inlined comprehension (PEP 709) gives a FrameLocalsProxy that holds only the comprehension's fast locals (checked: probe on 3.13.18 shows ['_'] and f_locals is not f_globals). _record (tracer.py:961-967) passes it as the frame's variables and never reads f_globals for a module frame (e.module), and a class body has no other source; encoder.snapshot (encoder.py:683-690) then encodes only that proxy, so the globals and every object reachable only from them leave the heap for those steps. The LOCALS_WRITE_BACK_BUG path (tracer.py:81-85, 364-367) that keeps the namespace dict only applies to 3.12.0-3.12.9. NOT in diffs.json: verify/ref/oracle.py:159-166 merges the namespace only for '<module>' and reads plain f_locals for a class body, so the oracle has the same blind spot and the diff reported 12 as identical.",
+     "test_that_should_catch": "tracer/tests/test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output runs exactly this case ('class C: zs = [...]') but asserts only output/stderr; nothing asserts the class-body frame variables. The diff (verify/diff.py) cannot catch it: oracle blind spot.",
+     "rule": "TDD 4.4 'Frame globale' (docs/TDD.md:121: 'si mostrano solo le variabili definite dal codice utente') and PRD F24/F25 (docs/PRD.md:84-85: frame with its variables, objects reachable from the variables): violated, not a design choice. The trap is exactly here: Python says 'name base is not defined' while base IS in the class namespace; Stepscope shows a namespace without base, which suggests the wrong explanation (that base is gone)."
+    }
+   ]
+  },
+  {
+   "program": "16_generatore_send",
+   "trap": "generator send() and state; trap: the line g.send(10), the yield expression receives 10",
+   "key_steps": [
+    {
+     "step": 0,
+     "why": "first"
+    },
+    {
+     "step": 3,
+     "why": "g created (state created)"
+    },
+    {
+     "step": 10,
+     "why": "first yield: return event with value None (next(g))"
+    },
+    {
+     "step": 11,
+     "why": "TRAP line 14 g.send(10): g suspended, its locals not shown (16#new1)"
+    },
+    {
+     "step": 13,
+     "why": "TRAP: x = 10 received by the yield expression (line 8)"
+    },
+    {
+     "step": 18,
+     "why": "yield returns 10.0"
+    },
+    {
+     "step": 29,
+     "why": "GeneratorExit from g.close()"
+    },
+    {
+     "step": 31,
+     "why": "last (g finished)"
+    }
+   ],
+   "items": [
+    {
+     "diff_id": "16#1",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      0,
+      0
+     ],
+     "python_has": "the call L1 depth 1 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "16#2",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      3,
+      31
+     ],
+     "python_has": "<module>.g = media (oracle)",
+     "stepscope_shows": "media (same as oracle)",
+     "cause": "PT shows a generator as a plain instance without name or state (verify/ref/README.md); oracle and Stepscope agree",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "16#3",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      3,
+      3
+     ],
+     "python_has": "<module>.g = created (oracle)",
+     "stepscope_shows": "created (same as oracle)",
+     "cause": "PT shows a generator as a plain instance without name or state (verify/ref/README.md); oracle and Stepscope agree",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "16#4",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      4,
+      9
+     ],
+     "python_has": "<module>.g = running (oracle)",
+     "stepscope_shows": "running (same as oracle)",
+     "cause": "PT shows a generator as a plain instance without name or state (verify/ref/README.md); oracle and Stepscope agree",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "16#5",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      10,
+      11
+     ],
+     "python_has": "<module>.g = suspended (oracle)",
+     "stepscope_shows": "suspended (same as oracle)",
+     "cause": "PT shows a generator as a plain instance without name or state (verify/ref/README.md); oracle and Stepscope agree",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "16#6",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      12,
+      17
+     ],
+     "python_has": "<module>.g = running (oracle)",
+     "stepscope_shows": "running (same as oracle)",
+     "cause": "PT shows a generator as a plain instance without name or state (verify/ref/README.md); oracle and Stepscope agree",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "16#7",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      18,
+      19
+     ],
+     "python_has": "<module>.g = suspended (oracle)",
+     "stepscope_shows": "suspended (same as oracle)",
+     "cause": "PT shows a generator as a plain instance without name or state (verify/ref/README.md); oracle and Stepscope agree",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "16#8",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      20,
+      25
+     ],
+     "python_has": "<module>.g = running (oracle)",
+     "stepscope_shows": "running (same as oracle)",
+     "cause": "PT shows a generator as a plain instance without name or state (verify/ref/README.md); oracle and Stepscope agree",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "16#9",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      26,
+      27
+     ],
+     "python_has": "<module>.g = suspended (oracle)",
+     "stepscope_shows": "suspended (same as oracle)",
+     "cause": "PT shows a generator as a plain instance without name or state (verify/ref/README.md); oracle and Stepscope agree",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "16#10",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      28,
+      30
+     ],
+     "python_has": "<module>.g = running (oracle)",
+     "stepscope_shows": "running (same as oracle)",
+     "cause": "PT shows a generator as a plain instance without name or state (verify/ref/README.md); oracle and Stepscope agree",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "16#11",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      31,
+      31
+     ],
+     "python_has": "<module>.g = finished (oracle)",
+     "stepscope_shows": "finished (same as oracle)",
+     "cause": "PT shows a generator as a plain instance without name or state (verify/ref/README.md); oracle and Stepscope agree",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "16#new1",
+     "class": "b",
+     "severity": 3,
+     "steps": [
+      11,
+      11
+     ],
+     "python_has": "while suspended (steps 3 created; 11, 19, 27 suspended) g.gi_frame holds totale, n, media, x (e.g. step 11: totale=0, n=0, media=None)",
+     "stepscope_shows": "generator card with name 'media' and state only; the locals appear only when the frame is back on the stack (steps 12-18, 20-26)",
+     "cause": "encoder.py _generator (from line 346) encodes name and state; the suspended frame's locals are not encoded. NOT in diffs.json: the oracle uses the same model (name + state).",
+     "test_that_should_catch": "n/a (intended design)",
+     "rule": "TDD 4.4 generator row (docs/TDD.md:132): 'name, stato (creato, sospeso, terminato)'; PRD F26 (docs/PRD.md:86). Gabriele may want the suspended locals for programs like this one: at the g.send(10) line the running total is not visible."
+    }
+   ]
+  },
+  {
+   "program": "20_ereditarieta_super",
+   "trap": "super() and method resolution order; trap: inside Figlio.__init__ after super().__init__ (dict of the instance)",
+   "key_steps": [
+    {
+     "step": 0,
+     "why": "first"
+    },
+    {
+     "step": 12,
+     "why": "class body Figlio returns its empty __classcell__, shown as an opaque 'cell' (20#11)"
+    },
+    {
+     "step": 13,
+     "why": "Figlio bound; its descrivi has a __class__ cell that Stepscope does not show (20#13 rep, steps 13-27, d)"
+    },
+    {
+     "step": 17,
+     "why": "Base.__init__ running via super(): two frames both named __init__ (20#new2)"
+    },
+    {
+     "step": 19,
+     "why": "TRAP: back in Figlio.__init__ after super().__init__, self = Figlio(x=1), about to set y"
+    },
+    {
+     "step": 28,
+     "why": "module comprehension: global frame shows only c, Base/Figlio/f dropped (20#14/15/17 rep, steps 28-30; 20#18 at 28)"
+    },
+    {
+     "step": 30,
+     "why": "c = object hidden by the library-class rule: global frame completely empty (20#new1)"
+    },
+    {
+     "step": 31,
+     "why": "last (20#19)"
+    }
+   ],
+   "items": [
+    {
+     "diff_id": "20#1",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      0,
+      0
+     ],
+     "python_has": "the call L1 depth 1 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "20#2",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      2,
+      2
+     ],
+     "python_has": "the call L2 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "20#3",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      3,
+      3
+     ],
+     "python_has": "the line L2 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "20#4",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      4,
+      4
+     ],
+     "python_has": "the line L3 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "20#5",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      5,
+      5
+     ],
+     "python_has": "the line L5 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "20#6",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      6,
+      6
+     ],
+     "python_has": "the return L5 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "20#7",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      8,
+      8
+     ],
+     "python_has": "the call L8 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "20#8",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      9,
+      9
+     ],
+     "python_has": "the line L8 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "20#9",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      10,
+      10
+     ],
+     "python_has": "the line L9 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "20#10",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      11,
+      11
+     ],
+     "python_has": "the line L12 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "20#11",
+     "class": "b",
+     "severity": 3,
+     "steps": [
+      12,
+      12
+     ],
+     "python_has": "return value of the class body Figlio = the empty __classcell__ (<cell at 0x..: empty>) (oracle)",
+     "stepscope_shows": "an opaque 'cell' card as the return value of the class body (no repr)",
+     "cause": "encoder.py:432-435 _opaque: repr only for verified exact library types; 'cell' is not one. The class body returns its __classcell__ because methods use super().",
+     "test_that_should_catch": "n/a (intended design)",
+     "rule": "TDD 4.4 'Oggetti senza vista dedicata' (docs/TDD.md:144): opaque with only the type; repr only for the listed types. Confusing presentation: a learner sees a 'cell' returned by 'class Figlio'."
+    },
+    {
+     "diff_id": "20#12",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      12,
+      12
+     ],
+     "python_has": "the return L12 depth 2 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "20#13",
+     "class": "d",
+     "severity": null,
+     "steps": [
+      13,
+      27
+     ],
+     "python_has": "<module>.Figlio.descrivi.<cells>.__class__ = <class Figlio> (oracle)",
+     "stepscope_shows": "absent (no cells at all)",
+     "cause": "tracer/stepscope_tracer/encoder.py:335-344 _function encodes only name, qualname, params and line; __defaults__, __kwdefaults__ and __closure__ are never read or queued as children, so a default (or cell) object reachable only from the function is not in the heap at all. The change fingerprint (encoder.py:271-272) also ignores __defaults__, so a fix must add it there too (defaults can be reassigned). Python holds the implicit __class__ cell (compiler-created for super()). Whether it should be shown once cells exist is undecided: the dunder exclusion (docs/TDD.md:121, encoder.py:686) hides __class__ as a frame variable in both Stepscope and the oracle, and by the same rule a cells view would hide it. Recommendation: when cells are added (see the (a) items of 08/07/09), skip __class__ and make this (b) under TDD:121.",
+     "test_that_should_catch": "None. src/trace/types.contract.test.ts checks the FunctionObject shape of src/trace/types.ts:89-97, which has no defaults or cells; tracer/tests/test_state.py:485 test_oid_survives_while_the_object_is_alive_but_not_displayed (line 515) checks only the closure variable inside the inner frame.",
+     "rule": "none decided: TDD 4.4 function row (docs/TDD.md:131) has no cells; dunder rule TDD:121 only for frame variables"
+    },
+    {
+     "diff_id": "20#18",
+     "class": "d",
+     "severity": null,
+     "steps": [
+      28,
+      28
+     ],
+     "python_has": "<module>.c.descrivi.<cells>.__class__ = <class Figlio> (oracle)",
+     "stepscope_shows": "absent (no cells at all)",
+     "cause": "tracer/stepscope_tracer/encoder.py:335-344 _function encodes only name, qualname, params and line; __defaults__, __kwdefaults__ and __closure__ are never read or queued as children, so a default (or cell) object reachable only from the function is not in the heap at all. The change fingerprint (encoder.py:271-272) also ignores __defaults__, so a fix must add it there too (defaults can be reassigned). Python holds the implicit __class__ cell (compiler-created for super()). Whether it should be shown once cells exist is undecided: the dunder exclusion (docs/TDD.md:121, encoder.py:686) hides __class__ as a frame variable in both Stepscope and the oracle, and by the same rule a cells view would hide it. Recommendation: when cells are added (see the (a) items of 08/07/09), skip __class__ and make this (b) under TDD:121.",
+     "test_that_should_catch": "None. src/trace/types.contract.test.ts checks the FunctionObject shape of src/trace/types.ts:89-97, which has no defaults or cells; tracer/tests/test_state.py:485 test_oid_survives_while_the_object_is_alive_but_not_displayed (line 515) checks only the closure variable inside the inner frame.",
+     "rule": "none decided: TDD 4.4 function row (docs/TDD.md:131) has no cells; dunder rule TDD:121 only for frame variables"
+    },
+    {
+     "diff_id": "20#19",
+     "class": "d",
+     "severity": null,
+     "steps": [
+      31,
+      31
+     ],
+     "python_has": "<module>.Figlio.descrivi.<cells>.__class__ = <class Figlio> (oracle)",
+     "stepscope_shows": "absent (no cells at all)",
+     "cause": "tracer/stepscope_tracer/encoder.py:335-344 _function encodes only name, qualname, params and line; __defaults__, __kwdefaults__ and __closure__ are never read or queued as children, so a default (or cell) object reachable only from the function is not in the heap at all. The change fingerprint (encoder.py:271-272) also ignores __defaults__, so a fix must add it there too (defaults can be reassigned). Python holds the implicit __class__ cell (compiler-created for super()). Whether it should be shown once cells exist is undecided: the dunder exclusion (docs/TDD.md:121, encoder.py:686) hides __class__ as a frame variable in both Stepscope and the oracle, and by the same rule a cells view would hide it. Recommendation: when cells are added (see the (a) items of 08/07/09), skip __class__ and make this (b) under TDD:121.",
+     "test_that_should_catch": "None. src/trace/types.contract.test.ts checks the FunctionObject shape of src/trace/types.ts:89-97, which has no defaults or cells; tracer/tests/test_state.py:485 test_oid_survives_while_the_object_is_alive_but_not_displayed (line 515) checks only the closure variable inside the inner frame.",
+     "rule": "none decided: TDD 4.4 function row (docs/TDD.md:131) has no cells; dunder rule TDD:121 only for frame variables"
+    },
+    {
+     "diff_id": "20#14",
+     "class": "a",
+     "severity": 1,
+     "steps": [
+      28,
+      30
+     ],
+     "python_has": "<module>.Base = class Base() {descrivi=function descrivi(self)} (oracle; PT agrees)",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 FrameEntry.variables() returns frame.f_locals; on CPython 3.13 (PEP 667) a non-optimized frame (module or class body) running an inlined comprehension (PEP 709) gives a FrameLocalsProxy that holds only the comprehension's fast locals (checked: probe on 3.13.18 shows ['_'] and f_locals is not f_globals). _record (tracer.py:961-967) passes it as the frame's variables and never reads f_globals for a module frame (e.module); encoder.snapshot (encoder.py:683-690) then encodes only that proxy, so the globals and every object reachable only from them leave the heap for those steps. The LOCALS_WRITE_BACK_BUG path (tracer.py:81-85, 364-367) that keeps the namespace dict only applies to 3.12.0-3.12.9.",
+     "test_that_should_catch": "None asserts it. Closest: tracer/tests/test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output (runs module-level and class-body multi-line comprehensions but asserts only output and stderr) and test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value (asserts only the loop variable). tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces is a golden self-comparison: the min_heap, banca and chiusure fixtures already contain the dropped globals.",
+     "rule": "TDD 4.4 'Frame globale' (docs/TDD.md:121: 'si mostrano solo le variabili definite dal codice utente') and PRD F24/F25 (docs/PRD.md:84-85: frame with its variables, objects reachable from the variables): violated, not a design choice."
+    },
+    {
+     "diff_id": "20#15",
+     "class": "a",
+     "severity": 1,
+     "steps": [
+      28,
+      30
+     ],
+     "python_has": "<module>.Figlio = class Figlio(Base) {descrivi=function descrivi(self) cells{__class__=<class Figlio>}} (oracle; PT agrees)",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 FrameEntry.variables() returns frame.f_locals; on CPython 3.13 (PEP 667) a non-optimized frame (module or class body) running an inlined comprehension (PEP 709) gives a FrameLocalsProxy that holds only the comprehension's fast locals (checked: probe on 3.13.18 shows ['_'] and f_locals is not f_globals). _record (tracer.py:961-967) passes it as the frame's variables and never reads f_globals for a module frame (e.module); encoder.snapshot (encoder.py:683-690) then encodes only that proxy, so the globals and every object reachable only from them leave the heap for those steps. The LOCALS_WRITE_BACK_BUG path (tracer.py:81-85, 364-367) that keeps the namespace dict only applies to 3.12.0-3.12.9.",
+     "test_that_should_catch": "None asserts it. Closest: tracer/tests/test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output (runs module-level and class-body multi-line comprehensions but asserts only output and stderr) and test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value (asserts only the loop variable). tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces is a golden self-comparison: the min_heap, banca and chiusure fixtures already contain the dropped globals.",
+     "rule": "TDD 4.4 'Frame globale' (docs/TDD.md:121: 'si mostrano solo le variabili definite dal codice utente') and PRD F24/F25 (docs/PRD.md:84-85: frame with its variables, objects reachable from the variables): violated, not a design choice."
+    },
+    {
+     "diff_id": "20#16",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      28,
+      29
+     ],
+     "python_has": "<module>.c = class Figlio(Base) {descrivi=function descrivi(self)} (oracle)",
+     "stepscope_shows": "class Figlio(Base) {descrivi=function descrivi(self)} (same as oracle)",
+     "cause": "PT reads only f_globals, so it never shows the inlined comprehension variable c",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "20#17",
+     "class": "a",
+     "severity": 1,
+     "steps": [
+      28,
+      30
+     ],
+     "python_has": "<module>.f = Figlio(x=1, y=2) (oracle; PT agrees); f is the instance built by the trap code",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 FrameEntry.variables() returns frame.f_locals; on CPython 3.13 (PEP 667) a non-optimized frame (module or class body) running an inlined comprehension (PEP 709) gives a FrameLocalsProxy that holds only the comprehension's fast locals (checked: probe on 3.13.18 shows ['_'] and f_locals is not f_globals). _record (tracer.py:961-967) passes it as the frame's variables and never reads f_globals for a module frame (e.module); encoder.snapshot (encoder.py:683-690) then encodes only that proxy, so the globals and every object reachable only from them leave the heap for those steps. The LOCALS_WRITE_BACK_BUG path (tracer.py:81-85, 364-367) that keeps the namespace dict only applies to 3.12.0-3.12.9.",
+     "test_that_should_catch": "None asserts it. Closest: tracer/tests/test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output (runs module-level and class-body multi-line comprehensions but asserts only output and stderr) and test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value (asserts only the loop variable). tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces is a golden self-comparison: the min_heap, banca and chiusure fixtures already contain the dropped globals.",
+     "rule": "TDD 4.4 'Frame globale' (docs/TDD.md:121: 'si mostrano solo le variabili definite dal codice utente') and PRD F24/F25 (docs/PRD.md:84-85: frame with its variables, objects reachable from the variables): violated, not a design choice."
+    },
+    {
+     "diff_id": "20#new1",
+     "class": "b",
+     "severity": 3,
+     "steps": [
+      30,
+      30
+     ],
+     "python_has": "comprehension variable c = object (third element of Figlio.__mro__), next to Base, Figlio, f",
+     "stepscope_shows": "global frame empty (no c; Base, Figlio, f dropped by 20#14/15/17); the oracle also hides c here",
+     "cause": "encoder.py:152-161 _hidden + encoder.py:688 hide any module-frame variable whose VALUE is a non-user class, not only imported names; c is bound to object. NOT in diffs.json: the oracle copies the rule (verify/ref/oracle.py:150-155).",
+     "test_that_should_catch": "n/a (intended design)",
+     "rule": "TDD 4.4 'Frame globale' (docs/TDD.md:121) and PRD F35 (docs/PRD.md:95): functions and classes from non-user modules are not shown in the global frame. Literally applied to a user variable, it makes c vanish for the last iteration; Gabriele may want the rule to apply to imported names only."
+    },
+    {
+     "diff_id": "20#new2",
+     "class": "d",
+     "severity": null,
+     "steps": [
+      7,
+      31
+     ],
+     "python_has": "Base.__dict__ and Figlio.__dict__ hold __init__ (and Figlio.descrivi/Base.descrivi); the trap runs Figlio.__init__ then Base.__init__ via super()",
+     "stepscope_shows": "class cards with descrivi only; both frames are named just '__init__' (co_name, tracer.py:348), so the state does not say which class each __init__ belongs to (only the editor arrow does)",
+     "cause": "encoder.py:426-428 _class skips dunder attributes. NOT in diffs.json: verify/ref/normalize.py drops dunder attributes in every source.",
+     "test_that_should_catch": "n/a (implemented on purpose, src/trace/types.ts:86 'Dunders excluded')",
+     "rule": "Unclear: TDD 4.4 class row (docs/TDD.md:130) says attrs = 'metodi e attributi di classe' with no dunder exclusion; the exclusion is only in src/trace/types.ts:86 and encoder.py:427. For an inheritance/super() program __init__ is the method that matters."
+    }
+   ]
+  },
+  {
+   "program": "24_lista_per_n",
+   "trap": "[[0]*3]*3 repeats the same inner list; trap: griglia[0][0] = 1 changes all rows",
+   "key_steps": [
+    {
+     "step": 0,
+     "why": "first"
+    },
+    {
+     "step": 2,
+     "why": "griglia = 3 references to one inner list"
+    },
+    {
+     "step": 3,
+     "why": "comprehension for giusta: griglia and its lists leave the frame and the heap (24#3 rep, steps 3-5)"
+    },
+    {
+     "step": 6,
+     "why": "TRAP line 4 about to run (griglia[0][0] = 1)"
+    },
+    {
+     "step": 7,
+     "why": "TRAP after: every row of griglia shows 1"
+    },
+    {
+     "step": 9,
+     "why": "last"
+    }
+   ],
+   "items": [
+    {
+     "diff_id": "24#1",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      0,
+      0
+     ],
+     "python_has": "the call L1 depth 1 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "24#2",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      3,
+      5
+     ],
+     "python_has": "<module>._ = 0 (oracle)",
+     "stepscope_shows": "0 (same as oracle)",
+     "cause": "PT reads only f_globals, so it never shows the inlined comprehension variable _",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "24#3",
+     "class": "a",
+     "severity": 1,
+     "steps": [
+      3,
+      5
+     ],
+     "python_has": "<module>.griglia = [[0, 0, 0], [0, 0, 0], [0, 0, 0]] (oracle; PT agrees); for 3 steps the aliased grid (the object of the trap) disappears and comes back",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 FrameEntry.variables() returns frame.f_locals; on CPython 3.13 (PEP 667) a non-optimized frame (module or class body) running an inlined comprehension (PEP 709) gives a FrameLocalsProxy that holds only the comprehension's fast locals (checked: probe on 3.13.18 shows ['_'] and f_locals is not f_globals). _record (tracer.py:961-967) passes it as the frame's variables and never reads f_globals for a module frame (e.module); encoder.snapshot (encoder.py:683-690) then encodes only that proxy, so the globals and every object reachable only from them leave the heap for those steps. The LOCALS_WRITE_BACK_BUG path (tracer.py:81-85, 364-367) that keeps the namespace dict only applies to 3.12.0-3.12.9.",
+     "test_that_should_catch": "None asserts it. Closest: tracer/tests/test_state.py:1454 test_a_comprehension_variable_gives_no_warning_and_the_right_output (runs module-level and class-body multi-line comprehensions but asserts only output and stderr) and test_state.py:1491 test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value (asserts only the loop variable). tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces is a golden self-comparison: the min_heap, banca and chiusure fixtures already contain the dropped globals.",
+     "rule": "TDD 4.4 'Frame globale' (docs/TDD.md:121: 'si mostrano solo le variabili definite dal codice utente') and PRD F24/F25 (docs/PRD.md:84-85: frame with its variables, objects reachable from the variables): violated, not a design choice."
+    }
+   ]
+  },
+  {
+   "program": "28_eccezioni_finally",
+   "trap": "finally runs even on return, and its return overrides; trap: f(0) returns 'finally' not 'try'",
+   "key_steps": [
+    {
+     "step": 0,
+     "why": "first"
+    },
+    {
+     "step": 6,
+     "why": "f(0) at 'return \"try\"' (line 4), then jumps to finally"
+    },
+    {
+     "step": 9,
+     "why": "TRAP: f(0) return event at line 7 with value 'finally' (oracle identical)"
+    },
+    {
+     "step": 14,
+     "why": "f(1) returns 'try' at line 6 (return event on the last line of finally)"
+    },
+    {
+     "step": 18,
+     "why": "ZeroDivisionError in g(0), caught"
+    },
+    {
+     "step": 22,
+     "why": "g(0) returns -1 after the finally print"
+    },
+    {
+     "step": 28,
+     "why": "last"
+    }
+   ],
+   "items": [
+    {
+     "diff_id": "28#1",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      0,
+      0
+     ],
+     "python_has": "the call L1 depth 1 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    }
+   ]
+  },
+  {
+   "program": "32_dict_set_iterazione",
+   "trap": "modifying a dict while iterating raises RuntimeError; iterate over a copy instead; trap: the first del inside the for over d (note: the comment is inaccurate - the for over d ADDS d['z'] at line 6; the dels at line 11 run over list(d) and are safe)",
+   "key_steps": [
+    {
+     "step": 0,
+     "why": "first"
+    },
+    {
+     "step": 7,
+     "why": "line 6 about to add d['z'] during iteration"
+    },
+    {
+     "step": 9,
+     "why": "TRAP: RuntimeError 'dictionary changed size during iteration' at the for (line 4)"
+    },
+    {
+     "step": 11,
+     "why": "e bound in the except branch (32#2: PT shows str(), Stepscope = oracle repr)"
+    },
+    {
+     "step": 14,
+     "why": "first del d[k] over the copy list(d)"
+    },
+    {
+     "step": 26,
+     "why": "last"
+    }
+   ],
+   "items": [
+    {
+     "diff_id": "32#1",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      0,
+      0
+     ],
+     "python_has": "the call L1 depth 1 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    },
+    {
+     "diff_id": "32#2",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      11,
+      11
+     ],
+     "python_has": "<module>.e = RuntimeError('dictionary changed size during iteration') (oracle)",
+     "stepscope_shows": "RuntimeError('dictionary changed size during iteration') (same as oracle)",
+     "cause": "PT shows an exception with str() instead of a structured/repr value (verify/ref/README.md)",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    }
+   ]
+  },
+  {
+   "program": "36_fstring",
+   "trap": "f-string evaluates at that moment, later rebinding does not change it; trap: msg keeps the old nome",
+   "key_steps": [
+    {
+     "step": 0,
+     "why": "first"
+    },
+    {
+     "step": 4,
+     "why": "msg = 'Anna ha 20 anni' created"
+    },
+    {
+     "step": 5,
+     "why": "TRAP: nome rebound to 'Luca', msg unchanged (oracle identical)"
+    },
+    {
+     "step": 8,
+     "why": "last"
+    }
+   ],
+   "items": [
+    {
+     "diff_id": "36#1",
+     "class": "c",
+     "severity": null,
+     "steps": [
+      0,
+      0
+     ],
+     "python_has": "the call L1 depth 1 event (oracle has it)",
+     "stepscope_shows": "the same step (present)",
+     "cause": "PT (pg_logger) has no step for the module call and does not step class bodies (verify/ref/README.md); the oracle has the step like Stepscope.",
+     "test_that_should_catch": "n/a",
+     "rule": "n/a (PT limitation)"
+    }
+   ]
+  }
+ ]
+}

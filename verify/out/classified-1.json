@@ -1,0 +1,1368 @@
+{
+ "note": "Batch 1 classification. Steps are 0-based trace indices (as in diffs.json; the UI counter shows idx + 1). class a: Stepscope bug, b: intended design, c: PT limitation (the oracle agrees with Stepscope), d: unclear. severity (a/b only): 1 wrong state, 2 missing information that hides the point of the program, 3 confusing presentation (the information is shown elsewhere at that step). Probes: verify/probe/cls1_probe_comp_versions.py, verify/probe/probe_existing_test.py.",
+ "counts": {
+  "a": 30,
+  "b": 0,
+  "c": 22,
+  "d": 0
+ },
+ "severity_counts": {
+  "3": 3,
+  "2": 5,
+  "1": 22
+ },
+ "programs": [
+  {
+   "program": "02_chiusura_contatori",
+   "trap": "closure with nonlocal: c1 and c2 look equal but capture different valore. Trap at the last line: cells 17 vs 110.",
+   "key_steps": [
+    {
+     "step": 0,
+     "why": "first step (call of <module>)"
+    },
+    {
+     "step": 6,
+     "why": "02#2: crea_contatore(10) has just built incrementa; its cell valore=10 is not shown on the function card"
+    },
+    {
+     "step": 12,
+     "why": "02#4: second crea_contatore(100); the new incrementa's cell valore=100 is not shown"
+    },
+    {
+     "step": 23,
+     "why": "02#3: back at module level after c1(1), c1(5). c1's cell holds 16 and nothing in Stepscope shows it"
+    },
+    {
+     "step": 32,
+     "why": "trap (line 16): Python holds c1 cell valore=17 and c2 cell valore=110; Stepscope shows two identical 'incrementa(passo)' cards (02#3, 02#5)"
+    },
+    {
+     "step": 33,
+     "why": "last step (return of <module>)"
+    }
+   ],
+   "items": [
+    {
+     "diff_id": "02#1",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       0,
+       0
+      ],
+      "count": 1,
+      "representative": 0
+     },
+     "kind": "step",
+     "loc": "call L1 depth 1",
+     "python_has": "a call event of <module> at line 1 (oracle step 0)",
+     "stepscope_shows": "the same call step (present)",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT has no step for the call of the module (verify/ref/README.md 'What PT cannot give'). Not a Stepscope rule."
+    },
+    {
+     "diff_id": "02#2",
+     "class": "a",
+     "severity": 3,
+     "steps": {
+      "range": [
+       6,
+       7
+      ],
+      "count": 2,
+      "representative": 6
+     },
+     "kind": "content",
+     "loc": "crea_contatore@1.incrementa.<cells>.valore",
+     "python_has": "incrementa.__closure__ cell valore = 10 (crea_contatore@1, steps 6-7)",
+     "stepscope_shows": "function card incrementa without cells (valore=10 is visible only as the enclosing frame's own variable)",
+     "cause": "tracer/stepscope_tracer/encoder.py:334-344 _function encodes only name, qualname, params and line: __defaults__, __kwdefaults__ and __closure__/co_freevars are never read, so default objects and cell contents are neither encoded nor followed as children (and the fingerprint at encoder.py:271-272, name/qualname/__code__, would not notice a cell rebinding either). The wire type has no field for them (src/trace/types.ts:89-97 FunctionObject; src/trace/key-tables.ts:78), and TDD 4.4 lists only name, params, qualname for 'function': a spec gap, so the fix spans the TDD, the tracer, the protocol and the function card in src/viz.",
+     "test_that_should_catch": "None covers it. Closest: tracer/tests/test_state.py::test_instances_classes_functions (its program has `def method(self, a, *args, k=1, **kw)` but asserts only params/name/line, as in the TDD row). fixtures/programs/chiusure.py has defaults (inizio=0, passo=1, k=k) and closures, but tracer/tests/test_fixtures.py and src/trace/types.contract.test.ts (key table src/trace/key-tables.ts:78) only lock in the current shape.",
+     "rule": "PRD F25/F26 (functions and lambdas get a dedicated representation, objects reachable from variables). Spec gap: the TDD 4.4 'function' row lists only name, params, qualname, so defaults and cells are not required. Reported as a bug by Gabriele, and no doc decides to hide them. Fixing it needs a TDD change."
+    },
+    {
+     "diff_id": "02#3",
+     "class": "a",
+     "severity": 2,
+     "steps": {
+      "range": [
+       8,
+       33
+      ],
+      "count": 26,
+      "representative": 23
+     },
+     "kind": "content",
+     "loc": "<module>.c1.<cells>.valore",
+     "python_has": "c1.__closure__ cell valore: 10 (steps 8-16), 11 (17-20), 16 (21-29), 17 (30-33)",
+     "stepscope_shows": "c1 is a bare 'incrementa(passo)' card, the same as c2, at every step 8-33",
+     "cause": "tracer/stepscope_tracer/encoder.py:334-344 _function encodes only name, qualname, params and line: __defaults__, __kwdefaults__ and __closure__/co_freevars are never read, so default objects and cell contents are neither encoded nor followed as children (and the fingerprint at encoder.py:271-272, name/qualname/__code__, would not notice a cell rebinding either). The wire type has no field for them (src/trace/types.ts:89-97 FunctionObject; src/trace/key-tables.ts:78), and TDD 4.4 lists only name, params, qualname for 'function': a spec gap, so the fix spans the TDD, the tracer, the protocol and the function card in src/viz.",
+     "test_that_should_catch": "None covers it. Closest: tracer/tests/test_state.py::test_instances_classes_functions (its program has `def method(self, a, *args, k=1, **kw)` but asserts only params/name/line, as in the TDD row). fixtures/programs/chiusure.py has defaults (inizio=0, passo=1, k=k) and closures, but tracer/tests/test_fixtures.py and src/trace/types.contract.test.ts (key table src/trace/key-tables.ts:78) only lock in the current shape.",
+     "rule": "PRD F25/F26 (functions and lambdas get a dedicated representation, objects reachable from variables). Spec gap: the TDD 4.4 'function' row lists only name, params, qualname, so defaults and cells are not required. Reported as a bug by Gabriele, and no doc decides to hide them. Fixing it needs a TDD change."
+    },
+    {
+     "diff_id": "02#4",
+     "class": "a",
+     "severity": 3,
+     "steps": {
+      "range": [
+       12,
+       13
+      ],
+      "count": 2,
+      "representative": 12
+     },
+     "kind": "content",
+     "loc": "crea_contatore@1.incrementa.<cells>.valore",
+     "python_has": "the second incrementa's cell valore = 100 (crea_contatore@2, steps 12-13)",
+     "stepscope_shows": "function card without cells (100 visible only as the enclosing frame's variable)",
+     "cause": "tracer/stepscope_tracer/encoder.py:334-344 _function encodes only name, qualname, params and line: __defaults__, __kwdefaults__ and __closure__/co_freevars are never read, so default objects and cell contents are neither encoded nor followed as children (and the fingerprint at encoder.py:271-272, name/qualname/__code__, would not notice a cell rebinding either). The wire type has no field for them (src/trace/types.ts:89-97 FunctionObject; src/trace/key-tables.ts:78), and TDD 4.4 lists only name, params, qualname for 'function': a spec gap, so the fix spans the TDD, the tracer, the protocol and the function card in src/viz.",
+     "test_that_should_catch": "None covers it. Closest: tracer/tests/test_state.py::test_instances_classes_functions (its program has `def method(self, a, *args, k=1, **kw)` but asserts only params/name/line, as in the TDD row). fixtures/programs/chiusure.py has defaults (inizio=0, passo=1, k=k) and closures, but tracer/tests/test_fixtures.py and src/trace/types.contract.test.ts (key table src/trace/key-tables.ts:78) only lock in the current shape.",
+     "rule": "PRD F25/F26 (functions and lambdas get a dedicated representation, objects reachable from variables). Spec gap: the TDD 4.4 'function' row lists only name, params, qualname, so defaults and cells are not required. Reported as a bug by Gabriele, and no doc decides to hide them. Fixing it needs a TDD change."
+    },
+    {
+     "diff_id": "02#5",
+     "class": "a",
+     "severity": 2,
+     "steps": {
+      "range": [
+       14,
+       33
+      ],
+      "count": 20,
+      "representative": 32
+     },
+     "kind": "content",
+     "loc": "<module>.c2.<cells>.valore",
+     "python_has": "c2.__closure__ cell valore: 100 (steps 14-25), 110 (26-33)",
+     "stepscope_shows": "c2 is a bare 'incrementa(passo)' card at every step 14-33, the same as c1",
+     "cause": "tracer/stepscope_tracer/encoder.py:334-344 _function encodes only name, qualname, params and line: __defaults__, __kwdefaults__ and __closure__/co_freevars are never read, so default objects and cell contents are neither encoded nor followed as children (and the fingerprint at encoder.py:271-272, name/qualname/__code__, would not notice a cell rebinding either). The wire type has no field for them (src/trace/types.ts:89-97 FunctionObject; src/trace/key-tables.ts:78), and TDD 4.4 lists only name, params, qualname for 'function': a spec gap, so the fix spans the TDD, the tracer, the protocol and the function card in src/viz.",
+     "test_that_should_catch": "None covers it. Closest: tracer/tests/test_state.py::test_instances_classes_functions (its program has `def method(self, a, *args, k=1, **kw)` but asserts only params/name/line, as in the TDD row). fixtures/programs/chiusure.py has defaults (inizio=0, passo=1, k=k) and closures, but tracer/tests/test_fixtures.py and src/trace/types.contract.test.ts (key table src/trace/key-tables.ts:78) only lock in the current shape.",
+     "rule": "PRD F25/F26 (functions and lambdas get a dedicated representation, objects reachable from variables). Spec gap: the TDD 4.4 'function' row lists only name, params, qualname, so defaults and cells are not required. Reported as a bug by Gabriele, and no doc decides to hide them. Fixing it needs a TDD change."
+    },
+    {
+     "diff_id": "02#6",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       15,
+       22
+      ],
+      "count": 8,
+      "representative": 15
+     },
+     "kind": "var",
+     "loc": "incrementa@1.valore",
+     "python_has": "incrementa's frame has free variable valore = 10, 11, 16 (first c1 calls)",
+     "stepscope_shows": "valore in the incrementa frame, same values",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT does not show free variables in a closure's frame (verify/ref/README.md). In 3.13, f_locals of the closure frame contains the free variable, so the oracle agrees with Stepscope."
+    },
+    {
+     "diff_id": "02#7",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       24,
+       31
+      ],
+      "count": 8,
+      "representative": 24
+     },
+     "kind": "var",
+     "loc": "incrementa@1.valore",
+     "python_has": "incrementa's frame has free variable valore = 100, 110 (c2) and 16, 17 (c1)",
+     "stepscope_shows": "valore in the incrementa frame, same values",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT does not show free variables in a closure's frame (verify/ref/README.md). In 3.13, f_locals of the closure frame contains the free variable, so the oracle agrees with Stepscope."
+    }
+   ]
+  },
+  {
+   "program": "06_chiusura_nonlocal",
+   "trap": "nonlocal modifies the enclosing cell; without it, UnboundLocalError. Trap: inside conta() after totale += 1.",
+   "key_steps": [
+    {
+     "step": 0,
+     "why": "first step"
+    },
+    {
+     "step": 7,
+     "why": "06#2: in contatore, conta's cell totale=0 is not shown on its card"
+    },
+    {
+     "step": 9,
+     "why": "06#3: contatore has returned. The cell totale=0 now lives only in c.__closure__, and Stepscope shows c as a bare 'conta()' card"
+    },
+    {
+     "step": 12,
+     "why": "trap: inside conta after totale += 1 (totale=1 in the conta frame, right in Stepscope). The cell it updates is not shown anywhere"
+    },
+    {
+     "step": 21,
+     "why": "sbagliato: the UnboundLocalError is raised at line 12 (Stepscope and oracle agree)"
+    },
+    {
+     "step": 23,
+     "why": "06#5 (c): e bound in sbagliato; PT shows str(), the oracle and Stepscope show the repr"
+    },
+    {
+     "step": 25,
+     "why": "last step"
+    }
+   ],
+   "items": [
+    {
+     "diff_id": "06#1",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       0,
+       0
+      ],
+      "count": 1,
+      "representative": 0
+     },
+     "kind": "step",
+     "loc": "call L1 depth 1",
+     "python_has": "a call event of <module> at line 1 (oracle step 0)",
+     "stepscope_shows": "the same call step (present)",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT has no step for the call of the module (verify/ref/README.md 'What PT cannot give'). Not a Stepscope rule."
+    },
+    {
+     "diff_id": "06#2",
+     "class": "a",
+     "severity": 3,
+     "steps": {
+      "range": [
+       6,
+       8
+      ],
+      "count": 3,
+      "representative": 7
+     },
+     "kind": "content",
+     "loc": "contatore@1.conta.<cells>.totale",
+     "python_has": "conta.__closure__ cell totale = 0 (contatore@1, steps 6-8)",
+     "stepscope_shows": "conta card without cells (totale=0 visible only as contatore's own variable)",
+     "cause": "tracer/stepscope_tracer/encoder.py:334-344 _function encodes only name, qualname, params and line: __defaults__, __kwdefaults__ and __closure__/co_freevars are never read, so default objects and cell contents are neither encoded nor followed as children (and the fingerprint at encoder.py:271-272, name/qualname/__code__, would not notice a cell rebinding either). The wire type has no field for them (src/trace/types.ts:89-97 FunctionObject; src/trace/key-tables.ts:78), and TDD 4.4 lists only name, params, qualname for 'function': a spec gap, so the fix spans the TDD, the tracer, the protocol and the function card in src/viz.",
+     "test_that_should_catch": "None covers it. Closest: tracer/tests/test_state.py::test_instances_classes_functions (its program has `def method(self, a, *args, k=1, **kw)` but asserts only params/name/line, as in the TDD row). fixtures/programs/chiusure.py has defaults (inizio=0, passo=1, k=k) and closures, but tracer/tests/test_fixtures.py and src/trace/types.contract.test.ts (key table src/trace/key-tables.ts:78) only lock in the current shape.",
+     "rule": "PRD F25/F26 (functions and lambdas get a dedicated representation, objects reachable from variables). Spec gap: the TDD 4.4 'function' row lists only name, params, qualname, so defaults and cells are not required. Reported as a bug by Gabriele, and no doc decides to hide them. Fixing it needs a TDD change."
+    },
+    {
+     "diff_id": "06#3",
+     "class": "a",
+     "severity": 2,
+     "steps": {
+      "range": [
+       9,
+       25
+      ],
+      "count": 17,
+      "representative": 9
+     },
+     "kind": "content",
+     "loc": "<module>.c.<cells>.totale",
+     "python_has": "c.__closure__ cell totale: 0 (steps 9-11), 1 (12-15), 2 (16-25)",
+     "stepscope_shows": "c is a bare 'conta()' card at steps 9-25. Between calls the counter's state is invisible: totale reappears in the next conta frame with the advanced value",
+     "cause": "tracer/stepscope_tracer/encoder.py:334-344 _function encodes only name, qualname, params and line: __defaults__, __kwdefaults__ and __closure__/co_freevars are never read, so default objects and cell contents are neither encoded nor followed as children (and the fingerprint at encoder.py:271-272, name/qualname/__code__, would not notice a cell rebinding either). The wire type has no field for them (src/trace/types.ts:89-97 FunctionObject; src/trace/key-tables.ts:78), and TDD 4.4 lists only name, params, qualname for 'function': a spec gap, so the fix spans the TDD, the tracer, the protocol and the function card in src/viz.",
+     "test_that_should_catch": "None covers it. Closest: tracer/tests/test_state.py::test_instances_classes_functions (its program has `def method(self, a, *args, k=1, **kw)` but asserts only params/name/line, as in the TDD row). fixtures/programs/chiusure.py has defaults (inizio=0, passo=1, k=k) and closures, but tracer/tests/test_fixtures.py and src/trace/types.contract.test.ts (key table src/trace/key-tables.ts:78) only lock in the current shape.",
+     "rule": "PRD F25/F26 (functions and lambdas get a dedicated representation, objects reachable from variables). Spec gap: the TDD 4.4 'function' row lists only name, params, qualname, so defaults and cells are not required. Reported as a bug by Gabriele, and no doc decides to hide them. Fixing it needs a TDD change."
+    },
+    {
+     "diff_id": "06#4",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       10,
+       17
+      ],
+      "count": 8,
+      "representative": 12
+     },
+     "kind": "var",
+     "loc": "conta@1.totale",
+     "python_has": "conta's frame has free variable totale = 0, 1, 2",
+     "stepscope_shows": "totale in the conta frame, same values",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT does not show free variables in a closure's frame (verify/ref/README.md). In 3.13, f_locals of the closure frame contains the free variable, so the oracle agrees with Stepscope."
+    },
+    {
+     "diff_id": "06#5",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       23,
+       23
+      ],
+      "count": 1,
+      "representative": 23
+     },
+     "kind": "content",
+     "loc": "sbagliato@1.e",
+     "python_has": "e = UnboundLocalError(\"cannot access local variable 'totale' where it is not associated with a value\")",
+     "stepscope_shows": "the same repr",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT renders exceptions with str() (verify/ref/README.md). The oracle shows repr, as Stepscope does (an opaque object with its repr)."
+    }
+   ]
+  },
+  {
+   "program": "10_comprehension_modulo",
+   "trap": "list/dict/set comprehensions at module level (inlined, PEP 709). Trap: the steps inside each comprehension, where the globals nome/voti must stay visible.",
+   "key_steps": [
+    {
+     "step": 0,
+     "why": "first step"
+    },
+    {
+     "step": 3,
+     "why": "line 4 before the list comprehension: voti, nome are shown (correct)"
+    },
+    {
+     "step": 4,
+     "why": "trap, a (10#2, 10#4): first iteration v=7. Stepscope's module frame is {v: 7} and the heap is empty: voti, the list being iterated, is shown as deleted"
+    },
+    {
+     "step": 8,
+     "why": "after the first comprehension the globals and voti (same oid) come back"
+    },
+    {
+     "step": 9,
+     "why": "a (10#5, 10#6, 10#8): dict comprehension, line 5. nome, voti, quadrati are dropped"
+    },
+    {
+     "step": 14,
+     "why": "a (10#9-10#11, 10#13): set comprehension, line 6"
+    },
+    {
+     "step": 19,
+     "why": "a (10#14-10#18): nested comprehension, line 7; only x, y are shown"
+    },
+    {
+     "step": 26,
+     "why": "last step"
+    }
+   ],
+   "items": [
+    {
+     "diff_id": "10#1",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       0,
+       0
+      ],
+      "count": 1,
+      "representative": 0
+     },
+     "kind": "step",
+     "loc": "call L1 depth 1",
+     "python_has": "a call event of <module> at line 1 (oracle step 0)",
+     "stepscope_shows": "the same call step (present)",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT has no step for the call of the module (verify/ref/README.md 'What PT cannot give'). Not a Stepscope rule."
+    },
+    {
+     "diff_id": "10#2",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       4,
+       7
+      ],
+      "count": 4,
+      "representative": 4
+     },
+     "kind": "var",
+     "loc": "<module>.nome",
+     "python_has": "global nome='Anna' (in f_globals) next to the comprehension variable",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable(s), and every object reachable only from the globals is deleted from the heap (heap empty). All of them come back, same oids, after the comprehension",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    },
+    {
+     "diff_id": "10#3",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       4,
+       7
+      ],
+      "count": 4,
+      "representative": 4
+     },
+     "kind": "var",
+     "loc": "<module>.v",
+     "python_has": "comprehension variable v = 7, 5, 9, 4 (fast local of the module frame)",
+     "stepscope_shows": "the same variable and values",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT reads only f_globals and never shows the inlined comprehension variable (verify/ref/README.md). Python really holds it in the module frame's fast locals: the oracle and an independent settrace probe agree with Stepscope."
+    },
+    {
+     "diff_id": "10#4",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       4,
+       7
+      ],
+      "count": 4,
+      "representative": 4
+     },
+     "kind": "var",
+     "loc": "<module>.voti",
+     "python_has": "global voti=[7, 5, 9, 4] (in f_globals) next to the comprehension variable",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable(s), and every object reachable only from the globals is deleted from the heap (heap empty). All of them come back, same oids, after the comprehension",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    },
+    {
+     "diff_id": "10#5",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       9,
+       12
+      ],
+      "count": 4,
+      "representative": 9
+     },
+     "kind": "var",
+     "loc": "<module>.nome",
+     "python_has": "global nome='Anna' (in f_globals) next to the comprehension variable",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable(s), and every object reachable only from the globals is deleted from the heap (heap empty). All of them come back, same oids, after the comprehension",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    },
+    {
+     "diff_id": "10#6",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       9,
+       12
+      ],
+      "count": 4,
+      "representative": 9
+     },
+     "kind": "var",
+     "loc": "<module>.quadrati",
+     "python_has": "global quadrati=[49, 25, 81, 16] (in f_globals) next to the comprehension variable",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable(s), and every object reachable only from the globals is deleted from the heap (heap empty). All of them come back, same oids, after the comprehension",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    },
+    {
+     "diff_id": "10#7",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       9,
+       12
+      ],
+      "count": 4,
+      "representative": 9
+     },
+     "kind": "var",
+     "loc": "<module>.v",
+     "python_has": "comprehension variable v = 7, 5, 9, 4 (fast local of the module frame)",
+     "stepscope_shows": "the same variable and values",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT reads only f_globals and never shows the inlined comprehension variable (verify/ref/README.md). Python really holds it in the module frame's fast locals: the oracle and an independent settrace probe agree with Stepscope."
+    },
+    {
+     "diff_id": "10#8",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       9,
+       12
+      ],
+      "count": 4,
+      "representative": 9
+     },
+     "kind": "var",
+     "loc": "<module>.voti",
+     "python_has": "global voti=[7, 5, 9, 4] (in f_globals) next to the comprehension variable",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable(s), and every object reachable only from the globals is deleted from the heap (heap empty). All of them come back, same oids, after the comprehension",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    },
+    {
+     "diff_id": "10#9",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       14,
+       17
+      ],
+      "count": 4,
+      "representative": 14
+     },
+     "kind": "var",
+     "loc": "<module>.mappa",
+     "python_has": "global mappa={7: 'Anna', 5: 'Anna', 9: 'Anna'} (in f_globals) next to the comprehension variable",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable(s), and every object reachable only from the globals is deleted from the heap (heap empty). All of them come back, same oids, after the comprehension",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    },
+    {
+     "diff_id": "10#10",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       14,
+       17
+      ],
+      "count": 4,
+      "representative": 14
+     },
+     "kind": "var",
+     "loc": "<module>.nome",
+     "python_has": "global nome='Anna' (in f_globals) next to the comprehension variable",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable(s), and every object reachable only from the globals is deleted from the heap (heap empty). All of them come back, same oids, after the comprehension",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    },
+    {
+     "diff_id": "10#11",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       14,
+       17
+      ],
+      "count": 4,
+      "representative": 14
+     },
+     "kind": "var",
+     "loc": "<module>.quadrati",
+     "python_has": "global quadrati=[49, 25, 81, 16] (in f_globals) next to the comprehension variable",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable(s), and every object reachable only from the globals is deleted from the heap (heap empty). All of them come back, same oids, after the comprehension",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    },
+    {
+     "diff_id": "10#12",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       14,
+       17
+      ],
+      "count": 4,
+      "representative": 14
+     },
+     "kind": "var",
+     "loc": "<module>.v",
+     "python_has": "comprehension variable v = 7, 5, 9, 4 (fast local of the module frame)",
+     "stepscope_shows": "the same variable and values",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT reads only f_globals and never shows the inlined comprehension variable (verify/ref/README.md). Python really holds it in the module frame's fast locals: the oracle and an independent settrace probe agree with Stepscope."
+    },
+    {
+     "diff_id": "10#13",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       14,
+       17
+      ],
+      "count": 4,
+      "representative": 14
+     },
+     "kind": "var",
+     "loc": "<module>.voti",
+     "python_has": "global voti=[7, 5, 9, 4] (in f_globals) next to the comprehension variable",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable(s), and every object reachable only from the globals is deleted from the heap (heap empty). All of them come back, same oids, after the comprehension",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    },
+    {
+     "diff_id": "10#14",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       19,
+       24
+      ],
+      "count": 6,
+      "representative": 19
+     },
+     "kind": "var",
+     "loc": "<module>.insieme",
+     "python_has": "global insieme={0, 1, 2} (in f_globals) next to the comprehension variable",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable(s), and every object reachable only from the globals is deleted from the heap (heap empty). All of them come back, same oids, after the comprehension",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    },
+    {
+     "diff_id": "10#15",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       19,
+       24
+      ],
+      "count": 6,
+      "representative": 19
+     },
+     "kind": "var",
+     "loc": "<module>.mappa",
+     "python_has": "global mappa={7: 'Anna', 5: 'Anna', 9: 'Anna'} (in f_globals) next to the comprehension variable",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable(s), and every object reachable only from the globals is deleted from the heap (heap empty). All of them come back, same oids, after the comprehension",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    },
+    {
+     "diff_id": "10#16",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       19,
+       24
+      ],
+      "count": 6,
+      "representative": 19
+     },
+     "kind": "var",
+     "loc": "<module>.nome",
+     "python_has": "global nome='Anna' (in f_globals) next to the comprehension variable",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable(s), and every object reachable only from the globals is deleted from the heap (heap empty). All of them come back, same oids, after the comprehension",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    },
+    {
+     "diff_id": "10#17",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       19,
+       24
+      ],
+      "count": 6,
+      "representative": 19
+     },
+     "kind": "var",
+     "loc": "<module>.quadrati",
+     "python_has": "global quadrati=[49, 25, 81, 16] (in f_globals) next to the comprehension variable",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable(s), and every object reachable only from the globals is deleted from the heap (heap empty). All of them come back, same oids, after the comprehension",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    },
+    {
+     "diff_id": "10#18",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       19,
+       24
+      ],
+      "count": 6,
+      "representative": 19
+     },
+     "kind": "var",
+     "loc": "<module>.voti",
+     "python_has": "global voti=[7, 5, 9, 4] (in f_globals) next to the comprehension variable",
+     "stepscope_shows": "absent: the module frame holds only the comprehension variable(s), and every object reachable only from the globals is deleted from the heap (heap empty). All of them come back, same oids, after the comprehension",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    },
+    {
+     "diff_id": "10#19",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       19,
+       24
+      ],
+      "count": 6,
+      "representative": 19
+     },
+     "kind": "var",
+     "loc": "<module>.x",
+     "python_has": "comprehension variable x = 0, 1 (fast local of the module frame)",
+     "stepscope_shows": "the same variable and values",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT reads only f_globals and never shows the inlined comprehension variable (verify/ref/README.md). Python really holds it in the module frame's fast locals: the oracle and an independent settrace probe agree with Stepscope."
+    },
+    {
+     "diff_id": "10#20",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       19,
+       24
+      ],
+      "count": 6,
+      "representative": 19
+     },
+     "kind": "var",
+     "loc": "<module>.y",
+     "python_has": "comprehension variable y = 'a', 'b' (fast local of the module frame)",
+     "stepscope_shows": "the same variable and values",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT reads only f_globals and never shows the inlined comprehension variable (verify/ref/README.md). Python really holds it in the module frame's fast locals: the oracle and an independent settrace probe agree with Stepscope."
+    }
+   ]
+  },
+  {
+   "program": "14_comprehension_walrus",
+   "trap": "a walrus inside a comprehension binds in the enclosing scope (the module), so ultimo and q leak out. Trap: after the second comprehension.",
+   "key_steps": [
+    {
+     "step": 0,
+     "why": "first step"
+    },
+    {
+     "step": 3,
+     "why": "a (14#2, 14#4): first comprehension, x=3. Python already holds the global y=6 bound by the walrus; Stepscope shows only x=3 and an empty heap"
+    },
+    {
+     "step": 7,
+     "why": "after the first comprehension y=18 appears as a global (correct in Stepscope, but its earlier values 6/16/2 never showed)"
+    },
+    {
+     "step": 11,
+     "why": "a (14#5-14#9, 14#11): second comprehension. q=4 is already a global in Python; Stepscope drops dati, grandi, n, ultimo, y, q"
+    },
+    {
+     "step": 15,
+     "why": "trap (line 8): q=10 has leaked into the module, risultati=[4, 2, 10] (correct in Stepscope)"
+    },
+    {
+     "step": 16,
+     "why": "last step"
+    }
+   ],
+   "items": [
+    {
+     "diff_id": "14#1",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       0,
+       0
+      ],
+      "count": 1,
+      "representative": 0
+     },
+     "kind": "step",
+     "loc": "call L1 depth 1",
+     "python_has": "a call event of <module> at line 1 (oracle step 0)",
+     "stepscope_shows": "the same call step (present)",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT has no step for the call of the module (verify/ref/README.md 'What PT cannot give'). Not a Stepscope rule."
+    },
+    {
+     "diff_id": "14#2",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       3,
+       6
+      ],
+      "count": 4,
+      "representative": 3
+     },
+     "kind": "var",
+     "loc": "<module>.dati",
+     "python_has": "global dati=[3, 8, 1, 9]",
+     "stepscope_shows": "absent: the module frame shows only x and the heap is empty (dati is shown as deleted).",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    },
+    {
+     "diff_id": "14#3",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       3,
+       6
+      ],
+      "count": 4,
+      "representative": 3
+     },
+     "kind": "var",
+     "loc": "<module>.x",
+     "python_has": "comprehension variable x = 3, 8, 1, 9 (fast local of the module frame)",
+     "stepscope_shows": "the same",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT reads only f_globals and never shows the inlined comprehension variable (verify/ref/README.md). Python really holds it in the module frame's fast locals: the oracle and an independent settrace probe agree with Stepscope."
+    },
+    {
+     "diff_id": "14#4",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       3,
+       6
+      ],
+      "count": 4,
+      "representative": 3
+     },
+     "kind": "var",
+     "loc": "<module>.y",
+     "python_has": "global y (walrus target, bound in module globals while the comprehension runs) = 6, 16, 2, 18",
+     "stepscope_shows": "absent: the module frame shows only x and the heap is empty (dati is shown as deleted). This hides the trap: the walrus binds in the module scope during the comprehension.",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    },
+    {
+     "diff_id": "14#5",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       11,
+       14
+      ],
+      "count": 4,
+      "representative": 11
+     },
+     "kind": "var",
+     "loc": "<module>.dati",
+     "python_has": "global dati=[3, 8, 1, 9]",
+     "stepscope_shows": "absent: the module frame shows only x and the heap is empty (dati is shown as deleted).",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    },
+    {
+     "diff_id": "14#6",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       11,
+       14
+      ],
+      "count": 4,
+      "representative": 11
+     },
+     "kind": "var",
+     "loc": "<module>.grandi",
+     "python_has": "global grandi=[6, 16, 18]",
+     "stepscope_shows": "absent: the module frame shows only x and the heap is empty (dati is shown as deleted).",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    },
+    {
+     "diff_id": "14#7",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       11,
+       14
+      ],
+      "count": 4,
+      "representative": 11
+     },
+     "kind": "var",
+     "loc": "<module>.n",
+     "python_has": "global n=4",
+     "stepscope_shows": "absent: the module frame shows only x and the heap is empty (dati is shown as deleted).",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    },
+    {
+     "diff_id": "14#8",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       11,
+       14
+      ],
+      "count": 4,
+      "representative": 11
+     },
+     "kind": "var",
+     "loc": "<module>.q",
+     "python_has": "global q (walrus target, module global) = 4, 9, 2, 10",
+     "stepscope_shows": "absent: the module frame shows only x and the heap is empty (dati is shown as deleted). This hides the trap: the walrus binds in the module scope during the comprehension.",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    },
+    {
+     "diff_id": "14#9",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       11,
+       14
+      ],
+      "count": 4,
+      "representative": 11
+     },
+     "kind": "var",
+     "loc": "<module>.ultimo",
+     "python_has": "global ultimo=18",
+     "stepscope_shows": "absent: the module frame shows only x and the heap is empty (dati is shown as deleted).",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    },
+    {
+     "diff_id": "14#10",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       11,
+       14
+      ],
+      "count": 4,
+      "representative": 11
+     },
+     "kind": "var",
+     "loc": "<module>.x",
+     "python_has": "comprehension variable x = 3, 8, 1, 9 (fast local of the module frame)",
+     "stepscope_shows": "the same",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT reads only f_globals and never shows the inlined comprehension variable (verify/ref/README.md). Python really holds it in the module frame's fast locals: the oracle and an independent settrace probe agree with Stepscope."
+    },
+    {
+     "diff_id": "14#11",
+     "class": "a",
+     "severity": 1,
+     "steps": {
+      "range": [
+       11,
+       14
+      ],
+      "count": 4,
+      "representative": 11
+     },
+     "kind": "var",
+     "loc": "<module>.y",
+     "python_has": "global y=18",
+     "stepscope_shows": "absent: the module frame shows only x and the heap is empty (dati is shown as deleted).",
+     "cause": "tracer/stepscope_tracer/tracer.py:359-368 Entry.variables() returns frame.f_locals for the module frame (the namespace pinning only runs under LOCALS_WRITE_BACK_BUG, 3.12.0-3.12.9). Since PEP 667 (3.13+) f_locals of a module frame that runs an inlined PEP 709 comprehension is a FrameLocalsProxy holding only the comprehension's fast locals (checked: 3.13.18 and 3.14.10 give FrameLocalsProxy ['v']; 3.12.9 and 3.12.16 give a dict with the globals plus v; verify/probe/cls1_probe_comp_versions.py). _record (tracer.py:966-967) uses that proxy as the whole variable map of the module frame, so the snapshot drops every global and every heap object reachable only from globals (the delta deletes them; they come back with the same oid after the comprehension). The oracle merges f_globals with the proxy. known-issues.md:21 says the case is fine 'from 3.12.10 and on other versions', which is wrong for the globals.",
+     "test_that_should_catch": "tracer/tests/test_state.py::test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value inspects exactly such a state (inside g called from a module-level comprehension) but asserts only on `i`. At that state the module frame is {'i': 1} and the heap is empty (verify/probe/probe_existing_test.py), so one assertion that `g` is still in frames[0] would have caught it. test_a_comprehension_variable_gives_no_warning_and_the_right_output checks only the output. The golden fixtures min_heap, banca and chiusure contain the bug, and tracer/tests/test_fixtures.py::test_committed_fixture_is_what_the_tracer_produces locks it in (a self-comparison).",
+     "rule": "PRD F24 (global frame with its variables), F25 (objects reachable from the variables); TDD 4.4 'Frame globale: si mostrano solo le variabili definite dal codice utente' and 'heap: oggetti raggiungibili dai frame'. No rule excludes globals during a comprehension."
+    }
+   ]
+  },
+  {
+   "program": "18_global",
+   "trap": "global statement vs a local with the same name. Trap: inside locale() the global contatore keeps its value (the comment says 0; Python has 2 there, after two globale() calls).",
+   "key_steps": [
+    {
+     "step": 0,
+     "why": "first step"
+    },
+    {
+     "step": 8,
+     "why": "inside globale after contatore += 1: the global becomes 1"
+    },
+    {
+     "step": 18,
+     "why": "trap: in locale, local contatore=50 while the global contatore=2 (Stepscope = oracle)"
+    },
+    {
+     "step": 21,
+     "why": "last step"
+    }
+   ],
+   "items": [
+    {
+     "diff_id": "18#1",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       0,
+       0
+      ],
+      "count": 1,
+      "representative": 0
+     },
+     "kind": "step",
+     "loc": "call L1 depth 1",
+     "python_has": "a call event of <module> at line 1 (oracle step 0)",
+     "stepscope_shows": "the same call step (present)",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT has no step for the call of the module (verify/ref/README.md 'What PT cannot give'). Not a Stepscope rule."
+    }
+   ]
+  },
+  {
+   "program": "22_aliasing",
+   "trap": "aliasing: b = a is not a copy. Trap: a.append(4) also changes b, but a = a + [5] rebinds only a.",
+   "key_steps": [
+    {
+     "step": 0,
+     "why": "first step"
+    },
+    {
+     "step": 4,
+     "why": "after a.append(4): a and b are the same list [1, 2, 3, 4]"
+    },
+    {
+     "step": 7,
+     "why": "after a = a + [6]: a is a new list, b and c keep the old one (Stepscope = oracle)"
+    },
+    {
+     "step": 12,
+     "why": "modifica rebinds lista to [], while b/c keep 'x'"
+    },
+    {
+     "step": 15,
+     "why": "last step"
+    }
+   ],
+   "items": [
+    {
+     "diff_id": "22#1",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       0,
+       0
+      ],
+      "count": 1,
+      "representative": 0
+     },
+     "kind": "step",
+     "loc": "call L1 depth 1",
+     "python_has": "a call event of <module> at line 1 (oracle step 0)",
+     "stepscope_shows": "the same call step (present)",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT has no step for the call of the module (verify/ref/README.md 'What PT cannot give'). Not a Stepscope rule."
+    }
+   ]
+  },
+  {
+   "program": "26_stringhe",
+   "trap": "strings are immutable; methods return new strings. Trap: s.upper() without an assignment leaves s unchanged.",
+   "key_steps": [
+    {
+     "step": 0,
+     "why": "first step"
+    },
+    {
+     "step": 3,
+     "why": "trap: s.upper() has run without an assignment and s is still 'ciao'"
+    },
+    {
+     "step": 8,
+     "why": "exception event: s[0] = 'C' raises TypeError"
+    },
+    {
+     "step": 10,
+     "why": "26#2 (c): e bound; PT shows str(), the oracle and Stepscope the repr"
+    },
+    {
+     "step": 12,
+     "why": "last step"
+    }
+   ],
+   "items": [
+    {
+     "diff_id": "26#1",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       0,
+       0
+      ],
+      "count": 1,
+      "representative": 0
+     },
+     "kind": "step",
+     "loc": "call L1 depth 1",
+     "python_has": "a call event of <module> at line 1 (oracle step 0)",
+     "stepscope_shows": "the same call step (present)",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT has no step for the call of the module (verify/ref/README.md 'What PT cannot give'). Not a Stepscope rule."
+    },
+    {
+     "diff_id": "26#2",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       10,
+       10
+      ],
+      "count": 1,
+      "representative": 10
+     },
+     "kind": "content",
+     "loc": "<module>.e",
+     "python_has": "e = TypeError(\"'str' object does not support item assignment\")",
+     "stepscope_shows": "the same repr",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT renders exceptions with str() (verify/ref/README.md). The oracle shows repr, as Stepscope does (an opaque object with its repr)."
+    }
+   ]
+  },
+  {
+   "program": "34_unpacking_star",
+   "trap": "star unpacking always builds a list; swap by tuple. Trap: mezzo is a list even for a tuple input.",
+   "key_steps": [
+    {
+     "step": 0,
+     "why": "first step"
+    },
+    {
+     "step": 2,
+     "why": "trap: mezzo = [2, 3, 4], a list from a tuple (Stepscope = oracle)"
+    },
+    {
+     "step": 4,
+     "why": "after the swap: a=2, b=1"
+    },
+    {
+     "step": 8,
+     "why": "f(*mezzo, **{'k': 1}): args=(2, 3, 4) tuple, kw={'k': 1}"
+    },
+    {
+     "step": 11,
+     "why": "last step"
+    }
+   ],
+   "items": [
+    {
+     "diff_id": "34#1",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       0,
+       0
+      ],
+      "count": 1,
+      "representative": 0
+     },
+     "kind": "step",
+     "loc": "call L1 depth 1",
+     "python_has": "a call event of <module> at line 1 (oracle step 0)",
+     "stepscope_shows": "the same call step (present)",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT has no step for the call of the module (verify/ref/README.md 'What PT cannot give'). Not a Stepscope rule."
+    }
+   ]
+  },
+  {
+   "program": "30_ricorsione_fib",
+   "trap": "recursion with a memo dict as default argument (shared on purpose). Trap: the fib(3) calls hit the memo filled by fib(4).",
+   "key_steps": [
+    {
+     "step": 0,
+     "why": "first step"
+    },
+    {
+     "step": 2,
+     "why": "30#2 begins: fib is defined, Python holds fib.__defaults__ = ({},); Stepscope's fib card has no default and the dict is not in the heap"
+    },
+    {
+     "step": 50,
+     "why": "trap: fib(3) returns memo[3] from the dict filled deeper (visible, because memo is a local of every fib frame)"
+    },
+    {
+     "step": 60,
+     "why": "30#2 representative (line 11, which reads fib.__defaults__[0]): no fib frame is active, so the memo dict {2:1,...,6:8} drops out of Stepscope's heap (heap 1 object vs 2 in the oracle)"
+    },
+    {
+     "step": 61,
+     "why": "fib(4): memo comes back with the same oid, already full"
+    },
+    {
+     "step": 65,
+     "why": "last step; the dict is absent again"
+    }
+   ],
+   "items": [
+    {
+     "diff_id": "30#1",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       0,
+       0
+      ],
+      "count": 1,
+      "representative": 0
+     },
+     "kind": "step",
+     "loc": "call L1 depth 1",
+     "python_has": "a call event of <module> at line 1 (oracle step 0)",
+     "stepscope_shows": "the same call step (present)",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT has no step for the call of the module (verify/ref/README.md 'What PT cannot give'). Not a Stepscope rule."
+    },
+    {
+     "diff_id": "30#2",
+     "class": "a",
+     "severity": 2,
+     "steps": {
+      "range": [
+       2,
+       65
+      ],
+      "count": 64,
+      "representative": 60
+     },
+     "kind": "content",
+     "loc": "<module>.fib.<defaults>.memo",
+     "python_has": "fib.__defaults__ = (memo,) with memo the same dict {} -> {2: 1, 3: 2, 4: 3, 5: 5, 6: 8} at every step 2-65",
+     "stepscope_shows": "fib card without defaults. The dict is visible only while a fib frame holds it: absent at steps 2, 60 and 65, so between the two top-level calls the memo seems to stop existing",
+     "cause": "tracer/stepscope_tracer/encoder.py:334-344 _function encodes only name, qualname, params and line: __defaults__, __kwdefaults__ and __closure__/co_freevars are never read, so default objects and cell contents are neither encoded nor followed as children (and the fingerprint at encoder.py:271-272, name/qualname/__code__, would not notice a cell rebinding either). The wire type has no field for them (src/trace/types.ts:89-97 FunctionObject; src/trace/key-tables.ts:78), and TDD 4.4 lists only name, params, qualname for 'function': a spec gap, so the fix spans the TDD, the tracer, the protocol and the function card in src/viz. Effect on a mutable default: when no frame holds it, the object is not reachable through any encoded edge and drops out of the heap, then comes back at the next call.",
+     "test_that_should_catch": "None covers it. Closest: tracer/tests/test_state.py::test_instances_classes_functions (its program has `def method(self, a, *args, k=1, **kw)` but asserts only params/name/line, as in the TDD row). fixtures/programs/chiusure.py has defaults (inizio=0, passo=1, k=k) and closures, but tracer/tests/test_fixtures.py and src/trace/types.contract.test.ts (key table src/trace/key-tables.ts:78) only lock in the current shape.",
+     "rule": "PRD F25/F26 (functions and lambdas get a dedicated representation, objects reachable from variables). Spec gap: the TDD 4.4 'function' row lists only name, params, qualname, so defaults and cells are not required. Reported as a bug by Gabriele, and no doc decides to hide them. Fixing it needs a TDD change. For a mutable default, TDD 4.4 'heap: oggetti raggiungibili dai frame' is also broken at the steps where the object leaves the heap, because it is still reachable through the function."
+    }
+   ]
+  },
+  {
+   "program": "38_accumulatore_condiviso",
+   "trap": "recursion with an accumulator shared via a default argument, plus a global counter. Trap: the second call to raccogli keeps the old items.",
+   "key_steps": [
+    {
+     "step": 0,
+     "why": "first step"
+    },
+    {
+     "step": 4,
+     "why": "38#2 begins: raccogli is defined with acc=[] in __defaults__; Stepscope does not show it"
+    },
+    {
+     "step": 24,
+     "why": "the first call returns acc=[3, 2, 1]"
+    },
+    {
+     "step": 28,
+     "why": "trap, 38#2 representative (line 14, before raccogli(2)): Python still holds [3, 2, 1] in raccogli.__defaults__; Stepscope's heap has no list (2 objects vs 3)"
+    },
+    {
+     "step": 29,
+     "why": "raccogli(2) call: acc reappears already as [3, 2, 1] with no visible source"
+    },
+    {
+     "step": 46,
+     "why": "last step; the list [3, 2, 1, 2, 1] is absent from the heap again"
+    }
+   ],
+   "items": [
+    {
+     "diff_id": "38#1",
+     "class": "c",
+     "severity": null,
+     "steps": {
+      "range": [
+       0,
+       0
+      ],
+      "count": 1,
+      "representative": 0
+     },
+     "kind": "step",
+     "loc": "call L1 depth 1",
+     "python_has": "a call event of <module> at line 1 (oracle step 0)",
+     "stepscope_shows": "the same call step (present)",
+     "cause": "PT limitation",
+     "test_that_should_catch": null,
+     "rule": "PT has no step for the call of the module (verify/ref/README.md 'What PT cannot give'). Not a Stepscope rule."
+    },
+    {
+     "diff_id": "38#2",
+     "class": "a",
+     "severity": 2,
+     "steps": {
+      "range": [
+       4,
+       46
+      ],
+      "count": 43,
+      "representative": 28
+     },
+     "kind": "content",
+     "loc": "<module>.raccogli.<defaults>.acc",
+     "python_has": "raccogli.__defaults__ = (acc,) with acc the same list [] -> [3] -> [3, 2] -> [3, 2, 1] -> ... -> [3, 2, 1, 2, 1] at every step 4-46",
+     "stepscope_shows": "raccogli card without defaults. The list is visible only while a raccogli frame holds it: absent at steps 4, 28 and 46",
+     "cause": "tracer/stepscope_tracer/encoder.py:334-344 _function encodes only name, qualname, params and line: __defaults__, __kwdefaults__ and __closure__/co_freevars are never read, so default objects and cell contents are neither encoded nor followed as children (and the fingerprint at encoder.py:271-272, name/qualname/__code__, would not notice a cell rebinding either). The wire type has no field for them (src/trace/types.ts:89-97 FunctionObject; src/trace/key-tables.ts:78), and TDD 4.4 lists only name, params, qualname for 'function': a spec gap, so the fix spans the TDD, the tracer, the protocol and the function card in src/viz. Effect on a mutable default: when no frame holds it, the object is not reachable through any encoded edge and drops out of the heap, then comes back at the next call.",
+     "test_that_should_catch": "None covers it. Closest: tracer/tests/test_state.py::test_instances_classes_functions (its program has `def method(self, a, *args, k=1, **kw)` but asserts only params/name/line, as in the TDD row). fixtures/programs/chiusure.py has defaults (inizio=0, passo=1, k=k) and closures, but tracer/tests/test_fixtures.py and src/trace/types.contract.test.ts (key table src/trace/key-tables.ts:78) only lock in the current shape.",
+     "rule": "PRD F25/F26 (functions and lambdas get a dedicated representation, objects reachable from variables). Spec gap: the TDD 4.4 'function' row lists only name, params, qualname, so defaults and cells are not required. Reported as a bug by Gabriele, and no doc decides to hide them. Fixing it needs a TDD change. For a mutable default, TDD 4.4 'heap: oggetti raggiungibili dai frame' is also broken at the steps where the object leaves the heap, because it is still reachable through the function."
+    }
+   ]
+  }
+ ]
+}
