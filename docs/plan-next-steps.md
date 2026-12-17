@@ -5130,3 +5130,17 @@ Minor findings:
 - Added browser-check time: `checkRoutesOverSteps` 223-236 s for the three fixtures in parallel pages (alone at load ~3: 223 s; with base and lane runs together: 235-236 s) plus 16 s for the keyframe check, about 4 min in total, at the limit of the point and not timed on an idle host. No N2 A/B was run; the N2 lines of the gate run are within budget (30 x 40 grid median p95 22.3 ms at scale 6).
 
 Candidates: none.
+
+## Corr O: permanent oracle test (C8a): status and candidates
+
+Closed: C8a (`tracer/tests/test_oracle.py`, the settrace oracle and the 38-program corpus in `tracer/tests/oracle/`, 3.9 to 3.14). All points closed.
+
+Minor findings:
+
+- `tracer/tests/oracle/oracle.py` (generator state at a yield event, in `Walk.describe` and `Oracle.event`) copies Stepscope's own rule ("suspended" at the yield step) instead of listing the difference in `ALLOWED`. Without it the test still passes on 3.10 and 3.12 and fails on 3.14 (`15_generatori_espressione`: `<module>.gen` extra.state, oracle `running`, stepscope `suspended`), so it is a real gap on 3.14 that the oracle hides. The comment "Before 3.13 and on 3.14" is inaccurate. Clearer as an `ALLOWED` entry citing TDD 4.4 'generator' (states created, suspended, finished).
+- The 38 corpus files are not byte-identical to the verify corpus (including Gabriele's program 01): each has a last line `# ruff: noqa` so the CI lint stays green. No step changes. The alternative is an exclude in `ruff.toml`.
+- `PENDING` entries are broad (C1 and C2 accept any `absent` presence difference in the listed programs), so another missing variable or default there stays hidden until C8b empties `PENDING`. A `PENDING` entry that no longer matches anything is not reported.
+
+Candidates:
+
+- C8b hand-off: `normalize.ss_object` hard-codes `defaults: {}` and `cells: {}` for Stepscope functions. The oracle shows user exceptions as type `other` with their repr, keeps the implicit `__class__` cell (program 20) and drops dunders on both sides. The test can see the C2, C3, C5 and C7 fixes only after C8b updates the normalizer and the oracle.
