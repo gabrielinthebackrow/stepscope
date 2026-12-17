@@ -29,6 +29,7 @@ function FrameCard({ frame, current }: { frame: Frame; current: boolean }) {
             onClick={() => select(isSel ? null : { fid: frame.fid, name })}
           >
             <span className="text-muted">{name}</span>
+            {frame.remembered?.includes(name) && <span className="viz-chip mr-auto">{t("viz.remembered")}</span>}
             <ValueView value={value} changed={changes.vars.has(varKey(frame.fid, name))} sel={`${frame.fid}:${name}`} />
           </div>
         );

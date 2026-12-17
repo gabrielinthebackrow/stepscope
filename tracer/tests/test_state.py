@@ -327,6 +327,141 @@ def test_function_cards_follow_an_assignment_to_the_defaults(trace_run):
     assert list(deref(s, var(s, "f"))["defaults"]) == ["k"]
 
 
+def cells_of(s, func):
+    """{name: cell object} of a function object of the state."""
+    return {n: deref(s, r) for n, r in func.get("cells", {}).items()}
+
+
+def test_closure_cells_are_heap_objects_named_by_the_free_variable(trace_run):
+    r = trace_run("""
+        def counter(value):
+            def inc(step):
+                nonlocal value
+                value += step
+                return value
+            return inc
+        c1 = counter(10)
+        c2 = counter(100)
+        c1(7)
+        c2(10)
+        end = 0
+    """)
+    s = r.state_at_line(11)
+    f1, f2 = deref(s, var(s, "c1")), deref(s, var(s, "c2"))
+    assert list(f1["cells"]) == ["value"] and list(f2["cells"]) == ["value"]
+    assert f1["cells"]["value"] != f2["cells"]["value"]  # two calls, two cells
+    assert cells_of(s, f1)["value"] == {"k": "cell", "value": {"v": 17}}
+    assert cells_of(s, f2)["value"] == {"k": "cell", "value": {"v": 110}}
+
+
+def test_a_cell_stays_in_the_heap_after_its_defining_function_returned(trace_run):
+    r = trace_run("""
+        def make():
+            kept = [1]
+            def get():
+                return kept
+            return get
+        g = make()
+        end = 0
+    """)
+    s = r.state_at_line(7)
+    g = deref(s, var(s, "g"))
+    cell = cells_of(s, g)["kept"]
+    assert deref(s, cell["value"])["items"] == [{"v": 1}]
+
+
+def test_functions_over_the_same_variable_reference_the_same_cell(trace_run):
+    r = trace_run("""
+        def make():
+            total = 0
+            def add(n):
+                nonlocal total
+                total += n
+            def read():
+                return total
+            return add, read
+        add, read = make()
+        add(5)
+        late = [lambda: i for i in range(3)]
+        end = 0
+    """)
+    s = r.state_at_line(12)
+    a, b = deref(s, var(s, "add")), deref(s, var(s, "read"))
+    assert a["cells"]["total"] == b["cells"]["total"]
+    assert cells_of(s, a)["total"]["value"] == {"v": 5}  # the cell follows the nonlocal assignment
+    funcs = [o for o in s["heap"].values() if o["k"] == "function" and o["name"] == "<lambda>"]
+    assert len(funcs) == 3
+    assert len({f["cells"]["i"]["r"] for f in funcs}) == 1  # late binding: one cell for the three
+    assert {f["cells"]["i"]["r"] for f in funcs} <= {int(k) for k in s["heap"]}
+    assert cells_of(s, funcs[0])["i"]["value"] == {"v": 2}
+
+
+def test_an_empty_cell_has_no_value_and_the_class_cell_is_hidden(trace_run):
+    r = trace_run("""
+        def outer():
+            def inner():
+                return later
+            before = 0
+            later = 1
+            return inner
+        f = outer()
+        class A:
+            def m(self):
+                return 1
+        class B(A):
+            def m(self):
+                return super().m()
+        end = 0
+    """)
+    s = r.state_at_line(14)
+    f = deref(s, var(s, "f"))
+    assert cells_of(s, f)["later"] == {"k": "cell", "value": {"v": 1}}
+    m = deref(s, deref(s, var(s, "B"))["attrs"]["m"])
+    assert "cells" not in m  # __class__ is an implementation detail
+    before = r.state_at_line(5)  # `later` is not bound yet
+    assert "later" not in before["frames"][-1]["vars"]
+    assert [o for o in before["heap"].values() if o["k"] == "cell"] == [{"k": "cell"}]
+
+
+def test_the_class_cell_is_neither_a_return_value_nor_an_object(trace_run):
+    r = trace_run("""
+        class A:
+            def m(self):
+                return 1
+        class B(A):
+            def m(self):
+                return super().m()
+        end = B().m()
+    """)
+    t = r.trace()
+    for i in range(t.count()):
+        s = t.state(i)
+        assert all(o["k"] != "cell" for o in s["heap"].values())
+        assert all("ret" not in f or f["name"] != "B" for f in s["frames"])
+
+
+def test_frames_mark_the_free_and_cell_variables(trace_run):
+    r = trace_run("""
+        def counter(value):
+            local = 0
+            def inc(step):
+                nonlocal value
+                value += step
+                return value
+            return inc
+        c = counter(1)
+        c(2)
+        end = 0
+    """)
+    t = r.trace()
+    outer = t.state(r.step_at_line(7))["frames"][-1]
+    # a cell variable (a parameter that is captured)
+    assert outer["name"] == "counter" and outer["remembered"] == ["value"]
+    inner = t.state(r.step_at_line(5))["frames"][-1]
+    assert inner["name"] == "inc" and inner["remembered"] == ["value"]  # a free variable, not the parameter
+    assert "remembered" not in t.state(r.step_at_line(9))["frames"][0]
+
+
 def test_containers_and_preview_limit(trace_run):
     r = trace_run("""
         big = list(range(500))

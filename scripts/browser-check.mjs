@@ -46,6 +46,8 @@
 //       (bc-pan.mjs).
 //   28. The card of a function shows its defaults as `param = value` rows under "default arguments", a reference default is an arrow to
 //       its card, and that card stays in the heap between the calls (bc-defaults.mjs, C2).
+//   29. A closure's remembered variables are rows of its card, a cell that functions share is one card their rows point to, and a frame
+//       tags the variables it shares with a closure (bc-cells.mjs, C3).
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -55,6 +57,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, webkit } from "playwright-core";
+import { checkCells } from "./bc-cells.mjs";
 import { checkDefaults } from "./bc-defaults.mjs";
 import { checkLayout } from "./bc-layout.mjs";
 import { checkPan } from "./bc-pan.mjs";
@@ -1823,6 +1826,7 @@ try {
   await checkRouting(lane);
   await checkPan(lane);
   await checkDefaults(lane);
+  await checkCells(lane);
 } finally {
   await browser?.close();
   server?.close();

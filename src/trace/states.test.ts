@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import { LruCache } from "./cache";
+import { showCells } from "./cells";
 import { fixtures } from "./fixtures";
 import { FixtureTrace } from "./mock";
 import { reconstruct } from "./reconstruct";
@@ -25,7 +26,8 @@ describe("reconstruction against the tracer fixtures", () => {
         const n = Number(idx);
         const snaps = reconstruct(trace.getSteps(n, n + 1), n);
         expect(snaps).toHaveLength(1);
-        expect(snaps[0]?.state).toEqual(expected);
+        // the heap is the one the app shows: the cells that one function reaches are in its row (cells.test.ts)
+        expect(snaps[0]?.state).toEqual({ ...expected, heap: showCells(expected.heap, expected.frames) });
         expect(snaps[0]?.meta.idx).toBe(n);
       }
     });

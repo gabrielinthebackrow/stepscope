@@ -47,7 +47,10 @@ function valuesOf(state: State): Value[] {
         out.push(...attrValues(o.attrs));
         break;
       case "function":
-        out.push(...attrValues(o.defaults));
+        out.push(...attrValues(o.defaults), ...attrValues(o.cells));
+        break;
+      case "cell":
+        if (o.value) out.push(o.value);
         break;
       default:
     }
@@ -151,6 +154,36 @@ describe("state types match the fixtures", () => {
     }
   });
 
+  test("the cells of a function are references to cell objects of the same state, named by free variables", () => {
+    const states = allStates.filter((s) => Object.values(s.heap).some((o) => o.k === "function" && o.cells));
+    expect(states.length).toBeGreaterThan(0);
+    for (const s of states) {
+      for (const o of Object.values(s.heap)) {
+        if (o.k !== "function" || !o.cells) continue;
+        expect(Object.keys(o.cells).length).toBeGreaterThan(0);
+        for (const [name, v] of Object.entries(o.cells)) {
+          expect(name).not.toBe("__class__");
+          expect("r" in v && s.heap[String(v.r)]?.k).toBe("cell");
+        }
+      }
+    }
+  });
+
+  test("a cell holds one value, and none while its variable is not bound", () => {
+    const cells = allObjects.filter((o) => o.k === "cell");
+    expect(cells.some((c) => c.value !== undefined)).toBe(true);
+    for (const c of cells) expect(Object.keys(c).sort()).toEqual(c.value ? ["k", "value"] : ["k"]);
+  });
+
+  test("a frame lists the variables it shares with a closure, all of them in its vars", () => {
+    const marked = allStates.flatMap((s) => s.frames).filter((f) => f.remembered !== undefined);
+    expect(marked.length).toBeGreaterThan(0);
+    for (const f of marked) {
+      expect(f.remembered?.length).toBeGreaterThan(0);
+      for (const name of f.remembered ?? []) expect(Object.keys(f.vars)).toContain(name);
+    }
+  });
+
   test("generator state is one of the documented values", () => {
     const gens = allObjects.filter((o) => o.k === "generator");
     expect(gens.length).toBeGreaterThan(0);
@@ -196,7 +229,9 @@ describe("step payloads and metadata", () => {
         // A return that ends an exception unwind (event 3 of the same call just before) has no ret.
         const before = fx.steps[s.idx - 1];
         const unwinding = before?.event === 3 && before.call_id === s.call_id;
-        expect("ret" in top).toBe(!unwinding);
+        // The class body that returns the implicit `__class__` cell of its methods has none (the call row reads `<cell>`).
+        const classCell = fx.calls.find((c) => c.id === top.fid)?.ret === "<cell>";
+        expect("ret" in top).toBe(!unwinding && !classCell);
       }
     }
   });

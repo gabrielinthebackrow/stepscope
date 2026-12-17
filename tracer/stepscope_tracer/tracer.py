@@ -964,7 +964,7 @@ class Tracer:
                 shown.add(id(frame.f_globals))
                 frames.append(self._scope(frame, e.file_id))
             frames.append((e.fid, e.name, e.file_id, frame.f_lineno or frame.f_code.co_firstlineno,
-                           e.variables(), e.module))
+                           e.variables(), e.module, frame.f_code))
         keyframe = idx % KEYFRAME_EVERY == 0
         data = self.enc.snapshot(frames, ret, keyframe)
         top = stack[-1]
@@ -984,7 +984,7 @@ class Tracer:
             self.next_fid += 1  # an id like the ones of calls, for a frame that is not a call
             name = dict.get(g, "__name__")
             known = self.scopes[id(g)] = (self.next_fid, name if type(name) is str else "<module>", g)
-        return (known[0], known[1], file_id, frame.f_code.co_firstlineno, g, True)
+        return (known[0], known[1], file_id, frame.f_code.co_firstlineno, g, True, None)
 
     def output(self, stream, text):
         self.store.add_output(max(self.n - 1, 0), stream, text)
