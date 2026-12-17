@@ -72,6 +72,33 @@ PROGRAMS = {
             print("caught", err)
         risky(values, 9)
     """),
+    # A generator that yields, receives a value with send, delegates with yield from and returns (C6): the step of a
+    # yield is labelled "Yield", the return of a generator "Returns".
+    "generator_yield": dict(source="""
+        def average():
+            total = 0
+            n = 0
+            mean = None
+            while True:
+                x = yield mean
+                total += x
+                n += 1
+                mean = total / n
+
+        def inner():
+            yield 1
+            return "fine"
+
+        def outer():
+            r = yield from inner()
+            yield r
+
+        g = average()
+        next(g)
+        print(g.send(10))
+        g.close()
+        print(list(outer()))
+    """),
     # An exception in flight (C4): through a finally and two frames, swallowed by a with block, re-raised in an except,
     # raised in a comprehension, also a nested one (3.12+ runs its line again, once per level, while the
     # exception unwinds), an except clause that does not match followed by a finally.

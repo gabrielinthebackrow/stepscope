@@ -26,6 +26,7 @@ Niche or adversarial cases deliberately not fixed. They do not affect ordinary s
   - a bare `raise` in an `except` clause fires no exception event: the row is not shown from there to the return of the frame, where it comes back (and on the caller at its own exception step);
   - the text is the type and the arguments as `repr` prints them, but only plain values: an argument that is a list, a dict or an object shows as `<list>`, `<Type>` (no program code runs); `ExceptionGroup` shows its message and `<list>`;
   - the blocks are found by parsing the source the tracer stored for the file (`ast`): code whose source it does not hold (from `exec` or `eval`) has none, and its row ends at the first line.
+- **A yield of a coroutine or an async generator is labelled Returns (C6, TDD 4.4 `yielded`).** Only the yield of a plain generator (and of its `yield from`) has the `yielded` flag and the "Yield" label. In an `async def` the opcode at the suspension is the same for an `await` and for a yield, so the tracer cannot tell them apart without more state: those return steps keep the "Returns" row.
 - **Test strength.**
   - The `_is_ours` guard in `Encoder._release` and `Encoder._retained_below` has no output-visible test. It only bounds cost.
   - The 16-step young-object recheck window is pinned by tests only loosely (roughly 1 to 24 steps).

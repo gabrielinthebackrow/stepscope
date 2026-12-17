@@ -1,4 +1,4 @@
-import { act, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { beforeEach, describe, expect, test } from "vitest";
 import i18n from "@/i18n";
 import { fixtures } from "@/trace/fixtures";
@@ -101,5 +101,52 @@ describe("the exception row of a frame card (C4)", () => {
 
   test("no other step of the program has a row", () => {
     expect(withRow).toEqual([17, 18, 19, 20, 21, 22, 23, 31, 32, 33, 34, 35, 39, 50, 51, 52, 53, 63, 64, 65, 66, 67, 76, 77, 78, 79, 80]);
+  });
+});
+
+describe("the label of the return row of a frame card (C6)", () => {
+  const row = (container: HTMLElement) => container.querySelector("[data-ret]");
+
+  test("a yield is labelled Yield with the yielded value, in English and in Italian; a return keeps Returns / Restituisce", async () => {
+    const { container, rerender } = render(<Frames frames={[frame({ ret: { v: 5 }, yielded: true })]} />);
+    expect(row(container)?.textContent).toBe("Yield5");
+    rerender(<Frames frames={[frame({ ret: { v: 5 } })]} />);
+    expect(row(container)?.textContent).toBe("Returns5");
+    await act(() => i18n.changeLanguage("it"));
+    expect(row(container)?.textContent).toBe("Restituisce5");
+    rerender(<Frames frames={[frame({ ret: { v: 5 }, yielded: true })]} />);
+    expect(row(container)?.textContent).toBe("Yield5");
+  });
+
+  // generator_yield (scripts/gen_fixtures.py): the return row at each return step, from the trace as the app reads it.
+  const fx = fixtures.find((f) => f.name === "generator_yield");
+  if (!fx) throw new Error("missing fixture generator_yield");
+  const t = new FixtureTrace(fx);
+  const snaps = reconstruct(t.getSteps(0, t.n), 0);
+  const labels = (idx: number): string[] => {
+    const { container } = render(<Frames frames={snaps[idx]?.state.frames ?? []} />);
+    const out = [...container.querySelectorAll("[data-ret]")].map((r) => r.textContent ?? "");
+    cleanup();
+    return out;
+  };
+
+  test("send and yield: each suspension of the generator is a Yield, the value is the yielded one", () => {
+    expect(labels(12)).toEqual(["YieldNone"]); // next(g) runs to the first yield
+    expect(labels(20)).toEqual(["Yield10.0"]); // g.send(10) yields the mean
+  });
+
+  test("yield from: the suspension of the delegate and of the delegating generator are Yields, the delegate return is not", () => {
+    expect(labels(30)).toEqual(["Yield1"]); // inner yields 1
+    expect(labels(31)).toEqual(["Yield1"]); // outer passes it on
+    expect(labels(35)).toEqual(['Returns"fine"']); // inner returns "fine": StopIteration, a real return
+    expect(labels(37)).toEqual(['Yield"fine"']); // outer yields r
+    expect(labels(39)).toEqual(["ReturnsNone"]); // outer ends
+  });
+
+  test("a function return and the exception unwind of g.close() show no Yield; only the yields of the program do", () => {
+    const yields = snaps.filter((s) => s.state.frames.some((f) => f.yielded)).map((s) => s.meta.idx);
+    expect(yields).toEqual([12, 20, 30, 31, 37]);
+    expect(labels(40)).toEqual(["ReturnsNone"]); // the module frame returns
+    expect(labels(24)).toEqual([]); // close(): the generator leaves by GeneratorExit, no value
   });
 });

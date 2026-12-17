@@ -861,6 +861,7 @@ class Tracer:
         if frame.f_code.co_flags & inspect.CO_GENERATOR and not entry.raised and frame.f_lasti >= 0 \
                 and frame.f_code.co_code[frame.f_lasti] not in RETURN_OPS:
             self.enc.suspending = frame
+            self.enc.yielding = True  # this return step is a yield (or the suspension of a yield from)
         try:
             self._record(EV_RETURN, ret)
         finally:

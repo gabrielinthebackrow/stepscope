@@ -175,6 +175,7 @@ describe("step payloads and metadata", () => {
       expect(s.depth).toBe(frames.filter((f) => callIds.has(f.fid)).length);
       expect(s.call_id).toBe(top.fid);
       if (s.event <= 3) expect(s.line).toBe(top.line);
+      expect(frames.every((f) => !("yielded" in f) || (s.event === 2 && "ret" in f))).toBe(true); // a yield is a return step with a value
       if (s.event !== 2) expect(frames.some((f) => "ret" in f)).toBe(false);
       else {
         // A return that ends an exception unwind has no ret: an exception event of the same call came before it

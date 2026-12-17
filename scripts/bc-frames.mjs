@@ -92,3 +92,57 @@ export async function checkFrames({ browser, url, check }) {
     await page.close();
   }
 }
+
+/** The return rows of the frame cards at the current step: [{ frame, label, value, accent, inside }]. */
+async function returnRows(page) {
+  return page.evaluate(() =>
+    [...document.querySelectorAll(".viz-frame")].flatMap((card) => {
+      const row = card.querySelector("[data-ret]");
+      if (!row) return [];
+      const label = row.firstElementChild;
+      const box = row.getBoundingClientRect();
+      const outer = card.getBoundingClientRect();
+      return [{
+        frame: card.querySelector(".font-semibold").textContent,
+        label: label.textContent,
+        value: row.textContent.slice(label.textContent.length),
+        inside: box.left >= outer.left - 0.5 && box.right <= outer.right + 0.5,
+      }];
+    }),
+  );
+}
+
+export async function checkYield({ browser, url, check }) {
+  // C6: the step where a generator yields is labelled Yield, a real return Returns (generator_yield: send, yield from, a return
+  // with a value, close(), the end of the module).
+  const trace = JSON.parse(readFileSync(join(ROOT, "fixtures", "traces", "generator_yield.json"), "utf8"));
+  const { page, total } = await openTrace(browser, url, trace);
+  try {
+    const expected = new Map([
+      [11, []], // the line of the yield
+      [12, [["average", "Yield", "None"]]], // next(g)
+      [20, [["average", "Yield", "10.0"]]], // g.send(10): the value that comes back out
+      [24, []], // close(): the generator leaves by GeneratorExit
+      [30, [["inner", "Yield", "1"]]], // yield from: the delegate yields
+      [31, [["outer", "Yield", "1"]]], // and the delegating generator passes it on
+      [35, [["inner", "Returns", '"fine"']]], // the return of the delegate: a real return
+      [37, [["outer", "Yield", '"fine"']]],
+      [39, [["outer", "Returns", "None"]]], // the end of the generator
+      [40, [["Global frame", "Returns", "None"]]],
+    ]);
+    const problems = [];
+    let inside = true;
+    for (const [step, rows] of expected) {
+      await jump(page, step, total);
+      const found = await returnRows(page);
+      const got = found.map((r) => `${r.frame}: ${r.label} ${r.value}`);
+      const want = rows.map(([frame, label, value]) => `${frame}: ${label} ${value}`);
+      if (JSON.stringify(got) !== JSON.stringify(want)) problems.push(`step ${step + 1}: ${got.join(" | ") || "no row"} (wanted ${want.join(" | ") || "no row"})`);
+      if (found.some((r) => !r.inside)) inside = false;
+    }
+    check(problems.length === 0, `C6 generator_yield: the row of a yield says "Yield" with the yielded value, a real return says "Returns" (${problems.join("; ") || `all ${expected.size} steps as wanted`})`);
+    check(inside, "C6 generator_yield: the label and the value are inside the frame card");
+  } finally {
+    await page.close();
+  }
+}

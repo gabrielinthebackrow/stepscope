@@ -45,6 +45,7 @@
 //       go (bc-layout.mjs, P1-P5), where the arrows run (bc-routing.mjs, P6-P11), and that panning and zooming change no route
 //       (bc-pan.mjs).
 //   28. The exception in flight is a red row on the card of the frame it is in, until it is handled or the frame ends (bc-frames.mjs, C4).
+//   29. The step where a generator yields is labelled Yield, not Returns (bc-frames.mjs, C6).
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -54,7 +55,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, webkit } from "playwright-core";
-import { checkFrames } from "./bc-frames.mjs";
+import { checkFrames, checkYield } from "./bc-frames.mjs";
 import { checkLayout } from "./bc-layout.mjs";
 import { checkPan } from "./bc-pan.mjs";
 import { checkRouting } from "./bc-routing.mjs";
@@ -1822,6 +1823,7 @@ try {
   await checkRouting(lane);
   await checkPan(lane);
   await checkFrames(lane);
+  await checkYield(lane);
 } finally {
   await browser?.close();
   server?.close();
