@@ -51,6 +51,7 @@ export const FRAME: KeyTable<Frame> = {
   line: "required",
   vars: "required",
   ret: "optional",
+  exc: "optional",
 };
 
 export const DELTA: KeyTable<DeltaData> = {

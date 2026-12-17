@@ -85,6 +85,7 @@
     "empty": "Esegui il programma per vederne la memoria qui.",
     "globalFrame": "Frame globale",
     "returnValue": "Restituisce",
+    "exception": "Eccezione: {{exc}}",
     "line": "riga {{line}}",
     "instance": "istanza",
     "class": "classe",

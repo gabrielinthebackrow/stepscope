@@ -1,4 +1,5 @@
 """sys.settrace based tracer: filtering, events, steps, limit (TDD 4.2, 4.3, 4.8)."""
+import ast
 import atexit
 import builtins
 import dis
@@ -37,6 +38,8 @@ GROUP_CHILDREN = GROUP.__dict__["exceptions"] if GROUP else None
 GROUP_SHOWN = 10  # sub-exceptions shown per group
 GROUP_DEPTH = 5  # nested groups shown
 GROUP_BUDGET = 50  # sub-exceptions shown in all
+EXC_TEXT_ARGS = 10  # arguments shown in the text of an exception in flight
+EXC_TEXT_CHARS = 200
 # winerror (Windows only) comes last: when it is set, str() shows it instead of the errno
 OSERROR_FIELDS = {name: OSError.__dict__[name]
                   for name in ("errno", "strerror", "filename", "filename2", "winerror") if name in OSError.__dict__}
@@ -235,6 +238,92 @@ def tail_line(t, message):
     return "%s: %s\n" % (name, message) if message else name + "\n"
 
 
+def exception_text(exc):
+    """What repr(exc) shows, from the built-in fields: the type and its arguments (a plain value as repr
+    prints it, anything else as <Type>). No __repr__ or __str__ of the program runs."""
+    name = viewers.name_of(type(exc))
+    try:
+        args = viewers.EXC_ARGS.__get__(exc)
+        shown = [viewers.arg_repr(a) for a in args[:EXC_TEXT_ARGS]]
+        text = "%s(%s%s)" % (name, ", ".join(shown), ", ..." if len(args) > EXC_TEXT_ARGS else "")
+    except Exception:
+        text = name + "(...)"
+    return text if len(text) <= EXC_TEXT_CHARS else text[:EXC_TEXT_CHARS - 3] + "..."
+
+
+TRY_STAR = getattr(ast, "TryStar", ast.Try)  # 3.11+
+INLINED_COMPREHENSIONS = sys.version_info >= (3, 12)  # PEP 709: no frame of their own
+# a line kind: cleanup only right after an exception event or another such line (one per nested level)
+COMPREHENSION = "comprehension"
+
+
+def named_value(node, frame):
+    """What a Name or Attribute in an except clause stands for, read without running program code: the locals,
+    the globals and the builtins; an attribute only from the dict of a module or of a class and its bases.
+    None when it is not found there."""
+    if isinstance(node, ast.Name):
+        for scope in (frame.f_locals, frame.f_globals, builtins.__dict__):
+            try:
+                return scope[node.id]
+            except KeyError:
+                pass
+    elif isinstance(node, ast.Attribute):
+        owner = named_value(node.value, frame)
+        if type(owner) is type(sys):
+            scopes = [owner.__dict__]
+        else:
+            scopes = [b.__dict__ for b in owner.__mro__] if isinstance(owner, type) else []
+        for scope in scopes:
+            if node.attr in scope:
+                return scope[node.attr]
+    return None
+
+
+def handler_matches(exc, node, frame):
+    """Whether an except clause naming `node` (a class, an attribute or a tuple of them) catches the exception:
+    the types are tested against the MRO of its class, as CPython does. None when a name cannot be resolved."""
+    classes = []
+    for n in node.elts if isinstance(node, ast.Tuple) else [node]:
+        value = named_value(n, frame)
+        classes.extend(value if isinstance(value, tuple) else [value])  # a name can hold a tuple of classes
+    if not all(isinstance(c, type) and issubclass(c, BaseException) for c in classes):
+        return None
+    return any(c in type(exc).__mro__ for c in classes)
+
+
+def cleanup_lines(source):
+    """The lines of a file that run while an exception passes through the frame, not handled: {line: True} for a
+    finally block and the exit of a with statement (the lines of its body, which come before it), {line: False} for an
+    except clause, the innermost wins (the line of its header holds the expression of the exception types it names:
+    it catches the exception only if they match it), COMPREHENSION for the other lines of an inlined comprehension
+    (3.12+: its cleanup handler runs the line again while the exception unwinds)."""
+    kinds = {}
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return kinds
+    for node in ast.walk(tree):  # outer nodes first
+        if isinstance(node, (ast.Try, TRY_STAR)):
+            for handler in node.handlers:
+                kinds.update(dict.fromkeys(range(handler.lineno, handler.end_lineno + 1), False))
+                if handler.type is not None and type(node) is ast.Try:  # a bare except, and except*, always end the row
+                    kinds.update(dict.fromkeys(range(handler.lineno, handler.type.end_lineno + 1), handler.type))
+            if node.finalbody:
+                kinds.update(dict.fromkeys(range(node.finalbody[0].lineno, node.finalbody[-1].end_lineno + 1), True))
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            # the exit call has the line of the statement (3.10+), reached from its body: not the line that enters it
+            last = max(n.lineno for stmt in node.body for n in ast.walk(stmt) if isinstance(n, ast.stmt))
+            end = max(stmt.end_lineno for stmt in node.body)  # the last statement can span several lines
+            kinds[node.lineno] = (node.body[0].lineno, end)
+            if sys.version_info < (3, 10):  # ... or of the last statement of the body (3.9)
+                kinds[last] = True
+        elif INLINED_COMPREHENSIONS and isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp)):
+            for line in range(node.lineno, node.end_lineno + 1):
+                if kinds.get(line) in (None, False):  # inside an except clause too: the comprehension is the innermost
+                    kinds[line] = COMPREHENSION
+    return kinds
+
+
 def traceback_text(tb, t, message, source=False, extra=""):
     """Traceback of an exception, built from the built-in metadata: no str(exc) and no hook of the
     program. source: also the source lines, read from the files (an event row does not need them);
@@ -335,10 +424,12 @@ class Entry:
     row last) that is not yet known to end here; exc: that exception; handled: a line ran
     after it, so the rows are provisionally caught; raised: an exception event and no line since;
     tb: id of the traceback of that exception at its last event (a raise of the same instance
-    again has a new one, a bare raise does not); pending: Held exceptions raised before it.
+    again has a new one, a bare raise does not); pending: Held exceptions raised before it;
+    flight: the text of the exception in flight in this frame (shown on its card), from its exception
+    event until a line runs that is not a finally block or the exit of a with, or the frame ends.
     """
     __slots__ = ("frame", "fid", "file_id", "name", "module", "rows", "exc", "handled", "raised",
-                 "tb", "pending", "depth", "namespace", "ends_loop")
+                 "tb", "pending", "depth", "namespace", "ends_loop", "flight", "prev_line", "unwinding")
 
     def __init__(self, frame, fid, file_id, depth):
         self.frame = frame
@@ -354,6 +445,9 @@ class Entry:
         self.tb = 0
         self.pending = []
         self.namespace = None
+        self.flight = None
+        self.prev_line = 0  # the line that ran before the current one
+        self.unwinding = False  # the last line was a comprehension line that kept the row (see COMPREHENSION)
         self.ends_loop = False  # the frame leaves with the StopIteration that ends a for (no row, no return value)
 
     def variables(self):
@@ -410,6 +504,8 @@ class Tracer:
         self.user_cache = {}
         self.module_sources = {}  # path -> source of the project modules, as FreshSourceLoader read it
         self.file_ids = {}
+        self.sources = {}  # file_id -> source
+        self.cleanup = {}  # file_id -> cleanup_lines(source)
         self.enc = Encoder(opts.preview, opts.primitives == "heap", opts.show_stdlib, self.is_user_file)
         self.stack = []
         self.main = None
@@ -551,6 +647,7 @@ class Tracer:
                         source = f.read().decode("utf-8", "replace")
                 except OSError:
                     source = ""
+            self.sources[file_id] = source
             self.store.add_file(file_id, filename, source)
         return file_id
 
@@ -592,24 +689,22 @@ class Tracer:
                     return self.local_trace
             if event == "line":
                 entry = self.stack[-1]
-                entry.raised = False
+                raised, entry.raised = entry.raised, False
+                unwinding, entry.unwinding = entry.unwinding, False
                 if self._chain_reached():  # raised in a callee, caught by library code
                     self._resolve_chain()
-                if entry.exc is not None:
-                    # Dead: do not keep a caught exception and its frames alive. The encoder
-                    # table may hold it as well (it once was in a variable), and on 3.11 and 3.12
-                    # the f_locals dict of the frame still holds the variables deleted since
-                    # the last step until it is read again.
-                    entry.variables().get("")
-                    refs = EXC_REFS + (id(entry.exc) in self.enc.table)
-                    if sys.getrefcount(entry.exc) <= refs:
-                        entry.exc = None
+                if entry.exc is not None and not self._alive(entry):
+                    entry.exc = None  # dead: do not keep a caught exception and its frames alive
                 if entry.pending:  # no longer handled: dead, so not held
                     entry.pending = [h for h in entry.pending if sys.getrefcount(h.exc) > EXC_REFS
                                      + (id(h.exc) in self.enc.table)]
                 if entry.rows and not entry.handled:  # provisionally caught; a re-raise undoes it
                     self._mark(entry.rows, 1)
                     entry.handled = True
+                if entry.flight is not None and not (
+                        entry.exc is not None and self._in_cleanup(entry, frame.f_lineno, raised or unwinding)):
+                    entry.flight = None
+                entry.prev_line = frame.f_lineno
                 self._record(EV_LINE)
             elif event == "return":
                 self._on_return(frame, arg)
@@ -692,6 +787,8 @@ class Tracer:
     def _on_call(self, frame):
         if self._chain_reached() and frame.f_back is self.stack[-1].frame:
             self._resolve_chain()  # the frame that the exceptions were heading to went on: they were caught
+        if self.stack and self.stack[-1].flight is not None and sys.exc_info()[1] is None:
+            self.stack[-1].flight = None  # called from the exit of a with that follows one that swallowed it
         self.next_fid += 1
         fid = self.next_fid
         parent = self.stack[-1].fid if self.stack else 0
@@ -705,8 +802,32 @@ class Tracer:
         self.store.add_call(fid, parent, code.co_name, entry.file_id, code.co_firstlineno, self.n)
         self._record(EV_CALL)
 
+    def _alive(self, entry):
+        """Whether something other than the tracer still holds the exception of the frame. The encoder
+        table may hold it as well (it once was in a variable), and on 3.11 and 3.12 the f_locals dict of
+        the frame still holds the variables deleted since the last step until it is read again."""
+        entry.variables().get("")
+        return sys.getrefcount(entry.exc) > EXC_REFS + (id(entry.exc) in self.enc.table)
+
+    def _in_cleanup(self, entry, line, after_raise):
+        """Whether the line is in a finally block or is the exit of a with: the exception still passes through."""
+        kinds = self.cleanup.get(entry.file_id)
+        if kinds is None:
+            kinds = self.cleanup[entry.file_id] = cleanup_lines(self.sources.get(entry.file_id, ""))
+        kind = kinds.get(line)
+        if kind == COMPREHENSION:  # each level of nested comprehensions runs the line: one after the other
+            entry.unwinding = after_raise
+            return after_raise
+        if isinstance(kind, tuple):
+            return kind[0] <= entry.prev_line <= kind[1]
+        if isinstance(kind, ast.expr):  # the header of an except clause: the exception goes on if it does not match
+            return handler_matches(entry.exc, kind, entry.frame) is False
+        return kind is True
+
     def _on_return(self, frame, arg):
         entry = self.stack[-1]
+        if entry.flight is not None and self._returns_normally(frame):  # a return in a finally: it was swallowed
+            entry.flight = None
         ret, text = (NO_RET, None) if entry.ends_loop else (arg, brief(arg))
         if entry.rows and not self._returns_normally(frame):
             # A finally or with block ran and an exception leaves the frame: no return value. Which of
@@ -716,6 +837,9 @@ class Tracer:
             # through) continues here when it is the same exception; the rest was caught.
             # What is still heading to a frame below (this one is a callback) stays.
             entry.rows = entry.rows + self._resolve_chain(entry.exc)
+            # raised again in an except clause (no event, in most versions): it is on its way out
+            if entry.flight is None and entry.exc is not None and self._alive(entry):
+                entry.flight = exception_text(entry.exc)
             leaving = [(entry.rows, entry.exc, entry.handled)] + [(h.rows, h.exc, h.handled) for h in entry.pending]
             for rows, exc, handled in leaving:
                 if handled:
@@ -791,6 +915,7 @@ class Tracer:
             entry.handled = False
         entry.raised = True
         entry.tb = id(tb)
+        entry.flight = exception_text(exc)
         self._record(EV_EXCEPTION)
 
     def _came_back(self, frame, tb, last_tb):
@@ -955,9 +1080,12 @@ class Tracer:
         stack = self.stack
         # f_lineno is 0 at the call event of module code on newer Pythons
         frames = []
+        flights = {}  # fid -> the exception in flight in the frame
         shown = set()  # globals of the module frames and scopes in the list
         for e in stack:
             frame = e.frame
+            if e.flight is not None:
+                flights[e.fid] = e.flight
             if e.module:
                 shown.add(id(frame.f_globals))
             elif id(frame.f_globals) not in shown:  # a function of another module: its globals come first
@@ -966,7 +1094,7 @@ class Tracer:
             frames.append((e.fid, e.name, e.file_id, frame.f_lineno or frame.f_code.co_firstlineno,
                            e.variables(), e.module))
         keyframe = idx % KEYFRAME_EVERY == 0
-        data = self.enc.snapshot(frames, ret, keyframe)
+        data = self.enc.snapshot(frames, ret, keyframe, flights)
         top = stack[-1]
         self.store.add_step(idx, event, top.file_id, frames[-1][3], len(stack), top.fid,
                             int(keyframe), zlib.compress(data.encode("ascii"), 1))
@@ -1057,6 +1185,7 @@ class Tracer:
         # What the frames raised and handled on the way is caught; the rows kept are this exception's.
         raised = self._resolve_chain(exc)
         self.stack = [self.main]
+        self.main.flight = exception_text(exc)
         self._record(EV_UNCAUGHT)
         self.store.add_exception(self.n - 1, viewers.name_of(type(exc)), self._message(exc), lambda: text,
                                  raised[0] if raised else None)

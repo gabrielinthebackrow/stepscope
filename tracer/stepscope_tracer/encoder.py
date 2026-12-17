@@ -668,11 +668,12 @@ class Encoder:
 
     # ---- snapshot -------------------------------------------------------
 
-    def snapshot(self, frames, ret, keyframe):
+    def snapshot(self, frames, ret, keyframe, flights=None):
         """Encode one step.
 
         frames: [(fid, name, file_id, line, locals, is_module)] from global to current.
         ret: return value of the last frame, or NO_RET.
+        flights: {fid: text} of the exceptions in flight in the frames.
         Returns the JSON text of the keyframe or delta payload.
         """
         self.new = {}
@@ -691,6 +692,8 @@ class Encoder:
             frame = {"fid": fid, "name": name, "file_id": file_id, "line": line, "vars": variables}
             if i == last and ret is not NO_RET:
                 frame["ret"] = self.value(ret)
+            if flights and fid in flights:
+                frame["exc"] = flights[fid]
             frame_json.append((fid, self.dumps(frame)))
 
         cur = {}

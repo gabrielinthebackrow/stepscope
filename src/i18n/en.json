@@ -85,6 +85,7 @@
     "empty": "Run the program to see its memory here.",
     "globalFrame": "Global frame",
     "returnValue": "Returns",
+    "exception": "Exception: {{exc}}",
     "line": "line {{line}}",
     "instance": "instance",
     "class": "class",

@@ -177,9 +177,10 @@ describe("step payloads and metadata", () => {
       if (s.event <= 3) expect(s.line).toBe(top.line);
       if (s.event !== 2) expect(frames.some((f) => "ret" in f)).toBe(false);
       else {
-        // A return that ends an exception unwind (event 3 of the same call just before) has no ret.
-        const before = fx.steps[s.idx - 1];
-        const unwinding = before?.event === 3 && before.call_id === s.call_id;
+        // A return that ends an exception unwind has no ret: an exception event of the same call came before it
+        // (a finally block can run in between) and the call has no return value either.
+        const raised = fx.steps.slice(0, s.idx).some((b) => b.event === 3 && b.call_id === s.call_id);
+        const unwinding = raised && fx.calls.find((c) => c.id === s.call_id)?.ret === null;
         expect("ret" in top).toBe(!unwinding);
       }
     }
