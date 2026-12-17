@@ -5130,3 +5130,33 @@ Minor findings:
 - Added browser-check time: `checkRoutesOverSteps` 223-236 s for the three fixtures in parallel pages (alone at load ~3: 223 s; with base and lane runs together: 235-236 s) plus 16 s for the keyframe check, about 4 min in total, at the limit of the point and not timed on an idle host. No N2 A/B was run; the N2 lines of the gate run are within budget (30 x 40 grid median p95 22.3 ms at scale 6).
 
 Candidates: none.
+
+## Corr T2: function, class and exception encoding (C3, C5, C7): status and candidates
+
+Closed: C2, C3, C7 (`prior-findings2.md` has no C2 lines; its C3 minors were fixed or are merged below). Parked: C5 on `wip/corr-t2-C5`.
+
+**Parked C5 on a requirement conflict**
+
+CONFLICT: C5 works (class cards show the dunder methods of the class body), but with the layout and routing rules unchanged, 13 pinned routing rule checks fail at steps of banca, descrittori_meta, lista_doppia and lru. Keeping the rules as they are, the gate cannot pass. Which do you choose? Proposed option: accept the loss. Update the pinned `CORNERS` of `bc-routing.mjs` to the new fixtures. For the 13 rule checks, add a "C5 known limit" entry to `docs/known-issues.md` and limit the three rules (3 px from cards, 12 px shared line, 5 px arrowhead) at those steps to what the old layout kept, or exempt the arrows from a class card to its method cards, until the PT-like layout round. The alternative is to change the track allocator in `route.ts`, which this round forbids. The working copy holds the full implementation and the acceptance tests, staged and not committed; the gate was not completed.
+
+**What C5 does**
+- The change was applied clean from wip/corr-t2-C5: `_own_method` in `encoder.py`, plus two tests in `test_state.py`.
+- A class card shows a dunder only when its `__dict__` value is a function, or the function of a staticmethod, classmethod or property, from a user file, and not an `__annotate__`. It never shows the automatic ones (`__dict__`, `__module__`, `__doc__`, `__slots__`, `__hash__ = None`, `__classcell__`, `__firstlineno__`, `__static_attributes__`), the generated ones (dataclass, `total_ordering`) or the inherited ones.
+- Files changed: `encoder.py`, `test_state.py`, `types.contract.test.ts` (2 tests), `scripts/bc-classes.mjs` (new, 18 checks) with a hook in `browser-check.mjs`, the `ClassObject.attrs` comment in `types.ts`, the 4.4 class row in `docs/TDD.md`, and 15 regenerated `fixtures/traces/*.json` (only class attrs and oids change).
+- Red then green: the new vitest, pytest and `bc-classes` checks fail on the base and pass with the fix. `npm test` passes (1878 tests).
+- Browser-check with C5: 22 failures. 10 are allocator pins (`CORNERS`: albero_bst 52 and 96, ciclo_weakref_with 25, descrittori_meta 14, 31 and 37, banca 53, bst_passi 237, lista_doppia 68), which only need regenerating. 13 are routing rule checks (descrittori_meta 14, 31, 37; banca 53; lista_doppia 67, 68; lru 98, 104), all passing on the base. Cause: a class now sends 3 to 5 method arrows through the same narrow gutter, and the track allocator in `route.ts` has room for 3 tracks at 3 px (2 px for a third, Q4).
+- Not re-run for C5: ruff, typecheck, lint, build and the full pytest matrix.
+
+**Minor findings**
+- `encoder.py` snapshot: on Python 3.12+ (PEP 709) a module global with the same name as a captured variable of an inlined comprehension gets the 'remembered' tag for the whole run (`i = 10; fs = [lambda: i for i in range(3)]`). Module globals are never cells. Fix: skip `remembered` for `is_module` frames, or widen the known-issues text ('two comprehensions that share a name', 'only early').
+- Objects reached only through an inlined closure row (chiusure `wrapper.cache`, `chiamate`, counters' `stato`) get no layout parent: `layout.ts` `childRefs` ignores function `cells`, so they open a far lane with long crossing arrows. `docs/known-issues.md` 'Closure cells (C3)' covers only the shared cell card. Add one sentence. No overlap, no card moves.
+- `src/trace/reconstruct.ts`: the `Snapshot.heapSize` doc says 'Number of objects in `state.heap`', but `state.heap` is now the `showCells` view and `heapSize` counts raw keys (`reconstruct.memory.test.ts` asserts the raw count). Say 'raw heap'. The header comment should also say that `showCells` is a display-only transform that the Python reference `tracer/tests/reconstruct.py` does not have (that file is generic and needed no change).
+- `encoder.py` dict builder (~line 401): the hidden `__classcell__` is subtracted from `len` only when it falls in the preview slice, so a class namespace over `preview` (100) entries still counts it. TDD 4.4 says `len` never counts it. Qualify the sentence, or test membership on the whole dict.
+- Context rule, needs a decision: `viewers.exception_links` shows `__context__` only with no cause and `__suppress_context__` false (as Python prints). The point's literal wording ('when `__suppress_context__` is false or `__cause__` is None') would show it for `raise X from None`. TDD 4.4 documents the Python reading. Confirm it. A pytest test covers `from None` (args only); no vitest or browser-check test does.
+- A class body that returns the super() cell now shows `ret None` on its frame and 'None' in its call row. Python returns the cell, so these steps always differ from the oracle (corpus 20 step 12, corpus 29 step 5, gerarchia 16 and 22, descrittori_meta 13). By design (TDD 4.4); the oracle test of TDD section 8 must exclude them. No test pins it, and frame `ret None` is asserted only in pytest.
+- Tests: the namespace entry `__classcell__` / `__classdictcell__` (the dict a metaclass `__new__` receives, and its `len`) and the absence of any `cell` object in the heap are checked only by pytest. No fixture shows the case, so an encoder regression would pass vitest and browser-check. Add a super()-using class body under a metaclass to a fixture (descrittori_meta has a `__new__`) and assert no `__classcell__` entry and the right `len`.
+- Tests: nothing tests the 'fingerprint covers cell contents' requirement in isolation (`test_state.py` checks only final cell values 17, 110, 5; the code is `kind == 'cell'` in `encoder.py`). A mutant that left cell contents out could pass if the frame variables carry the change.
+- Tests: the 'C3: no two cards overlap' check in `scripts/bc-cells.mjs` also passes on the base. It is a guard, not a red-then-green test.
+
+**Candidates**
+- The tests of C7 (`exceptions.test.ts`, `bc-exceptions.mjs`) cover only `eccezioni_utente`, where the cause and context are library exceptions (KeyError, ZeroDivisionError). An arrow to a user-defined exception as cause or context is not asserted, although the card path is the same.
