@@ -1629,3 +1629,42 @@ def test_a_function_keeps_its_own_variable_while_a_comprehension_variable_has_th
         assert sorted({comp(f)["x"]["v"] for f in states if "x" in comp(f)}) == [1, 2, 3]
         assert all(own(f)["x"] == {"v": 100} for f in states)  # also while the loop variable is bound
     assert not any(comp(f) for f in t.state(t.count() - 1)["frames"])  # nothing is left once they ran
+
+
+COMPREHENSION_ORDER_PROGRAM = """
+pairs = [(x, y) for x in range(2) for y in "ab"]
+nested = [[(j, i) for j in range(2)] for i in range(2)]
+class C:
+    grid = [(p, q) for p in range(2) for q in range(2)]
+def f(y):
+    return [(x, y) for x in range(2) for y in "ab"]
+f(0)
+"""
+
+
+def comprehension_orders(r):
+    """Every list of comprehension variable names, in the order of the vars keys, that some frame shows."""
+    t = r.trace()
+    orders = []
+    for idx in range(t.count()):
+        for frame in t.state(idx)["frames"]:
+            names = [k[len("comp:"):] for k in frame["vars"] if k.startswith("comp:")]
+            if names and (frame["name"], names) not in orders:
+                orders.append((frame["name"], names))
+    return orders
+
+
+def test_comprehension_variables_come_in_the_order_of_the_code_whatever_the_hash_seed(trace_run, monkeypatch):
+    seen = []
+    for seed in ("1", "2", "3", "4", "5"):
+        monkeypatch.setenv("PYTHONHASHSEED", seed)
+        r = trace_run(COMPREHENSION_ORDER_PROGRAM)
+        assert r.done["status"] == "ok", r.stderr
+        seen.append(comprehension_orders(r))
+    assert all(orders == seen[0] for orders in seen), seen
+    if SHOWS_COMPREHENSION_VARIABLES:  # the outer loop variable first, on a module, a class and a function frame
+        orders = seen[0]
+        for frame_name, names in (("<module>", ["x", "y"]), ("<module>", ["i", "j"]), ("C", ["p", "q"]),
+                                  ("f", ["x", "y"])):
+            assert (frame_name, names) in orders, orders
+        assert not [o for o in orders if o[1] in (["y", "x"], ["j", "i"], ["q", "p"])], orders

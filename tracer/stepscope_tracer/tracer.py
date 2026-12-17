@@ -186,11 +186,13 @@ def stored_names(insts, start, end):
 
 def comprehension_spans(code):
     """[(start, end, names)] of the inlined comprehensions of the code: while f_lasti is in start..end the names are
-    the comprehension's own, not the frame's. The table of the handlers tells: a comprehension is the try block
-    whose handler restores the names that it saved. The span goes up to the first instruction after the block,
-    where the variable still holds the last value, and the handler's code is a span too (a comprehension that
-    raised has not given its names back yet). A name that the comprehension only reads (the interpreter also saves
-    those of a class body that it must not see) is not its own. Nested comprehensions have spans of their own."""
+    the comprehension's own, not the frame's. The names are in the order of the code (the outer loop variable
+    first), and the comprehensions are in the order of their start, so that a nested one comes after the one that
+    holds it. The table of the handlers tells: a comprehension is the try block whose handler restores the names
+    that it saved. The span goes up to the first instruction after the block, where the variable still holds the
+    last value, and the handler's code is a span too (a comprehension that raised has not given its names back
+    yet). A name that the comprehension only reads (the interpreter also saves those of a class body that it must
+    not see) is not its own. Nested comprehensions have spans of their own."""
     spans = COMPREHENSION_SPANS.get(code)
     if spans is None:
         spans = COMPREHENSION_SPANS[code] = []
@@ -204,9 +206,10 @@ def comprehension_spans(code):
                 if e.start not in targets and e.target in index:
                     first, last = body.get(e.target, (e.start, e.end))
                     body[e.target] = (min(first, e.start), max(last, e.end))
-            for target, (start, end) in body.items():
-                restored = restored_names(insts, index[target])
-                names = restored and sorted(set(restored[0]) & stored_names(insts, start, end))
+            for target, (start, end) in sorted(body.items(), key=lambda item: item[1]):
+                restored = restored_names(insts, index[target])  # the handler stores the names in reverse
+                stored = restored and stored_names(insts, start, end)
+                names = restored and [n for n in reversed(restored[0]) if n in stored]
                 if names:
                     spans += [(start, end, names), (target, restored[1], names)]
     return spans
@@ -444,7 +447,7 @@ class Entry:
         spans = comprehension_spans(code) if INLINES_COMPREHENSIONS else None
         if not spans:
             return self.variables(), None
-        active = {n for start, end, names in spans if start <= frame.f_lasti <= end for n in names}
+        active = dict.fromkeys(n for start, end, names in spans if start <= frame.f_lasti <= end for n in names)
         if not code.co_flags & inspect.CO_OPTIMIZED:
             if not active or LOCALS_WRITE_BACK_BUG:
                 return self.variables(), None
@@ -458,11 +461,10 @@ class Entry:
         if not active:
             self.outer = {n: held[n] for _, _, names in spans for n in names if n in held}
             return held, None
-        own, comp = {}, {}
+        own = {}
+        comp = {n: held[n] for n in active if n in held}  # the order of the code, not the one of the slots
         for n in code.co_varnames:  # the order of the slots, which is the one of f_locals
             if n in active:
-                if n in held:
-                    comp[n] = held[n]
                 if n in self.outer:
                     own[n] = self.outer[n]
             elif n in held:

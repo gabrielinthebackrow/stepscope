@@ -18,3 +18,12 @@ class Box:
 result = total(scores)
 pairs = [[1, 2], [3, 4]]
 firsts = [p[0] for p in pairs]
+grid = [(x, y) for x in range(2) for y in "ab"]
+nested = [[(j, i) for j in range(2)] for i in range(2)]
+
+
+def mix(y):
+    return [(x, y) for x in range(2) for y in "ab"]
+
+
+mixed = mix(0)

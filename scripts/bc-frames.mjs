@@ -90,7 +90,7 @@ export async function checkFrames({ browser, url, check }) {
   check(target != null && gone.length === 0 && flashed.length === 0, `C1 comprehension: the list that scores refers to keeps its card and never flashes as changed over ${after.length} steps (card missing at: ${list(gone)}; flashing at: ${list(flashed)})`);
 
   // C1: the comprehension's own variable is listed after the frame's variables, under the separator labelled "comprehension".
-  const inside = steps.filter((s) => split(rowsOf(s, global)).comp !== null);
+  const inside = steps.filter((s) => s.line === 3 && split(rowsOf(s, global)).comp !== null);
   const seen = new Set(inside.flatMap((s) => split(rowsOf(s, global)).comp.map((r) => r.name + "=" + r.text)));
   const ordered = inside.every((s) => {
     const { own, comp, label } = split(rowsOf(s, global));
@@ -115,4 +115,16 @@ export async function checkFrames({ browser, url, check }) {
   const kept = klass.filter((s) => ["base", "items"].every((n) => names(split(rowsOf(s, "Box")).own).includes(n)));
   const looped = klass.filter((s) => split(rowsOf(s, "Box")).comp?.some((r) => r.name === "v"));
   check(klass.length >= 4 && kept.length === klass.length && looped.length >= 3, `C1 comprehension: the Box frame keeps base and items at all ${klass.length} steps of line 15 and shows v under the separator at ${looped.length} of them`);
+
+  // C1b: the comprehension's variables are listed in the order of the code (the outer loop variable first), on a module and a function frame.
+  const order = (title, line, want) => {
+    const lists = steps.filter((s) => s.line === line).map((s) => (split(rowsOf(s, title)).comp ?? []).map((r) => r.name).join(""));
+    return { lists, ok: lists.some((l) => l === want) && lists.every((l) => l.length < 2 || l === want) };
+  };
+  const grid = order(global, 21, "xy");
+  check(grid.ok, `C1b comprehension: the Global frame lists the variables of [(x, y) for x in ... for y in ...] as x then y at every step of line 21 (${[...new Set(grid.lists)].join(" ")})`);
+  const nested = order(global, 22, "ij");
+  check(nested.ok, `C1b comprehension: the Global frame lists the variables of the nested comprehension as i then j at every step of line 22 (${[...new Set(nested.lists)].join(" ")})`);
+  const mix = order("mix", 26, "xy");
+  check(mix.ok, `C1b comprehension: the mix frame (whose own y is a parameter) lists the comprehension's variables as x then y at every step of line 26 (${[...new Set(mix.lists)].join(" ")})`);
 }
