@@ -1,0 +1,1318 @@
+{
+ "note": "Visual review of Stepscope shots (bench bundle, 1400x1000; the shot script presses Fit before every shot, so zoom changes between shots come from the script, not from the app). true_state compares with verify/out/raw/<name>.oracle.json (via verify/out/cls2/show.py) and the program; severities: 1 wrong state, 2 missing information that hides the point, 3 confusing presentation.",
+ "main_findings": [
+  {
+   "severity": 2,
+   "programs": [
+    "07_chiusure_lista_funzioni"
+   ],
+   "text": "Function cards have no defaults and no closure cells: three molt objects (k=2,3,4) are identical 'molt(x, k) line 5' cards and add5's n=5 disappears once somma_a returns. Inside the lambda frame n=5 looks like an ordinary parameter. PT shows default arguments and [parent=f] in all these steps"
+  },
+  {
+   "severity": 2,
+   "programs": [
+    "11_comprehension_funzione"
+   ],
+   "text": "Inlined comprehension variable shown as f's own x (1,2,3, highlighted as changed), then x=100 highlighted as changed again: the picture tells the opposite of the trap; no comprehension scope, the partial result list invisible"
+  },
+  {
+   "severity": 2,
+   "programs": [
+    "35_with_contesto",
+    "03_ciclo_nodi",
+    "19_classe_vs_istanza"
+   ],
+   "text": "Class cards drop every dunder method (encoder.py:427): Contesto's card is empty although __enter__/__exit__ are what the program is about; PT lists __init__/__enter__/__exit__"
+  },
+  {
+   "severity": 2,
+   "programs": [
+    "15_generatori_espressione"
+   ],
+   "text": "Generator card shows only name+state: no link to the iterated list (why the appended 10 appears) and no locals/position while suspended (how much was consumed)"
+  },
+  {
+   "severity": 2,
+   "programs": [
+    "35_with_contesto",
+    "27_del_rebinding"
+   ],
+   "text": "Exception steps change nothing in the visualizer; type/message only on squiggle hover or the Problems tab, so the 'raise inside with' trap step looks like an ordinary step"
+  },
+  {
+   "severity": 3,
+   "programs": [
+    "03_ciclo_nodi",
+    "19_classe_vs_istanza",
+    "35_with_contesto"
+   ],
+   "text": "Recurring arrow ambiguity: a variable's orthogonal route runs at exactly the height of another card's header and turns down ~15-20 px before that card's arrowhead, collinear with the end of another arrow (b->B reads b->A in 03, b reads -> class Cane in 19, d reads -> 'uno' in 35). In 03 the cycle-closing arrow C.prossimo->A also shares that corridor"
+  },
+  {
+   "severity": 3,
+   "programs": [
+    "07_chiusure_lista_funzioni",
+    "11_comprehension_funzione",
+    "23_copia_shallow_deep",
+    "31_ricorsione_accumulatore"
+   ],
+   "text": "Arrows from list/tuple cells to stacked cards cross each other and run over neighbouring cells/badges (07 [1]/[2] swap, 11 tuple arrows through the '306' cell); child cards placed ~350 px right force Fit to 62% (23, 31); many frames sharing two identical 'list len 0' cards make a bus of parallel trunks (31)"
+  },
+  {
+   "severity": 3,
+   "programs": [
+    "all"
+   ],
+   "text": "Step 1 puts the current-line arrow on the comment line 1 (module call); class-body frames look like function frames with the class name; deleted names leave no trace (27); 'finished' generator state and 'Returns True' suppression have no emphasis"
+  },
+  {
+   "severity": 1,
+   "programs": [],
+   "text": "No severity-1 (wrong state vs oracle) problem in these 9 programs: every shown value matches the oracle; the problems are missing information (07, 11, 15, 35) and presentation"
+  }
+ ],
+ "programs": {
+  "03_ciclo_nodi": {
+   "trap": "a->b->c->a cycle closed by c.prossimo = a (line 12), plus loop = [1, 2, loop]",
+   "shots": [
+    {
+     "step": 0,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/03_ciclo_nodi/st-step0.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/03_ciclo_nodi/st-step0-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "empty Global frame at the module call, same as the oracle"
+     },
+     "trap_understandable": {
+      "value": "no",
+      "why": "nothing to show yet"
+     },
+     "confusing": [
+      "the first step (module 'call' event) puts the current-line arrow on line 1, which is the comment line, and the Global frame header says 'line 1'"
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "Step 1 shows the current-line arrow on the comment line 1 (module 'call' event); a beginner sees a step that 'runs' a comment (same in every program)"
+      }
+     ]
+    },
+    {
+     "step": 2,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/03_ciclo_nodi/st-step2.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/03_ciclo_nodi/st-step2-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "class body of Nodo running, globals still empty (oracle: <module> {}, Nodo {})"
+     },
+     "trap_understandable": {
+      "value": "no",
+      "why": "not relevant to the trap"
+     },
+     "confusing": [
+      "the class-body frame looks exactly like a function frame (same card, title = class name, no 'class body' label); a few steps later a heap card 'class <name>' appears, so two different things carry the same name"
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "Class-body frame 'Nodo' is not labelled as a class body and shares the name with the later 'class Nodo' card"
+      }
+     ]
+    },
+    {
+     "step": 24,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/03_ciclo_nodi/st-step24.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/03_ciclo_nodi/st-step24-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "a.prossimo->B, b.prossimo->C, c.prossimo->A, identical to the oracle"
+     },
+     "trap_understandable": {
+      "value": "partly",
+      "why": "A->B and B->C are short clear orthogonal arrows; the arrow that closes the cycle (C.prossimo->A) leaves C to the right, climbs to the gap between B and C, runs left and then up the same corridor (x~365-370) as the arrows of variables b and c, and ends at A's header next to a's curve: the one arrow that is the point of the program is the hardest to follow"
+     },
+     "confusing": [
+      "variable b: its line runs horizontally at the height of A's header (y~131) and turns down to B only ~15 px before A's arrowhead, where a's curve and the C->A arrow also end: b looks like it points to A",
+      "C.prossimo->A shares the vertical corridor with b->B and c->C (three parallel lines a few px apart)",
+      "class Nodo card is empty (no __init__): PT shows __init__ in the class"
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "Orthogonal variable route collinear with another arrow's end segment: a variable's orthogonal route runs horizontally at exactly the height of another card's header and turns down only ~20 px before that card's arrowhead, where another arrow ends: the line reads as pointing to the wrong card (b->B reads as b->A; same pattern in 19 (b vs class Cane) and 35 (d vs instance 'uno'))"
+      },
+      {
+       "severity": 3,
+       "text": "Cycle-closing arrow C.prossimo->A is routed through the variables' corridor instead of a separate return lane; the cycle is not visually a loop"
+      },
+      {
+       "severity": 3,
+       "text": "Class cards hide all dunder methods (encoder.py:427 filters is_dunder): a class with only __init__ is an empty 'class Nodo' card"
+      }
+     ]
+    },
+    {
+     "step": 26,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/03_ciclo_nodi/st-step26.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/03_ciclo_nodi/st-step26-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "loop = [1, 2, loop] with item 2 pointing to the list itself, as the oracle"
+     },
+     "trap_understandable": {
+      "value": "yes",
+      "why": "loop[2]'s arrow curls back into the header of the same list (highlighted as changed): self-reference is clear"
+     },
+     "confusing": [
+      "same b/A ambiguity as step 24",
+      "loop's arrow runs down a long corridor (x~293) past all three nodes"
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 27,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/03_ciclo_nodi/st-step27.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/03_ciclo_nodi/st-step27-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "same heap, Returns None, console 'True 3' = oracle stdout"
+     },
+     "trap_understandable": {
+      "value": "yes",
+      "why": "output confirms a.prossimo.prossimo.prossimo is a; the picture still has the step-24 routing problems"
+     },
+     "confusing": [
+      "same b/A ambiguity",
+      "Fit gives 82%: card text small"
+     ],
+     "new_problems": []
+    }
+   ]
+  },
+  "07_chiusure_lista_funzioni": {
+   "trap": "each molt freezes k through the default k=f (no closure); moltiplicatori[0](10) uses k=2; add5 keeps n=5 in a closure cell",
+   "shots": [
+    {
+     "step": 0,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/st-step0.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/st-step0-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "empty Global frame (no PT step here)"
+     },
+     "trap_understandable": {
+      "value": "no",
+      "why": "nothing yet"
+     },
+     "confusing": [
+      "the first step (module 'call' event) puts the current-line arrow on line 1, which is the comment line, and the Global frame header says 'line 1'"
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 7,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/st-step7.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/st-step7-full.png",
+      "pt": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/pt-step7.png"
+     },
+     "true_state": {
+      "value": "no",
+      "why": "molt.__defaults__ == (2,) in Python (oracle defaults k=2); the card shows only 'molt(x, k)'; everything else matches"
+     },
+     "trap_understandable": {
+      "value": "no",
+      "why": "the def line has k=f but the function card has no default row: nothing shows that k was frozen to 2 at definition time. PT shows 'default arguments: k | 2' under the function"
+     },
+     "confusing": [
+      "function card header 'line 5' is the only detail; params 'molt(x, k)' look like a plain two-argument function"
+     ],
+     "new_problems": [
+      {
+       "severity": 2,
+       "text": "Function cards have no defaults (known 07#2): the program's point is invisible"
+      }
+     ]
+    },
+    {
+     "step": 10,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/st-step10.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/st-step10-full.png",
+      "pt": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/pt-step10.png"
+     },
+     "true_state": {
+      "value": "no",
+      "why": "risultato[0] has default k=2 and the new molt k=3; both cards read 'molt(x, k) line 5'"
+     },
+     "trap_understandable": {
+      "value": "no",
+      "why": "two identical cards, the only difference is the amber highlight on the new one. PT shows k=2 and k=3"
+     },
+     "confusing": [
+      "risultato[0]'s arrow curls down and enters the first molt card from its right edge, next to the arrow head area of nothing else: the card it reaches is identical to the one 'molt' points to"
+     ],
+     "new_problems": [
+      {
+       "severity": 2,
+       "text": "Indistinguishable function objects: with no defaults/cells, two different molt objects have identical cards (known 07#3)"
+      }
+     ]
+    },
+    {
+     "step": 13,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/st-step13.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/st-step13-full.png",
+      "pt": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/pt-step13.png"
+     },
+     "true_state": {
+      "value": "no",
+      "why": "three molt objects with defaults 2,3,4 shown as three identical cards"
+     },
+     "trap_understandable": {
+      "value": "no",
+      "why": "nothing distinguishes the three cards"
+     },
+     "confusing": [
+      "arrows from risultato[0] and risultato[1] cross each other before entering the first and second card from the right"
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "Arrows from list cells to a stack of cards below the list cross each other and run over the first card's 'line 5' badge"
+      }
+     ]
+    },
+    {
+     "step": 17,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/st-step17.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/st-step17-full.png",
+      "pt": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/pt-step17.png"
+     },
+     "true_state": {
+      "value": "no",
+      "why": "moltiplicatori = [molt k=2, molt k=3, molt k=4] shown as three identical 'function molt(x, k) line 5' cards"
+     },
+     "trap_understandable": {
+      "value": "no",
+      "why": "PT shows the three functions inline in the list with default arguments 2, 3, 4; Stepscope shows three identical boxes and a tangle of three arrows"
+     },
+     "confusing": [
+      "the three arrows from cells 0,1,2 all leave downward, cross, pass over the first card's header badge and enter the cards from the right; mapping index->card needs zooming",
+      "fabbrica's frame is gone, so nothing on screen relates the cards to 2,3,4"
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "Cell->card arrows to vertically stacked cards cross (index 1 and 2 swap sides): with identical cards the mapping is the only identity and it is hard to read"
+      }
+     ]
+    },
+    {
+     "step": 18,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/st-step18.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/st-step18-full.png",
+      "pt": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/pt-step18.png"
+     },
+     "true_state": {
+      "value": "partly",
+      "why": "frame molt x=10, k=2 is right (= oracle); the heap cards still lack their defaults"
+     },
+     "trap_understandable": {
+      "value": "partly",
+      "why": "k=2 appears in the frame, but no card shows where the 2 comes from, and the frame is not linked to the function object being run (moltiplicatori[0] vs [1], [2]: identical cards). PT shows the defaults on the cards"
+     },
+     "confusing": [
+      "frame title 'molt' with three identical 'molt' cards: which one is running is not shown"
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "A running frame has no link to the function object it executes; with identical cards the student cannot tell which closure/default set is active"
+      }
+     ]
+    },
+    {
+     "step": 28,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/st-step28.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/st-step28-full.png",
+      "pt": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/pt-step28.png"
+     },
+     "true_state": {
+      "value": "no",
+      "why": "the returned lambda has cell n=5 in Python (oracle cells n=5); card shows only '<lambda>(x)'"
+     },
+     "trap_understandable": {
+      "value": "no",
+      "why": "somma_a's frame still shows n=5, but the returned lambda card does not say it captured n. PT marks it '[parent=f4]' and keeps frame f4 (n=5) after the return"
+     },
+     "confusing": [
+      "'Returns' arrow takes a long orthogonal route down to the lambda card under the molt stack"
+     ],
+     "new_problems": [
+      {
+       "severity": 2,
+       "text": "Closure cells not shown on function cards (known 07#8)"
+      }
+     ]
+    },
+    {
+     "step": 29,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/st-step29.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/st-step29-full.png",
+      "pt": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/pt-step29.png"
+     },
+     "true_state": {
+      "value": "no",
+      "why": "add5 -> lambda with cell n=5; somma_a's frame is gone, so n=5 is nowhere on screen"
+     },
+     "trap_understandable": {
+      "value": "no",
+      "why": "add5(1) will print 6 but the 5 is invisible; PT keeps the dead frame f4 n=5 and the [parent=f4] tag"
+     },
+     "confusing": [],
+     "new_problems": [
+      {
+       "severity": 2,
+       "text": "After the defining frame returns, a closure's captured value disappears from the picture entirely (known 07#9)"
+      }
+     ]
+    },
+    {
+     "step": 30,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/st-step30.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/st-step30-full.png",
+      "pt": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/pt-step30.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "<lambda> frame x=1, n=5 = oracle (3.13 f_locals includes the free variable)"
+     },
+     "trap_understandable": {
+      "value": "partly",
+      "why": "n=5 appears, but as an ordinary row identical to the parameter x: nothing says it is a free variable read from somma_a's cell (Gabriele: 'default i vs free variable i look identical'); the add5 card still has no n"
+     },
+     "confusing": [
+      "x (parameter) and n (free variable) rows look identical"
+     ],
+     "new_problems": [
+      {
+       "severity": 2,
+       "text": "Frames do not mark free variables (co_freevars) vs parameters/locals: the closure mechanism is invisible even inside the closure's own frame"
+      }
+     ]
+    },
+    {
+     "step": 33,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/st-step33.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/st-step33-full.png",
+      "pt": "/root/.cache/stepscope-work/verify/shots/07_chiusure_lista_funzioni/pt-step33.png"
+     },
+     "true_state": {
+      "value": "no",
+      "why": "output '20 40\\n6' right; all four function cards still lack defaults/cells"
+     },
+     "trap_understandable": {
+      "value": "partly",
+      "why": "only the console tells the story"
+     },
+     "confusing": [],
+     "new_problems": []
+    }
+   ]
+  },
+  "11_comprehension_funzione": {
+   "trap": "PEP 709 inlined comprehension whose variable x shadows f's local x=100; f's x stays 100",
+   "shots": [
+    {
+     "step": 0,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/11_comprehension_funzione/st-step0.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/11_comprehension_funzione/st-step0-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "empty Global frame"
+     },
+     "trap_understandable": {
+      "value": "no",
+      "why": "nothing yet"
+     },
+     "confusing": [
+      "the first step (module 'call' event) puts the current-line arrow on line 1, which is the comment line, and the Global frame header says 'line 1'"
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 6,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/11_comprehension_funzione/st-step6.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/11_comprehension_funzione/st-step6-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "f: lista->[1,2,3], x=100, totale=0 (= oracle)"
+     },
+     "trap_understandable": {
+      "value": "yes",
+      "why": "the 100 is visible before the comprehension"
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 7,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/11_comprehension_funzione/st-step7.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/11_comprehension_funzione/st-step7-full.png"
+     },
+     "true_state": {
+      "value": "partly",
+      "why": "f_locals slot x is 1 (oracle agrees), but f's own x=100 is still alive (saved by LOAD_FAST_AND_CLEAR, restored after); the list being built ([2]) is on the value stack and not shown"
+     },
+     "trap_understandable": {
+      "value": "no",
+      "why": "x is shown as f's variable with value 1, highlighted amber as 'changed': it reads as 'the comprehension overwrote f's x', the opposite of the trap comment"
+     },
+     "confusing": [
+      "same line 5 and same frame: no visual cue that execution is inside the comprehension",
+      "the result list under construction is invisible, so steps 7-9 show only x changing"
+     ],
+     "new_problems": [
+      {
+       "severity": 2,
+       "text": "Inlined comprehension variable shown as a normal local of the enclosing frame, shadowed outer value invisible (known 11#x1)"
+      },
+      {
+       "severity": 3,
+       "text": "No visual scope for an inlined comprehension (no sub-box, no label) and the partial result list is not visible during its steps"
+      }
+     ]
+    },
+    {
+     "step": 10,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/11_comprehension_funzione/st-step10.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/11_comprehension_funzione/st-step10-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "x=100, doppi->[2,4,6] (= oracle)"
+     },
+     "trap_understandable": {
+      "value": "partly",
+      "why": "x=100 is back, but highlighted amber as 'changed' on line 6 which does not assign x: the highlight suggests a reassignment instead of 'x was never touched'"
+     },
+     "confusing": [
+      "amber change highlight on x=100"
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "Change highlight fires when the comprehension slot is restored, reinforcing the wrong story that x was overwritten and reassigned"
+      }
+     ]
+    },
+    {
+     "step": 11,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/11_comprehension_funzione/st-step11.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/11_comprehension_funzione/st-step11-full.png"
+     },
+     "true_state": {
+      "value": "partly",
+      "why": "k=1 shown as a local of f (it is the dict comprehension's variable in the same fast slot, = oracle); x=100 right"
+     },
+     "trap_understandable": {
+      "value": "partly",
+      "why": "x=100 stays (the trap holds for the dict comprehension), but k appears as a new permanent-looking local of f that vanishes two steps later without any del"
+     },
+     "confusing": [
+      "k row in frame f, highlighted as new"
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 25,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/11_comprehension_funzione/st-step25.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/11_comprehension_funzione/st-step25-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "return tuple (doppi, dizionario, 306, 100), t=103 still bound (= oracle)"
+     },
+     "trap_understandable": {
+      "value": "yes",
+      "why": "the returned tuple's last cell 100 confirms x stayed 100"
+     },
+     "confusing": [
+      "arrows from tuple[0] and tuple[1] go down under the row, sweep right UNDER/THROUGH cells 2 and 3 (lines cross the '306' cell) and climb to the right edges of the list and the dict"
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "Curves from tuple cells run over the neighbouring cells' text ('306'), against TDD arrow rule (curves from cells must not run over neighbouring cells)"
+      }
+     ]
+    },
+    {
+     "step": 26,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/11_comprehension_funzione/st-step26.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/11_comprehension_funzione/st-step26-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "only f in globals, output '([2, 4, 6], {1: 100, 2: 100, 3: 100}, 306, 100)'"
+     },
+     "trap_understandable": {
+      "value": "yes",
+      "why": "output"
+     },
+     "confusing": [],
+     "new_problems": []
+    }
+   ]
+  },
+  "15_generatori_espressione": {
+   "trap": "a generator expression is lazy and consumed once (second sum(gen) is 0); it iterates the same list voti, so the append after creation is seen",
+   "shots": [
+    {
+     "step": 0,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/15_generatori_espressione/st-step0.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/15_generatori_espressione/st-step0-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "empty Global frame"
+     },
+     "trap_understandable": {
+      "value": "no",
+      "why": "nothing yet"
+     },
+     "confusing": [
+      "the first step (module 'call' event) puts the current-line arrow on line 1, which is the comment line, and the Global frame header says 'line 1'"
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 3,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/15_generatori_espressione/st-step3.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/15_generatori_espressione/st-step3-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "gen card 'generator created <genexpr>' = oracle. Python also holds gen.gi_frame.f_locals['.0'] = iter(voti) (list_iterator over the same list), hidden by design (dot names excluded)"
+     },
+     "trap_understandable": {
+      "value": "partly",
+      "why": "'created' shows nothing was computed yet (laziness), but there is no arrow from the generator to voti: after voti.append(10) the student cannot see why 20 will appear in resto"
+     },
+     "confusing": [
+      "generator card has no content besides name and state"
+     ],
+     "new_problems": [
+      {
+       "severity": 2,
+       "text": "Generator card shows no reference to what it iterates (the .0 iterator over voti): the 'append after creation is seen' half of the trap has no visual cause"
+      }
+     ]
+    },
+    {
+     "step": 5,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/15_generatori_espressione/st-step5.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/15_generatori_espressione/st-step5-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "<genexpr> frame at call (empty), gen 'running' = oracle"
+     },
+     "trap_understandable": {
+      "value": "partly",
+      "why": "running state and the frame appear; the frame and the 'generator <genexpr>' card are not linked"
+     },
+     "confusing": [
+      "empty '<genexpr>' frame next to a '<genexpr>' card with no arrow between them"
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "A generator's running frame is not linked to its generator card"
+      }
+     ]
+    },
+    {
+     "step": 8,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/15_generatori_espressione/st-step8.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/15_generatori_espressione/st-step8-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "gen 'suspended', primo=12 (= oracle; the oracle also records only the state)"
+     },
+     "trap_understandable": {
+      "value": "partly",
+      "why": "Python's suspended frame holds v=6 and the iterator is past index 0, but the card says only 'suspended': how much has been consumed is invisible, so 'consumed once' cannot be seen until 'finished'"
+     },
+     "confusing": [],
+     "new_problems": [
+      {
+       "severity": 2,
+       "text": "Suspended generator hides its locals (v=6) and position: progress of consumption invisible"
+      }
+     ]
+    },
+    {
+     "step": 21,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/15_generatori_espressione/st-step21.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/15_generatori_espressione/st-step21-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "gen 'finished', resto=[14,16,20] (= oracle)"
+     },
+     "trap_understandable": {
+      "value": "yes",
+      "why": "'finished' badge plus resto including 20 (from the appended 10) before sum(gen) runs"
+     },
+     "confusing": [
+      "'finished' is a small grey badge with the same style as 'created'/'suspended': the key state change of the program is a one-word tag"
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 22,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/15_generatori_espressione/st-step22.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/15_generatori_espressione/st-step22-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "ancora=0 (= oracle)"
+     },
+     "trap_understandable": {
+      "value": "yes",
+      "why": "0 next to the finished generator"
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 23,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/15_generatori_espressione/st-step23.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/15_generatori_espressione/st-step23-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "output '12 [14, 16, 20] 0'"
+     },
+     "trap_understandable": {
+      "value": "yes",
+      "why": "output"
+     },
+     "confusing": [],
+     "new_problems": []
+    }
+   ]
+  },
+  "19_classe_vs_istanza": {
+   "trap": "b.zampe = 3 creates an instance attribute, Cane.zampe stays 4 (then 5); amici is one list in the class shared by all",
+   "shots": [
+    {
+     "step": 0,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/19_classe_vs_istanza/st-step0.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/19_classe_vs_istanza/st-step0-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "empty Global frame"
+     },
+     "trap_understandable": {
+      "value": "no",
+      "why": "nothing yet"
+     },
+     "confusing": [
+      "the first step (module 'call' event) puts the current-line arrow on line 1, which is the comment line, and the Global frame header says 'line 1'"
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 2,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/19_classe_vs_istanza/st-step2.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/19_classe_vs_istanza/st-step2-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "class body frame Cane (= oracle)"
+     },
+     "trap_understandable": {
+      "value": "no",
+      "why": "not yet"
+     },
+     "confusing": [
+      "the class-body frame looks exactly like a function frame (same card, title = class name, no 'class body' label); a few steps later a heap card 'class <name>' appears, so two different things carry the same name"
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 17,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/19_classe_vs_istanza/st-step17.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/19_classe_vs_istanza/st-step17-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "class Cane zampe=4, amici->[]; Rex {nome}; Fido {nome, zampe=3} (= oracle)"
+     },
+     "trap_understandable": {
+      "value": "yes",
+      "why": "b's card gains its own zampe 3 (highlighted) while the class keeps 4 and a's card has no zampe"
+     },
+     "confusing": [
+      "no link from instance cards to the class card (only the text 'Cane'), so the lookup a.zampe -> Cane.zampe is not drawn",
+      "variable b: its line runs at the height of the class card header and turns down just before the arrowhead of the 'Cane' curve: b looks like it points to class Cane",
+      "class card shows no __init__"
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "Instance cards have no visual link to their class: attribute lookup through the class (the core of this program) must be inferred"
+      },
+      {
+       "severity": 3,
+       "text": "Same collinear-route ambiguity as 03: b appears to point to the class card"
+      }
+     ]
+    },
+    {
+     "step": 18,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/19_classe_vs_istanza/st-step18.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/19_classe_vs_istanza/st-step18-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "class list amici = ['gatto'] (= oracle)"
+     },
+     "trap_understandable": {
+      "value": "partly",
+      "why": "the list hanging off the class card is highlighted after a.amici.append, so 'it is the class's list' can be inferred; nothing draws that a.amici resolved to it"
+     },
+     "confusing": [
+      "Rex card unchanged although the statement was a.amici.append"
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 19,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/19_classe_vs_istanza/st-step19.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/19_classe_vs_istanza/st-step19-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "Cane.zampe=5 (= oracle)"
+     },
+     "trap_understandable": {
+      "value": "yes",
+      "why": "class zampe 5 highlighted, Fido keeps its own 3; that a now reads 5 must be inferred"
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 20,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/19_classe_vs_istanza/st-step20.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/19_classe_vs_istanza/st-step20-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "output \"5 3 ['gatto'] True\" (= oracle)"
+     },
+     "trap_understandable": {
+      "value": "yes",
+      "why": "output"
+     },
+     "confusing": [
+      "b/class ambiguity again in the full view"
+     ],
+     "new_problems": []
+    }
+   ]
+  },
+  "23_copia_shallow_deep": {
+   "trap": "shallow copy shares the inner lists (copia1[0].append(99) changes originale too), deepcopy does not",
+   "shots": [
+    {
+     "step": 0,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/23_copia_shallow_deep/st-step0.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/23_copia_shallow_deep/st-step0-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "empty Global frame (module 'copy' hidden by design, TDD line 121)"
+     },
+     "trap_understandable": {
+      "value": "no",
+      "why": "nothing yet"
+     },
+     "confusing": [
+      "the first step (module 'call' event) puts the current-line arrow on line 1, which is the comment line, and the Global frame header says 'line 1'"
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 4,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/23_copia_shallow_deep/st-step4.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/23_copia_shallow_deep/st-step4-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "originale and copia1 are two outer lists sharing the two inner lists; copia2 not yet created (step 4 = before line 5; the shot index's 'copia2 deepcopy made' caption is one step early)"
+     },
+     "trap_understandable": {
+      "value": "partly",
+      "why": "each inner list receives two arrows, so sharing is there, but the inner lists sit in a column ~350 px to the right of the outer lists: Fit drops to 62%, text is tiny and the four long, nearly parallel arrows cross (originale[1] vs copia1[0])"
+     },
+     "confusing": [
+      "huge empty gap between the outer-list column and the inner-list column",
+      "arrowheads of two arrows overlap at each inner list"
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "Child cards of lists are placed far right (slot reservation), forcing a low Fit zoom and long crossing arrows exactly where sharing must be read"
+      }
+     ]
+    },
+    {
+     "step": 6,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/23_copia_shallow_deep/st-step6.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/23_copia_shallow_deep/st-step6-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "[1, 2, 99] shared by originale[0] and copia1[0]; copia2 has its own [1,2], [3,4] (= oracle)"
+     },
+     "trap_understandable": {
+      "value": "yes",
+      "why": "the highlighted [1, 2, 99] card with two incoming arrows vs copia2's untouched [1, 2] shows the trap, after tracing arrows"
+     },
+     "confusing": [
+      "all four inner lists are stacked in one column: copia2's private [1,2]/[3,4] look like part of the same group as the shared ones",
+      "62% zoom"
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 8,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/23_copia_shallow_deep/st-step8.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/23_copia_shallow_deep/st-step8-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "copia1 has a third item [5] (= oracle); output right"
+     },
+     "trap_understandable": {
+      "value": "yes",
+      "why": "output plus picture"
+     },
+     "confusing": [
+      "copia1[2]'s arrow to [5] crosses diagonally through copia2's outer card and over both copia2 arrows",
+      "[5] lands at the bottom of the same column, under copia2's inner lists"
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "A new child of copia1 is placed under copia2's children and its arrow crosses copia2's card"
+      }
+     ]
+    }
+   ]
+  },
+  "27_del_rebinding": {
+   "trap": "del removes a name, not the object (list lives on through b); del b[1] shifts indexes; del y then print(y) -> NameError",
+   "shots": [
+    {
+     "step": 0,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/27_del_rebinding/st-step0.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/27_del_rebinding/st-step0-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "empty Global frame"
+     },
+     "trap_understandable": {
+      "value": "no",
+      "why": "nothing yet"
+     },
+     "confusing": [
+      "the first step (module 'call' event) puts the current-line arrow on line 1, which is the comment line, and the Global frame header says 'line 1'"
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 4,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/27_del_rebinding/st-step4.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/27_del_rebinding/st-step4-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "only b -> [1,2,3,4] (= oracle)"
+     },
+     "trap_understandable": {
+      "value": "yes",
+      "why": "the list is still there through b"
+     },
+     "confusing": [
+      "no cue that a was deleted: the row just disappears and b moves up into a's position"
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "No transient marker for a deleted name (struck-through/ghost row on the step of del): in a still picture 'del a' is invisible"
+      }
+     ]
+    },
+    {
+     "step": 5,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/27_del_rebinding/st-step5.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/27_del_rebinding/st-step5-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "b -> [1, 3, 4] (= oracle)"
+     },
+     "trap_understandable": {
+      "value": "yes",
+      "why": "cells 1 and 2 highlighted with their new values 3 and 4: the index shift is visible"
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 11,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/27_del_rebinding/st-step11.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/27_del_rebinding/st-step11-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "exception step NameError at line 11, frame b, x=20, no y (= oracle)"
+     },
+     "trap_understandable": {
+      "value": "partly",
+      "why": "y is absent from the frame, but the exception itself is only a red dashed underline under print(y) and a red tick on the timeline; 'NameError: name 'y' is not defined' is not on screen without hovering or opening Problems"
+     },
+     "confusing": [
+      "nothing in the visualizer pane changes on an exception step"
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "Exception steps show no type/message in the visible UI (only squiggle hover / Problems tab)"
+      }
+     ]
+    },
+    {
+     "step": 14,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/27_del_rebinding/st-step14.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/27_del_rebinding/st-step14-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "output 'y non esiste [1, 3, 4] 20' (= oracle)"
+     },
+     "trap_understandable": {
+      "value": "yes",
+      "why": "output"
+     },
+     "confusing": [],
+     "new_problems": []
+    }
+   ]
+  },
+  "31_ricorsione_accumulatore": {
+   "trap": "recursion with shared lists: corrente and risultato are the same objects in every frame; risultato.append(corrente[:]) appends a copy",
+   "shots": [
+    {
+     "step": 0,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/31_ricorsione_accumulatore/st-step0.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/31_ricorsione_accumulatore/st-step0-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "empty Global frame"
+     },
+     "trap_understandable": {
+      "value": "no",
+      "why": "nothing yet"
+     },
+     "confusing": [
+      "the first step (module 'call' event) puts the current-line arrow on line 1, which is the comment line, and the Global frame header says 'line 1'"
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 15,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/31_ricorsione_accumulatore/st-step15.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/31_ricorsione_accumulatore/st-step15-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "4 subset frames i=0..3 all sharing elementi, corrente ([]) and risultato (= ris, []) (= oracle)"
+     },
+     "trap_understandable": {
+      "value": "partly",
+      "why": "every frame points to the same two lists (sharing is the point) but the two targets are identical 'list len 0' cards and the 8 corrente/risultato arrows run as a bundle of parallel vertical trunks a few px apart (x~300-320): which empty list is ris and which is corrente cannot be read without following each trunk"
+     },
+     "confusing": [
+      "two identical 'list len 0' cards (ris above, corrente below)",
+      "arrow bundle of 12 lines into 3 cards"
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "Many frames pointing to the same object produce a bus of parallel orthogonal lines; identical empty-list cards make identity unreadable"
+      }
+     ]
+    },
+    {
+     "step": 16,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/31_ricorsione_accumulatore/st-step16.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/31_ricorsione_accumulatore/st-step16-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "ris = [ [] ] whose item is a NEW empty list distinct from corrente (= oracle)"
+     },
+     "trap_understandable": {
+      "value": "yes",
+      "why": "the copy appears as a separate, highlighted card with its own arrow from ris[0]: no alias with corrente"
+     },
+     "confusing": [
+      "the copy is placed ~350 px to the right (Fit drops from 85% to 62%), far from corrente; both are 'list len 0'"
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 93,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/31_ricorsione_accumulatore/st-step93.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/31_ricorsione_accumulatore/st-step93-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "ris holds 8 distinct lists [], ['c'], ['b'], ['b','c'], ['a'], ['a','c'], ['a','b'], ['a','b','c'] (= oracle)"
+     },
+     "trap_understandable": {
+      "value": "yes",
+      "why": "8 separate cards show that the copies are independent"
+     },
+     "confusing": [
+      "8 arrows from ris cells fan out and cross; 62% zoom with tiny text"
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 94,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/31_ricorsione_accumulatore/st-step94.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/31_ricorsione_accumulatore/st-step94-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "Returns None, output = oracle"
+     },
+     "trap_understandable": {
+      "value": "yes",
+      "why": "output"
+     },
+     "confusing": [],
+     "new_problems": []
+    }
+   ]
+  },
+  "35_with_contesto": {
+   "trap": "__exit__ runs on the exception and swallows it by returning True",
+   "shots": [
+    {
+     "step": 0,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/35_with_contesto/st-step0.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/35_with_contesto/st-step0-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "empty Global frame (no PT step)"
+     },
+     "trap_understandable": {
+      "value": "no",
+      "why": "nothing yet"
+     },
+     "confusing": [
+      "the first step (module 'call' event) puts the current-line arrow on line 1, which is the comment line, and the Global frame header says 'line 1'"
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 2,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/35_with_contesto/st-step2.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/35_with_contesto/st-step2-full.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "class body frame Contesto (no PT step)"
+     },
+     "trap_understandable": {
+      "value": "no",
+      "why": "not yet"
+     },
+     "confusing": [
+      "the class-body frame looks exactly like a function frame (same card, title = class name, no 'class body' label); a few steps later a heap card 'class <name>' appears, so two different things carry the same name"
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 33,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/35_with_contesto/st-step33.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/35_with_contesto/st-step33-full.png",
+      "pt": "/root/.cache/stepscope-work/verify/shots/35_with_contesto/pt-step33.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "exception step ValueError: ignorato at line 16, globals Contesto, c, d with logs (= oracle)"
+     },
+     "trap_understandable": {
+      "value": "no",
+      "why": "nothing in the picture says an exception is in flight: only a red dashed underline under the raise line and a red tick on the timeline. The class card 'Contesto' is EMPTY: __init__, __enter__, __exit__ are hidden (dunder filter), so the student cannot see that the class has an __exit__ that will run. PT shows all three methods in the class"
+     },
+     "confusing": [
+      "class Contesto card empty",
+      "variable d's line runs at the height of instance 'uno's header and turns down only near the arrowhead of c's curve: d looks like it points to 'uno'"
+     ],
+     "new_problems": [
+      {
+       "severity": 2,
+       "text": "Class card hides dunder methods: for a context manager the protocol methods (__enter__/__exit__) ARE the point of the program and are invisible (encoder.py:427 is_dunder filter)"
+      },
+      {
+       "severity": 2,
+       "text": "On the trap step (raise inside with) the exception type/message is not on screen (hover or Problems tab only) and the visualizer pane shows no change"
+      },
+      {
+       "severity": 3,
+       "text": "Collinear-route ambiguity d -> 'uno' (same as 03, 19)"
+      }
+     ]
+    },
+    {
+     "step": 35,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/35_with_contesto/st-step35.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/35_with_contesto/st-step35-full.png",
+      "pt": "/root/.cache/stepscope-work/verify/shots/35_with_contesto/pt-step35.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "__exit__ frame: self->d ('due'), tipo->class ValueError(Exception), valore->ValueError('ignorato'), tb->opaque <traceback> (= oracle except repr '<traceback>' vs '<traceback object>', intended 35#8)"
+     },
+     "trap_understandable": {
+      "value": "yes",
+      "why": "the exception object arrives in __exit__'s parameters; PT shows the same (tipo inline 'built-in class ValueError')"
+     },
+     "confusing": [
+      "tb card '<traceback>' says nothing (no line)",
+      "self's curve and tipo's orthogonal route cross near the 'due' card"
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 38,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/35_with_contesto/st-step38.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/35_with_contesto/st-step38-full.png",
+      "pt": "/root/.cache/stepscope-work/verify/shots/35_with_contesto/pt-step38.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "__exit__ Returns True, d.log ['entra','esce'] (= oracle)"
+     },
+     "trap_understandable": {
+      "value": "partly",
+      "why": "'Returns True' is shown, but nothing tells that True suppresses the exception: the next step simply continues at line 17"
+     },
+     "confusing": [],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "No cue that an exception was suppressed by __exit__ (e.g. the in-flight exception ending at this return)"
+      }
+     ]
+    },
+    {
+     "step": 40,
+     "image": {
+      "st": "/root/.cache/stepscope-work/verify/shots/35_with_contesto/st-step40.png",
+      "st_full": "/root/.cache/stepscope-work/verify/shots/35_with_contesto/st-step40-full.png",
+      "pt": "/root/.cache/stepscope-work/verify/shots/35_with_contesto/pt-step40.png"
+     },
+     "true_state": {
+      "value": "yes",
+      "why": "output \"['entra', 'dentro', 'esce'] ['entra', 'esce']\" (= oracle)"
+     },
+     "trap_understandable": {
+      "value": "yes",
+      "why": "output shows 'esce' logged and no traceback"
+     },
+     "confusing": [
+      "d/'uno' ambiguity again"
+     ],
+     "new_problems": []
+    }
+   ]
+  }
+ }
+}

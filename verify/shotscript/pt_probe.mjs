@@ -1,0 +1,13 @@
+import { chromium } from "playwright-core";
+import { readFileSync } from "node:fs";
+const code = readFileSync("verify/corpus/01_trappole_gabriele.py", "utf8");
+const b = await chromium.launch();
+const page = await b.newPage({ viewport: { width: 1400, height: 1000 } });
+const url = `https://pythontutor.com/visualize.html#code=${encodeURIComponent(code)}&py=311&heapPrimitives=nevernest&cumulative=false&curInstr=13&mode=display&origin=opt-frontend.js&rawInputLstJSON=%5B%5D`;
+page.on("response", r => { if (r.status() >= 400 || /exec/.test(r.url())) console.log(r.status(), r.url().slice(0, 100)); });
+await page.goto(url, { waitUntil: "networkidle", timeout: 60000 }).catch(e => console.log("goto", e.message));
+await page.waitForTimeout(5000);
+console.log(page.url().slice(0, 100));
+console.log(await page.locator("#dataViz").count());
+await page.screenshot({ path: process.env.TMPDIR + "/pt_probe.png" });
+await b.close();

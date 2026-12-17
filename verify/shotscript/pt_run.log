@@ -1,0 +1,21 @@
+01_trappole_gabriele local backend trace (CPython 3.13) in the PT frontend 11
+05_default_none pythontutor.com 5
+09_lambda_funzione_ciclo local backend trace (CPython 3.13) in the PT frontend 9
+13_comprehension_annidata local backend trace (CPython 3.13) in the PT frontend 7
+17_yield_from pythontutor.com 5
+21_property pythontutor.com 6
+29_eccezioni_custom_from pythontutor.com 8
+02_chiusura_contatori pythontutor.com 5
+06_chiusura_nonlocal pythontutor.com 6
+10_comprehension_modulo local backend trace (CPython 3.13) in the PT frontend 7
+14_comprehension_walrus local backend trace (CPython 3.13) in the PT frontend 5
+30_ricorsione_fib pythontutor.com 5
+38_accumulatore_condiviso pythontutor.com 5
+07_chiusure_lista_funzioni pythontutor.com 9
+35_with_contesto pythontutor.com 4
+04_default_mutabile pythontutor.com 4
+08_lambda_ciclo_late local backend trace (CPython 3.13) in the PT frontend 7
+12_comprehension_classe pythontutor.com 1
+16_generatore_send local backend trace (CPython 3.13) in the PT frontend 7
+20_ereditarieta_super local backend trace (CPython 3.13) in the PT frontend 6
+24_lista_per_n local backend trace (CPython 3.13) in the PT frontend 5

@@ -1,0 +1,6732 @@
+{
+ "01_trappole_gabriele": {
+  "classes": [
+   "a",
+   "c"
+  ],
+  "steps_total": 47,
+  "pt_total": 46,
+  "want_pt": true,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "call",
+    2,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "return",
+    4,
+    2
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "call",
+    2,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "return",
+    4,
+    2
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "line",
+    9,
+    1
+   ],
+   [
+    "line",
+    9,
+    1
+   ],
+   [
+    "line",
+    9,
+    1
+   ],
+   [
+    "line",
+    9,
+    1
+   ],
+   [
+    "line",
+    11,
+    1
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "call",
+    8,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "return",
+    8,
+    2
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "call",
+    8,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "return",
+    8,
+    2
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "call",
+    8,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "return",
+    8,
+    2
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "call",
+    9,
+    2
+   ],
+   [
+    "line",
+    9,
+    2
+   ],
+   [
+    "return",
+    9,
+    2
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "call",
+    9,
+    2
+   ],
+   [
+    "line",
+    9,
+    2
+   ],
+   [
+    "return",
+    9,
+    2
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "call",
+    9,
+    2
+   ],
+   [
+    "line",
+    9,
+    2
+   ],
+   [
+    "return",
+    9,
+    2
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "return",
+    12,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step: call of the module",
+    "pt_step": null
+   },
+   {
+    "step": 2,
+    "why": "representative (a) 01#2: aggiungi defined, default target=[] missing (range 2-12)",
+    "pt_step": 1
+   },
+   {
+    "step": 6,
+    "why": "first aggiungi(1) returns target, the default list [1]; the default object itself is never shown",
+    "pt_step": 5
+   },
+   {
+    "step": 12,
+    "why": "line 8 before the comprehension: all globals still visible (aggiungi, r1, r2)",
+    "pt_step": 11
+   },
+   {
+    "step": 13,
+    "why": "TRAP / first (a) step of the comprehension bug: Global frame = {i: 0}, heap empty; Python still holds aggiungi, r1, r2 (01#3, 01#5, 01#6)",
+    "pt_step": 12
+   },
+   {
+    "step": 16,
+    "why": "representative (a) 01#7-01#10: funcs built, the three lambdas show no default i=0/1/2",
+    "pt_step": 15
+   },
+   {
+    "step": 17,
+    "why": "representative (a) 01#11/12/14/15: line-9 comprehension, globals dropped again (17-19)",
+    "pt_step": 16
+   },
+   {
+    "step": 20,
+    "why": "trap output step: print(r1, r2, r1 is r2) -> '[1, 2] [1, 2] True' (mutable default); representative (a) 01#16-01#22: defaults of funcs and cells of funcs_bug (all i=2) missing (20-21)",
+    "pt_step": 19
+   },
+   {
+    "step": 22,
+    "why": "representative (a) 01#23, 01#25-01#29: calls of funcs[k]() inside the line-12 comprehension, Global frame shows only f, f's default missing (22-45)",
+    "pt_step": 21
+   },
+   {
+    "step": 34,
+    "why": "representative (a) 01#30: funcs_bug[0]() runs, f's closure cell i=2 missing (34-45); late binding is the point here",
+    "pt_step": 33
+   },
+   {
+    "step": 45,
+    "why": "last step of the line-12 comprehension: still only f in the Global frame",
+    "pt_step": 44
+   },
+   {
+    "step": 46,
+    "why": "last step (module return); representative (a) 01#31-01#37: defaults and cells still missing at the end",
+    "pt_step": 45
+   }
+  ]
+ },
+ "05_default_none": {
+  "classes": [
+   "a",
+   "c"
+  ],
+  "steps_total": 26,
+  "pt_total": 25,
+  "want_pt": true,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    10,
+    1
+   ],
+   [
+    "line",
+    11,
+    1
+   ],
+   [
+    "call",
+    4,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "line",
+    6,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "return",
+    8,
+    2
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "call",
+    4,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "line",
+    6,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "return",
+    8,
+    2
+   ],
+   [
+    "line",
+    13,
+    1
+   ],
+   [
+    "call",
+    4,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "return",
+    8,
+    2
+   ],
+   [
+    "line",
+    14,
+    1
+   ],
+   [
+    "return",
+    14,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 3,
+    "why": "first (a) step (05#2, 05#3): ora is defined (with defaults x=5, lista=None in Python), valore about to become 99; Stepscope shows ora(x, lista) only (range 3-25)",
+    "pt_step": 2
+   },
+   {
+    "step": 18,
+    "why": "TRAP: line 12 'd2 = ora()' with valore=99 in the Global frame",
+    "pt_step": 17
+   },
+   {
+    "step": 19,
+    "why": "call of ora: x=5 appears, but nothing on screen says where 5 comes from (the stored default)",
+    "pt_step": 18
+   },
+   {
+    "step": 24,
+    "why": "d3 = ora(lista=d1): d1 is d3 (same list [5, 5])",
+    "pt_step": 23
+   },
+   {
+    "step": 25,
+    "why": "last step",
+    "pt_step": 24
+   }
+  ]
+ },
+ "09_lambda_funzione_ciclo": {
+  "classes": [
+   "a",
+   "c"
+  ],
+  "steps_total": 45,
+  "pt_total": 44,
+  "want_pt": true,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "call",
+    2,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "line",
+    6,
+    2
+   ],
+   [
+    "return",
+    6,
+    2
+   ],
+   [
+    "line",
+    9,
+    1
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "return",
+    5,
+    2
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "return",
+    5,
+    2
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "return",
+    5,
+    2
+   ],
+   [
+    "line",
+    10,
+    1
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "call",
+    10,
+    2
+   ],
+   [
+    "line",
+    11,
+    2
+   ],
+   [
+    "line",
+    11,
+    2
+   ],
+   [
+    "line",
+    11,
+    2
+   ],
+   [
+    "line",
+    11,
+    2
+   ],
+   [
+    "return",
+    11,
+    2
+   ],
+   [
+    "call",
+    11,
+    2
+   ],
+   [
+    "line",
+    11,
+    2
+   ],
+   [
+    "return",
+    11,
+    2
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "call",
+    11,
+    2
+   ],
+   [
+    "line",
+    11,
+    2
+   ],
+   [
+    "return",
+    11,
+    2
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "call",
+    11,
+    2
+   ],
+   [
+    "line",
+    11,
+    2
+   ],
+   [
+    "return",
+    11,
+    2
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "return",
+    12,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 7,
+    "why": "first (a) step 09#2: fs[0] exists, Python links it to the cell i (=0, then 1, 2); Stepscope shows a bare lambda() (range 7-13)",
+    "pt_step": 6
+   },
+   {
+    "step": 12,
+    "why": "end of the loop in crea: i=2, three lambdas, no visible link to the shared cell",
+    "pt_step": 11
+   },
+   {
+    "step": 14,
+    "why": "representative (a) 09#5-09#7: back at module level, fs[0..2] all hold cell i=2 in Python; not shown (14-31)",
+    "pt_step": 13
+   },
+   {
+    "step": 15,
+    "why": "TRAP: call fs[0](): the lambda frame shows i=2 (free variable, read from f_locals, oracle agrees); PT hides it (09#8, c)",
+    "pt_step": 14
+   },
+   {
+    "step": 17,
+    "why": "fs[0]() returns 102",
+    "pt_step": 16
+   },
+   {
+    "step": 31,
+    "why": "representative (a) 09#9-09#11: crea2 returns lambdas with defaults i=0/1/2; not shown",
+    "pt_step": 30
+   },
+   {
+    "step": 32,
+    "why": "representative (a) 09#12, 09#13, 09#15, 09#16: line-12 module comprehension; Global frame shows only f (crea, crea2, fs dropped) and f's default i is missing (32-43)",
+    "pt_step": 31
+   },
+   {
+    "step": 43,
+    "why": "last step of the comprehension",
+    "pt_step": 42
+   },
+   {
+    "step": 44,
+    "why": "last step; representative (a) 09#17-09#19: fs cells still missing",
+    "pt_step": 43
+   }
+  ]
+ },
+ "13_comprehension_annidata": {
+  "classes": [
+   "a",
+   "c"
+  ],
+  "steps_total": 32,
+  "pt_total": 31,
+  "want_pt": true,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "return",
+    6,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 2,
+    "why": "line 3 before the comprehension: matrice visible",
+    "pt_step": 1
+   },
+   {
+    "step": 3,
+    "why": "TRAP / first (a) step 13#3: inner comprehension, Global frame = {j, riga}; matrice (which riga comes from) is missing (3-11)",
+    "pt_step": 2
+   },
+   {
+    "step": 12,
+    "why": "line 4: matrice and trasposta visible again; trasposta = [[1, 4], [2, 5], [3, 6]]",
+    "pt_step": 11
+   },
+   {
+    "step": 13,
+    "why": "representative (a) 13#7, 13#9: flatten comprehension, Global frame = {riga, x}; matrice, trasposta missing (13-20)",
+    "pt_step": 12
+   },
+   {
+    "step": 22,
+    "why": "representative (a) 13#13-13#15: dict comprehension, Global frame = {j, i}; matrice, trasposta, piatta missing (22-29)",
+    "pt_step": 21
+   },
+   {
+    "step": 30,
+    "why": "line 6: all four results visible, print",
+    "pt_step": 29
+   },
+   {
+    "step": 31,
+    "why": "last step",
+    "pt_step": 30
+   }
+  ]
+ },
+ "17_yield_from": {
+  "classes": [
+   "b",
+   "c"
+  ],
+  "steps_total": 29,
+  "pt_total": 28,
+  "want_pt": true,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "call",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "call",
+    2,
+    3
+   ],
+   [
+    "line",
+    3,
+    3
+   ],
+   [
+    "return",
+    3,
+    3
+   ],
+   [
+    "return",
+    8,
+    2
+   ],
+   [
+    "call",
+    8,
+    2
+   ],
+   [
+    "call",
+    3,
+    3
+   ],
+   [
+    "line",
+    4,
+    3
+   ],
+   [
+    "return",
+    4,
+    3
+   ],
+   [
+    "return",
+    8,
+    2
+   ],
+   [
+    "call",
+    8,
+    2
+   ],
+   [
+    "call",
+    4,
+    3
+   ],
+   [
+    "line",
+    5,
+    3
+   ],
+   [
+    "return",
+    5,
+    3
+   ],
+   [
+    "line",
+    9,
+    2
+   ],
+   [
+    "return",
+    9,
+    2
+   ],
+   [
+    "call",
+    9,
+    2
+   ],
+   [
+    "line",
+    10,
+    2
+   ],
+   [
+    "return",
+    10,
+    2
+   ],
+   [
+    "call",
+    10,
+    2
+   ],
+   [
+    "return",
+    10,
+    2
+   ],
+   [
+    "call",
+    10,
+    2
+   ],
+   [
+    "return",
+    10,
+    2
+   ],
+   [
+    "return",
+    12,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 4,
+    "why": "esterno starts (list() drives it)",
+    "pt_step": 3
+   },
+   {
+    "step": 18,
+    "why": "TRAP: interno returns 'fine' (return value shown)",
+    "pt_step": 17
+   },
+   {
+    "step": 19,
+    "why": "(b) 17#2 is just before this step: the oracle has the exception event StopIteration('fine') at line 8 of esterno, which Stepscope skips; esterno line 9 now shows r='fine'",
+    "pt_step": 18
+   },
+   {
+    "step": 22,
+    "why": "yield from [10, 20]",
+    "pt_step": 21
+   },
+   {
+    "step": 28,
+    "why": "last step",
+    "pt_step": 27
+   }
+  ]
+ },
+ "21_property": {
+  "classes": [
+   "b",
+   "c"
+  ],
+  "steps_total": 37,
+  "pt_total": 24,
+  "want_pt": true,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    14,
+    1
+   ],
+   [
+    "call",
+    3,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "return",
+    4,
+    2
+   ],
+   [
+    "line",
+    15,
+    1
+   ],
+   [
+    "call",
+    8,
+    2
+   ],
+   [
+    "line",
+    10,
+    2
+   ],
+   [
+    "line",
+    12,
+    2
+   ],
+   [
+    "return",
+    12,
+    2
+   ],
+   [
+    "line",
+    16,
+    1
+   ],
+   [
+    "line",
+    17,
+    1
+   ],
+   [
+    "call",
+    8,
+    2
+   ],
+   [
+    "line",
+    10,
+    2
+   ],
+   [
+    "line",
+    11,
+    2
+   ],
+   [
+    "exception",
+    11,
+    2
+   ],
+   [
+    "return",
+    11,
+    2
+   ],
+   [
+    "exception",
+    17,
+    1
+   ],
+   [
+    "line",
+    18,
+    1
+   ],
+   [
+    "line",
+    19,
+    1
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "return",
+    7,
+    2
+   ],
+   [
+    "return",
+    19,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 2,
+    "why": "class body of Temperatura starts (PT does not show class bodies: c)",
+    "pt_step": null
+   },
+   {
+    "step": 9,
+    "why": "representative (b) 21#9: class-body local gradi is a property, shown as an opaque '<property>' card (9-13)",
+    "pt_step": null
+   },
+   {
+    "step": 14,
+    "why": "representative (b) 21#15: Temperatura.gradi shown as '<property>' with no link to its getter/setter (14-36)",
+    "pt_step": 1
+   },
+   {
+    "step": 19,
+    "why": "c.gradi = 25 calls the setter gradi(self, v)",
+    "pt_step": 6
+   },
+   {
+    "step": 28,
+    "why": "TRAP: ValueError('troppo freddo') raised in the setter (exception step), c._gradi still 25",
+    "pt_step": 15
+   },
+   {
+    "step": 30,
+    "why": "the exception reaches line 17, caught",
+    "pt_step": 17
+   },
+   {
+    "step": 35,
+    "why": "getter returns 25",
+    "pt_step": 22
+   },
+   {
+    "step": 36,
+    "why": "last step",
+    "pt_step": 23
+   }
+  ]
+ },
+ "25_tuple_mutabili": {
+  "classes": [
+   "c"
+  ],
+  "steps_total": 12,
+  "pt_total": 11,
+  "want_pt": false,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "exception",
+    4,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "line",
+    9,
+    1
+   ],
+   [
+    "line",
+    10,
+    1
+   ],
+   [
+    "return",
+    10,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 3,
+    "why": "line 4 (inside try) before t[0] += [3]: t = ([1, 2], 'x')",
+    "pt_step": 2
+   },
+   {
+    "step": 4,
+    "why": "TRAP: TypeError exception step; t[0] is already [1, 2, 3] in Stepscope (matches the oracle)",
+    "pt_step": 3
+   },
+   {
+    "step": 6,
+    "why": "e bound to the TypeError (PT shows it with str(): 25#2, c)",
+    "pt_step": 5
+   },
+   {
+    "step": 7,
+    "why": "t[0].append(4) about to run; errore is the message",
+    "pt_step": 6
+   },
+   {
+    "step": 11,
+    "why": "last step",
+    "pt_step": 10
+   }
+  ]
+ },
+ "29_eccezioni_custom_from": {
+  "classes": [
+   "b",
+   "c"
+  ],
+  "steps_total": 26,
+  "pt_total": 21,
+  "want_pt": true,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    13,
+    1
+   ],
+   [
+    "line",
+    14,
+    1
+   ],
+   [
+    "call",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "line",
+    9,
+    2
+   ],
+   [
+    "exception",
+    9,
+    2
+   ],
+   [
+    "line",
+    10,
+    2
+   ],
+   [
+    "line",
+    11,
+    2
+   ],
+   [
+    "call",
+    3,
+    3
+   ],
+   [
+    "line",
+    4,
+    3
+   ],
+   [
+    "line",
+    5,
+    3
+   ],
+   [
+    "return",
+    5,
+    3
+   ],
+   [
+    "exception",
+    11,
+    2
+   ],
+   [
+    "return",
+    11,
+    2
+   ],
+   [
+    "exception",
+    14,
+    1
+   ],
+   [
+    "line",
+    15,
+    1
+   ],
+   [
+    "line",
+    16,
+    1
+   ],
+   [
+    "line",
+    17,
+    1
+   ],
+   [
+    "return",
+    17,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 5,
+    "why": "representative (b) 29#5: return of the ErroreConfig class body, return value is the __classcell__ cell, shown '<cell>'",
+    "pt_step": null
+   },
+   {
+    "step": 12,
+    "why": "KeyError('b') raised in leggi (caught)",
+    "pt_step": 7
+   },
+   {
+    "step": 15,
+    "why": "representative (b, was d) 29#8: ErroreConfig.__init__ called, self shown as an instance with no attributes; Python holds args=('b',) (15-16)",
+    "pt_step": 10
+   },
+   {
+    "step": 17,
+    "why": "representative (b, was d) 29#9: after super().__init__: Python holds args=('manca b',), not shown",
+    "pt_step": 12
+   },
+   {
+    "step": 18,
+    "why": "representative (b, was d) 29#10: self.chiave set, self = ErroreConfig(chiave='b')",
+    "pt_step": 13
+   },
+   {
+    "step": 19,
+    "why": "ErroreConfig raised from leggi (exception step)",
+    "pt_step": 14
+   },
+   {
+    "step": 23,
+    "why": "representative (b, was d) 29#11: err bound in the module's except block",
+    "pt_step": 18
+   },
+   {
+    "step": 24,
+    "why": "TRAP: causa = err.__cause__ is KeyError('b'), the same object (oid 5) as e in leggi; Stepscope shows no err -> __cause__ link (neither does the oracle)",
+    "pt_step": 19
+   },
+   {
+    "step": 25,
+    "why": "last step: err is deleted at the end of the except block, causa remains",
+    "pt_step": 20
+   }
+  ]
+ },
+ "33_is_vs_uguale": {
+  "classes": [
+   "c"
+  ],
+  "steps_total": 11,
+  "pt_total": 10,
+  "want_pt": false,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "line",
+    9,
+    1
+   ],
+   [
+    "line",
+    10,
+    1
+   ],
+   [
+    "return",
+    10,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 4,
+    "why": "c = a done: two arrows to the same list",
+    "pt_step": 3
+   },
+   {
+    "step": 8,
+    "why": "TRAP: line 9 print(a == b, a is b, a is c): a and b are distinct list objects, c aliases a",
+    "pt_step": 7
+   },
+   {
+    "step": 9,
+    "why": "x is y / s1 == s2 (ints and strs are inline values by default, F32, so their identity is not visible)",
+    "pt_step": 8
+   },
+   {
+    "step": 10,
+    "why": "last step",
+    "pt_step": 9
+   }
+  ]
+ },
+ "37_ordinamento_key": {
+  "classes": [
+   "c"
+  ],
+  "steps_total": 30,
+  "pt_total": 29,
+  "want_pt": false,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "return",
+    5,
+    2
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "return",
+    5,
+    2
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "return",
+    5,
+    2
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "return",
+    5,
+    2
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "call",
+    7,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "return",
+    7,
+    2
+   ],
+   [
+    "call",
+    7,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "return",
+    7,
+    2
+   ],
+   [
+    "call",
+    7,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "return",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "return",
+    8,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 3,
+    "why": "TRAP: after line 3, ordinata = None and parole already sorted in place",
+    "pt_step": 2
+   },
+   {
+    "step": 5,
+    "why": "key lambda called by sorted (traced callback)",
+    "pt_step": 4
+   },
+   {
+    "step": 19,
+    "why": "key lambda of studenti.sort",
+    "pt_step": 18
+   },
+   {
+    "step": 28,
+    "why": "print",
+    "pt_step": 27
+   },
+   {
+    "step": 29,
+    "why": "last step",
+    "pt_step": 28
+   }
+  ]
+ },
+ "02_chiusura_contatori": {
+  "classes": [
+   "a",
+   "c"
+  ],
+  "steps_total": 34,
+  "pt_total": 33,
+  "want_pt": true,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "call",
+    2,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "line",
+    10,
+    2
+   ],
+   [
+    "return",
+    10,
+    2
+   ],
+   [
+    "line",
+    13,
+    1
+   ],
+   [
+    "call",
+    2,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "line",
+    10,
+    2
+   ],
+   [
+    "return",
+    10,
+    2
+   ],
+   [
+    "line",
+    14,
+    1
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "return",
+    8,
+    2
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "return",
+    8,
+    2
+   ],
+   [
+    "line",
+    15,
+    1
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "return",
+    8,
+    2
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "return",
+    8,
+    2
+   ],
+   [
+    "line",
+    16,
+    1
+   ],
+   [
+    "return",
+    16,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step (call of <module>)",
+    "pt_step": null
+   },
+   {
+    "step": 6,
+    "why": "02#2: crea_contatore(10) has just built incrementa; its cell valore=10 is not shown on the function card",
+    "pt_step": 5
+   },
+   {
+    "step": 12,
+    "why": "02#4: second crea_contatore(100); the new incrementa's cell valore=100 is not shown",
+    "pt_step": 11
+   },
+   {
+    "step": 23,
+    "why": "02#3: back at module level after c1(1), c1(5). c1's cell holds 16 and nothing in Stepscope shows it",
+    "pt_step": 22
+   },
+   {
+    "step": 32,
+    "why": "trap (line 16): Python holds c1 cell valore=17 and c2 cell valore=110; Stepscope shows two identical 'incrementa(passo)' cards (02#3, 02#5)",
+    "pt_step": 31
+   },
+   {
+    "step": 33,
+    "why": "last step (return of <module>)",
+    "pt_step": 32
+   }
+  ]
+ },
+ "06_chiusura_nonlocal": {
+  "classes": [
+   "a",
+   "c"
+  ],
+  "steps_total": 26,
+  "pt_total": 25,
+  "want_pt": true,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    17,
+    1
+   ],
+   [
+    "call",
+    2,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "line",
+    10,
+    2
+   ],
+   [
+    "line",
+    15,
+    2
+   ],
+   [
+    "return",
+    15,
+    2
+   ],
+   [
+    "line",
+    18,
+    1
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "return",
+    8,
+    2
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "return",
+    8,
+    2
+   ],
+   [
+    "call",
+    10,
+    2
+   ],
+   [
+    "line",
+    11,
+    2
+   ],
+   [
+    "line",
+    12,
+    2
+   ],
+   [
+    "exception",
+    12,
+    2
+   ],
+   [
+    "line",
+    13,
+    2
+   ],
+   [
+    "line",
+    14,
+    2
+   ],
+   [
+    "return",
+    14,
+    2
+   ],
+   [
+    "return",
+    18,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 7,
+    "why": "06#2: in contatore, conta's cell totale=0 is not shown on its card",
+    "pt_step": 6
+   },
+   {
+    "step": 9,
+    "why": "06#3: contatore has returned. The cell totale=0 now lives only in c.__closure__, and Stepscope shows c as a bare 'conta()' card",
+    "pt_step": 8
+   },
+   {
+    "step": 12,
+    "why": "trap: inside conta after totale += 1 (totale=1 in the conta frame, right in Stepscope). The cell it updates is not shown anywhere",
+    "pt_step": 11
+   },
+   {
+    "step": 21,
+    "why": "sbagliato: the UnboundLocalError is raised at line 12 (Stepscope and oracle agree)",
+    "pt_step": 20
+   },
+   {
+    "step": 23,
+    "why": "06#5 (c): e bound in sbagliato; PT shows str(), the oracle and Stepscope show the repr",
+    "pt_step": 22
+   },
+   {
+    "step": 25,
+    "why": "last step",
+    "pt_step": 24
+   }
+  ]
+ },
+ "10_comprehension_modulo": {
+  "classes": [
+   "a",
+   "c"
+  ],
+  "steps_total": 27,
+  "pt_total": 26,
+  "want_pt": true,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "return",
+    8,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 3,
+    "why": "line 4 before the list comprehension: voti, nome are shown (correct)",
+    "pt_step": 2
+   },
+   {
+    "step": 4,
+    "why": "trap, a (10#2, 10#4): first iteration v=7. Stepscope's module frame is {v: 7} and the heap is empty: voti, the list being iterated, is shown as deleted",
+    "pt_step": 3
+   },
+   {
+    "step": 8,
+    "why": "after the first comprehension the globals and voti (same oid) come back",
+    "pt_step": 7
+   },
+   {
+    "step": 9,
+    "why": "a (10#5, 10#6, 10#8): dict comprehension, line 5. nome, voti, quadrati are dropped",
+    "pt_step": 8
+   },
+   {
+    "step": 14,
+    "why": "a (10#9-10#11, 10#13): set comprehension, line 6",
+    "pt_step": 13
+   },
+   {
+    "step": 19,
+    "why": "a (10#14-10#18): nested comprehension, line 7; only x, y are shown",
+    "pt_step": 18
+   },
+   {
+    "step": 26,
+    "why": "last step",
+    "pt_step": 25
+   }
+  ]
+ },
+ "14_comprehension_walrus": {
+  "classes": [
+   "a",
+   "c"
+  ],
+  "steps_total": 17,
+  "pt_total": 16,
+  "want_pt": true,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "return",
+    8,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 3,
+    "why": "a (14#2, 14#4): first comprehension, x=3. Python already holds the global y=6 bound by the walrus; Stepscope shows only x=3 and an empty heap",
+    "pt_step": 2
+   },
+   {
+    "step": 7,
+    "why": "after the first comprehension y=18 appears as a global (correct in Stepscope, but its earlier values 6/16/2 never showed)",
+    "pt_step": 6
+   },
+   {
+    "step": 11,
+    "why": "a (14#5-14#9, 14#11): second comprehension. q=4 is already a global in Python; Stepscope drops dati, grandi, n, ultimo, y, q",
+    "pt_step": 10
+   },
+   {
+    "step": 15,
+    "why": "trap (line 8): q=10 has leaked into the module, risultati=[4, 2, 10] (correct in Stepscope)",
+    "pt_step": 14
+   },
+   {
+    "step": 16,
+    "why": "last step",
+    "pt_step": 15
+   }
+  ]
+ },
+ "18_global": {
+  "classes": [
+   "c"
+  ],
+  "steps_total": 22,
+  "pt_total": 21,
+  "want_pt": false,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    10,
+    1
+   ],
+   [
+    "line",
+    15,
+    1
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "return",
+    8,
+    2
+   ],
+   [
+    "line",
+    16,
+    1
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "return",
+    8,
+    2
+   ],
+   [
+    "line",
+    17,
+    1
+   ],
+   [
+    "call",
+    10,
+    2
+   ],
+   [
+    "line",
+    11,
+    2
+   ],
+   [
+    "line",
+    12,
+    2
+   ],
+   [
+    "line",
+    13,
+    2
+   ],
+   [
+    "return",
+    13,
+    2
+   ],
+   [
+    "return",
+    17,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 8,
+    "why": "inside globale after contatore += 1: the global becomes 1",
+    "pt_step": 7
+   },
+   {
+    "step": 18,
+    "why": "trap: in locale, local contatore=50 while the global contatore=2 (Stepscope = oracle)",
+    "pt_step": 17
+   },
+   {
+    "step": 21,
+    "why": "last step",
+    "pt_step": 20
+   }
+  ]
+ },
+ "22_aliasing": {
+  "classes": [
+   "c"
+  ],
+  "steps_total": 16,
+  "pt_total": 15,
+  "want_pt": false,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "call",
+    8,
+    2
+   ],
+   [
+    "line",
+    9,
+    2
+   ],
+   [
+    "line",
+    10,
+    2
+   ],
+   [
+    "line",
+    11,
+    2
+   ],
+   [
+    "return",
+    11,
+    2
+   ],
+   [
+    "line",
+    13,
+    1
+   ],
+   [
+    "return",
+    13,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 4,
+    "why": "after a.append(4): a and b are the same list [1, 2, 3, 4]",
+    "pt_step": 3
+   },
+   {
+    "step": 7,
+    "why": "after a = a + [6]: a is a new list, b and c keep the old one (Stepscope = oracle)",
+    "pt_step": 6
+   },
+   {
+    "step": 12,
+    "why": "modifica rebinds lista to [], while b/c keep 'x'",
+    "pt_step": 11
+   },
+   {
+    "step": 15,
+    "why": "last step",
+    "pt_step": 14
+   }
+  ]
+ },
+ "26_stringhe": {
+  "classes": [
+   "c"
+  ],
+  "steps_total": 13,
+  "pt_total": 12,
+  "want_pt": false,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "exception",
+    8,
+    1
+   ],
+   [
+    "line",
+    9,
+    1
+   ],
+   [
+    "line",
+    10,
+    1
+   ],
+   [
+    "line",
+    11,
+    1
+   ],
+   [
+    "return",
+    11,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 3,
+    "why": "trap: s.upper() has run without an assignment and s is still 'ciao'",
+    "pt_step": 2
+   },
+   {
+    "step": 8,
+    "why": "exception event: s[0] = 'C' raises TypeError",
+    "pt_step": 7
+   },
+   {
+    "step": 10,
+    "why": "26#2 (c): e bound; PT shows str(), the oracle and Stepscope the repr",
+    "pt_step": 9
+   },
+   {
+    "step": 12,
+    "why": "last step",
+    "pt_step": 11
+   }
+  ]
+ },
+ "34_unpacking_star": {
+  "classes": [
+   "c"
+  ],
+  "steps_total": 12,
+  "pt_total": 11,
+  "want_pt": false,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    9,
+    1
+   ],
+   [
+    "call",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "return",
+    8,
+    2
+   ],
+   [
+    "return",
+    9,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 2,
+    "why": "trap: mezzo = [2, 3, 4], a list from a tuple (Stepscope = oracle)",
+    "pt_step": 1
+   },
+   {
+    "step": 4,
+    "why": "after the swap: a=2, b=1",
+    "pt_step": 3
+   },
+   {
+    "step": 8,
+    "why": "f(*mezzo, **{'k': 1}): args=(2, 3, 4) tuple, kw={'k': 1}",
+    "pt_step": 7
+   },
+   {
+    "step": 11,
+    "why": "last step",
+    "pt_step": 10
+   }
+  ]
+ },
+ "30_ricorsione_fib": {
+  "classes": [
+   "a",
+   "c"
+  ],
+  "steps_total": 66,
+  "pt_total": 65,
+  "want_pt": true,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    10,
+    1
+   ],
+   [
+    "call",
+    2,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "call",
+    2,
+    3
+   ],
+   [
+    "line",
+    3,
+    3
+   ],
+   [
+    "line",
+    5,
+    3
+   ],
+   [
+    "line",
+    7,
+    3
+   ],
+   [
+    "call",
+    2,
+    4
+   ],
+   [
+    "line",
+    3,
+    4
+   ],
+   [
+    "line",
+    5,
+    4
+   ],
+   [
+    "line",
+    7,
+    4
+   ],
+   [
+    "call",
+    2,
+    5
+   ],
+   [
+    "line",
+    3,
+    5
+   ],
+   [
+    "line",
+    5,
+    5
+   ],
+   [
+    "line",
+    7,
+    5
+   ],
+   [
+    "call",
+    2,
+    6
+   ],
+   [
+    "line",
+    3,
+    6
+   ],
+   [
+    "line",
+    5,
+    6
+   ],
+   [
+    "line",
+    7,
+    6
+   ],
+   [
+    "call",
+    2,
+    7
+   ],
+   [
+    "line",
+    3,
+    7
+   ],
+   [
+    "line",
+    5,
+    7
+   ],
+   [
+    "line",
+    6,
+    7
+   ],
+   [
+    "return",
+    6,
+    7
+   ],
+   [
+    "call",
+    2,
+    7
+   ],
+   [
+    "line",
+    3,
+    7
+   ],
+   [
+    "line",
+    5,
+    7
+   ],
+   [
+    "line",
+    6,
+    7
+   ],
+   [
+    "return",
+    6,
+    7
+   ],
+   [
+    "line",
+    8,
+    6
+   ],
+   [
+    "return",
+    8,
+    6
+   ],
+   [
+    "call",
+    2,
+    6
+   ],
+   [
+    "line",
+    3,
+    6
+   ],
+   [
+    "line",
+    5,
+    6
+   ],
+   [
+    "line",
+    6,
+    6
+   ],
+   [
+    "return",
+    6,
+    6
+   ],
+   [
+    "line",
+    8,
+    5
+   ],
+   [
+    "return",
+    8,
+    5
+   ],
+   [
+    "call",
+    2,
+    5
+   ],
+   [
+    "line",
+    3,
+    5
+   ],
+   [
+    "line",
+    4,
+    5
+   ],
+   [
+    "return",
+    4,
+    5
+   ],
+   [
+    "line",
+    8,
+    4
+   ],
+   [
+    "return",
+    8,
+    4
+   ],
+   [
+    "call",
+    2,
+    4
+   ],
+   [
+    "line",
+    3,
+    4
+   ],
+   [
+    "line",
+    4,
+    4
+   ],
+   [
+    "return",
+    4,
+    4
+   ],
+   [
+    "line",
+    8,
+    3
+   ],
+   [
+    "return",
+    8,
+    3
+   ],
+   [
+    "call",
+    2,
+    3
+   ],
+   [
+    "line",
+    3,
+    3
+   ],
+   [
+    "line",
+    4,
+    3
+   ],
+   [
+    "return",
+    4,
+    3
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "return",
+    8,
+    2
+   ],
+   [
+    "line",
+    11,
+    1
+   ],
+   [
+    "call",
+    2,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "return",
+    4,
+    2
+   ],
+   [
+    "return",
+    11,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 2,
+    "why": "30#2 begins: fib is defined, Python holds fib.__defaults__ = ({},); Stepscope's fib card has no default and the dict is not in the heap",
+    "pt_step": 1
+   },
+   {
+    "step": 50,
+    "why": "trap: fib(3) returns memo[3] from the dict filled deeper (visible, because memo is a local of every fib frame)",
+    "pt_step": 49
+   },
+   {
+    "step": 60,
+    "why": "30#2 representative (line 11, which reads fib.__defaults__[0]): no fib frame is active, so the memo dict {2:1,...,6:8} drops out of Stepscope's heap (heap 1 object vs 2 in the oracle)",
+    "pt_step": 59
+   },
+   {
+    "step": 61,
+    "why": "fib(4): memo comes back with the same oid, already full",
+    "pt_step": 60
+   },
+   {
+    "step": 65,
+    "why": "last step; the dict is absent again",
+    "pt_step": 64
+   }
+  ]
+ },
+ "38_accumulatore_condiviso": {
+  "classes": [
+   "a",
+   "c"
+  ],
+  "steps_total": 47,
+  "pt_total": 46,
+  "want_pt": true,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    13,
+    1
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "line",
+    10,
+    2
+   ],
+   [
+    "line",
+    11,
+    2
+   ],
+   [
+    "call",
+    5,
+    3
+   ],
+   [
+    "line",
+    7,
+    3
+   ],
+   [
+    "line",
+    8,
+    3
+   ],
+   [
+    "line",
+    10,
+    3
+   ],
+   [
+    "line",
+    11,
+    3
+   ],
+   [
+    "call",
+    5,
+    4
+   ],
+   [
+    "line",
+    7,
+    4
+   ],
+   [
+    "line",
+    8,
+    4
+   ],
+   [
+    "line",
+    10,
+    4
+   ],
+   [
+    "line",
+    11,
+    4
+   ],
+   [
+    "call",
+    5,
+    5
+   ],
+   [
+    "line",
+    7,
+    5
+   ],
+   [
+    "line",
+    8,
+    5
+   ],
+   [
+    "line",
+    9,
+    5
+   ],
+   [
+    "return",
+    9,
+    5
+   ],
+   [
+    "return",
+    11,
+    4
+   ],
+   [
+    "return",
+    11,
+    3
+   ],
+   [
+    "return",
+    11,
+    2
+   ],
+   [
+    "line",
+    14,
+    1
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "line",
+    10,
+    2
+   ],
+   [
+    "line",
+    11,
+    2
+   ],
+   [
+    "call",
+    5,
+    3
+   ],
+   [
+    "line",
+    7,
+    3
+   ],
+   [
+    "line",
+    8,
+    3
+   ],
+   [
+    "line",
+    10,
+    3
+   ],
+   [
+    "line",
+    11,
+    3
+   ],
+   [
+    "call",
+    5,
+    4
+   ],
+   [
+    "line",
+    7,
+    4
+   ],
+   [
+    "line",
+    8,
+    4
+   ],
+   [
+    "line",
+    9,
+    4
+   ],
+   [
+    "return",
+    9,
+    4
+   ],
+   [
+    "return",
+    11,
+    3
+   ],
+   [
+    "return",
+    11,
+    2
+   ],
+   [
+    "return",
+    14,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 4,
+    "why": "38#2 begins: raccogli is defined with acc=[] in __defaults__; Stepscope does not show it",
+    "pt_step": 3
+   },
+   {
+    "step": 24,
+    "why": "the first call returns acc=[3, 2, 1]",
+    "pt_step": 23
+   },
+   {
+    "step": 28,
+    "why": "trap, 38#2 representative (line 14, before raccogli(2)): Python still holds [3, 2, 1] in raccogli.__defaults__; Stepscope's heap has no list (2 objects vs 3)",
+    "pt_step": 27
+   },
+   {
+    "step": 29,
+    "why": "raccogli(2) call: acc reappears already as [3, 2, 1] with no visible source",
+    "pt_step": 28
+   },
+   {
+    "step": 46,
+    "why": "last step; the list [3, 2, 1, 2, 1] is absent from the heap again",
+    "pt_step": 45
+   }
+  ]
+ },
+ "03_ciclo_nodi": {
+  "classes": [
+   "c"
+  ],
+  "steps_total": 28,
+  "pt_total": 23,
+  "want_pt": false,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "call",
+    3,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "return",
+    5,
+    2
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "call",
+    3,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "return",
+    5,
+    2
+   ],
+   [
+    "line",
+    9,
+    1
+   ],
+   [
+    "call",
+    3,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "return",
+    5,
+    2
+   ],
+   [
+    "line",
+    10,
+    1
+   ],
+   [
+    "line",
+    11,
+    1
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "line",
+    13,
+    1
+   ],
+   [
+    "line",
+    14,
+    1
+   ],
+   [
+    "line",
+    15,
+    1
+   ],
+   [
+    "return",
+    15,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step (module call)",
+    "pt_step": null
+   },
+   {
+    "step": 2,
+    "why": "class Nodo body (step absent in PT)",
+    "pt_step": null
+   },
+   {
+    "step": 24,
+    "why": "trap: after line 12 c.prossimo -> a, cycle closed (Stepscope = oracle)",
+    "pt_step": 19
+   },
+   {
+    "step": 26,
+    "why": "loop = [1, 2, loop] self-reference (Stepscope = oracle)",
+    "pt_step": 21
+   },
+   {
+    "step": 27,
+    "why": "last step (module return)",
+    "pt_step": 22
+   }
+  ]
+ },
+ "07_chiusure_lista_funzioni": {
+  "classes": [
+   "a",
+   "c"
+  ],
+  "steps_total": 34,
+  "pt_total": 33,
+  "want_pt": true,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    10,
+    1
+   ],
+   [
+    "call",
+    2,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "return",
+    8,
+    2
+   ],
+   [
+    "line",
+    11,
+    1
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    6,
+    2
+   ],
+   [
+    "return",
+    6,
+    2
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    6,
+    2
+   ],
+   [
+    "return",
+    6,
+    2
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "line",
+    14,
+    1
+   ],
+   [
+    "call",
+    12,
+    2
+   ],
+   [
+    "line",
+    13,
+    2
+   ],
+   [
+    "return",
+    13,
+    2
+   ],
+   [
+    "line",
+    15,
+    1
+   ],
+   [
+    "call",
+    13,
+    2
+   ],
+   [
+    "line",
+    13,
+    2
+   ],
+   [
+    "return",
+    13,
+    2
+   ],
+   [
+    "return",
+    15,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 7,
+    "why": "07#2 first molt created: default k=2 missing",
+    "pt_step": 6
+   },
+   {
+    "step": 10,
+    "why": "07#3 risultato[0] default missing",
+    "pt_step": 9
+   },
+   {
+    "step": 13,
+    "why": "07#4 risultato[1] default missing",
+    "pt_step": 12
+   },
+   {
+    "step": 17,
+    "why": "07#5-#7 moltiplicatori[0..2] defaults 2,3,4 missing (three identical boxes)",
+    "pt_step": 16
+   },
+   {
+    "step": 18,
+    "why": "trap: call moltiplicatori[0](10), frame k=2 with no visible source",
+    "pt_step": 17
+   },
+   {
+    "step": 28,
+    "why": "07#8 returned lambda without its cell n=5",
+    "pt_step": 27
+   },
+   {
+    "step": 29,
+    "why": "07#9 add5 without cell n=5",
+    "pt_step": 28
+   },
+   {
+    "step": 30,
+    "why": "lambda frame shows n=5 (PT does not, 07#10)",
+    "pt_step": 29
+   },
+   {
+    "step": 33,
+    "why": "last step",
+    "pt_step": 32
+   }
+  ]
+ },
+ "11_comprehension_funzione": {
+  "classes": [
+   "c",
+   "d"
+  ],
+  "steps_total": 27,
+  "pt_total": 26,
+  "want_pt": false,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    11,
+    1
+   ],
+   [
+    "call",
+    2,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "line",
+    6,
+    2
+   ],
+   [
+    "line",
+    6,
+    2
+   ],
+   [
+    "line",
+    6,
+    2
+   ],
+   [
+    "line",
+    6,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    9,
+    2
+   ],
+   [
+    "return",
+    9,
+    2
+   ],
+   [
+    "return",
+    11,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 6,
+    "why": "x=100 before the comprehension",
+    "pt_step": 5
+   },
+   {
+    "step": 7,
+    "why": "trap: inside [x*2 for x in lista], f's frame shows x=1 (11#x1, steps 7-9); the 100 is invisible",
+    "pt_step": 6
+   },
+   {
+    "step": 10,
+    "why": "x=100 again after the comprehension",
+    "pt_step": 9
+   },
+   {
+    "step": 11,
+    "why": "dict comprehension: k shows as a local of f, x=100 correct",
+    "pt_step": 10
+   },
+   {
+    "step": 25,
+    "why": "return ([2, 4, 6], {1: 100, 2: 100, 3: 100}, 306, 100)",
+    "pt_step": 24
+   },
+   {
+    "step": 26,
+    "why": "last step",
+    "pt_step": 25
+   }
+  ]
+ },
+ "15_generatori_espressione": {
+  "classes": [
+   "c"
+  ],
+  "steps_total": 24,
+  "pt_total": 23,
+  "want_pt": false,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "call",
+    3,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "return",
+    3,
+    2
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "call",
+    3,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "return",
+    3,
+    2
+   ],
+   [
+    "call",
+    3,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "return",
+    3,
+    2
+   ],
+   [
+    "call",
+    3,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "return",
+    3,
+    2
+   ],
+   [
+    "call",
+    3,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "return",
+    3,
+    2
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "return",
+    8,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 3,
+    "why": "gen created, voti.append(10) next",
+    "pt_step": 2
+   },
+   {
+    "step": 5,
+    "why": "first resume of the genexpr frame (next)",
+    "pt_step": 4
+   },
+   {
+    "step": 8,
+    "why": "list(gen) consumes the rest",
+    "pt_step": 7
+   },
+   {
+    "step": 21,
+    "why": "trap: gen finished before sum(gen)",
+    "pt_step": 20
+   },
+   {
+    "step": 22,
+    "why": "ancora = 0",
+    "pt_step": 21
+   },
+   {
+    "step": 23,
+    "why": "last step",
+    "pt_step": 22
+   }
+  ]
+ },
+ "19_classe_vs_istanza": {
+  "classes": [
+   "c"
+  ],
+  "steps_total": 21,
+  "pt_total": 14,
+  "want_pt": false,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    9,
+    1
+   ],
+   [
+    "call",
+    6,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "return",
+    7,
+    2
+   ],
+   [
+    "line",
+    10,
+    1
+   ],
+   [
+    "call",
+    6,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "return",
+    7,
+    2
+   ],
+   [
+    "line",
+    11,
+    1
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "line",
+    13,
+    1
+   ],
+   [
+    "line",
+    14,
+    1
+   ],
+   [
+    "return",
+    14,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 2,
+    "why": "class Cane body (absent in PT)",
+    "pt_step": null
+   },
+   {
+    "step": 17,
+    "why": "trap: b has its own zampe=3, Cane.zampe still 4",
+    "pt_step": 10
+   },
+   {
+    "step": 18,
+    "why": "a.amici.append -> Cane.amici (shared)",
+    "pt_step": 11
+   },
+   {
+    "step": 19,
+    "why": "Cane.zampe = 5 seen by a, not by b",
+    "pt_step": 12
+   },
+   {
+    "step": 20,
+    "why": "last step",
+    "pt_step": 13
+   }
+  ]
+ },
+ "23_copia_shallow_deep": {
+  "classes": [
+   "c"
+  ],
+  "steps_total": 9,
+  "pt_total": 8,
+  "want_pt": false,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "return",
+    8,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 4,
+    "why": "copia2 deepcopy made",
+    "pt_step": 3
+   },
+   {
+    "step": 6,
+    "why": "trap: after copia1[0].append(99), originale[0] is the same list [1, 2, 99]; copia2 untouched (Stepscope = oracle)",
+    "pt_step": 5
+   },
+   {
+    "step": 8,
+    "why": "last step",
+    "pt_step": 7
+   }
+  ]
+ },
+ "27_del_rebinding": {
+  "classes": [
+   "c"
+  ],
+  "steps_total": 15,
+  "pt_total": 14,
+  "want_pt": false,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "line",
+    9,
+    1
+   ],
+   [
+    "line",
+    10,
+    1
+   ],
+   [
+    "line",
+    11,
+    1
+   ],
+   [
+    "exception",
+    11,
+    1
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "line",
+    13,
+    1
+   ],
+   [
+    "return",
+    13,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 4,
+    "why": "trap: after del a, the list lives on through b",
+    "pt_step": 3
+   },
+   {
+    "step": 5,
+    "why": "after del b[1]: [1, 3, 4]",
+    "pt_step": 4
+   },
+   {
+    "step": 11,
+    "why": "NameError at print(y), caught",
+    "pt_step": 10
+   },
+   {
+    "step": 14,
+    "why": "last step",
+    "pt_step": 13
+   }
+  ]
+ },
+ "31_ricorsione_accumulatore": {
+  "classes": [
+   "c"
+  ],
+  "steps_total": 95,
+  "pt_total": 94,
+  "want_pt": false,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    11,
+    1
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "call",
+    2,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "line",
+    6,
+    2
+   ],
+   [
+    "call",
+    2,
+    3
+   ],
+   [
+    "line",
+    3,
+    3
+   ],
+   [
+    "line",
+    6,
+    3
+   ],
+   [
+    "call",
+    2,
+    4
+   ],
+   [
+    "line",
+    3,
+    4
+   ],
+   [
+    "line",
+    6,
+    4
+   ],
+   [
+    "call",
+    2,
+    5
+   ],
+   [
+    "line",
+    3,
+    5
+   ],
+   [
+    "line",
+    4,
+    5
+   ],
+   [
+    "line",
+    5,
+    5
+   ],
+   [
+    "return",
+    5,
+    5
+   ],
+   [
+    "line",
+    7,
+    4
+   ],
+   [
+    "line",
+    8,
+    4
+   ],
+   [
+    "call",
+    2,
+    5
+   ],
+   [
+    "line",
+    3,
+    5
+   ],
+   [
+    "line",
+    4,
+    5
+   ],
+   [
+    "line",
+    5,
+    5
+   ],
+   [
+    "return",
+    5,
+    5
+   ],
+   [
+    "line",
+    9,
+    4
+   ],
+   [
+    "return",
+    9,
+    4
+   ],
+   [
+    "line",
+    7,
+    3
+   ],
+   [
+    "line",
+    8,
+    3
+   ],
+   [
+    "call",
+    2,
+    4
+   ],
+   [
+    "line",
+    3,
+    4
+   ],
+   [
+    "line",
+    6,
+    4
+   ],
+   [
+    "call",
+    2,
+    5
+   ],
+   [
+    "line",
+    3,
+    5
+   ],
+   [
+    "line",
+    4,
+    5
+   ],
+   [
+    "line",
+    5,
+    5
+   ],
+   [
+    "return",
+    5,
+    5
+   ],
+   [
+    "line",
+    7,
+    4
+   ],
+   [
+    "line",
+    8,
+    4
+   ],
+   [
+    "call",
+    2,
+    5
+   ],
+   [
+    "line",
+    3,
+    5
+   ],
+   [
+    "line",
+    4,
+    5
+   ],
+   [
+    "line",
+    5,
+    5
+   ],
+   [
+    "return",
+    5,
+    5
+   ],
+   [
+    "line",
+    9,
+    4
+   ],
+   [
+    "return",
+    9,
+    4
+   ],
+   [
+    "line",
+    9,
+    3
+   ],
+   [
+    "return",
+    9,
+    3
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "call",
+    2,
+    3
+   ],
+   [
+    "line",
+    3,
+    3
+   ],
+   [
+    "line",
+    6,
+    3
+   ],
+   [
+    "call",
+    2,
+    4
+   ],
+   [
+    "line",
+    3,
+    4
+   ],
+   [
+    "line",
+    6,
+    4
+   ],
+   [
+    "call",
+    2,
+    5
+   ],
+   [
+    "line",
+    3,
+    5
+   ],
+   [
+    "line",
+    4,
+    5
+   ],
+   [
+    "line",
+    5,
+    5
+   ],
+   [
+    "return",
+    5,
+    5
+   ],
+   [
+    "line",
+    7,
+    4
+   ],
+   [
+    "line",
+    8,
+    4
+   ],
+   [
+    "call",
+    2,
+    5
+   ],
+   [
+    "line",
+    3,
+    5
+   ],
+   [
+    "line",
+    4,
+    5
+   ],
+   [
+    "line",
+    5,
+    5
+   ],
+   [
+    "return",
+    5,
+    5
+   ],
+   [
+    "line",
+    9,
+    4
+   ],
+   [
+    "return",
+    9,
+    4
+   ],
+   [
+    "line",
+    7,
+    3
+   ],
+   [
+    "line",
+    8,
+    3
+   ],
+   [
+    "call",
+    2,
+    4
+   ],
+   [
+    "line",
+    3,
+    4
+   ],
+   [
+    "line",
+    6,
+    4
+   ],
+   [
+    "call",
+    2,
+    5
+   ],
+   [
+    "line",
+    3,
+    5
+   ],
+   [
+    "line",
+    4,
+    5
+   ],
+   [
+    "line",
+    5,
+    5
+   ],
+   [
+    "return",
+    5,
+    5
+   ],
+   [
+    "line",
+    7,
+    4
+   ],
+   [
+    "line",
+    8,
+    4
+   ],
+   [
+    "call",
+    2,
+    5
+   ],
+   [
+    "line",
+    3,
+    5
+   ],
+   [
+    "line",
+    4,
+    5
+   ],
+   [
+    "line",
+    5,
+    5
+   ],
+   [
+    "return",
+    5,
+    5
+   ],
+   [
+    "line",
+    9,
+    4
+   ],
+   [
+    "return",
+    9,
+    4
+   ],
+   [
+    "line",
+    9,
+    3
+   ],
+   [
+    "return",
+    9,
+    3
+   ],
+   [
+    "line",
+    9,
+    2
+   ],
+   [
+    "return",
+    9,
+    2
+   ],
+   [
+    "line",
+    13,
+    1
+   ],
+   [
+    "return",
+    13,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 15,
+    "why": "trap: first risultato.append(corrente[:]) at depth 5",
+    "pt_step": 14
+   },
+   {
+    "step": 16,
+    "why": "ris holds a distinct [] copy (no alias with corrente)",
+    "pt_step": 15
+   },
+   {
+    "step": 93,
+    "why": "final ris with 8 distinct lists",
+    "pt_step": 92
+   },
+   {
+    "step": 94,
+    "why": "last step",
+    "pt_step": 93
+   }
+  ]
+ },
+ "35_with_contesto": {
+  "classes": [
+   "b",
+   "c"
+  ],
+  "steps_total": 41,
+  "pt_total": 34,
+  "want_pt": true,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    13,
+    1
+   ],
+   [
+    "call",
+    3,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "return",
+    5,
+    2
+   ],
+   [
+    "call",
+    6,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "return",
+    8,
+    2
+   ],
+   [
+    "line",
+    14,
+    1
+   ],
+   [
+    "line",
+    13,
+    1
+   ],
+   [
+    "call",
+    9,
+    2
+   ],
+   [
+    "line",
+    10,
+    2
+   ],
+   [
+    "line",
+    11,
+    2
+   ],
+   [
+    "return",
+    11,
+    2
+   ],
+   [
+    "line",
+    15,
+    1
+   ],
+   [
+    "call",
+    3,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "return",
+    5,
+    2
+   ],
+   [
+    "call",
+    6,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "return",
+    8,
+    2
+   ],
+   [
+    "line",
+    16,
+    1
+   ],
+   [
+    "exception",
+    16,
+    1
+   ],
+   [
+    "line",
+    15,
+    1
+   ],
+   [
+    "call",
+    9,
+    2
+   ],
+   [
+    "line",
+    10,
+    2
+   ],
+   [
+    "line",
+    11,
+    2
+   ],
+   [
+    "return",
+    11,
+    2
+   ],
+   [
+    "line",
+    17,
+    1
+   ],
+   [
+    "return",
+    17,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first step",
+    "pt_step": null
+   },
+   {
+    "step": 2,
+    "why": "class Contesto body (absent in PT)",
+    "pt_step": null
+   },
+   {
+    "step": 33,
+    "why": "trap: raise ValueError inside the with (exception step, caught=1)",
+    "pt_step": 26
+   },
+   {
+    "step": 35,
+    "why": "35#8 __exit__(tipo, valore, tb): tb shown as opaque '<traceback>'",
+    "pt_step": 28
+   },
+   {
+    "step": 38,
+    "why": "__exit__ returns True: the exception is swallowed",
+    "pt_step": 31
+   },
+   {
+    "step": 40,
+    "why": "last step",
+    "pt_step": 33
+   }
+  ]
+ },
+ "04_default_mutabile": {
+  "classes": [
+   "a",
+   "c"
+  ],
+  "steps_total": 20,
+  "pt_total": 19,
+  "want_pt": true,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "call",
+    2,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "return",
+    4,
+    2
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "call",
+    2,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "return",
+    4,
+    2
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "call",
+    2,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "return",
+    4,
+    2
+   ],
+   [
+    "line",
+    9,
+    1
+   ],
+   [
+    "line",
+    10,
+    1
+   ],
+   [
+    "return",
+    10,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first (module call)",
+    "pt_step": null
+   },
+   {
+    "step": 2,
+    "why": "after def: Python holds aggiungi.__defaults__ = ([],); Stepscope heap has only the function (04#2 representative)",
+    "pt_step": 1
+   },
+   {
+    "step": 7,
+    "why": "between calls: a and the default are the same list ['mela']; Stepscope shows a, but no link from aggiungi to it (04#2)",
+    "pt_step": 6
+   },
+   {
+    "step": 8,
+    "why": "TRAP: second call, lista already ['mela'] - its origin (the default) is invisible",
+    "pt_step": 7
+   },
+   {
+    "step": 19,
+    "why": "last (return of module); line 10 prints aggiungi.__defaults__ which the state never showed",
+    "pt_step": 18
+   }
+  ]
+ },
+ "08_lambda_ciclo_late": {
+  "classes": [
+   "a",
+   "c"
+  ],
+  "steps_total": 48,
+  "pt_total": 47,
+  "want_pt": true,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "return",
+    5,
+    2
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "return",
+    5,
+    2
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "return",
+    5,
+    2
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "call",
+    6,
+    2
+   ],
+   [
+    "line",
+    6,
+    2
+   ],
+   [
+    "return",
+    6,
+    2
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "call",
+    6,
+    2
+   ],
+   [
+    "line",
+    6,
+    2
+   ],
+   [
+    "return",
+    6,
+    2
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "call",
+    6,
+    2
+   ],
+   [
+    "line",
+    6,
+    2
+   ],
+   [
+    "return",
+    6,
+    2
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "line",
+    9,
+    1
+   ],
+   [
+    "line",
+    10,
+    1
+   ],
+   [
+    "call",
+    5,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "return",
+    5,
+    2
+   ],
+   [
+    "call",
+    6,
+    2
+   ],
+   [
+    "line",
+    6,
+    2
+   ],
+   [
+    "return",
+    6,
+    2
+   ],
+   [
+    "return",
+    10,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first",
+    "pt_step": null
+   },
+   {
+    "step": 6,
+    "why": "subito[0] created: Python holds default i=0; Stepscope shows lambda(i) with no value (08#2-4 rep)",
+    "pt_step": 5
+   },
+   {
+    "step": 13,
+    "why": "TRAP line 7 about to run: last step where Stepscope still shows global i=2",
+    "pt_step": 12
+   },
+   {
+    "step": 15,
+    "why": "TRAP inside tardi[k](): the lambda reads global i=2 but Stepscope's global frame shows only f, heap 1 object instead of 8 (08#6-8 rep, steps 14-25)",
+    "pt_step": 14
+   },
+   {
+    "step": 26,
+    "why": "line 8: subito defaults i=0,1,2 absent (08#9-11)",
+    "pt_step": 25
+   },
+   {
+    "step": 28,
+    "why": "inside subito[0](): globals dropped again and f has no visible default (08#13-16 rep, steps 27-38)",
+    "pt_step": 27
+   },
+   {
+    "step": 43,
+    "why": "after i = 50: tardi[0]() returns 50 (late binding visible only through the return value) (08#17-19 rep, steps 39-47)",
+    "pt_step": 42
+   },
+   {
+    "step": 47,
+    "why": "last",
+    "pt_step": 46
+   }
+  ]
+ },
+ "12_comprehension_classe": {
+  "classes": [
+   "a",
+   "c"
+  ],
+  "steps_total": 19,
+  "pt_total": 3,
+  "want_pt": true,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    11,
+    1
+   ],
+   [
+    "return",
+    11,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first",
+    "pt_step": null
+   },
+   {
+    "step": 6,
+    "why": "line 5 before the comprehension: Prova = {base, valori}",
+    "pt_step": null
+   },
+   {
+    "step": 7,
+    "why": "inside the first class-body comprehension: Stepscope (and the oracle) show Prova = {v: 1} only (12#new1 rep, steps 7-9)",
+    "pt_step": null
+   },
+   {
+    "step": 11,
+    "why": "TRAP line 7 (lista2) about to run",
+    "pt_step": null
+   },
+   {
+    "step": 12,
+    "why": "TRAP exception NameError: name 'base' is not defined, while Stepscope shows Prova = {v: 1} instead of the namespace that does hold base (12#new1, steps 12-13)",
+    "pt_step": null
+   },
+   {
+    "step": 15,
+    "why": "except branch: e bound to the NameError",
+    "pt_step": null
+   },
+   {
+    "step": 18,
+    "why": "last",
+    "pt_step": 2
+   }
+  ]
+ },
+ "16_generatore_send": {
+  "classes": [
+   "b",
+   "c"
+  ],
+  "steps_total": 32,
+  "pt_total": 31,
+  "want_pt": true,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "line",
+    13,
+    1
+   ],
+   [
+    "call",
+    2,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "line",
+    5,
+    2
+   ],
+   [
+    "line",
+    6,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "return",
+    7,
+    2
+   ],
+   [
+    "line",
+    14,
+    1
+   ],
+   [
+    "call",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "line",
+    9,
+    2
+   ],
+   [
+    "line",
+    10,
+    2
+   ],
+   [
+    "line",
+    6,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "return",
+    7,
+    2
+   ],
+   [
+    "line",
+    15,
+    1
+   ],
+   [
+    "call",
+    7,
+    2
+   ],
+   [
+    "line",
+    8,
+    2
+   ],
+   [
+    "line",
+    9,
+    2
+   ],
+   [
+    "line",
+    10,
+    2
+   ],
+   [
+    "line",
+    6,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "return",
+    7,
+    2
+   ],
+   [
+    "line",
+    16,
+    1
+   ],
+   [
+    "call",
+    7,
+    2
+   ],
+   [
+    "exception",
+    7,
+    2
+   ],
+   [
+    "return",
+    7,
+    2
+   ],
+   [
+    "return",
+    16,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first",
+    "pt_step": null
+   },
+   {
+    "step": 3,
+    "why": "g created (state created)",
+    "pt_step": 2
+   },
+   {
+    "step": 10,
+    "why": "first yield: return event with value None (next(g))",
+    "pt_step": 9
+   },
+   {
+    "step": 11,
+    "why": "TRAP line 14 g.send(10): g suspended, its locals not shown (16#new1)",
+    "pt_step": 10
+   },
+   {
+    "step": 13,
+    "why": "TRAP: x = 10 received by the yield expression (line 8)",
+    "pt_step": 12
+   },
+   {
+    "step": 18,
+    "why": "yield returns 10.0",
+    "pt_step": 17
+   },
+   {
+    "step": 29,
+    "why": "GeneratorExit from g.close()",
+    "pt_step": 28
+   },
+   {
+    "step": 31,
+    "why": "last (g finished)",
+    "pt_step": 30
+   }
+  ]
+ },
+ "20_ereditarieta_super": {
+  "classes": [
+   "a",
+   "b",
+   "c",
+   "d"
+  ],
+  "steps_total": 32,
+  "pt_total": 21,
+  "want_pt": true,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "line",
+    15,
+    1
+   ],
+   [
+    "call",
+    9,
+    2
+   ],
+   [
+    "line",
+    10,
+    2
+   ],
+   [
+    "call",
+    3,
+    3
+   ],
+   [
+    "line",
+    4,
+    3
+   ],
+   [
+    "return",
+    4,
+    3
+   ],
+   [
+    "line",
+    11,
+    2
+   ],
+   [
+    "return",
+    11,
+    2
+   ],
+   [
+    "line",
+    16,
+    1
+   ],
+   [
+    "call",
+    12,
+    2
+   ],
+   [
+    "line",
+    13,
+    2
+   ],
+   [
+    "call",
+    5,
+    3
+   ],
+   [
+    "line",
+    6,
+    3
+   ],
+   [
+    "return",
+    6,
+    3
+   ],
+   [
+    "return",
+    13,
+    2
+   ],
+   [
+    "line",
+    16,
+    1
+   ],
+   [
+    "line",
+    16,
+    1
+   ],
+   [
+    "line",
+    16,
+    1
+   ],
+   [
+    "return",
+    16,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first",
+    "pt_step": null
+   },
+   {
+    "step": 12,
+    "why": "class body Figlio returns its empty __classcell__, shown as an opaque 'cell' (20#11)",
+    "pt_step": null
+   },
+   {
+    "step": 13,
+    "why": "Figlio bound; its descrivi has a __class__ cell that Stepscope does not show (20#13 rep, steps 13-27, d)",
+    "pt_step": 2
+   },
+   {
+    "step": 17,
+    "why": "Base.__init__ running via super(): two frames both named __init__ (20#new2)",
+    "pt_step": 6
+   },
+   {
+    "step": 19,
+    "why": "TRAP: back in Figlio.__init__ after super().__init__, self = Figlio(x=1), about to set y",
+    "pt_step": 8
+   },
+   {
+    "step": 28,
+    "why": "module comprehension: global frame shows only c, Base/Figlio/f dropped (20#14/15/17 rep, steps 28-30; 20#18 at 28)",
+    "pt_step": 17
+   },
+   {
+    "step": 30,
+    "why": "c = object hidden by the library-class rule: global frame completely empty (20#new1)",
+    "pt_step": 19
+   },
+   {
+    "step": 31,
+    "why": "last (20#19)",
+    "pt_step": 20
+   }
+  ]
+ },
+ "24_lista_per_n": {
+  "classes": [
+   "a",
+   "c"
+  ],
+  "steps_total": 10,
+  "pt_total": 9,
+  "want_pt": true,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "return",
+    6,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first",
+    "pt_step": null
+   },
+   {
+    "step": 2,
+    "why": "griglia = 3 references to one inner list",
+    "pt_step": 1
+   },
+   {
+    "step": 3,
+    "why": "comprehension for giusta: griglia and its lists leave the frame and the heap (24#3 rep, steps 3-5)",
+    "pt_step": 2
+   },
+   {
+    "step": 6,
+    "why": "TRAP line 4 about to run (griglia[0][0] = 1)",
+    "pt_step": 5
+   },
+   {
+    "step": 7,
+    "why": "TRAP after: every row of griglia shows 1",
+    "pt_step": 6
+   },
+   {
+    "step": 9,
+    "why": "last",
+    "pt_step": 8
+   }
+  ]
+ },
+ "28_eccezioni_finally": {
+  "classes": [
+   "c"
+  ],
+  "steps_total": 29,
+  "pt_total": 28,
+  "want_pt": false,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    9,
+    1
+   ],
+   [
+    "line",
+    19,
+    1
+   ],
+   [
+    "call",
+    2,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "line",
+    6,
+    2
+   ],
+   [
+    "line",
+    7,
+    2
+   ],
+   [
+    "return",
+    7,
+    2
+   ],
+   [
+    "call",
+    2,
+    2
+   ],
+   [
+    "line",
+    3,
+    2
+   ],
+   [
+    "line",
+    4,
+    2
+   ],
+   [
+    "line",
+    6,
+    2
+   ],
+   [
+    "return",
+    6,
+    2
+   ],
+   [
+    "call",
+    9,
+    2
+   ],
+   [
+    "line",
+    10,
+    2
+   ],
+   [
+    "line",
+    11,
+    2
+   ],
+   [
+    "exception",
+    11,
+    2
+   ],
+   [
+    "line",
+    12,
+    2
+   ],
+   [
+    "line",
+    13,
+    2
+   ],
+   [
+    "line",
+    17,
+    2
+   ],
+   [
+    "return",
+    17,
+    2
+   ],
+   [
+    "call",
+    9,
+    2
+   ],
+   [
+    "line",
+    10,
+    2
+   ],
+   [
+    "line",
+    11,
+    2
+   ],
+   [
+    "line",
+    17,
+    2
+   ],
+   [
+    "return",
+    17,
+    2
+   ],
+   [
+    "return",
+    19,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first",
+    "pt_step": null
+   },
+   {
+    "step": 6,
+    "why": "f(0) at 'return \"try\"' (line 4), then jumps to finally",
+    "pt_step": 5
+   },
+   {
+    "step": 9,
+    "why": "TRAP: f(0) return event at line 7 with value 'finally' (oracle identical)",
+    "pt_step": 8
+   },
+   {
+    "step": 14,
+    "why": "f(1) returns 'try' at line 6 (return event on the last line of finally)",
+    "pt_step": 13
+   },
+   {
+    "step": 18,
+    "why": "ZeroDivisionError in g(0), caught",
+    "pt_step": 17
+   },
+   {
+    "step": 22,
+    "why": "g(0) returns -1 after the finally print",
+    "pt_step": 21
+   },
+   {
+    "step": 28,
+    "why": "last",
+    "pt_step": 27
+   }
+  ]
+ },
+ "32_dict_set_iterazione": {
+  "classes": [
+   "c"
+  ],
+  "steps_total": 27,
+  "pt_total": 26,
+  "want_pt": false,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "exception",
+    4,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "line",
+    9,
+    1
+   ],
+   [
+    "line",
+    10,
+    1
+   ],
+   [
+    "line",
+    11,
+    1
+   ],
+   [
+    "line",
+    9,
+    1
+   ],
+   [
+    "line",
+    10,
+    1
+   ],
+   [
+    "line",
+    9,
+    1
+   ],
+   [
+    "line",
+    10,
+    1
+   ],
+   [
+    "line",
+    9,
+    1
+   ],
+   [
+    "line",
+    10,
+    1
+   ],
+   [
+    "line",
+    11,
+    1
+   ],
+   [
+    "line",
+    9,
+    1
+   ],
+   [
+    "line",
+    12,
+    1
+   ],
+   [
+    "line",
+    13,
+    1
+   ],
+   [
+    "line",
+    14,
+    1
+   ],
+   [
+    "return",
+    14,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first",
+    "pt_step": null
+   },
+   {
+    "step": 7,
+    "why": "line 6 about to add d['z'] during iteration",
+    "pt_step": 6
+   },
+   {
+    "step": 9,
+    "why": "TRAP: RuntimeError 'dictionary changed size during iteration' at the for (line 4)",
+    "pt_step": 8
+   },
+   {
+    "step": 11,
+    "why": "e bound in the except branch (32#2: PT shows str(), Stepscope = oracle repr)",
+    "pt_step": 10
+   },
+   {
+    "step": 14,
+    "why": "first del d[k] over the copy list(d)",
+    "pt_step": 13
+   },
+   {
+    "step": 26,
+    "why": "last",
+    "pt_step": 25
+   }
+  ]
+ },
+ "36_fstring": {
+  "classes": [
+   "c"
+  ],
+  "steps_total": 9,
+  "pt_total": 8,
+  "want_pt": false,
+  "pt_event_line": [
+   [
+    "line",
+    2,
+    1
+   ],
+   [
+    "line",
+    3,
+    1
+   ],
+   [
+    "line",
+    4,
+    1
+   ],
+   [
+    "line",
+    5,
+    1
+   ],
+   [
+    "line",
+    6,
+    1
+   ],
+   [
+    "line",
+    7,
+    1
+   ],
+   [
+    "line",
+    8,
+    1
+   ],
+   [
+    "return",
+    8,
+    1
+   ]
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "why": "first",
+    "pt_step": null
+   },
+   {
+    "step": 4,
+    "why": "msg = 'Anna ha 20 anni' created",
+    "pt_step": 3
+   },
+   {
+    "step": 5,
+    "why": "TRAP: nome rebound to 'Luca', msg unchanged (oracle identical)",
+    "pt_step": 4
+   },
+   {
+    "step": 8,
+    "why": "last",
+    "pt_step": 7
+   }
+  ]
+ }
+}

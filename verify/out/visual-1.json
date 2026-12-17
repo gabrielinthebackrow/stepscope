@@ -1,0 +1,1213 @@
+{
+ "note": "Visual review batch 1. step = 0-based Stepscope step (UI counter = step+1). true_state is compared with verify/out/raw/<name>.oracle.json via out/cls2/show.py. Severities: 1 wrong state, 2 missing information that hides the point of the program, 3 confusing presentation. new_problems lists only problems the state diff cannot see. Known state diffs are mentioned in true_state. Programs 18, 22, 26, 34 have no PT shots.",
+ "cross_cutting": [
+  {
+   "severity": 2,
+   "text": "Objects or rows that reappear after a spurious drop (comprehension at module level, default objects between calls) are highlighted amber as new/changed: 10#8, 14#7, 14#15, 30#61, 38#29. On 30 and 38 this suggests the opposite of the lesson, a fresh object per call. The oid diff cannot see this because the oids match."
+  },
+  {
+   "severity": 2,
+   "text": "Function cards drop '=default' from the signature (fib(n, memo), raccogli(n, acc)) and show no closure/parent tag. Free/nonlocal variables in a running frame (06 conta: totale) look exactly like locals."
+  },
+  {
+   "severity": 2,
+   "text": "The picture contradicts the console: 30#65 prints len 5 of a dict that is not drawn, and 38#46 prints [3, 2, 1, 2, 1] with no list in the heap."
+  },
+  {
+   "severity": 3,
+   "text": "Exception steps (06#21, 26#8) have no indicator in the viz pane. Only the editor squiggle and the timeline tick show it, and the message is in Problems or on hover."
+  },
+  {
+   "severity": 3,
+   "text": "Arrow routing: curved and orthogonal styles mixed in one picture; orthogonal routes to the same target merge into one trunk (30#50, 38#24); parallel or crossing corridors (10#26, 34#8, 02#23/32); crossings from stable card order (22#7)."
+  },
+  {
+   "severity": 3,
+   "text": "Comprehension variables of inlined comprehensions (v, x, y) are shown as plain Global frame variables, with no scope cue."
+  },
+  {
+   "severity": 3,
+   "text": "The 'other' card wraps long reprs mid-word (06#23). The automatic Fit zoom changes between neighbouring steps (100→92%, 71%) and moves the cards."
+  }
+ ],
+ "programs": {
+  "02_chiusura_contatori": {
+   "trap": "c1 and c2 are both 'incrementa', but each one captures its own valore cell (17 vs 110 at line 16).",
+   "shots": [
+    {
+     "step": 0,
+     "ui_counter": "1",
+     "image": "/root/.cache/stepscope-work/verify/shots/02_chiusura_contatori/st-step0.png",
+     "image_full": "/root/.cache/stepscope-work/verify/shots/02_chiusura_contatori/st-step0-full.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "Empty Global frame at line 1. Same as the oracle."
+     },
+     "trap_understandable": {
+      "answer": "n/a",
+      "why": "First step; nothing to show yet."
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 6,
+     "ui_counter": "7",
+     "image": "/root/.cache/stepscope-work/verify/shots/02_chiusura_contatori/st-step6.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/02_chiusura_contatori/pt-step6.png",
+     "true_state": {
+      "answer": "no",
+      "why": "Both frames are right (crea_contatore: inizio=10, incrementa→fn, valore=10). But the incrementa card does not show its closure cell valore=10, and the oracle has cells {valore: 10}."
+     },
+     "trap_understandable": {
+      "answer": "partly",
+      "why": "valore=10 can be seen, but only as a row in the crea_contatore frame. Nothing ties the new incrementa card to that frame. PT writes 'incrementa(passo) [parent=f1]'."
+     },
+     "confusing": [
+      "The 'valore' row in crea_contatore looks like an ordinary local. Nothing says that the new amber incrementa card captured it."
+     ],
+     "new_problems": [
+      {
+       "severity": 2,
+       "text": "A function card has no closure link: no parent-frame tag and no captured-variable list. You cannot tell which frame or cell a nested function belongs to."
+      }
+     ]
+    },
+    {
+     "step": 12,
+     "ui_counter": "13",
+     "image": "/root/.cache/stepscope-work/verify/shots/02_chiusura_contatori/st-step12.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/02_chiusura_contatori/pt-step12.png",
+     "true_state": {
+      "answer": "no",
+      "why": "The second crea_contatore(100) frame is right. But the two incrementa cards (c1's and the new one) show no cells. The oracle has valore=10 for c1 and valore=100 for the new one."
+     },
+     "trap_understandable": {
+      "answer": "no",
+      "why": "c1's defining frame is gone, so valore=10 is not visible anywhere. PT keeps f1 as a greyed frame with valore=10."
+     },
+     "confusing": [
+      "Two identical cards, 'function line 5 incrementa(passo)', stacked on top of each other. The arrow source is the only way to tell them apart."
+     ],
+     "new_problems": [
+      {
+       "severity": 2,
+       "text": "When a frame that defines a closure returns, its captured value disappears from the picture. Stepscope has neither a zombie frame (like PT) nor cells on the card."
+      }
+     ]
+    },
+    {
+     "step": 23,
+     "ui_counter": "24",
+     "image": "/root/.cache/stepscope-work/verify/shots/02_chiusura_contatori/st-step23.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/02_chiusura_contatori/pt-step23.png",
+     "true_state": {
+      "answer": "no",
+      "why": "Globals and the list risultati=[11,16] are right. c1's cell valore=16 and c2's cell valore=100 are missing."
+     },
+     "trap_understandable": {
+      "answer": "no",
+      "why": "The list holds 16, but the picture has no place where 16 is stored between calls."
+     },
+     "confusing": [
+      "The risultati arrow is an orthogonal route: it goes down at x≈370 into the list and crosses the curved c2 arrow. One picture mixes curved and orthogonal styles (Gabriele's note 02)."
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "Mixed arrow styles and a crossing: the risultati orthogonal route crosses the c2 curve."
+      }
+     ]
+    },
+    {
+     "step": 32,
+     "ui_counter": "33",
+     "image": "/root/.cache/stepscope-work/verify/shots/02_chiusura_contatori/st-step32.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/02_chiusura_contatori/pt-step32.png",
+     "true_state": {
+      "answer": "no",
+      "why": "risultati=[11,16,110,17] is right. The cells valore=17 (c1) and valore=110 (c2) are not shown. PT shows them in f1 and f2."
+     },
+     "trap_understandable": {
+      "answer": "no",
+      "why": "This is the trap step. The picture shows two identical 'incrementa(passo)' cards, so you cannot see that c1 and c2 keep separate counters. 110 and 17 are amber in the list, but nothing explains where they came from."
+     },
+     "confusing": [
+      "The c1 and c2 cards are visually identical.",
+      "The risultati route crosses the c2 arrow again."
+     ],
+     "new_problems": [
+      {
+       "severity": 2,
+       "text": "The point of the program (two independent closures) cannot be seen anywhere in the viz."
+      }
+     ]
+    },
+    {
+     "step": 33,
+     "ui_counter": "34",
+     "image": "/root/.cache/stepscope-work/verify/shots/02_chiusura_contatori/st-step33.png",
+     "image_full": "/root/.cache/stepscope-work/verify/shots/02_chiusura_contatori/st-step33-full.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/02_chiusura_contatori/pt-step33.png",
+     "true_state": {
+      "answer": "no",
+      "why": "Same as step 32: the closure cells 17 and 110 are missing. Returns None, the console output '[11, 16, 110, 17]' and the globals are right."
+     },
+     "trap_understandable": {
+      "answer": "no",
+      "why": "Same as step 32."
+     },
+     "confusing": [],
+     "new_problems": []
+    }
+   ]
+  },
+  "06_chiusura_nonlocal": {
+   "trap": "conta captures totale through nonlocal (a shared cell). sbagliato does not, so totale += 1 is local there and raises UnboundLocalError.",
+   "shots": [
+    {
+     "step": 0,
+     "ui_counter": "1",
+     "image": "/root/.cache/stepscope-work/verify/shots/06_chiusura_nonlocal/st-step0.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "Empty Global frame, line 1."
+     },
+     "trap_understandable": {
+      "answer": "n/a",
+      "why": "First step."
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 7,
+     "ui_counter": "8",
+     "image": "/root/.cache/stepscope-work/verify/shots/06_chiusura_nonlocal/st-step7.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/06_chiusura_nonlocal/pt-step7.png",
+     "true_state": {
+      "answer": "no",
+      "why": "The contatore frame (conta, sbagliato, totale=0) is right. The conta card is missing its cell totale=0. The sbagliato card correctly has no cells, but that cannot be seen either."
+     },
+     "trap_understandable": {
+      "answer": "no",
+      "why": "conta() and sbagliato() look the same. The one real difference, that conta captures totale and sbagliato captures nothing, is exactly what explains the UnboundLocalError later, and it is invisible."
+     },
+     "confusing": [
+      "The 'totale' row in contatore gives no sign that it is a cell shared with conta."
+     ],
+     "new_problems": [
+      {
+       "severity": 2,
+       "text": "Closure capture vs no capture is not drawn. This is the core of the program."
+      }
+     ]
+    },
+    {
+     "step": 9,
+     "ui_counter": "10",
+     "image": "/root/.cache/stepscope-work/verify/shots/06_chiusura_nonlocal/st-step9.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/06_chiusura_nonlocal/pt-step9.png",
+     "true_state": {
+      "answer": "no",
+      "why": "c and s are right. totale=0 now lives only in c.__closure__ and is not shown. No return tuple: the oracle no longer holds it either, so this part is correct."
+     },
+     "trap_understandable": {
+      "answer": "no",
+      "why": "After contatore returns, the state that conta() will modify is invisible."
+     },
+     "confusing": [
+      "The c and s rows are amber (newly bound). That is fine, but the only state that matters is missing."
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 12,
+     "ui_counter": "13",
+     "image": "/root/.cache/stepscope-work/verify/shots/06_chiusura_nonlocal/st-step12.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/06_chiusura_nonlocal/pt-step12.png",
+     "true_state": {
+      "answer": "partly",
+      "why": "The conta frame shows totale=1, which matches the oracle's frame view (free variables appear in f_locals). The cell on c's card (also 1) is not shown."
+     },
+     "trap_understandable": {
+      "answer": "partly",
+      "why": "You see totale=1, but it looks like a plain local of conta. A student would expect it to vanish on return, and then the next c() returning 2 looks like magic."
+     },
+     "confusing": [
+      "The 'totale 1' row in the conta frame looks exactly like a local assignment, even though it is a nonlocal cell. It is the same kind of row as contatore=50 in 18_global, where the variable really is local."
+     ],
+     "new_problems": [
+      {
+       "severity": 2,
+       "text": "Free/nonlocal variables in a frame look the same as locals: no badge, no link to the enclosing cell."
+      },
+      {
+       "severity": 3,
+       "text": "The executing frame 'conta' has no link to the function object c it runs."
+      }
+     ]
+    },
+    {
+     "step": 21,
+     "ui_counter": "22",
+     "image": "/root/.cache/stepscope-work/verify/shots/06_chiusura_nonlocal/st-step21.png",
+     "image_full": "/root/.cache/stepscope-work/verify/shots/06_chiusura_nonlocal/st-step21-full.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/06_chiusura_nonlocal/pt-step21.png",
+     "true_state": {
+      "answer": "no",
+      "why": "The empty sbagliato frame and the exception at line 12 match the oracle. conta's cell totale=2 is missing."
+     },
+     "trap_understandable": {
+      "answer": "partly",
+      "why": "The red squiggle under 'totale += 1' and the red timeline tick show that something failed. The viz pane says nothing: an empty sbagliato frame, and no UnboundLocalError text on screen (the console is empty). Since no enclosing totale=2 is visible either, the 'local vs nonlocal' cause cannot be read from the picture."
+     },
+     "confusing": [
+      "The sbagliato frame card is empty, with no hint that an exception is being raised in it."
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "On an exception step the viz pane has no exception indicator: no red frame or message. The message is only in the Problems tab or on hover."
+      }
+     ]
+    },
+    {
+     "step": 23,
+     "ui_counter": "24",
+     "image": "/root/.cache/stepscope-work/verify/shots/06_chiusura_nonlocal/st-step23.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/06_chiusura_nonlocal/pt-step23.png",
+     "true_state": {
+      "answer": "no",
+      "why": "e → UnboundLocalError card with the repr is right (PT shows str(), class c). conta's cell totale=2 is missing."
+     },
+     "trap_understandable": {
+      "answer": "partly",
+      "why": "The exception object and its message can be read here."
+     },
+     "confusing": [
+      "The repr breaks in the middle of a word: '...local variable 'totale' w' / 'here it is...'.",
+      "Fit changes the zoom to 92% and every card shifts compared with step 21, so the layout jumps."
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "Long reprs in the 'other' card wrap mid-word."
+      },
+      {
+       "severity": 3,
+       "text": "The automatic zoom change (100%→92%) moves the cards between neighbouring steps."
+      }
+     ]
+    },
+    {
+     "step": 25,
+     "ui_counter": "26",
+     "image": "/root/.cache/stepscope-work/verify/shots/06_chiusura_nonlocal/st-step25.png",
+     "image_full": "/root/.cache/stepscope-work/verify/shots/06_chiusura_nonlocal/st-step25-full.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/06_chiusura_nonlocal/pt-step25.png",
+     "true_state": {
+      "answer": "no",
+      "why": "Globals, Returns None and the console '1 2 errore' are right. conta's cell totale=2 is missing."
+     },
+     "trap_understandable": {
+      "answer": "no",
+      "why": "The output 1, 2 cannot be explained from the picture."
+     },
+     "confusing": [],
+     "new_problems": []
+    }
+   ]
+  },
+  "10_comprehension_modulo": {
+   "trap": "Module-level comprehensions are inlined (PEP 709). While they run, the globals voti/nome/... must stay visible.",
+   "shots": [
+    {
+     "step": 0,
+     "ui_counter": "1",
+     "image": "/root/.cache/stepscope-work/verify/shots/10_comprehension_modulo/st-step0.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "Empty Global frame."
+     },
+     "trap_understandable": {
+      "answer": "n/a",
+      "why": "First step."
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 3,
+     "ui_counter": "4",
+     "image": "/root/.cache/stepscope-work/verify/shots/10_comprehension_modulo/st-step3.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/10_comprehension_modulo/pt-step3.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "voti → [7,5,9,4] and nome='Anna', same as the oracle."
+     },
+     "trap_understandable": {
+      "answer": "yes",
+      "why": "This is the state before the comprehension."
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 4,
+     "ui_counter": "5",
+     "image": "/root/.cache/stepscope-work/verify/shots/10_comprehension_modulo/st-step4.png",
+     "image_full": "/root/.cache/stepscope-work/verify/shots/10_comprehension_modulo/st-step4-full.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/10_comprehension_modulo/pt-step4.png",
+     "true_state": {
+      "answer": "no",
+      "why": "SEVERITY 1: the Global frame shows only v=7 and the heap is empty. Python still holds voti → [7,5,9,4] and nome='Anna'. The list being iterated is drawn as deleted. PT shows the globals but not v. The oracle has both."
+     },
+     "trap_understandable": {
+      "answer": "no",
+      "why": "The comprehension reads voti, yet voti and its list have vanished."
+     },
+     "confusing": [
+      "v appears as a Global frame variable with no sign that it is comprehension-scoped. It is not in globals() and disappears after line 4."
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "Inlined comprehension variables have no scope cue, such as a 'comprehension' sub-section or badge in the module frame."
+      }
+     ]
+    },
+    {
+     "step": 8,
+     "ui_counter": "9",
+     "image": "/root/.cache/stepscope-work/verify/shots/10_comprehension_modulo/st-step8.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/10_comprehension_modulo/pt-step8.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "voti, nome and quadrati → [49,25,81,16]; matches the oracle."
+     },
+     "trap_understandable": {
+      "answer": "yes",
+      "why": "The comprehension variable v is gone and the result is bound."
+     },
+     "confusing": [
+      "The voti list card and the voti row are amber as if new or changed. In fact they are the same object, unchanged since step 2. This is caused by the spurious drop at steps 4-7."
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "Objects and rows that come back after the spurious drop are highlighted as new/changed, which hides what really changed on this line (only quadrati). The oid-level diff cannot see this."
+      }
+     ]
+    },
+    {
+     "step": 9,
+     "ui_counter": "10",
+     "image": "/root/.cache/stepscope-work/verify/shots/10_comprehension_modulo/st-step9.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/10_comprehension_modulo/pt-step9.png",
+     "true_state": {
+      "answer": "no",
+      "why": "SEVERITY 1: only v=7. nome, voti, quadrati and two lists are missing. Line 5 reads both voti and nome."
+     },
+     "trap_understandable": {
+      "answer": "no",
+      "why": "The dict comprehension uses nome, and nome is not shown."
+     },
+     "confusing": [
+      "The same lone 'v 7' card as at step 4."
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 14,
+     "ui_counter": "15",
+     "image": "/root/.cache/stepscope-work/verify/shots/10_comprehension_modulo/st-step14.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/10_comprehension_modulo/pt-step14.png",
+     "true_state": {
+      "answer": "no",
+      "why": "SEVERITY 1: only v=7. 4 globals and 3 objects (including the mappa dict) are missing."
+     },
+     "trap_understandable": {
+      "answer": "no",
+      "why": "Same as step 9."
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 19,
+     "ui_counter": "20",
+     "image": "/root/.cache/stepscope-work/verify/shots/10_comprehension_modulo/st-step19.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/10_comprehension_modulo/pt-step19.png",
+     "true_state": {
+      "answer": "no",
+      "why": "SEVERITY 1: only x=0 and y='a'. 5 globals and 4 objects are missing."
+     },
+     "trap_understandable": {
+      "answer": "no",
+      "why": "Nested comprehension: the whole program state is gone."
+     },
+     "confusing": [
+      "x and y look like globals."
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 26,
+     "ui_counter": "27",
+     "image": "/root/.cache/stepscope-work/verify/shots/10_comprehension_modulo/st-step26.png",
+     "image_full": "/root/.cache/stepscope-work/verify/shots/10_comprehension_modulo/st-step26-full.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/10_comprehension_modulo/pt-step26.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "All 6 globals and 9 objects match the oracle. Returns None."
+     },
+     "trap_understandable": {
+      "answer": "yes",
+      "why": "Final state."
+     },
+     "confusing": [
+      "Fit sets 71% and the text is small.",
+      "The insieme and coppie arrows are orthogonal routes sharing one vertical channel along the left edge of the dict card, and the mappa curve crosses them. It is hard to tell which one reaches the set and which reaches the list.",
+      "The four tuples are placed about 350px to the right of the coppie list, and the four slot arrows are long curves that cross each other."
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "Layout: parallel orthogonal routes share a channel, list-to-tuple arrows are long and cross, and Fit shrinks everything to 71%."
+      }
+     ]
+    }
+   ]
+  },
+  "14_comprehension_walrus": {
+   "trap": "A walrus inside a comprehension binds in the module: y, then q, leak out while x does not.",
+   "shots": [
+    {
+     "step": 0,
+     "ui_counter": "1",
+     "image": "/root/.cache/stepscope-work/verify/shots/14_comprehension_walrus/st-step0.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "Empty."
+     },
+     "trap_understandable": {
+      "answer": "n/a",
+      "why": "First step."
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 3,
+     "ui_counter": "4",
+     "image": "/root/.cache/stepscope-work/verify/shots/14_comprehension_walrus/st-step3.png",
+     "image_full": "/root/.cache/stepscope-work/verify/shots/14_comprehension_walrus/st-step3-full.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/14_comprehension_walrus/pt-step3.png",
+     "true_state": {
+      "answer": "no",
+      "why": "SEVERITY 1: only x=3. Python already holds dati → [3,8,1,9] and the leaked global y=6."
+     },
+     "trap_understandable": {
+      "answer": "no",
+      "why": "This is the very moment of the leak. PT shows y=6 in the Global frame, so PT makes the trap visible here and Stepscope hides it."
+     },
+     "confusing": [
+      "x appears as a global."
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 7,
+     "ui_counter": "8",
+     "image": "/root/.cache/stepscope-work/verify/shots/14_comprehension_walrus/st-step7.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/14_comprehension_walrus/pt-step7.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "dati, y=18 and grandi → [6,16,18] are right."
+     },
+     "trap_understandable": {
+      "answer": "partly",
+      "why": "y=18 is visible after the comprehension and x is gone, but y's growth (6, 16, 18) during the loop was never shown. x and y vanished in the same way during the loop, so the 'y leaks, x does not' contrast is lost."
+     },
+     "confusing": [
+      "The dati list card and row are amber as if new, although unchanged since step 2."
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "A reappearing object is highlighted as new (see 10#8)."
+      }
+     ]
+    },
+    {
+     "step": 11,
+     "ui_counter": "12",
+     "image": "/root/.cache/stepscope-work/verify/shots/14_comprehension_walrus/st-step11.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/14_comprehension_walrus/pt-step11.png",
+     "true_state": {
+      "answer": "no",
+      "why": "SEVERITY 1: only x=3. dati, y, grandi, ultimo, n, the leaked q=4 and two lists are missing."
+     },
+     "trap_understandable": {
+      "answer": "no",
+      "why": "q's leak is hidden, just like y's."
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 15,
+     "ui_counter": "16",
+     "image": "/root/.cache/stepscope-work/verify/shots/14_comprehension_walrus/st-step15.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/14_comprehension_walrus/pt-step15.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "Matches the oracle: q=10 and risultati → [4,2,10]."
+     },
+     "trap_understandable": {
+      "answer": "partly",
+      "why": "q=10 is present and x is absent. But every row (dati, y, grandi, ultimo, n, q, risultati) and all three list cards are amber, so you cannot tell that only q and risultati came from line 7."
+     },
+     "confusing": [
+      "The whole Global frame and all cards are highlighted because they reappear after the spurious drop."
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "Change highlighting is saturated after a comprehension: everything is marked as changed."
+      }
+     ]
+    },
+    {
+     "step": 16,
+     "ui_counter": "17",
+     "image": "/root/.cache/stepscope-work/verify/shots/14_comprehension_walrus/st-step16.png",
+     "image_full": "/root/.cache/stepscope-work/verify/shots/14_comprehension_walrus/st-step16-full.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/14_comprehension_walrus/pt-step16.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "Final state matches. Console '10 [4, 2, 10]'."
+     },
+     "trap_understandable": {
+      "answer": "yes",
+      "why": "Final state."
+     },
+     "confusing": [],
+     "new_problems": []
+    }
+   ]
+  },
+  "18_global": {
+   "trap": "'global contatore' vs a local of the same name. In locale(), the local is 50 while the global stays 2.",
+   "shots": [
+    {
+     "step": 0,
+     "ui_counter": "1",
+     "image": "/root/.cache/stepscope-work/verify/shots/18_global/st-step0.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "Empty."
+     },
+     "trap_understandable": {
+      "answer": "n/a",
+      "why": "First step."
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 8,
+     "ui_counter": "9",
+     "image": "/root/.cache/stepscope-work/verify/shots/18_global/st-step8.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "The global contatore=1 is amber, the globale frame is empty, nomi → [], and both function cards are right."
+     },
+     "trap_understandable": {
+      "answer": "yes",
+      "why": "The increment shows up in the Global frame, not in the function frame."
+     },
+     "confusing": [
+      "The globale frame is empty. Nothing says that contatore is declared global there, so the reader has to infer the redirect."
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "There is no 'global' declaration cue in a frame that rebinds a global. This is optional, but it would make the point explicit."
+      }
+     ]
+    },
+    {
+     "step": 18,
+     "ui_counter": "19",
+     "image": "/root/.cache/stepscope-work/verify/shots/18_global/st-step18.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "The locale frame contatore=50 is amber, Global contatore=2, nomi → ['g','g']. Matches the oracle."
+     },
+     "trap_understandable": {
+      "answer": "yes",
+      "why": "Two rows named contatore with different values in two frames."
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 21,
+     "ui_counter": "22",
+     "image": "/root/.cache/stepscope-work/verify/shots/18_global/st-step21.png",
+     "image_full": "/root/.cache/stepscope-work/verify/shots/18_global/st-step21-full.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "Final state and console '50 2 ['g', 'g', 'l']' are right."
+     },
+     "trap_understandable": {
+      "answer": "yes",
+      "why": "Final state."
+     },
+     "confusing": [],
+     "new_problems": []
+    }
+   ]
+  },
+  "22_aliasing": {
+   "trap": "b = a is an alias, so a.append mutates both. a = a + [6] rebinds only a. A function rebinding its parameter does not affect the caller.",
+   "shots": [
+    {
+     "step": 0,
+     "ui_counter": "1",
+     "image": "/root/.cache/stepscope-work/verify/shots/22_aliasing/st-step0.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "Empty."
+     },
+     "trap_understandable": {
+      "answer": "n/a",
+      "why": "First step."
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 4,
+     "ui_counter": "5",
+     "image": "/root/.cache/stepscope-work/verify/shots/22_aliasing/st-step4.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "a and b → the same list [1,2,3,4], with the new cell 3 amber."
+     },
+     "trap_understandable": {
+      "answer": "yes",
+      "why": "Two arrows converge on one card."
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 7,
+     "ui_counter": "8",
+     "image": "/root/.cache/stepscope-work/verify/shots/22_aliasing/st-step7.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "a → the new list [1..6] (amber). b and c → the list [1..5]."
+     },
+     "trap_understandable": {
+      "answer": "yes",
+      "why": "The rebinding is clearly visible."
+     },
+     "confusing": [
+      "a's arrow goes to the lower card and crosses the b and c arrows, because the old list keeps the top slot.",
+      "The two lists differ only in their len badge (5 vs 6) and last cell."
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "Arrow crossing caused by stable card placement. It would be avoided by ordering the cards by the first referencing row."
+      }
+     ]
+    },
+    {
+     "step": 12,
+     "ui_counter": "13",
+     "image": "/root/.cache/stepscope-work/verify/shots/22_aliasing/st-step12.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "lista → the new empty list. b and c → [1..5,'x']. Matches the oracle."
+     },
+     "trap_understandable": {
+      "answer": "yes",
+      "why": "The mutation is visible through b and c, and the rebinding of lista goes to a separate card."
+     },
+     "confusing": [
+      "The a/b/c crossing from step 7 is still there."
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 15,
+     "ui_counter": "16",
+     "image": "/root/.cache/stepscope-work/verify/shots/22_aliasing/st-step15.png",
+     "image_full": "/root/.cache/stepscope-work/verify/shots/22_aliasing/st-step15-full.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "Final state and console are right."
+     },
+     "trap_understandable": {
+      "answer": "yes",
+      "why": "Final state."
+     },
+     "confusing": [
+      "Crossing arrows a ↔ b/c."
+     ],
+     "new_problems": []
+    }
+   ]
+  },
+  "26_stringhe": {
+   "trap": "Strings are immutable: s.upper() without assignment leaves s unchanged. s[0] = 'C' raises TypeError.",
+   "shots": [
+    {
+     "step": 0,
+     "ui_counter": "1",
+     "image": "/root/.cache/stepscope-work/verify/shots/26_stringhe/st-step0.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "Empty."
+     },
+     "trap_understandable": {
+      "answer": "n/a",
+      "why": "First step."
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 3,
+     "ui_counter": "4",
+     "image": "/root/.cache/stepscope-work/verify/shots/26_stringhe/st-step3.png",
+     "image_full": "/root/.cache/stepscope-work/verify/shots/26_stringhe/st-step3-full.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "s='ciao', unchanged and not highlighted."
+     },
+     "trap_understandable": {
+      "answer": "partly",
+      "why": "You can see that s did not change. Nothing shows that 'CIAO' was computed and thrown away, so a student sees 'nothing happened' rather than 'a new string was returned and discarded'."
+     },
+     "confusing": [],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "There is no cue for the value of a discarded expression statement (the result of the last evaluated call or expression)."
+      }
+     ]
+    },
+    {
+     "step": 8,
+     "ui_counter": "9",
+     "image": "/root/.cache/stepscope-work/verify/shots/26_stringhe/st-step8.png",
+     "image_full": "/root/.cache/stepscope-work/verify/shots/26_stringhe/st-step8-full.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "s='ciao!', t='CIAO', u='ciao' and the exception at line 8 match the oracle."
+     },
+     "trap_understandable": {
+      "answer": "partly",
+      "why": "The values tell the immutability story. The TypeError itself appears only as a red squiggle under s[0] and a red timeline tick. The viz pane has no message, and the console is empty."
+     },
+     "confusing": [
+      "Strings are drawn inline, so the fact that u and s were the same object before s += '!' cannot be seen. This is acceptable for the trap, but the new-object effect of += is only implied."
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "There is no exception indicator in the viz pane on an exception step (same as 06#21)."
+      }
+     ]
+    },
+    {
+     "step": 10,
+     "ui_counter": "11",
+     "image": "/root/.cache/stepscope-work/verify/shots/26_stringhe/st-step10.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "e → TypeError card with the repr. Matches the oracle."
+     },
+     "trap_understandable": {
+      "answer": "yes",
+      "why": "The message is readable on the card."
+     },
+     "confusing": [
+      "The zoom changes to 92% and the card layout shifts."
+     ],
+     "new_problems": []
+    },
+    {
+     "step": 12,
+     "ui_counter": "13",
+     "image": "/root/.cache/stepscope-work/verify/shots/26_stringhe/st-step12.png",
+     "image_full": "/root/.cache/stepscope-work/verify/shots/26_stringhe/st-step12-full.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "Final state and console 'ciao! CIAO ciao immutabile'."
+     },
+     "trap_understandable": {
+      "answer": "yes",
+      "why": "Final state."
+     },
+     "confusing": [],
+     "new_problems": []
+    }
+   ]
+  },
+  "30_ricorsione_fib": {
+   "trap": "memo={} is a default argument shared by every call. fib(4) and fib(3) hit the memo filled earlier, and it persists after fib(6).",
+   "shots": [
+    {
+     "step": 0,
+     "ui_counter": "1",
+     "image": "/root/.cache/stepscope-work/verify/shots/30_ricorsione_fib/st-step0.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "Empty."
+     },
+     "trap_understandable": {
+      "answer": "n/a",
+      "why": "First step."
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 2,
+     "ui_counter": "3",
+     "image": "/root/.cache/stepscope-work/verify/shots/30_ricorsione_fib/st-step2.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/30_ricorsione_fib/pt-step2.png",
+     "true_state": {
+      "answer": "no",
+      "why": "The fib card has no default and the dict {} is missing from the heap. The oracle has defaults {memo: dict}, and PT draws 'default arguments: memo → empty dict'."
+     },
+     "trap_understandable": {
+      "answer": "no",
+      "why": "The card text is 'fib(n, memo)': the '={}' from the source is dropped, so nothing even hints that memo has a default."
+     },
+     "confusing": [
+      "The signature on the function card drops the default."
+     ],
+     "new_problems": [
+      {
+       "severity": 2,
+       "text": "The function card signature omits '=default', so the PRD's mutable-default trap cannot be read even textually."
+      }
+     ]
+    },
+    {
+     "step": 50,
+     "ui_counter": "51",
+     "image": "/root/.cache/stepscope-work/verify/shots/30_ricorsione_fib/st-step50.png",
+     "image_full": "/root/.cache/stepscope-work/verify/shots/30_ricorsione_fib/st-step50-full.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/30_ricorsione_fib/pt-step50.png",
+     "true_state": {
+      "answer": "no",
+      "why": "The frames fib(6), fib(5), fib(3) and the dict {2:1,3:2,4:3} are right. The fib card is missing its defaults → dict link."
+     },
+     "trap_understandable": {
+      "answer": "partly",
+      "why": "The three memo arrows converge on one dict, so sharing is visible. Why it is shared (it is fib's default object) is not."
+     },
+     "confusing": [
+      "The first memo arrow is a curve. The other two are orthogonal and merge into a single vertical trunk at x≈958, so individual arrows cannot be followed. Styles are mixed.",
+      "Nothing marks that memo[3] is the entry being read (not required)."
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "Orthogonal routes to the same target merge into a shared trunk, mixed with curves."
+      }
+     ]
+    },
+    {
+     "step": 60,
+     "ui_counter": "61",
+     "image": "/root/.cache/stepscope-work/verify/shots/30_ricorsione_fib/st-step60.png",
+     "image_full": "/root/.cache/stepscope-work/verify/shots/30_ricorsione_fib/st-step60-full.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/30_ricorsione_fib/pt-step60.png",
+     "true_state": {
+      "answer": "no",
+      "why": "SEVERITY 1: no fib frame is active, so the dict {2:1,...,6:8} drops out of the heap. Python holds it in fib.__defaults__, and line 11 reads it."
+     },
+     "trap_understandable": {
+      "answer": "no",
+      "why": "At the step that reads fib.__defaults__[0], the object is absent."
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 61,
+     "ui_counter": "62",
+     "image": "/root/.cache/stepscope-work/verify/shots/30_ricorsione_fib/st-step61.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/30_ricorsione_fib/pt-step61.png",
+     "true_state": {
+      "answer": "no",
+      "why": "The fib(4) frame and dict (same oid) are right, but the dict should never have disappeared and the defaults link is still missing."
+     },
+     "trap_understandable": {
+      "answer": "no",
+      "why": "The dict card comes back amber, as if new, already len 5. It looks like a new pre-filled dict appeared from nowhere, which is the opposite of the lesson."
+     },
+     "confusing": [
+      "The dict highlighted as new and already full."
+     ],
+     "new_problems": [
+      {
+       "severity": 2,
+       "text": "Highlighting a reappearing default object as new actively misleads: it suggests a fresh dict per call."
+      }
+     ]
+    },
+    {
+     "step": 65,
+     "ui_counter": "66",
+     "image": "/root/.cache/stepscope-work/verify/shots/30_ricorsione_fib/st-step65.png",
+     "image_full": "/root/.cache/stepscope-work/verify/shots/30_ricorsione_fib/st-step65-full.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/30_ricorsione_fib/pt-step65.png",
+     "true_state": {
+      "answer": "no",
+      "why": "The dict is missing again."
+     },
+     "trap_understandable": {
+      "answer": "no",
+      "why": "The console prints '3 5' (len(fib.__defaults__[0]) == 5) while the picture shows no dict at all. Picture and output contradict each other."
+     },
+     "confusing": [],
+     "new_problems": [
+      {
+       "severity": 2,
+       "text": "The picture contradicts the console: the output refers to an object the viz says does not exist."
+      }
+     ]
+    }
+   ]
+  },
+  "34_unpacking_star": {
+   "trap": "Star unpacking always builds a list, even from a tuple. Swap via a tuple. *args is a tuple and **kw is a dict.",
+   "shots": [
+    {
+     "step": 0,
+     "ui_counter": "1",
+     "image": "/root/.cache/stepscope-work/verify/shots/34_unpacking_star/st-step0.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "Empty."
+     },
+     "trap_understandable": {
+      "answer": "n/a",
+      "why": "First step."
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 2,
+     "ui_counter": "3",
+     "image": "/root/.cache/stepscope-work/verify/shots/34_unpacking_star/st-step2.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "primo=1, mezzo → 'list len 3' [2,3,4], ultimo=5."
+     },
+     "trap_understandable": {
+      "answer": "yes",
+      "why": "The 'list' label on mezzo's card shows the point. The source tuple is a constant that is no longer referenced, so leaving it out is correct."
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 4,
+     "ui_counter": "5",
+     "image": "/root/.cache/stepscope-work/verify/shots/34_unpacking_star/st-step4.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "a=2 and b=1 are amber."
+     },
+     "trap_understandable": {
+      "answer": "yes",
+      "why": "The swap result is clear."
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 8,
+     "ui_counter": "9",
+     "image": "/root/.cache/stepscope-work/verify/shots/34_unpacking_star/st-step8.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "Frame f: args → tuple (2,3,4), kw → dict {'k':1}. All globals right."
+     },
+     "trap_understandable": {
+      "answer": "yes",
+      "why": "mezzo's 'list' card and args' 'tuple' card, both [2,3,4], are close together, which makes a good contrast."
+     },
+     "confusing": [
+      "The coda and f arrows are orthogonal routes using adjacent vertical channels (x≈355-370). args' orthogonal route uses the same corridor and crosses coda's horizontal run at y≈320, and the kw curve crosses as well. It is hard to tell which arrow ends at the tuple and which at the 'i','a','o' list."
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "Orthogonal routes from lower rows share or cross the same corridor, so the arrow targets are ambiguous."
+      }
+     ]
+    },
+    {
+     "step": 11,
+     "ui_counter": "12",
+     "image": "/root/.cache/stepscope-work/verify/shots/34_unpacking_star/st-step11.png",
+     "image_full": "/root/.cache/stepscope-work/verify/shots/34_unpacking_star/st-step11-full.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "Final state and console right."
+     },
+     "trap_understandable": {
+      "answer": "yes",
+      "why": "Final state."
+     },
+     "confusing": [
+      "The coda and f orthogonal routes still run side by side."
+     ],
+     "new_problems": []
+    }
+   ]
+  },
+  "38_accumulatore_condiviso": {
+   "trap": "acc=[] default is shared: the second call raccogli(2) starts from the [3,2,1] left by the first.",
+   "shots": [
+    {
+     "step": 0,
+     "ui_counter": "1",
+     "image": "/root/.cache/stepscope-work/verify/shots/38_accumulatore_condiviso/st-step0.png",
+     "true_state": {
+      "answer": "yes",
+      "why": "Empty."
+     },
+     "trap_understandable": {
+      "answer": "n/a",
+      "why": "First step."
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 4,
+     "ui_counter": "5",
+     "image": "/root/.cache/stepscope-work/verify/shots/38_accumulatore_condiviso/st-step4.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/38_accumulatore_condiviso/pt-step4.png",
+     "true_state": {
+      "answer": "no",
+      "why": "The default acc=[] (a second empty list, distinct from visitati) is missing. The card shows 'raccogli(n, acc)' with no default. Heap: 2 objects vs 3 in the oracle."
+     },
+     "trap_understandable": {
+      "answer": "no",
+      "why": "The object that the whole trap is about is not drawn. PT shows 'default arguments: acc → empty list'."
+     },
+     "confusing": [
+      "The signature drops '=[]'."
+     ],
+     "new_problems": [
+      {
+       "severity": 2,
+       "text": "Function card omits defaults (see 30#2)."
+      }
+     ]
+    },
+    {
+     "step": 24,
+     "ui_counter": "25",
+     "image": "/root/.cache/stepscope-work/verify/shots/38_accumulatore_condiviso/st-step24.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/38_accumulatore_condiviso/pt-step24.png",
+     "true_state": {
+      "answer": "no",
+      "why": "The 4 frames, the Returns arrow and the list [3,2,1] are right. The defaults link from raccogli to the list is missing."
+     },
+     "trap_understandable": {
+      "answer": "partly",
+      "why": "All acc rows point to one list, so sharing within one call chain is visible. Its persistence through the function is not."
+     },
+     "confusing": [
+      "The first acc arrow is a curve. The other three, plus Returns, are orthogonal and merge into one vertical bus at x≈370, so individual arrows cannot be told apart."
+     ],
+     "new_problems": [
+      {
+       "severity": 3,
+       "text": "Merged orthogonal bus plus mixed styles (see 30#50)."
+      }
+     ]
+    },
+    {
+     "step": 28,
+     "ui_counter": "29",
+     "image": "/root/.cache/stepscope-work/verify/shots/38_accumulatore_condiviso/st-step28.png",
+     "image_full": "/root/.cache/stepscope-work/verify/shots/38_accumulatore_condiviso/st-step28-full.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/38_accumulatore_condiviso/pt-step28.png",
+     "true_state": {
+      "answer": "no",
+      "why": "SEVERITY 1: the list [3,2,1] is missing from the heap. Python holds it in raccogli.__defaults__. The console already shows '[3, 2, 1]'."
+     },
+     "trap_understandable": {
+      "answer": "no",
+      "why": "At the trap step, the list that will be reused is invisible."
+     },
+     "confusing": [],
+     "new_problems": []
+    },
+    {
+     "step": 29,
+     "ui_counter": "30",
+     "image": "/root/.cache/stepscope-work/verify/shots/38_accumulatore_condiviso/st-step29.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/38_accumulatore_condiviso/pt-step29.png",
+     "true_state": {
+      "answer": "no",
+      "why": "The raccogli(2) frame and acc → [3,2,1] are right. The defaults link is missing."
+     },
+     "trap_understandable": {
+      "answer": "no",
+      "why": "The list appears amber, as if new, already holding [3,2,1], with no visible origin. A student reads 'a new list was created with old content'."
+     },
+     "confusing": [
+      "The list highlighted as new on a call."
+     ],
+     "new_problems": [
+      {
+       "severity": 2,
+       "text": "A reappearing default object is highlighted as new (see 30#61). This misleads on exactly the point of the program."
+      }
+     ]
+    },
+    {
+     "step": 46,
+     "ui_counter": "47",
+     "image": "/root/.cache/stepscope-work/verify/shots/38_accumulatore_condiviso/st-step46.png",
+     "image_full": "/root/.cache/stepscope-work/verify/shots/38_accumulatore_condiviso/st-step46-full.png",
+     "pt_image": "/root/.cache/stepscope-work/verify/shots/38_accumulatore_condiviso/pt-step46.png",
+     "true_state": {
+      "answer": "no",
+      "why": "The list [3,2,1,2,1] is missing. The console prints it ('[3, 2, 1, 2, 1] 7')."
+     },
+     "trap_understandable": {
+      "answer": "no",
+      "why": "Picture and console contradict each other."
+     },
+     "confusing": [],
+     "new_problems": [
+      {
+       "severity": 2,
+       "text": "The picture contradicts the console (see 30#65)."
+      }
+     ]
+    }
+   ]
+  }
+ }
+}
