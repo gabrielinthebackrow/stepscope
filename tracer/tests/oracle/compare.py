@@ -16,7 +16,7 @@ A difference is a Diff(step, line, kind, loc, what, stepscope, oracle):
 import collections
 
 MAXTXT = 90
-EXTRA_NAMED = ("defaults", "cells")
+EXTRA_NAMED = ("defaults", "cells", "locals")
 
 
 class Diff(collections.namedtuple("Diff", "step line kind loc what stepscope oracle")):
@@ -92,6 +92,8 @@ def otxt(heap, k, depth=1):
             s += " cells{%s}" % ", ".join("%s=%s" % (n, sub(x)) for n, x in ex["cells"].items())
     elif t == "generator":
         s = "generator %s %s" % (ex.get("name", ""), ex.get("state", ""))
+    elif t == "cell":
+        s = "cell(%s)" % (sub(o["attrs"]["value"]) if "value" in o["attrs"] else "empty")
     elif t == "other":
         s = "%s %s" % (ex.get("type"), ex.get("repr", ""))
     else:
@@ -224,8 +226,8 @@ class Cmp:
                 self.val("content", "%s[%s]" % (path, ka["p"]) if "p" in ka else "%s.val[%d]" % (path, i), va, vb)
         if "attrs" in oa or "attrs" in ob:
             self.named(path, "attrs", oa.get("attrs", {}), ob.get("attrs", {}))
-        if t == "function":
-            for what in EXTRA_NAMED:
+        for what in EXTRA_NAMED:
+            if what in oa.get("extra", {}) or what in ob.get("extra", {}):
                 self.named(path, what, oa["extra"].get(what, {}), ob["extra"].get(what, {}))
 
 

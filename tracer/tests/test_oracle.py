@@ -3,9 +3,9 @@
 Every program of oracle/corpus runs twice with the same interpreter: under the tracer (the state of every step
 rebuilt from keyframes and deltas, as the frontend does) and under oracle/oracle.py (sys.settrace reading what
 CPython really holds: frame locals, globals, the object graph). The two states must be equal at every step,
-except the differences listed in oracle/allowed.py: ALLOWED (design decisions with the rule that justifies
-them) and PENDING (bugs that a point of the correctness round fixes; each entry names its point).
-A difference that matches no entry fails with the program, step, line and what each side has.
+except the differences listed in oracle/allowed.py (design decisions, each with the rule that justifies it).
+A difference that matches no entry fails with the program, step, line and what each side has; so does an entry
+that matches no difference in one of its programs on this interpreter (a stale entry).
 """
 import json
 import os
@@ -15,7 +15,7 @@ import sys
 import pytest
 
 from harness import Run
-from oracle.allowed import ALLOWED, PENDING, matches
+from oracle.allowed import ALLOWED, applies, matches
 from oracle.compare import compare
 from oracle.normalize import from_oracle, from_stepscope
 
@@ -51,16 +51,16 @@ def oracle_steps(path):
     return from_oracle(out["steps"])
 
 
-def unexplained(name, diffs, entries):
-    return [d for d in diffs if not any(matches(e, name, d) for e in entries)]
-
-
 @pytest.mark.parametrize("name", PROGRAMS)
 def test_stepscope_state_equals_the_oracle_at_every_step(name, tmp_path):
     path = os.path.join(CORPUS, name + ".py")
     with open(path, encoding="utf-8") as f:
         source = f.read()
     diffs = compare(stepscope_steps(tmp_path, source), oracle_steps(path))
-    rest = unexplained(name, diffs, ALLOWED + PENDING)
+    entries = [e for e in ALLOWED if applies(e)]
+    rest = [d for d in diffs if not any(matches(e, name, d) for e in entries)]
     assert not rest, "%s: %d differences from the oracle that oracle/allowed.py does not list (first 5):\n%s" % (
         name, len(rest), "\n".join(str(d) for d in rest[:5]))
+    stale = [e for e in entries if name[:2] in e.programs.split() and not any(matches(e, name, d) for d in diffs)]
+    assert not stale, "%s: %d entries of oracle/allowed.py match no difference here (stale, first 3):\n%s" % (
+        name, len(stale), "\n".join("%s %s %s %s: %s" % (e.kind, e.loc, e.what, e.has, e.why[:80]) for e in stale[:3]))
