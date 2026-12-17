@@ -229,9 +229,7 @@ describe("step payloads and metadata", () => {
         // A return that ends an exception unwind (event 3 of the same call just before) has no ret.
         const before = fx.steps[s.idx - 1];
         const unwinding = before?.event === 3 && before.call_id === s.call_id;
-        // The class body that returns the implicit `__class__` cell of its methods has none (the call row reads `<cell>`).
-        const classCell = fx.calls.find((c) => c.id === top.fid)?.ret === "<cell>";
-        expect("ret" in top).toBe(!unwinding && !classCell);
+        expect("ret" in top).toBe(!unwinding);
       }
     }
   });

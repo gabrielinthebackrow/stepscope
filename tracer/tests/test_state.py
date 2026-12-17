@@ -437,7 +437,12 @@ def test_the_class_cell_is_neither_a_return_value_nor_an_object(trace_run):
     for i in range(t.count()):
         s = t.state(i)
         assert all(o["k"] != "cell" for o in s["heap"].values())
-        assert all("ret" not in f or f["name"] != "B" for f in s["frames"])
+        # the class body of B ends as the one of A does (no cell as a value), not as a frame that raised
+        assert all(f.get("ret") == {"v": None} for f in s["frames"] if f["name"] in ("A", "B") and "ret" in f)
+    returns = {c["func"]: c["ret"] for c in t.calls() if c["func"] in ("A", "B")}
+    assert returns == {"A": "None", "B": "None"}
+    ends = {f["name"] for i in range(t.count()) for f in t.state(i)["frames"] if f["name"] in ("A", "B") and "ret" in f}
+    assert ends == {"A", "B"}
 
 
 def test_frames_mark_the_free_and_cell_variables(trace_run):
@@ -1701,3 +1706,153 @@ def test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a
     shown = [f["vars"].get("i") for f in s["frames"] if "i" in f["vars"]]
     # On the builds with LOCALS_WRITE_BACK_BUG reading the variable would overwrite it: it is not shown.
     assert shown == ([] if LOCALS_WRITE_BACK_BUG else [{"v": 1}])
+
+
+def exc_view(s, name):
+    """The attrs of the exception instance held by the variable `name`, with the references followed one level."""
+    o = deref(s, var(s, name))
+    assert o["k"] == "instance"
+    return o["attrs"]
+
+
+def test_a_user_exception_shows_args_and_its_cause(trace_run):
+    r = trace_run("""
+        class ErroreConfig(Exception):
+            def __init__(self, chiave):
+                super().__init__("manca " + chiave)
+                self.chiave = chiave
+        def leggi(cfg, k):
+            try:
+                return cfg[k]
+            except KeyError as e:
+                raise ErroreConfig(k) from e
+        try:
+            leggi({"a": 1}, "b")
+        except ErroreConfig as err:
+            causa = err.__cause__
+            seen = 1
+    """)
+    s = r.state_at_line(14)
+    attrs = exc_view(s, "err")
+    assert list(attrs) == ["args", "chiave", "__cause__"]  # raise ... from e hides the context, as Python prints
+    assert deref(s, attrs["args"]) == {"k": "tuple", "items": [{"v": "manca b"}], "len": 1}
+    assert attrs["chiave"] == {"v": "b"}
+    cause = deref(s, attrs["__cause__"])
+    assert cause["k"] == "opaque" and cause["repr"] == "KeyError('b')"
+    assert attrs["__cause__"] == var(s, "causa")  # the same object
+
+
+def test_a_user_exception_shows_the_context_only_when_python_prints_it(trace_run):
+    r = trace_run("""
+        class E(Exception):
+            pass
+        try:
+            try:
+                1 / 0
+            except ZeroDivisionError:
+                raise E("durante")
+        except E as dopo:
+            a = 1
+        try:
+            try:
+                1 / 0
+            except ZeroDivisionError:
+                raise E("muto") from None
+        except E as muto:
+            b = 1
+        try:
+            raise E()
+        except E as solo:
+            c = 1
+    """)
+    s = r.state_at_line(9)
+    attrs = exc_view(s, "dopo")
+    assert list(attrs) == ["args", "__context__"]  # implicit chaining: the context is printed
+    assert deref(s, attrs["__context__"])["repr"] == "ZeroDivisionError('division by zero')"
+    s = r.state_at_line(16)
+    assert list(exc_view(s, "muto")) == ["args"]  # from None: neither
+    s = r.state_at_line(20)
+    solo = exc_view(s, "solo")
+    assert list(solo) == ["args"] and deref(s, solo["args"])["items"] == []
+
+
+def test_a_user_exception_is_read_without_running_user_code(trace_run):
+    r = trace_run("""
+        log = []
+        class E(Exception):
+            def __getattribute__(self, name):
+                log.append(name)
+                return object.__getattribute__(self, name)
+            @property
+            def args_view(self):
+                log.append("property")
+                return 1
+        try:
+            try:
+                1 / 0
+            except ZeroDivisionError as z:
+                raise E("x") from z
+        except E as e:
+            n = len(log)
+            after = len(log)
+            end = 0
+    """)
+    s = r.state_at_line(18)
+    assert var(s, "n") == {"v": 0} and var(s, "after") == {"v": 0}  # the encoding of `e` at every step ran nothing
+    assert list(exc_view(s, "e")) == ["args", "__cause__"]
+
+
+def test_a_user_exception_shows_args_and_cause_that_are_assigned_later(trace_run):
+    r = trace_run("""
+        class E(Exception):
+            pass
+        e = E("a")
+        e.args = ("b", 2)
+        e.__cause__ = KeyError("k")
+        e.__cause__ = None
+        end = 0
+    """)
+    before, after = r.state_at_line(4), r.state_at_line(5)
+    items = [deref(s, exc_view(s, "e")["args"])["items"] for s in (before, after)]
+    assert items == [[{"v": "a"}], [{"v": "b"}, {"v": 2}]]
+    s = r.state_at_line(6)
+    assert list(exc_view(s, "e")) == ["args", "__cause__"]
+    assert deref(s, exc_view(s, "e")["__cause__"])["repr"] == "KeyError('k')"
+    assert list(exc_view(r.state_at_line(7), "e")) == ["args"]  # __cause__ is None again
+
+
+def test_a_library_exception_is_still_an_opaque_object(trace_run):
+    r = trace_run("""
+        try:
+            {}["x"]
+        except KeyError as k:
+            seen = 1
+    """)
+    k = deref(r.state_at_line(4), var(r.state_at_line(4), "k"))
+    assert k["k"] == "opaque" and k["repr"] == "KeyError('x')"
+
+
+def test_the_class_cell_is_not_in_the_namespace_dict_and_the_class_body_returns_none(trace_run):
+    r = trace_run("""
+        class Meta(type):
+            def __new__(mcs, name, bases, namespace):
+                keys = list(namespace)
+                size = len(namespace)
+                return super().__new__(mcs, name, bases, namespace)
+        class A(metaclass=Meta):
+            x = 1
+            def m(self):
+                return super().m()
+        end = 0
+    """)
+    t = r.trace()
+    s = r.state_at_line(5)
+    ns = deref(s, s["frames"][-1]["vars"]["namespace"])
+    keys = [k["v"] for k, _ in ns["entries"]]
+    assert not {"__classcell__", "__classdictcell__"} & set(keys) and keys.count("x") == 1
+    assert ns["len"] == len(ns["entries"])  # no entry is past the preview: `len` does not count the hidden cell
+    for i in range(t.count()):
+        assert all(o["k"] != "cell" for o in t.state(i)["heap"].values())
+    body = [c for c in t.calls() if c["func"] == "A"]
+    # not `null`: the call tree reads that as a call that raised. It ends like the body of a class that has no super()
+    assert [c["ret"] for c in body] == ["None"]

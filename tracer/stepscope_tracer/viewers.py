@@ -30,6 +30,9 @@ QUALNAME = type.__dict__["__qualname__"]
 BASES_OF = type.__dict__["__bases__"]
 MRO_OF = type.__dict__["__mro__"]
 EXC_ARGS = BaseException.__dict__["args"]
+_EXC_CAUSE = BaseException.__dict__["__cause__"]
+_EXC_CONTEXT = BaseException.__dict__["__context__"]
+_EXC_SUPPRESS = BaseException.__dict__["__suppress_context__"]
 _REPR_TYPES = (complex, bytes, datetime.date, datetime.time, datetime.timedelta)
 _METHOD_FUNC = MethodType.__dict__["__func__"]
 _STORAGE = (GetSetDescriptorType, MemberDescriptorType)
@@ -157,6 +160,14 @@ def scalar(x):
     if name_of(t) == "NAType" and _library_type(t):  # pd.NA
         return "<NA>"
     return "<%s>" % name_of(t)
+
+
+def exception_links(o):
+    """(args, cause, context) of an exception instance, as Python prints them: the context only when there is no
+    cause and it is not suppressed (`raise ... from`). Read through the descriptors of BaseException: no user code."""
+    cause = _EXC_CAUSE.__get__(o)
+    context = None if cause is not None or _EXC_SUPPRESS.__get__(o) else _EXC_CONTEXT.__get__(o)
+    return EXC_ARGS.__get__(o), cause, context
 
 
 def arg_repr(a):

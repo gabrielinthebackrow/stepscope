@@ -77,6 +77,9 @@ def too_long(o, limit):
     return any(issubclass(t, base) and base.__len__(o) > limit for base in CONTAINERS)
 
 
+CLASS_CELLS = ("__classcell__", "__classdictcell__")
+
+
 def is_dunder(name):
     return name.startswith("__") and name.endswith("__")
 
@@ -282,6 +285,8 @@ class Encoder:
                 return 0, (UNSET,)
         if kind == "instance":
             parts = [t]  # __class__ can be assigned
+            if issubclass(t, BaseException):  # what the card shows besides the attributes: args, cause, context
+                parts.extend(viewers.exception_links(o))
             for name, desc in self._slot_descriptors(t):
                 parts.append(name)
                 try:
@@ -393,8 +398,10 @@ class Encoder:
         n = self.preview
         if kind == "dict":
             entries = self._odict_entries(o) if issubclass(t, OrderedDict) else list(islice(base.items(o), n))
-            d = {"k": "dict", "entries": [[self.value(k), self.value(v)] for k, v in entries],
-                 "len": base.__len__(o)}
+            # the namespace of a class body has the cell of `__class__` (super()) and, on 3.14, of the namespace
+            shown = [e for e in entries if not (type(e[0]) is str and e[0] in CLASS_CELLS and type(e[1]) is CellType)]
+            d = {"k": "dict", "entries": [[self.value(k), self.value(v)] for k, v in shown],
+                 "len": base.__len__(o) - (len(entries) - len(shown))}
         else:
             if kind in ("list", "tuple"):
                 items = base.__getitem__(o, slice(0, n))
@@ -454,7 +461,15 @@ class Encoder:
         return attrs
 
     def _instance(self, o, t, kind):
-        return {"k": "instance", "cls": viewers.name_of(t), "attrs": self._attrs(o, t)}
+        attrs = self._attrs(o, t)
+        if issubclass(t, BaseException):  # args, then the cause or the context that Python prints
+            args, cause, context = viewers.exception_links(o)
+            attrs = {"args": self.value(args), **attrs}
+            if cause is not None:
+                attrs["__cause__"] = self.value(cause)
+            if context is not None:
+                attrs["__context__"] = self.value(context)
+        return {"k": "instance", "cls": viewers.name_of(t), "attrs": attrs}
 
     def _class(self, o, t, kind):
         attrs = {}
@@ -731,9 +746,7 @@ class Encoder:
                 kept = [k for k in variables if k in co.co_cellvars or k in co.co_freevars]
                 if kept:
                     frame["remembered"] = kept
-            # a class body returns the cell `__class__` of its methods that use super(): not shown
-            if i == last and ret is not NO_RET and not (type(ret) is CellType and not is_module and co is not None
-                                                        and not co.co_flags & inspect.CO_OPTIMIZED):
+            if i == last and ret is not NO_RET:
                 frame["ret"] = self.value(ret)
             frame_json.append((fid, self.dumps(frame)))
 

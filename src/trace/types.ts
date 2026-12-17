@@ -77,7 +77,10 @@ export interface DictObject {
 export interface InstanceObject {
   k: "instance";
   cls: string;
-  /** From `__dict__` and `__slots__`. */
+  /**
+   * From `__dict__` and `__slots__`. An instance of a user-defined exception class has `args` (a tuple) first, and `__cause__` and
+   * `__context__` last when Python prints them (the context only without a cause and when not suppressed).
+   */
   attrs: Record<string, Value>;
 }
 export interface ClassObject {

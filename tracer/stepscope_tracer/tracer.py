@@ -13,6 +13,7 @@ import sysconfig
 import threading
 import traceback
 import zlib
+from types import CellType
 
 try:
     import ctypes
@@ -707,6 +708,8 @@ class Tracer:
 
     def _on_return(self, frame, arg):
         entry = self.stack[-1]
+        if type(arg) is CellType and not frame.f_code.co_flags & inspect.CO_OPTIMIZED:
+            arg = None  # the cell `__class__` of its methods is not a value: the body ends as any class body
         ret, text = (NO_RET, None) if entry.ends_loop else (arg, brief(arg))
         if entry.rows and not self._returns_normally(frame):
             # A finally or with block ran and an exception leaves the frame: no return value. Which of
