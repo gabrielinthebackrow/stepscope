@@ -14,7 +14,7 @@ from stepscope_tracer.encoder import NO_RET, Encoder
 
 
 def frames_for(values, depth):
-    return [(fid + 1, "f%d" % fid, 0, 10 + fid, dict(values), fid == 0) for fid in range(depth)]
+    return [(fid + 1, "f%d" % fid, 0, 10 + fid, dict(values), fid == 0, None) for fid in range(depth)]
 
 
 def test_random_mutations_deltas_equal_keyframes():

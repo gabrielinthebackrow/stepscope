@@ -19,6 +19,7 @@ from . import viewers
 from .viewers import CLASS_DICT, MAX_SAFE_INT, QUALNAME
 
 NO_RET = object()
+COMP_PREFIX = "comp:"  # the key of a comprehension variable in a frame's vars: not the name of any variable
 STR_LIMIT = 1000
 # Contents (references included) of these exact types never change after creation.
 IMMUTABLE = frozenset(id(t) for t in (tuple, str, bytes, frozenset, range, int, float))
@@ -668,10 +669,21 @@ class Encoder:
 
     # ---- snapshot -------------------------------------------------------
 
+    def _shown(self, local_vars, is_module):
+        variables = {}
+        for k, v in list(local_vars.items()):
+            if type(k) is not str or is_dunder(k) or k.startswith("."):
+                continue
+            if is_module and not self.show_stdlib and self._hidden(v):
+                continue
+            variables[k] = self.value(v)
+        return variables
+
     def snapshot(self, frames, ret, keyframe):
         """Encode one step.
 
-        frames: [(fid, name, file_id, line, locals, is_module)] from global to current.
+        frames: [(fid, name, file_id, line, locals, is_module, comp)] from global to current; comp: the variables
+        of an inlined comprehension running in the frame (PEP 709) or None, listed in vars as COMP_PREFIX + name.
         ret: return value of the last frame, or NO_RET.
         Returns the JSON text of the keyframe or delta payload.
         """
@@ -680,14 +692,10 @@ class Encoder:
         self.kids = []
         frame_json = []
         last = len(frames) - 1
-        for i, (fid, name, file_id, line, local_vars, is_module) in enumerate(frames):
-            variables = {}
-            for k, v in list(local_vars.items()):
-                if type(k) is not str or is_dunder(k) or k.startswith("."):
-                    continue
-                if is_module and not self.show_stdlib and self._hidden(v):
-                    continue
-                variables[k] = self.value(v)
+        for i, (fid, name, file_id, line, local_vars, is_module, comp) in enumerate(frames):
+            variables = self._shown(local_vars, is_module)
+            if comp:  # after the frame's own, under keys that no variable has
+                variables.update((COMP_PREFIX + k, v) for k, v in self._shown(comp, is_module).items())
             frame = {"fid": fid, "name": name, "file_id": file_id, "line": line, "vars": variables}
             if i == last and ret is not NO_RET:
                 frame["ret"] = self.value(ret)

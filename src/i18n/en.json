@@ -84,6 +84,7 @@
   "viz": {
     "empty": "Run the program to see its memory here.",
     "globalFrame": "Global frame",
+    "comprehension": "comprehension",
     "returnValue": "Returns",
     "line": "line {{line}}",
     "instance": "instance",

@@ -1,10 +1,16 @@
 """State model: heap objects, identity, deltas, primitives."""
 import json
+import sys
 import time
 import weakref
 
 from reconstruct import EVENTS, deref, var
 from stepscope_tracer.tracer import LOCALS_WRITE_BACK_BUG
+
+# 3.12 and later run list, set and dict comprehensions in the frame that holds them (PEP 709)
+INLINED_COMPREHENSIONS = sys.version_info >= (3, 12)
+# the build that shows their variables (the 3.12.0 to 3.12.9 builds cannot, see LOCALS_WRITE_BACK_BUG)
+SHOWS_COMPREHENSION_VARIABLES = INLINED_COMPREHENSIONS and not LOCALS_WRITE_BACK_BUG
 
 
 def test_aliasing_and_copy(trace_run):
@@ -1486,6 +1492,11 @@ def test_a_comprehension_variable_gives_no_warning_and_the_right_output(trace_ru
     assert r.done["status"] == "ok", r.stderr
     assert [o[2] for o in r.trace().output()] == ["50 [0, 2, 4] [0, 3, 6] [1, 2, 3] [0, 4, 8]\n"]
     assert r.stderr == ""
+    t = r.trace()
+    for idx in range(t.steps_at(4, "line")[0], t.count()):  # from the first comprehension on: pool is never lost
+        state = t.state(idx)
+        assert "pool" in state["frames"][0]["vars"], idx
+        assert str(state["frames"][0]["vars"]["pool"]["r"]) in state["heap"], idx
 
 
 def test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a_wrong_value(trace_run):
@@ -1498,6 +1509,123 @@ def test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a
         ]
     """)
     s = r.state_at_line(2, nth=1)  # inside g, called from the comprehension for i = 1
-    shown = [f["vars"].get("i") for f in s["frames"] if "i" in f["vars"]]
+    shown = [(comp(f) or f["vars"])["i"] for f in s["frames"] if "i" in (comp(f) or f["vars"])]
     # On the builds with LOCALS_WRITE_BACK_BUG reading the variable would overwrite it: it is not shown.
     assert shown == ([] if LOCALS_WRITE_BACK_BUG else [{"v": 1}])
+    if SHOWS_COMPREHENSION_VARIABLES:  # the variable of the comprehension is not one of the global frame's own
+        assert "i" not in own(s["frames"][0]) and comp(s["frames"][0]) == {"i": {"v": 1}}
+
+
+def comp(frame):
+    """The comprehension variables of a frame, by name: the vars keys that start with the comprehension prefix."""
+    return {k[len("comp:"):]: v for k, v in frame["vars"].items() if k.startswith("comp:")}
+
+
+def own(frame):
+    """The frame's own variables."""
+    return {k: v for k, v in frame["vars"].items() if not k.startswith("comp:")}
+
+
+def comprehension_states(r, first, last):
+    """The state of every step whose line is between first and last (a comprehension and its callees)."""
+    t = r.trace()
+    return [(idx, t.state(idx)) for idx in range(t.count()) if first <= t.row(idx)["line"] <= last]
+
+
+def test_a_module_comprehension_keeps_every_global_and_object_and_resends_nothing(trace_run):
+    # The shape of the trap program: globals, a mutable default and comprehensions at module level.
+    r = trace_run("""
+        def add(x, target=[]):
+            target.append(x)
+            return target
+        r1 = add(1)
+        r2 = add(2)
+        funcs = [lambda i=i: i * 10 for i in range(3)]
+        late = [
+            lambda: i * 10
+            for i in range(3)
+        ]
+        print([f() for f in funcs], [f() for f in late])
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    start = t.steps_at(7, "line")[0]  # r1 and r2 are bound: they and their object stay to the end
+    kept = {var(t.state(start), "r1", 0)["r"]}
+    inside = comprehension_states(r, 7, 12)
+    assert len(inside) > 10
+    for idx, s in inside:
+        assert {"add", "r1", "r2"} <= set(own(s["frames"][0])), idx
+        assert kept <= {int(k) for k in s["heap"]}, idx
+        data = t.data(idx)
+        assert not kept & set(data.get("hdel", [])), idx  # nothing that is alive leaves the heap...
+        assert not kept & {int(k) for k in data.get("hset", {})}, idx  # ...and what did not change is not sent again
+    if SHOWS_COMPREHENSION_VARIABLES:  # the variable is listed apart from the global frame's own
+        assert {comp(s["frames"][0])["i"]["v"] for idx, s in inside if "i" in comp(s["frames"][0])} == {0, 1, 2}
+        assert all("i" not in own(s["frames"][0]) for idx, s in inside)
+
+
+def test_a_comprehension_variable_that_shadows_a_global_leaves_the_global_alone(trace_run):
+    r = trace_run("""
+        i = 100
+        xs = [
+            i * 2
+            for i in range(3)
+        ]
+        end = i
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    for idx, s in comprehension_states(r, 3, 4):
+        assert own(s["frames"][0])["i"] == {"v": 100}, idx
+    if SHOWS_COMPREHENSION_VARIABLES:
+        states = comprehension_states(r, 3, 4)
+        seen = [comp(s["frames"][0])["i"]["v"] for idx, s in states if comp(s["frames"][0])]  # never the global's 100
+        assert seen and set(seen) == {0, 1, 2}
+
+
+def test_a_class_body_comprehension_keeps_the_class_namespace(trace_run):
+    r = trace_run("""
+        class Prova:
+            base = 10
+            valori = [1, 2, 3]
+            ok = [v + 1 for v in valori]
+            try:
+                lista2 = [v + base for v in valori]
+            except NameError as e:
+                lista2 = "NameError"
+        print(Prova.ok, Prova.lista2)
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    inside = comprehension_states(r, 4, 7)
+    assert len(inside) >= 8
+    for idx, s in inside:
+        body = s["frames"][1]
+        assert body["name"] == "Prova" and {"base", "valori"} <= set(own(body)), idx
+    if SHOWS_COMPREHENSION_VARIABLES:
+        assert any(comp(s["frames"][1]).get("v") == {"v": 2} for idx, s in inside)
+        assert all("v" not in own(s["frames"][1]) for idx, s in inside)
+
+
+def test_a_function_keeps_its_own_variable_while_a_comprehension_variable_has_the_same_name(trace_run):
+    r = trace_run("""
+        def f(lista):
+            x = 100
+            doppi = [
+                x * 2
+                for x in lista
+            ]
+            dizionario = {k: x for k in lista}
+            return doppi, dizionario, x
+        f([1, 2, 3])
+    """)
+    assert r.done["status"] == "ok", r.stderr
+    t = r.trace()
+    states = [[f for f in s["frames"] if f["name"] == "f"] for idx, s in comprehension_states(r, 4, 7)]
+    states = [s[0] for s in states if s]  # the frame of f (3.9 to 3.11 have a frame of their own for a comprehension)
+    assert len(states) >= 8
+    for f in states:  # the function's x is 100 for the whole comprehension
+        if "x" in own(f):
+            assert own(f)["x"] == {"v": 100}
+    if INLINED_COMPREHENSIONS:
+        assert sorted({comp(f)["x"]["v"] for f in states if "x" in comp(f)}) == [1, 2, 3]
+        assert all(own(f)["x"] == {"v": 100} for f in states)  # also while the loop variable is bound
+    assert not any(comp(f) for f in t.state(t.count() - 1)["frames"])  # nothing is left once they ran

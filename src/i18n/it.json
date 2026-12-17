@@ -84,6 +84,7 @@
   "viz": {
     "empty": "Esegui il programma per vederne la memoria qui.",
     "globalFrame": "Frame globale",
+    "comprehension": "comprehension",
     "returnValue": "Restituisce",
     "line": "riga {{line}}",
     "instance": "istanza",
