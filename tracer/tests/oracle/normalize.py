@@ -8,15 +8,17 @@ A step: {event, line, stack: [{name, vars: {name: value}}], heap: {id: object}, 
     dict      entries: [[key value, value]]
     instance  attrs: {name: value}; extra.cls
     class     attrs: {name: value}; extra.name, extra.bases
-    function  extra.name, extra.params, extra.defaults {param: value}, extra.cells {free variable: value}
-    generator extra.name, extra.state (created | running | suspended | finished)
+    function  extra.name, extra.params, extra.defaults {param: value}, extra.cells {free variable: cell}
+    cell      attrs.value (none while the variable is not assigned)
+    generator extra.name, extra.state (created | running | suspended | finished), extra.locals {name: value}
     other     extra.type, extra.repr (range, bytes, complex, modules, library objects, ...)
     missing   a reference to an object that is not in the source heap
 Ids are canonical: numbered in first-reach order, breadth first from the stack (outermost frame first,
 variables in order, then the return value); children in the order of the object (attrs, defaults and cells
 by name, set members: primitives by repr, then references). Two isomorphic graphs get the same ids.
-Dunder names (variables, attributes), hidden variables such as the `.0` of a genexpr, modules and `at 0x...`
-in reprs are dropped.
+Nothing is dropped but `at 0x...` in reprs: every name the two sources hold is compared, and so is every
+difference of what they hold (oracle/allowed.py lists the ones that stay by design). A variable of an inlined
+comprehension (Python 3.12+) is the key "comp:<name>" on both sides.
 """
 import collections
 import json
@@ -26,10 +28,6 @@ from reconstruct import apply_delta
 
 ADDR = re.compile(r" at 0x[0-9a-fA-F]+")
 EVENTS = {0: "call", 1: "line", 2: "return", 3: "exception", 4: "uncaught"}
-
-
-def dunder(name):
-    return name.startswith("__") and name.endswith("__")
 
 
 def canon_step(step):
@@ -48,22 +46,12 @@ def canon_step(step):
             queue.append(k)
         return {"r": ids[k]}
 
-    def keep(v, first):
-        if "p" in v:
-            return True
-        o = src.get(str(v["r"]), {})
-        hidden = ("module", "builtin_function_or_method")
-        return not (first and o.get("type") == "other" and o["extra"].get("type") in hidden)
-
-    stack = []
-    for first, frame in zip([True] + [False] * len(step["stack"]), step["stack"]):
-        stack.append({"name": frame["name"],
-                      "vars": {k: ref(v) for k, v in frame["vars"].items()
-                               if not dunder(k) and k.isidentifier() and keep(v, first)}})
+    stack = [{"name": frame["name"], "vars": {k: ref(v) for k, v in frame["vars"].items()}}
+             for frame in step["stack"]]
     ret = ref(step["ret"]) if step.get("ret") is not None else None
 
-    def by_name(d, skip=False):
-        return {k: ref(d[k]) for k in sorted(d) if not (skip and dunder(k))}
+    def by_name(d):
+        return {k: ref(d[k]) for k in sorted(d)}
 
     while queue:
         k = queue.popleft()
@@ -82,10 +70,10 @@ def canon_step(step):
         if "entries" in o:
             new["entries"] = [[ref(a), ref(b)] for a, b in o["entries"]]
         if "attrs" in o:
-            new["attrs"] = by_name(o["attrs"], skip=True)
-        if o["type"] == "function":
-            extra["defaults"] = by_name(extra.get("defaults", {}))
-            extra["cells"] = by_name(extra.get("cells", {}))
+            new["attrs"] = by_name(o["attrs"])
+        for named in ("defaults", "cells", "locals"):
+            if named in extra:
+                extra[named] = by_name(extra[named])
         if "repr" in extra:
             extra["repr"] = ADDR.sub("", extra["repr"])
         new["extra"] = extra
@@ -132,9 +120,14 @@ def ss_object(o):
         return {"type": "class", "attrs": {n: ss_value(x) for n, x in o["attrs"].items()},
                 "extra": {"name": o["name"], "bases": o["bases"]}}
     elif k == "function":
-        return {"type": "function", "extra": {"name": o["name"], "params": o["params"], "defaults": {}, "cells": {}}}
+        return {"type": "function", "extra": {
+            "name": o["name"], "params": o["params"],
+            "defaults": {n: ss_value(x) for n, x in o.get("defaults", {}).items()},
+            "cells": {n: ss_value(x) for n, x in o.get("cells", {}).items()}}}
+    elif k == "cell":
+        return {"type": "cell", "attrs": {"value": ss_value(o["value"])} if "value" in o else {}}
     elif k == "generator":
-        return {"type": "generator", "extra": {"name": o["name"], "state": o["state"]}}
+        return {"type": "generator", "extra": {"name": o["name"], "state": o["state"], "locals": {}}}
     else:  # range, bytes, opaque, ndarray, ...
         return {"type": "other", "extra": {"type": o.get("type", k), "repr": o.get("repr", "")}}
     if "attrs" in o:
@@ -164,9 +157,7 @@ def from_stepscope(trace):
         last = frames[-1] if frames else {}
         out.append(canon_step({
             "event": EVENTS[row["event"]], "line": row["line"],
-            # C1: a comprehension variable is the key comp:<name>; f_locals shows it under its plain name
-            "stack": [{"name": f["name"], "vars": {n.removeprefix("comp:"): ss_value(v) for n, v in f["vars"].items()}}
-                      for f in frames],
+            "stack": [{"name": f["name"], "vars": {n: ss_value(v) for n, v in f["vars"].items()}} for f in frames],
             "heap": {k: ss_object(o) for k, o in heap.items()},
             "ret": ss_value(last["ret"]) if "ret" in last else None,
             "exc": exc.get(i), "stdout": so_far}))

@@ -8,10 +8,17 @@ the call stack (own frames only, outermost first), the variables of each frame (
 merged with the fast locals, so an inlined comprehension variable shows next to the globals), the object
 graph reachable from them, the return value and the stdout so far. It does not import the tracer.
 
+It reports what Python holds and applies no rule of Stepscope: every name of a frame (dunders, imported
+modules, the `.0` of a genexpr), every entry of a class namespace, the state the generator object reports,
+the locals of a generator, the implicit `__class__` cell, the exception instances of the program with args,
+__cause__ and __context__. Where Stepscope shows less or differently by design, oracle/allowed.py says so.
+
 A step is {event, line, stack:[{name, vars}], heap, ret, exc, stdout}. A value is {"p": repr} or {"r": id};
 ids are numbered in first-reach order (breadth first, from the outermost frame, variables in order).
-heap[id] = {type, items | entries | attrs, extra}.
+heap[id] = {type, items | entries | attrs, extra}. A variable of an inlined comprehension (PEP 709) is
+the key "comp:<name>" (what the compiler scopes to the comprehension, see Oracle.comprehension_names).
 """
+import ast
 import builtins
 import collections
 import dis
@@ -28,11 +35,7 @@ GEN_STATES = {"GEN_CREATED": "created", "GEN_RUNNING": "running",
               "GEN_SUSPENDED": "suspended", "GEN_CLOSED": "finished"}
 ADDR = re.compile(r" at 0x[0-9a-fA-F]+")
 MAX_STEPS = 100000
-GEN_FLAGS = inspect.CO_GENERATOR | inspect.CO_COROUTINE | inspect.CO_ASYNC_GENERATOR
-
-
-def dunder(name):
-    return name.startswith("__") and name.endswith("__")
+COMP_PREFIX = "comp:"
 
 
 class Limit(BaseException):
@@ -42,9 +45,7 @@ class Limit(BaseException):
 class Walk:
     """One snapshot: numbers objects in first-reach order and describes each once."""
 
-    def __init__(self, main_file, yielding=None):
-        self.main_file = main_file
-        self.yielding = yielding  # the frame that is at a yield: its generator is suspended
+    def __init__(self):
         self.ids = {}
         self.heap = {}
         self.todo = collections.deque()
@@ -72,7 +73,7 @@ class Walk:
         out = {}
         for c in reversed(t.__mro__):
             for name, d in list(vars(c).items()):
-                if type(d) is types.MemberDescriptorType and not dunder(name):
+                if type(d) is types.MemberDescriptorType and self.is_user(c):
                     try:
                         out[name] = self.val(d.__get__(o))
                     except AttributeError:
@@ -84,6 +85,12 @@ class Walk:
         for k, v in list(d.items()):
             if type(k) is str:
                 out[k] = self.val(v)
+        if isinstance(o, BaseException):
+            out["args"] = self.val(BaseException.args.__get__(o))
+            for name in ("__cause__", "__context__"):
+                link = getattr(BaseException, name).__get__(o)
+                if link is not None:
+                    out[name] = self.val(link)
         return out
 
     def describe(self, o):
@@ -105,16 +112,19 @@ class Walk:
         if t is types.FunctionType:
             return self.function(o)
         if t is types.GeneratorType:
-            # Before 3.13 and on 3.14 the generator still counts as running at its yield event.
-            state = "suspended" if o.gi_frame is not None and o.gi_frame is self.yielding \
-                else GEN_STATES[inspect.getgeneratorstate(o)]
-            return {"type": "generator", "extra": {"name": o.__name__, "state": state}}
+            state = GEN_STATES[inspect.getgeneratorstate(o)]
+            held = {k: self.val(v) for k, v in list(o.gi_frame.f_locals.items())} if o.gi_frame is not None else {}
+            return {"type": "generator", "extra": {"name": o.__name__, "state": state, "locals": held}}
+        if t is types.CellType:
+            try:
+                return {"type": "cell", "attrs": {"value": self.val(o.cell_contents)}}
+            except ValueError:  # empty cell
+                return {"type": "cell", "attrs": {}}
         if isinstance(o, type):
             bases = [b.__name__ for b in o.__bases__ if b is not object]
             return {"type": "class", "extra": {"name": o.__name__, "bases": bases},
-                    "attrs": {k: self.val(v) for k, v in list(vars(o).items())
-                              if self.is_user(o) and not dunder(k) and type(v) is not types.MemberDescriptorType}}
-        if self.is_user(t) and not isinstance(o, BaseException):
+                    "attrs": {k: self.val(v) for k, v in list(vars(o).items()) if self.is_user(o)}}
+        if self.is_user(t):
             return {"type": "instance", "extra": {"cls": t.__name__}, "attrs": self.attrs(o, t)}
         if t is types.MethodType:
             r = "<bound method %s>" % getattr(o.__func__, "__qualname__", "?")
@@ -143,35 +153,55 @@ class Walk:
             defaults[name] = self.val(v)
         for name, v in (f.__kwdefaults__ or {}).items():
             defaults[name] = self.val(v)
-        cells = {}
-        for name, cell in zip(co.co_freevars, f.__closure__ or ()):
-            try:
-                cells[name] = self.val(cell.cell_contents)
-            except ValueError:  # empty cell
-                pass
+        cells = {name: self.val(cell) for name, cell in zip(co.co_freevars, f.__closure__ or ())}
         return {"type": "function", "extra": {"name": f.__name__, "params": params,
                                               "defaults": defaults, "cells": cells}}
 
 
-def hidden_global(v, path):
-    """Imported library objects of the module frame (as the other two sources, they are not shown)."""
-    if isinstance(v, (types.ModuleType, types.BuiltinFunctionType)):
-        return True
-    if type(v) is types.FunctionType:
-        return v.__code__.co_filename != path
-    return isinstance(v, type) and v.__module__ != "__main__"
+class Comprehensions:
+    """The inlined comprehensions (PEP 709, Python 3.12+) of the program: the names each one binds, and where
+    in a code object it runs. Before 3.12 a comprehension is a frame of its own and needs none of this.
 
+    The names are the Name targets of its `for` clauses (ast). It runs from the first instruction that has the
+    span of the whole comprehension (the save of the names, after the first iterable is evaluated) to the last
+    instruction that lies inside that span (dis positions), and in the instructions of its cleanup.
+    """
 
-def frame_vars(frame, path):
-    if frame.f_code.co_name == "<module>":
-        d = dict(frame.f_globals)
-        loc = frame.f_locals
-        if loc is not frame.f_globals:  # 3.13: the proxy holds the fast locals of an inlined comprehension
-            d.update(dict(loc))
-        d = {k: v for k, v in d.items() if not hidden_global(v, path)}
-    else:
-        d = dict(frame.f_locals)
-    return {k: v for k, v in d.items() if not dunder(k) and type(v) is not types.ModuleType}
+    def __init__(self, tree):
+        self.nodes = []
+        for n in ast.walk(tree):
+            if isinstance(n, (ast.ListComp, ast.SetComp, ast.DictComp)):
+                names = {t.id for g in n.generators for t in ast.walk(g.target) if isinstance(t, ast.Name)}
+                self.nodes.append(((n.lineno, n.end_lineno, n.col_offset, n.end_col_offset), names))
+        self.regions = {}  # code object -> [(first offset, last offset, names)]
+
+    def running(self, code, lasti):
+        """The names bound by the comprehensions that are running at instruction lasti of code."""
+        if code not in self.regions:
+            self.regions[code] = self.find(code)
+        return {n for first, last, names in self.regions[code] if first <= lasti <= last for n in names}
+
+    def find(self, code):
+        ins = list(dis.get_instructions(code))
+        found = []
+        for span, names in self.nodes:
+            whole = [k for k, i in enumerate(ins) if tuple(i.positions) == span]
+            if whole:
+                end = whole[0]
+                while end + 1 < len(ins) and self.inside(ins[end + 1].positions, span):
+                    end += 1
+                found.append((ins[whole[0]].offset, ins[end].offset, names))
+                # The cleanup after an exception also runs inside the comprehension's span: the names are not given
+                # back yet there.
+                found += [(ins[k].offset, ins[k].offset, names) for k in whole if k > end]
+        return found
+
+    @staticmethod
+    def inside(pos, span):
+        if pos.lineno is None:
+            return True
+        return (pos.lineno, pos.col_offset) >= (span[0], span[2]) \
+            and (pos.end_lineno, pos.end_col_offset) <= (span[1], span[3])
 
 
 class Oracle:
@@ -179,7 +209,11 @@ class Oracle:
         self.path = path
         self.max_steps = max_steps
         self.steps = []
+        self.namespaces = {}  # id of a module or class body frame -> its namespace, seen at the call event
+        self.comps = None
         self.unwinding = {}  # id of a frame -> line of its last exception event
+        self.last_exc = {}  # id of a frame -> the exception of its last exception event
+        self.left = None  # (step, id of the frame) of a return event that no other event has followed yet
         self.out = io.StringIO()
 
     def own_stack(self, frame):
@@ -190,11 +224,33 @@ class Oracle:
             frame = frame.f_back
         return frames[::-1]
 
-    def record(self, event, frames, line, ret=None, has_ret=False, exc=None, yielding=None):
+    def frame_vars(self, frame):
+        """Every name the frame holds. During an inlined comprehension (3.12+) its variables come last, under
+        "comp:<name>": the frame's slot of that name is the comprehension's, and the frame's own value of the
+        name is not readable from Python (the interpreter keeps it on its value stack)."""
+        code = frame.f_code
+        if code.co_flags & inspect.CO_OPTIMIZED:
+            held = dict(frame.f_locals)
+        else:
+            # A module or class body: the namespace dict, which f_locals no longer is while an inlined
+            # comprehension runs (3.13: the proxy shows the fast locals only).
+            held = dict(self.namespaces.get(id(frame), frame.f_locals))
+        comp = {}
+        if self.comps is not None:
+            current = frame.f_locals
+            running = self.comps.running(code, frame.f_lasti)
+            for name in current:
+                if name in running:
+                    comp[COMP_PREFIX + name] = current[name]
+                    if code.co_flags & inspect.CO_OPTIMIZED or type(current) is dict:  # not a separate slot
+                        held.pop(name, None)
+        return {**held, **comp}
+
+    def record(self, event, frames, line, ret=None, has_ret=False, exc=None):
         if len(self.steps) >= self.max_steps:
             raise Limit()
-        w = Walk(self.path, yielding)
-        stack = [{"name": f.f_code.co_name, "vars": {k: w.val(v) for k, v in frame_vars(f, self.path).items()}}
+        w = Walk()
+        stack = [{"name": f.f_code.co_name, "vars": {k: w.val(v) for k, v in self.frame_vars(f).items()}}
                  for f in frames]
         r = w.val(ret) if has_ret else None
         w.drain()
@@ -204,6 +260,9 @@ class Oracle:
     def trace(self, frame, event, arg):
         if frame.f_code.co_filename != self.path:
             return None
+        if not frame.f_code.co_flags & inspect.CO_OPTIMIZED:
+            self.namespaces[id(frame)] = frame.f_locals
+        self.last_exc.pop(id(frame), None)
         self.event(frame, event, arg)
         return self.local
 
@@ -218,7 +277,8 @@ class Oracle:
         code = frame.f_code
         line = frame.f_lineno or code.co_firstlineno
         # A return event also reports a frame that an exception leaves: it has no return value. It follows the
-        # exception event of the frame (3.9 runs the cleanup of `except ... as e` on the line of the raise first).
+        # exception event of the frame (3.9 runs the cleanup of `except ... as e` on the line of the raise first),
+        # or, after a finally block, it is known by the exception event of the caller that follows (unleave).
         raised = self.unwinding.get(id(frame))
         unwinding = raised is not None
         if event != "line" or line != raised:
@@ -226,10 +286,19 @@ class Oracle:
         if event == "exception":
             exc = "%s: %s" % (arg[0].__name__, arg[1])
             self.unwinding[id(frame)] = line
-        # Before 3.13 and on 3.14 the generator still counts as running at its yield event.
-        yielding = frame if event == "return" and not unwinding and code.co_flags & GEN_FLAGS \
-            and "YIELD_VALUE" in dis.opname[code.co_code[frame.f_lasti]] else None
-        self.record(event, self.own_stack(frame), line, arg, event == "return" and not unwinding, exc, yielding)
+            self.unleave(arg[1])
+            self.last_exc[id(frame)] = arg[1]
+        else:
+            self.left = None
+        self.record(event, self.own_stack(frame), line, arg, event == "return" and not unwinding, exc)
+        if event == "return":
+            self.left = (len(self.steps) - 1, id(frame))
+
+    def unleave(self, exc):
+        """The return event just before has no return value if the frame saw the same exception last."""
+        if self.left is not None and self.last_exc.pop(self.left[1], None) is exc:
+            self.steps[self.left[0]]["ret"] = None
+        self.left = None
 
     def run(self, src):
         g = {"__name__": "__main__", "__file__": self.path, "__builtins__": builtins}
@@ -264,6 +333,8 @@ def main():
     sys.path.insert(0, os.path.dirname(path))
     sys.setrecursionlimit(3000)
     o = Oracle(path, MAX_STEPS)
+    if sys.version_info >= (3, 12):
+        o.comps = Comprehensions(ast.parse(src))
     status = o.run(src)
     json.dump({"status": status, "steps": o.steps}, sys.stdout)
 

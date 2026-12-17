@@ -5216,3 +5216,36 @@ CONFLICT: C5 works (class cards show the dunder methods of the class body), but 
 
 **Candidates**
 - The tests of C7 (`exceptions.test.ts`, `bc-exceptions.mjs`) cover only `eccezioni_utente`, where the cause and context are library exceptions (KeyError, ZeroDivisionError). An arrow to a user-defined exception as cause or context is not asserted, although the card path is the same.
+
+## PT-like layout round (planned)
+
+- C5, postponed from the correctness round (Gabriele, 17/12): class cards show the dunder methods defined in the class body (`__init__`, `__enter__`, `__exit__`, `__str__`...), not the automatic or inherited ones. Implementation and acceptance tests on `wip/corr-t2-C5` (b0b6dfd: encoder `_own_method`, `test_state.py`, `types.contract.test.ts`, `scripts/bc-classes.mjs`, TDD 4.4 class row). Reason for postponing: with the current layout and routing rules, 13 pinned routing rule checks of browser-check fail (banca 53, descrittori_meta 14/31/37, lista_doppia 67/68, lru 98/104: 3 px from cards, 12 px shared line, 5 px arrowhead) and 10 allocator pins need regenerating, because the 3-5 method arrows of a class go through one narrow gutter; the PT-like layout must place method cards so those rules hold. Until then the oracle test lists the difference as one entry of `ALLOWED` in `tracer/tests/oracle/allowed.py` (the entry whose reason starts with "C5, postponed"): it is removed, or narrowed to the automatic dunders (`__dict__`, `__doc__`, `__module__`, `__weakref__`, `__firstlineno__`, `__static_attributes__`), when C5 lands.
+
+## Corr O2: oracle test with no pending differences (C8b): status and candidates
+
+Closed: C8b (`PENDING` is gone; `ALLOWED` has 17 entries, each with its PRD/TDD rule, programs, kind and, where it depends on it, the Python versions; a stale entry fails the test). C5 is not in this round.
+
+Minor findings:
+
+- The oracle reads no more through a Stepscope rule: dunder names, imported modules, the `.0` of a genexpr, the generator state, generator locals, the implicit `__class__` cell, user exceptions (args, `__cause__`, `__context__`) and the class namespace are reported as Python holds them; the inlined comprehension variables are `comp:<name>` (found with `ast` and the `dis` positions of the comprehension, 3.12+). The old generator rule (state `suspended` at the yield step) was a copy of Stepscope: CPython reports `running` there on 3.9 and 3.14 (`suspended` on 3.10 to 3.13), which is now an entry for those versions.
+- The oracle itself had one imprecision, found by the fixtures: a frame that leaves by an exception after a `finally` block has a return event without a value that the old code reported as `None` (`exception_flight`, step 20). It is now told by the exception event of the caller (same exception object).
+- Fixtures against the oracle (`fixtures/traces`, 3.13, every program of one file): no difference at the committed `expected_states` that is not a design entry, except the ones below, which are design and outside the corpus entries: `Punto.__slotnames__` (set by `copy`, a dunder of the class card, C5 postponed), `Slotted.v` (the class card leaves out the slot descriptors, `encoder._class`; TDD 4.4 does not say so), a `weakref` repr (`<ReferenceType>`, TDD 4.4 opaque objects), `from collections import deque` (hidden class of a library module, F35), the echo of the typed reply in the stdout of `input_reply` (TDD 4.6), a 1500-character string cut at 1000 and a `SimpleNamespace` (TDD 4.4), the numpy and pandas cards of `libs` (TDD 4.4 views; the oracle shows their repr), and the `x` and `y` that a function (or its parameter) shares with a comprehension (`comprehension`, TDD 4.4).
+- `docs/TDD.md` 4.4 says that dunder names are not shown only for the global frame ('Frame globale'); the tracer applies it to the variables of every frame (class bodies, the free variable `__class__`). The `ALLOWED` entries for class and function frames cite that sentence. A line in 4.4 for all frames would state what the code does.
+
+Candidates: none.
+
+## Corr F: oracle acceptance (C8b): status and candidates
+
+Closed: C8b. All points closed.
+
+Minor findings:
+
+- `tracer/tests/oracle/oracle.py:297` (`Oracle.unleave`): a return with no value is recognised by the caller's exception event with the same exception object. It is wrong when a function catches an exception, returns that object normally, and the caller raises it (`def f(): try: raise ValueError('x')` / `except ValueError as e: return e`, then `raise f()`): the oracle records no return value, Python returned `e`. Seen on 3.9, 3.12, 3.13. False failure only (Stepscope shows the value), no corpus program has it. Fix when needed: restrict `unleave` to a frame whose last event before the return was in a `finally` block, or check the return arg.
+- `tracer/tests/oracle/oracle.py:246` (`Oracle.frame_vars`, `held.pop(name, None)`): a module-level comprehension that rebinds a global (`x = 5`, `r = [x * 2 for x in range(2)]`) drops the global `x` in the oracle (3.12: steps 3-9; 3.13 and 3.14: before the first iteration), while Python keeps it and TDD 4.4 'Comprehension' shows it. Stepscope is correct. False failure only; corpus 10 does not rebind a global.
+- `tracer/tests/oracle/oracle.py:19`: the docstring points to `Oracle.comprehension_names`, which does not exist (the class is `Comprehensions`).
+- Counts by kind against main (diff.py style, 3.13, traces of this branch with defaults, cells and `comp:` read): var 82 to 36, content 106 to 44, ret 0 to 2, step 93 to 93; (a) items 119 to 5. The 5 left are design entries of `ALLOWED`: the order in 13 (C1b), the `ret` of a class body that is the `__class__` cell in 20 and 29 (C7), the `__class__` cell in 20 (C3). No real (a) item is left; the (d) items of corpus 12 (base, valori, ok) are names the old reference oracle missed and the repo oracle now reads.
+- The corpus files keep their last line `# ruff: noqa`; `ruff.toml` is unchanged.
+
+Candidates:
+
+- The fixture differences listed in 'Corr O2' name only part of the dunder and encoding cases. Also left, same kind (C5 class-card dunders): `descrittori_meta` (`Positivo.__get__`, `__set__`, `__set_name__`, and `MetaRegistro.__new__` as a staticmethod) and `class_instances` (`Slotted.__slots__`). The C5 round should take them as its fixture scope. `primitives_heap` and `limit_pause` cannot be compared with the oracle (heap-primitive mode, step limit), and `generator_yield` has 41 Stepscope steps against 42 in the oracle (the StopIteration at the end of `yield from`, b1). None is a tracer bug in C1-C7.
