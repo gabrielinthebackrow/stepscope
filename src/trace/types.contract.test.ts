@@ -184,6 +184,44 @@ describe("state types match the fixtures", () => {
     }
   });
 
+  /** The attribute names of the class `name` at the last step of the fixture, in the order of the card, with the oid each one refers to. */
+  function classAttrs(fixture: string, name: string): [string, Value][] {
+    const fx = fixtures.find((f) => f.name === fixture);
+    const last = Math.max(...Object.keys(fx?.expected_states ?? {}).map(Number));
+    const heap = fx?.expected_states[String(last)]?.heap ?? {};
+    const cls = Object.values(heap).find((o) => o.k === "class" && o.name === name);
+    expect(cls?.k).toBe("class");
+    return cls?.k === "class" ? Object.entries(cls.attrs) : [];
+  }
+
+  test("a class card has the dunder methods of the class body, in definition order with the other methods (C5)", () => {
+    const names = classAttrs("gerarchia", "Animale").map(([k]) => k);
+    expect(names).toEqual(["regno", "conteggio", "__init__", "verso", "descrivi"]);
+    expect(classAttrs("gerarchia", "Cane").map(([k]) => k)).toEqual(["specie", "__init__", "verso"]);
+    expect(classAttrs("ciclo_weakref_with", "ScudoErrori").map(([k]) => k)).toEqual(["__enter__", "__exit__"]);
+    expect(classAttrs("descrittori_meta", "Positivo").map(([k]) => k)).toEqual(["__set_name__", "__get__", "__set__"]);
+  });
+
+  test("every dunder of a class card is a function defined in that class: never an automatic or an inherited one (C5)", () => {
+    let dunders = 0;
+    for (const fx of fixtures) {
+      for (const s of Object.values(fx.expected_states)) {
+        for (const o of Object.values(s.heap)) {
+          if (o.k !== "class") continue;
+          for (const [name, v] of Object.entries(o.attrs)) {
+            if (!name.startsWith("__") || !name.endsWith("__")) continue;
+            dunders++;
+            const target = "r" in v ? s.heap[String(v.r)] : undefined;
+            // a function, or the opaque card of a staticmethod, classmethod or property (`__new__` is a staticmethod)
+            expect(["function", "opaque"], `${fx.name}: ${o.name}.${name}`).toContain(target?.k);
+            if (target?.k === "function") expect(target.qualname, `${fx.name}: ${o.name}.${name}`).toBe(`${o.name}.${name}`);
+          }
+        }
+      }
+    }
+    expect(dunders).toBeGreaterThan(20);
+  });
+
   test("generator state is one of the documented values", () => {
     const gens = allObjects.filter((o) => o.k === "generator");
     expect(gens.length).toBeGreaterThan(0);

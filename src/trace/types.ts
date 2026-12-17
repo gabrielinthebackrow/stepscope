@@ -85,7 +85,7 @@ export interface ClassObject {
   name: string;
   /** Base class names, `object` excluded. */
   bases: string[];
-  /** Filled only for user classes. Dunders excluded. */
+  /** Filled only for user classes, in definition order. Dunders excluded, except the methods the user wrote in the class body (`__init__`, `__enter__`, ...): never the automatic, generated or inherited ones. */
   attrs: Record<string, Value>;
 }
 export interface FunctionObject {

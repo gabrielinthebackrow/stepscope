@@ -48,6 +48,7 @@
 //       its card, and that card stays in the heap between the calls (bc-defaults.mjs, C2).
 //   29. A closure's remembered variables are rows of its card, a cell that functions share is one card their rows point to, and a frame
 //       tags the variables it shares with a closure (bc-cells.mjs, C3).
+//   30. A class card shows the dunder methods of its class body as rows, each an arrow to its function (bc-classes.mjs, C5).
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -58,6 +59,7 @@ import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, webkit } from "playwright-core";
 import { checkCells } from "./bc-cells.mjs";
+import { checkClasses } from "./bc-classes.mjs";
 import { checkDefaults } from "./bc-defaults.mjs";
 import { checkLayout } from "./bc-layout.mjs";
 import { checkPan } from "./bc-pan.mjs";
@@ -1827,6 +1829,7 @@ try {
   await checkPan(lane);
   await checkDefaults(lane);
   await checkCells(lane);
+  await checkClasses(lane);
 } finally {
   await browser?.close();
   server?.close();

@@ -1701,3 +1701,79 @@ def test_the_loop_variable_of_a_module_level_comprehension_is_never_shown_with_a
     shown = [f["vars"].get("i") for f in s["frames"] if "i" in f["vars"]]
     # On the builds with LOCALS_WRITE_BACK_BUG reading the variable would overwrite it: it is not shown.
     assert shown == ([] if LOCALS_WRITE_BACK_BUG else [{"v": 1}])
+
+
+def test_a_class_card_has_the_dunder_methods_of_the_class_body_in_definition_order(trace_run):
+    r = trace_run("""
+        class Base:
+            def __init__(self):
+                self.n = 1
+        class Timer(Base):
+            unit = "s"
+            def __init__(self):
+                super().__init__()
+            def __enter__(self):
+                return self
+            def start(self):
+                pass
+            def __exit__(self, *exc):
+                return False
+            @staticmethod
+            def __new__(cls):
+                return object.__new__(cls)
+            @classmethod
+            def __init_subclass__(cls):
+                pass
+            @property
+            def __len__(self):
+                return 0
+            __str__ = lambda self: "t"
+        class Plain(Base):
+            x = 1
+        end = 0
+    """)
+    s = r.state_at_line(26)
+    timer = deref(s, var(s, "Timer"))
+    assert list(timer["attrs"]) == ["unit", "__init__", "__enter__", "start", "__exit__", "__new__", "__init_subclass__", "__len__", "__str__"]
+    assert deref(s, timer["attrs"]["__enter__"])["k"] == "function"
+    assert deref(s, timer["attrs"]["__init__"])["qualname"] == "Timer.__init__"
+    # A class with no dunder of its own does not show the ones it inherits.
+    assert list(deref(s, var(s, "Plain"))["attrs"]) == ["x"]
+    assert list(deref(s, var(s, "Base"))["attrs"]) == ["__init__"]
+
+
+def test_a_class_card_never_shows_the_automatic_dunders(trace_run):
+    r = trace_run("""
+        import dataclasses
+        import functools
+        from collections import namedtuple
+        class Doc:
+            \"\"\"A docstring.\"\"\"
+            __slots__ = ("a",)
+            x: int = 1
+            __hash__ = None
+            __match_args__ = ("a",)
+        class Eq:
+            def __eq__(self, other):
+                return True
+        class Super:
+            def f(self):
+                super().f
+        @dataclasses.dataclass
+        class D:
+            a: int = 0
+        @functools.total_ordering
+        class T:
+            def __eq__(self, o):
+                return True
+            def __lt__(self, o):
+                return False
+        P = namedtuple("P", "a b")
+        end = 0
+    """)
+    s = r.state_at_line(26)
+    assert list(deref(s, var(s, "Doc"))["attrs"]) == ["x"]
+    assert list(deref(s, var(s, "Eq"))["attrs"]) == ["__eq__"]  # `__hash__ = None` is set by Python, and is not a method
+    assert list(deref(s, var(s, "Super"))["attrs"]) == ["f"]
+    assert list(deref(s, var(s, "D"))["attrs"]) == ["a"]  # __init__, __repr__, __eq__ are generated
+    assert list(deref(s, var(s, "T"))["attrs"]) == ["__eq__", "__lt__"]  # __le__, __gt__, __ge__ come from functools

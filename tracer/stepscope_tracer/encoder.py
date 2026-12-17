@@ -460,10 +460,21 @@ class Encoder:
         attrs = {}
         if self.is_user_type(o):
             for k, v in list(CLASS_DICT.__get__(o).items()):
-                if type(k) is str and not is_dunder(k) and type(v) is not MemberDescriptorType:
+                if type(k) is str and type(v) is not MemberDescriptorType and (not is_dunder(k) or self._own_method(k, v)):
                     attrs[k] = self.value(v)
         return {"k": "class", "name": viewers.name_of(o),
                 "bases": [viewers.name_of(b) for b in viewers.BASES_OF.__get__(o) if b is not object], "attrs": attrs}
+
+    def _own_method(self, name, v):
+        """A dunder of a class body that the user wrote as a method: a function (or the function of a staticmethod, a
+        classmethod or a property) from a user file. Not the ones Python or a library generates (dataclass, total_ordering),
+        and not the `__annotate__` function of 3.14."""
+        t = type(v)
+        if t is staticmethod or t is classmethod:
+            v = v.__func__
+        elif t is property:
+            v = v.fget or v.fset or v.fdel
+        return type(v) is FunctionType and not name.startswith("__annotate") and self.is_user_file(v.__code__.co_filename)
 
     def _opaque(self, o, t, kind):
         # Only the repr of an exact library type that is verified (FROZEN_LIBRARY, REPR_LIBRARY) is shown: the repr
