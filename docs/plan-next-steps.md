@@ -5233,3 +5233,19 @@ Minor findings:
 - `docs/TDD.md` 4.4 says that dunder names are not shown only for the global frame ('Frame globale'); the tracer applies it to the variables of every frame (class bodies, the free variable `__class__`). The `ALLOWED` entries for class and function frames cite that sentence. A line in 4.4 for all frames would state what the code does.
 
 Candidates: none.
+
+## Corr F: oracle acceptance (C8b): status and candidates
+
+Closed: C8b. All points closed.
+
+Minor findings:
+
+- `tracer/tests/oracle/oracle.py:297` (`Oracle.unleave`): a return with no value is recognised by the caller's exception event with the same exception object. It is wrong when a function catches an exception, returns that object normally, and the caller raises it (`def f(): try: raise ValueError('x')` / `except ValueError as e: return e`, then `raise f()`): the oracle records no return value, Python returned `e`. Seen on 3.9, 3.12, 3.13. False failure only (Stepscope shows the value), no corpus program has it. Fix when needed: restrict `unleave` to a frame whose last event before the return was in a `finally` block, or check the return arg.
+- `tracer/tests/oracle/oracle.py:246` (`Oracle.frame_vars`, `held.pop(name, None)`): a module-level comprehension that rebinds a global (`x = 5`, `r = [x * 2 for x in range(2)]`) drops the global `x` in the oracle (3.12: steps 3-9; 3.13 and 3.14: before the first iteration), while Python keeps it and TDD 4.4 'Comprehension' shows it. Stepscope is correct. False failure only; corpus 10 does not rebind a global.
+- `tracer/tests/oracle/oracle.py:19`: the docstring points to `Oracle.comprehension_names`, which does not exist (the class is `Comprehensions`).
+- Counts by kind against main (diff.py style, 3.13, traces of this branch with defaults, cells and `comp:` read): var 82 to 36, content 106 to 44, ret 0 to 2, step 93 to 93; (a) items 119 to 5. The 5 left are design entries of `ALLOWED`: the order in 13 (C1b), the `ret` of a class body that is the `__class__` cell in 20 and 29 (C7), the `__class__` cell in 20 (C3). No real (a) item is left; the (d) items of corpus 12 (base, valori, ok) are names the old reference oracle missed and the repo oracle now reads.
+- The corpus files keep their last line `# ruff: noqa`; `ruff.toml` is unchanged.
+
+Candidates:
+
+- The fixture differences listed in 'Corr O2' name only part of the dunder and encoding cases. Also left, same kind (C5 class-card dunders): `descrittori_meta` (`Positivo.__get__`, `__set__`, `__set_name__`, and `MetaRegistro.__new__` as a staticmethod) and `class_instances` (`Slotted.__slots__`). The C5 round should take them as its fixture scope. `primitives_heap` and `limit_pause` cannot be compared with the oracle (heap-primitive mode, step limit), and `generator_yield` has 41 Stepscope steps against 42 in the oracle (the StopIteration at the end of `yield from`, b1). None is a tracer bug in C1-C7.
