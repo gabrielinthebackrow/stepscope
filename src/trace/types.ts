@@ -50,6 +50,8 @@ export interface Frame {
   vars: Record<string, Value>;
   /** Only on a `return` step that is not an exception unwind. */
   ret?: Value;
+  /** Names of the variables that are free or cell variables of the frame's code (shared with a closure), in `vars` order. Left out when none. */
+  remembered?: string[];
 }
 
 /** list, tuple, set, frozenset. A deque is reported as `list` with `cls: "deque"`. */
@@ -96,6 +98,17 @@ export interface FunctionObject {
   line: number;
   /** `__defaults__` and `__kwdefaults__` by parameter name, in parameter order. Left out when there is none. */
   defaults?: Record<string, Value>;
+  /**
+   * The closure by free variable name, in `co_freevars` order (the implicit `__class__` is left out); left out when none. As sent: a
+   * reference to a `CellObject`. In the state the app shows (`showCells`) the cell of a variable that no other function
+   * and no other object reaches is replaced by its value (`{v: "", t: "obj"}` when it is empty).
+   */
+  cells?: Record<string, Value>;
+}
+/** A closure cell: the one variable that functions share. `value` is left out while the variable is not bound. */
+export interface CellObject {
+  k: "cell";
+  value?: Value;
 }
 export interface GeneratorObject {
   k: "generator";
@@ -171,6 +184,7 @@ export type HeapObject =
   | InstanceObject
   | ClassObject
   | FunctionObject
+  | CellObject
   | GeneratorObject
   | RangeObject
   | BytesObject

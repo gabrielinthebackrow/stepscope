@@ -108,8 +108,12 @@ describe("P4: replay of real traces, continuity wins", () => {
     expect(moved).toEqual([]);
   });
 
-  test("chiusure: moltiplicatori (oid 7) never moves", () => {
-    const at = replay("chiusure").flatMap((slots) => slots.get(7) ?? []);
+  test("chiusure: moltiplicatori never moves", () => {
+    // Found by name, not by oid: the oids of this trace move whenever the tracer allocates objects (cells, C3).
+    const last = snapshots("chiusure").at(-1)?.state.heap ?? {};
+    const oid = Number(Object.keys(last).find((o) => last[o]?.k === "function" && last[o].name === "moltiplicatori"));
+    expect(oid).toBeGreaterThan(0);
+    const at = replay("chiusure").flatMap((slots) => slots.get(oid) ?? []);
     expect(at.length).toBeGreaterThan(40); // the case is real: it is there at many steps
     for (const s of at) expect(s).toEqual(at[0]);
   });

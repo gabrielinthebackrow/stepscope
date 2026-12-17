@@ -114,7 +114,7 @@ La profondita' (`depth`) e' il numero di frame utente nello stack, frame globale
 ### 4.4 Modello dello stato
 
 Lo stato di un passo e' formato da:
-- `frames`: stack dei frame utente, dal globale al corrente. Per ogni frame: `fid`, nome della funzione, `file_id`, riga, variabili in ordine di definizione (mappa nome -> Value) ed eventuale `ret`.
+- `frames`: stack dei frame utente, dal globale al corrente. Per ogni frame: `fid`, nome della funzione, `file_id`, riga, variabili in ordine di definizione (mappa nome -> Value), eventuale `ret` ed eventuale `remembered` (i nomi delle variabili del frame condivise con una chiusura: `co_cellvars` e `co_freevars`, nell'ordine di `vars`; assente se non ce ne sono). Il frame le segnala con una piccola etichetta "ricordata" dopo il nome.
 - `heap`: mappa `oid -> HeapObject` degli oggetti raggiungibili dai frame.
 - Value: `{"v": primitivo}` oppure `{"r": oid}`.
 
@@ -128,7 +128,8 @@ Tipi di HeapObject (`k`):
 | `dict` | `entries: [Value, Value][]`, `len` |
 | `instance` | `cls`, `attrs` (da `__dict__` e `__slots__`) |
 | `class` | `name`, `bases`, `attrs` (metodi e attributi di classe) |
-| `function` | `name`, `params`, `qualname`, `defaults` (solo se ce ne sono: `__defaults__` e `__kwdefaults__` per nome del parametro, nell'ordine dei parametri, prima i posizionali poi i keyword-only, ognuno come `Value`: primitivo inline o riferimento); le lambda con la riga di definizione. La scheda li mostra in una sezione "valori predefiniti" ("default arguments"), una riga `param = valore` ciascuno, e un riferimento e' una freccia verso la scheda dell'oggetto. Gli oggetti default sono raggiungibili dalla funzione: restano nello heap tra una chiamata e l'altra. L'impronta di cambio della funzione comprende nome, codice e default |
+| `function` | `name`, `params`, `qualname`, `defaults` (solo se ce ne sono: `__defaults__` e `__kwdefaults__` per nome del parametro, nell'ordine dei parametri, prima i posizionali poi i keyword-only, ognuno come `Value`: primitivo inline o riferimento); le lambda con la riga di definizione. La scheda li mostra in una sezione "valori predefiniti" ("default arguments"), una riga `param = valore` ciascuno, e un riferimento e' una freccia verso la scheda dell'oggetto. Gli oggetti default sono raggiungibili dalla funzione: restano nello heap tra una chiamata e l'altra. L'impronta di cambio della funzione comprende nome, codice e default. `cells` (solo se la funzione e' una chiusura): per nome della variabile libera (`co_freevars`, senza il `__class__` implicito di `super()`), un riferimento a un oggetto `cell`. La scheda mostra le celle in una sezione "variabili ricordate" ("remembered variables"), una riga `nome = valore` ciascuna; l'impronta comprende le celle |
+| `cell` | `value` (assente finche' la variabile non e' assegnata). E' l'identita' della chiusura: due funzioni che condividono una cella (due `nonlocal` sulla stessa variabile, lambda create nello stesso ciclo) ne hanno lo stesso oid, due chiusure della stessa funzione ne hanno due. L'app mostra una cella come scheda "cell" solo se piu' funzioni (o un altro oggetto o una variabile) la raggiungono, e le frecce delle righe puntano a quella scheda; la cella di una sola funzione e' il valore della sua riga (`non assegnata` se vuota) e non e' una scheda (`showCells`) |
 | `generator` | `name`, stato (creato, sospeso, terminato) |
 | `range`, `bytes` | rappresentazione compatta |
 | `str`, `int`, `float` | solo in modalita' `--primitives heap` (F32) |

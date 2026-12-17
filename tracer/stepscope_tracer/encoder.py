@@ -12,7 +12,7 @@ import sys
 from collections import OrderedDict, deque
 from itertools import chain, islice
 from operator import is_
-from types import CodeType, FrameType, FunctionType, GeneratorType, MemberDescriptorType, ModuleType
+from types import CellType, CodeType, FrameType, FunctionType, GeneratorType, MemberDescriptorType, ModuleType
 from types import BuiltinFunctionType
 
 from . import viewers
@@ -121,12 +121,13 @@ class Encoder:
         self.frozen = set()    # ids of the library types of FROZEN_LIBRARY seen (they live as long as the run)
         self.reprable = set()  # same, with REPR_LIBRARY: the types whose repr is shown
         self.builtin_kinds = {id(t): self._kind(t) for t in (  # these live forever: a plain dict is faster
-            list, tuple, dict, set, frozenset, deque, int, float, str, bytes, range, FunctionType, GeneratorType)}
+            list, tuple, dict, set, frozenset, deque, int, float, str, bytes, range, FunctionType, CellType,
+            GeneratorType)}
         self.slots = viewers.TypeMap()         # type -> slot names (a descriptor would keep its type alive)
         self.user_types = viewers.TypeMap()    # class -> bool
         self.builders = {
             "prim": self._prim_obj, "bytes": self._bytes, "range": self._range,
-            "function": self._function, "generator": self._generator, "class": self._class,
+            "function": self._function, "cell": self._cell, "generator": self._generator, "class": self._class,
             "instance": self._instance, "opaque": self._opaque,
             "ndarray": lambda o, t, k: viewers.ndarray(o),
             "dataframe": lambda o, t, k: viewers.dataframe(o),
@@ -237,6 +238,8 @@ class Encoder:
             return "range"
         if t is FunctionType:
             return "function"
+        if t is CellType:
+            return "cell"
         if t is GeneratorType:
             return "generator"
         for name, base in BASES.items():
@@ -272,6 +275,11 @@ class Encoder:
             d = o.__defaults__ or ()
             return len(d), (o.__name__, o.__qualname__, o.__code__, *d,
                             *chain.from_iterable((o.__kwdefaults__ or {}).items()))
+        if kind == "cell":  # the cell objects are the identities of the closure; the contents change
+            try:
+                return 0, (o.cell_contents,)
+            except ValueError:
+                return 0, (UNSET,)
         if kind == "instance":
             parts = [t]  # __class__ can be assigned
             for name, desc in self._slot_descriptors(t):
@@ -347,7 +355,18 @@ class Encoder:
         defaults = self._defaults(o, co)
         if defaults:
             d["defaults"] = defaults
+        # name -> the cell object; the cell `__class__` that super() needs is an implementation detail
+        cells = {name: self.value(cell) for name, cell in zip(co.co_freevars, o.__closure__ or ())
+                 if name != "__class__"}
+        if cells:
+            d["cells"] = cells
         return d
+
+    def _cell(self, o, t, kind):
+        try:
+            return {"k": "cell", "value": self.value(o.cell_contents)}
+        except ValueError:  # empty: the variable is not bound yet
+            return {"k": "cell"}
 
     def _defaults(self, o, co):
         """{parameter: value} of the defaults, in parameter order: positional, then keyword-only."""
@@ -688,7 +707,8 @@ class Encoder:
     def snapshot(self, frames, ret, keyframe):
         """Encode one step.
 
-        frames: [(fid, name, file_id, line, locals, is_module)] from global to current.
+        frames: [(fid, name, file_id, line, locals, is_module, code)] from global to current (`code`: the code
+        object of the frame, or None; it may be left out).
         ret: return value of the last frame, or NO_RET.
         Returns the JSON text of the keyframe or delta payload.
         """
@@ -697,7 +717,7 @@ class Encoder:
         self.kids = []
         frame_json = []
         last = len(frames) - 1
-        for i, (fid, name, file_id, line, local_vars, is_module) in enumerate(frames):
+        for i, (fid, name, file_id, line, local_vars, is_module, *code) in enumerate(frames):
             variables = {}
             for k, v in list(local_vars.items()):
                 if type(k) is not str or is_dunder(k) or k.startswith("."):
@@ -706,7 +726,14 @@ class Encoder:
                     continue
                 variables[k] = self.value(v)
             frame = {"fid": fid, "name": name, "file_id": file_id, "line": line, "vars": variables}
-            if i == last and ret is not NO_RET:
+            co = code[0] if code else None
+            if co is not None and (co.co_cellvars or co.co_freevars):  # shared with a closure: not a plain local
+                kept = [k for k in variables if k in co.co_cellvars or k in co.co_freevars]
+                if kept:
+                    frame["remembered"] = kept
+            # a class body returns the cell `__class__` of its methods that use super(): not shown
+            if i == last and ret is not NO_RET and not (type(ret) is CellType and not is_module and co is not None
+                                                        and not co.co_flags & inspect.CO_OPTIMIZED):
                 frame["ret"] = self.value(ret)
             frame_json.append((fid, self.dumps(frame)))
 

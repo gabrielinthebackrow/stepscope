@@ -1,4 +1,5 @@
 // Rebuilds step states from a keyframe plus deltas (TDD 4.7). Reference: tracer/tests/reconstruct.py.
+import { showCells } from "./cells";
 import type { Fid, Frame, Heap, Oid, State, StepBatch, StepMeta } from "./types";
 
 /** The state of one step with the row metadata of that step. */
@@ -92,7 +93,7 @@ export function reconstruct(batch: StepBatch, from: number): Snapshot[] {
       state: {
         frames,
         get heap() {
-          return materialize(node);
+          return showCells(materialize(node), frames);
         },
       },
       heapSize: keys.size,
