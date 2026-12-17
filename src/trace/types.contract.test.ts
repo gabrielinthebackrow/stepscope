@@ -46,6 +46,9 @@ function valuesOf(state: State): Value[] {
       case "opaque":
         out.push(...attrValues(o.attrs));
         break;
+      case "function":
+        out.push(...attrValues(o.defaults));
+        break;
       default:
     }
   }
@@ -132,6 +135,19 @@ describe("state types match the fixtures", () => {
         expect("f" in a || "len" in a).toBe(false);
         if (a.t === "obj") expect(a.v).toMatch(/^<.+>$/);
       }
+    }
+  });
+
+  test("the defaults of a function are values named by its parameters, in parameter order", () => {
+    const withDefaults = allObjects.filter((o) => o.k === "function" && o.defaults !== undefined);
+    expect(withDefaults.length).toBeGreaterThan(0);
+    for (const f of withDefaults) {
+      if (f.k !== "function") continue;
+      const names = f.params.map((p) => p.replace(/^\*+/, ""));
+      const keys = Object.keys(f.defaults ?? {});
+      expect(keys.length).toBeGreaterThan(0);
+      expect(keys.every((k) => names.includes(k))).toBe(true);
+      expect(keys.map((k) => names.indexOf(k))).toEqual(keys.map((k) => names.indexOf(k)).sort((a, b) => a - b));
     }
   });
 

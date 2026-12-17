@@ -75,7 +75,7 @@ export const HEAP_KEYS: {
   dict: { entries: "required", len: "required", cls: "optional", attrs: "optional" },
   instance: { cls: "required", attrs: "required" },
   class: { name: "required", bases: "required", attrs: "required" },
-  function: { name: "required", qualname: "required", params: "required", line: "required" },
+  function: { name: "required", qualname: "required", params: "required", line: "required", defaults: "optional" },
   generator: { name: "required", state: "required" },
   range: { repr: "required" },
   bytes: { len: "required", repr: "required" },

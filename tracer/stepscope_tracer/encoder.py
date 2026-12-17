@@ -268,8 +268,10 @@ class Encoder:
             return dict.__len__(o), tuple(chain.from_iterable(islice(dict.items(o), n)))
         if t is set or t is deque:
             return BASES[kind].__len__(o), tuple(islice(BASES[kind].__iter__(o), n))
-        if kind == "function":  # the name and the code can be assigned
-            return 0, (o.__name__, o.__qualname__, o.__code__)
+        if kind == "function":  # the name, the code and the defaults can be assigned
+            d = o.__defaults__ or ()
+            return len(d), (o.__name__, o.__qualname__, o.__code__, *d,
+                            *chain.from_iterable((o.__kwdefaults__ or {}).items()))
         if kind == "instance":
             parts = [t]  # __class__ can be assigned
             for name, desc in self._slot_descriptors(t):
@@ -340,8 +342,23 @@ class Encoder:
             n += 1
         if co.co_flags & 8:  # **kwargs
             params.append("**" + co.co_varnames[n])
-        return {"k": "function", "name": o.__name__, "qualname": o.__qualname__,
-                "params": params, "line": co.co_firstlineno}
+        d = {"k": "function", "name": o.__name__, "qualname": o.__qualname__,
+             "params": params, "line": co.co_firstlineno}
+        defaults = self._defaults(o, co)
+        if defaults:
+            d["defaults"] = defaults
+        return d
+
+    def _defaults(self, o, co):
+        """{parameter: value} of the defaults, in parameter order: positional, then keyword-only."""
+        pos = co.co_varnames[:co.co_argcount]
+        given = o.__defaults__ or ()
+        found = dict(zip(pos[max(0, len(pos) - len(given)):], given[max(0, len(given) - len(pos)):]))
+        kw = o.__kwdefaults__ or {}
+        for name in co.co_varnames[co.co_argcount:co.co_argcount + co.co_kwonlyargcount]:
+            if name in kw:
+                found[name] = kw[name]
+        return {name: self.value(v) for name, v in found.items()}
 
     def _generator(self, o, t, kind):
         # Before 3.13 (and on 3.14) a generator still counts as running at its yield step.

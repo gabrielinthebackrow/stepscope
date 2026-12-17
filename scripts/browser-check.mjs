@@ -44,6 +44,8 @@
 //   25-27. The checks of the visualizer fix round, one module each, with the helpers of scripts/viz-geometry.mjs: where the cards
 //       go (bc-layout.mjs, P1-P5), where the arrows run (bc-routing.mjs, P6-P11), and that panning and zooming change no route
 //       (bc-pan.mjs).
+//   28. The card of a function shows its defaults as `param = value` rows under "default arguments", a reference default is an arrow to
+//       its card, and that card stays in the heap between the calls (bc-defaults.mjs, C2).
 // Needs playwright-core (devDependency) and a Chromium: PLAYWRIGHT_BROWSERS_PATH or ~/.cache/ms-playwright, else the
 // one that `npx playwright-core install chromium` downloads.
 import { execFileSync } from "node:child_process";
@@ -53,6 +55,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, webkit } from "playwright-core";
+import { checkDefaults } from "./bc-defaults.mjs";
 import { checkLayout } from "./bc-layout.mjs";
 import { checkPan } from "./bc-pan.mjs";
 import { checkRouting } from "./bc-routing.mjs";
@@ -1819,6 +1822,7 @@ try {
   await checkLayout(lane);
   await checkRouting(lane);
   await checkPan(lane);
+  await checkDefaults(lane);
 } finally {
   await browser?.close();
   server?.close();

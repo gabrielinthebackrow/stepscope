@@ -262,6 +262,71 @@ def test_instances_classes_functions(trace_run):
     assert lam["name"] == "<lambda>" and lam["line"] == 10 and lam["params"] == ["x", "y"]
 
 
+def test_function_defaults_are_encoded_in_parameter_order(trace_run):
+    r = trace_run("""
+        shared = [1]
+        def f(a, b=shared, c=2, *args, k="kw", m=None, **kw):
+            return a
+        g = lambda i=7: i
+        h = lambda x: x
+        end = 0
+    """)
+    s = r.state_at_line(6)
+    shared = var(s, "shared")
+    f = deref(s, var(s, "f"))
+    assert f["params"] == ["a", "b", "c", "*args", "k", "m", "**kw"]
+    assert list(f["defaults"]) == ["b", "c", "k", "m"]
+    assert f["defaults"]["b"] == shared and f["defaults"]["c"] == {"v": 2}
+    assert f["defaults"]["k"] == {"v": "kw"} and f["defaults"]["m"] == {"v": None}
+    assert deref(s, var(s, "g"))["defaults"] == {"i": {"v": 7}}
+    assert "defaults" not in deref(s, var(s, "h"))  # none: the key is left out
+
+
+def test_a_default_object_stays_in_the_heap_between_calls(trace_run):
+    r = trace_run("""
+        def add(x, target=[]):
+            target.append(x)
+            return len(target)
+        add(1)
+        between = 0
+        add(2)
+        end = 0
+    """)
+    t = r.trace()
+    for line, n in ((5, 1), (7, 2)):
+        s = r.state_at_line(line)
+        default = deref(s, deref(s, var(s, "add"))["defaults"]["target"])
+        assert [i["v"] for i in default["items"]] == list(range(1, n + 1))
+    # the oid of the default is the same at every step in which the function is alive
+    states = [t.state(i) for i in range(t.count())]
+    oids = {deref(s, var(s, "add", 0))["defaults"]["target"]["r"] for s in states if "add" in s["frames"][0]["vars"]}
+    assert len(oids) == 1
+    inside = r.state_at_line(2)  # in the call, no variable of the frame holds it but the parameter
+    assert any(o["k"] == "list" for o in inside["heap"].values())
+    gap = r.state_at_line(5)
+    assert any(o["k"] == "list" for o in gap["heap"].values())  # no variable holds it: the function does
+
+
+def test_function_cards_follow_an_assignment_to_the_defaults(trace_run):
+    r = trace_run("""
+        def f(a=1, *, k=2):
+            return a
+        before = 0
+        f.__defaults__ = (5,)
+        f.__kwdefaults__ = {"k": [9]}
+        after = 0
+        f.__defaults__ = None
+        end = 0
+    """)
+    s = r.state_at_line(3)
+    assert deref(s, var(s, "f"))["defaults"] == {"a": {"v": 1}, "k": {"v": 2}}
+    s = r.state_at_line(6)
+    d = deref(s, var(s, "f"))["defaults"]
+    assert d["a"] == {"v": 5} and deref(s, d["k"])["items"] == [{"v": 9}]
+    s = r.state_at_line(8)
+    assert list(deref(s, var(s, "f"))["defaults"]) == ["k"]
+
+
 def test_containers_and_preview_limit(trace_run):
     r = trace_run("""
         big = list(range(500))

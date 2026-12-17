@@ -117,7 +117,7 @@ const EDGE_STEPS = [
   ["lru", [98, 104], 3],
 ];
 const SLACK = 0.01; // px: the rects of a scaled world carry noise of about 1e-5, and a track is exactly 3 px from a card
-/** The slot corners (oid:x:y) of the cards at the steps of the lane base: the allocator moves no card. banca:53 follows the layout of P5 (Q5): the second lane starts at 768 px, not 480, because a list with references reserves BOX_MAX_W. */
+/** The slot corners (oid:x:y) of the cards at the steps of the lane base: the allocator moves no card. banca:53 follows the layout of P5 (Q5): the second lane starts at 768 px, not 480, because a list with references reserves BOX_MAX_W; its function card `apri` has a section of defaults (C2), one grid row taller, so the cards below it are 28 px lower. */
 const CORNERS = {
   "albero_bst:52": "1:0:0 2:0:84 3:0:168 4:0:252 5:0:392 6:0:532",
   "albero_bst:96": "1:0:0 2:0:84 3:0:168 4:0:252 5:0:392 6:0:532 7:0:672 8:0:812",
@@ -125,7 +125,7 @@ const CORNERS = {
   "descrittori_meta:14": "1:0:0 2:0:84 4:0:168",
   "descrittori_meta:31": "1:0:0 2:0:84 4:0:168 5:192:280 10:0:616 11:0:336",
   "descrittori_meta:37": "1:0:0 2:0:84 4:0:168 5:192:280 10:0:616 11:0:336",
-  "banca:53": "1:0:0 2:0:84 3:0:168 4:0:336 5:0:420 6:0:504 7:0:644 8:192:644 9:0:756 10:192:756 11:0:896 12:192:896 13:768:0 14:960:0",
+  "banca:53": "1:0:0 2:0:84 3:0:168 4:0:336 5:0:448 6:0:532 7:0:672 8:192:672 9:0:784 10:192:784 11:0:924 12:192:924 13:768:0 14:960:0",
   "bst_passi:237": "1:0:0 2:0:84 3:0:168 4:0:252 5:0:336 6:0:420 7:0:560 8:0:700 9:0:840 12:624:0 13:816:0",
   "lista_doppia:68": "1:0:0 2:0:84 3:0:168 4:0:252 5:0:336 6:0:504 7:0:616 8:0:756 9:0:896 10:192:0",
 };

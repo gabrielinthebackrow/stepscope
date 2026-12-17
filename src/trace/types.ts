@@ -94,6 +94,8 @@ export interface FunctionObject {
   params: string[];
   /** Definition line (`co_firstlineno`). */
   line: number;
+  /** `__defaults__` and `__kwdefaults__` by parameter name, in parameter order. Left out when there is none. */
+  defaults?: Record<string, Value>;
 }
 export interface GeneratorObject {
   k: "generator";

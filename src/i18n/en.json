@@ -89,6 +89,7 @@
     "instance": "instance",
     "class": "class",
     "function": "function",
+    "defaults": "default arguments",
     "generator": "generator",
     "genState": {
       "created": "created",

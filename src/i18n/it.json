@@ -89,6 +89,7 @@
     "instance": "istanza",
     "class": "classe",
     "function": "funzione",
+    "defaults": "valori predefiniti",
     "generator": "generatore",
     "genState": {
       "created": "creato",

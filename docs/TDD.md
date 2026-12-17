@@ -128,7 +128,7 @@ Tipi di HeapObject (`k`):
 | `dict` | `entries: [Value, Value][]`, `len` |
 | `instance` | `cls`, `attrs` (da `__dict__` e `__slots__`) |
 | `class` | `name`, `bases`, `attrs` (metodi e attributi di classe) |
-| `function` | `name`, `params`, `qualname`; le lambda con la riga di definizione |
+| `function` | `name`, `params`, `qualname`, `defaults` (solo se ce ne sono: `__defaults__` e `__kwdefaults__` per nome del parametro, nell'ordine dei parametri, prima i posizionali poi i keyword-only, ognuno come `Value`: primitivo inline o riferimento); le lambda con la riga di definizione. La scheda li mostra in una sezione "valori predefiniti" ("default arguments"), una riga `param = valore` ciascuno, e un riferimento e' una freccia verso la scheda dell'oggetto. Gli oggetti default sono raggiungibili dalla funzione: restano nello heap tra una chiamata e l'altra. L'impronta di cambio della funzione comprende nome, codice e default |
 | `generator` | `name`, stato (creato, sospeso, terminato) |
 | `range`, `bytes` | rappresentazione compatta |
 | `str`, `int`, `float` | solo in modalita' `--primitives heap` (F32) |
