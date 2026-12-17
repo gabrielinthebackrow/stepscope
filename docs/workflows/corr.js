@@ -4,6 +4,8 @@
 // C6 yield label), co (C8a permanent oracle test with a PENDING list) in parallel, merged in finish order with the full gate.
 // Stage 2: lane cf (C8b: PENDING emptied, oracle acceptance, fixtures vs oracle). Then before/after shots reviewed by a reviewer,
 // a fresh release dry run, CI and native. main is NOT fast-forwarded by the workflow (noFf): Gabriele approves the look of C2/C3/C4 first.
+// Relaunch 17/12 after run cb434f7c (e2e N2 under load failed every lane end and merge; gate timeout 90 min killed one merge gate):
+// e2e with STEPSCOPE_N2_REPORT=1 in the orchestrator gates, N2 measured in the final phase, gate timeout 3 h, filesystem rule.
 // Derived from vizfix.js. Claude models only. Launch with pi's cwd = REPO (clean, on main), args { repo, work, coordinator, gates, n2Scale, points }.
 const REPO = (args && args.repo) || "/root/git/personale/stepscope";
 const WORK = (args && args.work) || "/root/.cache/stepscope-work";
@@ -36,7 +38,7 @@ const contextFor = (dir, files) => `Project: Stepscope, a desktop step-by-step P
 Working copy: ${dir} (a git worktree of ${REPO} on its own branch; it is your current directory). Work only inside ${dir}. Never edit ${REPO} or other worktrees. Do not commit: the orchestrator commits after verification.
 Spec: ${dir}/docs/PRD.md and ${dir}/docs/TDD.md (Italian; F*/N* are PRD requirement IDs). Write code, comments, test names and new docs in English; UI strings go through src/i18n (en and it). docs/plan-next-steps.md starts with the development Method and the user's Decisions: follow them; the product decisions Q1-Q33 hold for the behavior they built. N4 is decided (9/12, PRD section 7): do not touch it. ${USER_ACTIONS} A missing user action is never a CONFLICT and never opens a report: if it limits what you can check, say so in the body of the report (a report that starts with CONFLICT parks the point, so start with CONFLICT only for a real requirement conflict). Line numbers quoted by the points were read on 7f41f99, the base of this round.
 This run is the correctness round "corr" (approved by the user, Gabriele, on 17/12). Product behavior changes only as the points C1-C8 say; the TDD/PRD text changes needed to state the behavior of those points are approved (TDD 4.4 rows for function, cell, class, instance, the frame/comprehension rule, the viz pane exception row and yield label, TDD section 8 for the oracle test, docs/known-issues.md). Any other PRD/TDD requirement change is a CONFLICT. Keep the layout algorithm as is (src/viz/layout.ts and src/viz/route.ts rules): new rows and new small cards go through the existing layout; a PT-like layout is a separate future round. Your lane owns only these files (other lanes change other files at the same time): ${files || "any file the merge needs (you are the merge developer)"}. Do not edit a file outside that list; if a point needs one, say so in your report instead.
-Hard rules: do not change PRD requirements or TDD requirements without the user's approval (implementation details in the TDD may change; a point that says to amend a TDD section has that approval). If a point can only be done by changing a requirement, two requirements conflict, or a product choice (look or behavior) is decided neither by PRD/TDD nor by the decisions of steps 4 to 8, stop and begin your report with "CONFLICT:" followed by the question and one proposed option. Never add product behavior or edit PRD/TDD requirements to make a gate or a test pass: report CONFLICT instead.
+Filesystem rule (17/12, after an agent replaced /dev/null): never write, link, move or delete anything outside your working copy, its TMPDIR and your folder under the work folder; no system paths (/dev, /proc, /sys, /etc, /usr, /var outside your TMPDIR, /root outside those folders), never use a system path as the target of ln, cp, mv, rm or a redirection other than reading or discarding output (> /dev/null is fine), no sudo, no package installs (apt, pip install into an interpreter, npm -g); production services run on this host. Hard rules: do not change PRD requirements or TDD requirements without the user's approval (implementation details in the TDD may change; a point that says to amend a TDD section has that approval). If a point can only be done by changing a requirement, two requirements conflict, or a product choice (look or behavior) is decided neither by PRD/TDD nor by the decisions of steps 4 to 8, stop and begin your report with "CONFLICT:" followed by the question and one proposed option. Never add product behavior or edit PRD/TDD requirements to make a gate or a test pass: report CONFLICT instead.
 N2 timing checks: your shell has STEPSCOPE_N2_SCALE=${N2_SCALE} (budget 16 ms x ${N2_SCALE} in scripts/browser-check.mjs) because the server is shared and loaded; 16 ms stays the requirement. The N2 "cached step updates in under ... ms" checks of browser-check are not yours to investigate or fix (PF2 adds an N2 spec in the window with the budget its point gives): never change N2 budgets, thresholds or timing code to pass them, and do not wait for the host to become idle. If those are the only failures, begin your report with "N2-NOISE:" and quote the failing lines; the orchestrator re-gates.
 Git: never use git stash (refs/stash is shared by every worktree of this repository, so another lane can pop your changes). Never check out a lane branch (or any branch named in your prompt) in another worktree: the orchestrator must be able to move it; for a baseline use "git worktree add --detach <path> <commit>". For a baseline without your change use "git worktree add" under ${WORK}/<your-agent-name>/, or "git diff > file", "git checkout -- <files>", then "git apply file".
 GitHub Actions points: GitHub runs are allowed only where the point asks for one. Trigger a run by pushing a snapshot of the working copy without committing in it: git add -A && c=$(git commit-tree $(git write-tree) -p HEAD -m "<point> run") && git reset -q && git push -f origin $c:refs/heads/<run branch>. Run branches: gh-run/<your lane branch> for ci.yml and native.yml, release-dry-run/<your lane branch> for release.yml. Follow it with gh run list --branch <run branch>, gh run watch <id> --exit-status, gh run view <id> --log, and quote the run id and the log lines the point asks for. Delete any draft release a dry run creates, unless the point says otherwise.
@@ -77,7 +79,7 @@ async function gate(dir, cmd) {
   if (gateSlots > 0) gateSlots--; else await new Promise((resolve) => gateWaiters.push(resolve));
   let r;
   try {
-    r = await shell(`${env(dir)}; install -d -m 755 ${TMP_ROOT} $TMPDIR && find $TMPDIR -mindepth 1 -delete; nice -n 10 bash -c "$GATE"`, { timeoutMs: 5400000, env: { GATE: cmd } });
+    r = await shell(`${env(dir)}; install -d -m 755 ${TMP_ROOT} $TMPDIR && find $TMPDIR -mindepth 1 -delete; nice -n 10 bash -c "$GATE"`, { timeoutMs: 10800000, env: { GATE: cmd } });
   } finally {
     const next = gateWaiters.shift();
     if (next) next(); else gateSlots++;
@@ -331,7 +333,12 @@ const GATES_BY_NAME = {
   G_L5: G_UI_RUST,
 };
 const closed = new Set((args && args.closedBefore) || []);
-const fullGate = () => `${G_UI_RUST} && ${PY_FULL} && ${RUFF} tracer scripts e2e && npm run e2e`;
+// Relaunch 17/12: run cb434f7c lost 5 h because the e2e n2.spec 621-object check (p95 under 16 ms x scale 6) failed at every
+// lane end and merge (p95 130-171 ms) with four lanes loading the host, also on lane co, whose app is identical to main. The
+// orchestrator gates now run e2e with STEPSCOPE_N2_REPORT=1 (the p95 is printed, as in CI); N2 is measured in the final phase,
+// base against head alternating on the quieter host (task "n2").
+const E2E = `STEPSCOPE_N2_REPORT=1 npm run e2e`;
+const fullGate = () => `${G_UI_RUST} && ${PY_FULL} && ${RUFF} tracer scripts e2e && ${E2E}`;
 const lane = (key) => {
   const l = R.lanes[key];
   if (!DEVS[key]) throw new Error(`no developer handle for lane ${key}`);
@@ -370,7 +377,7 @@ async function runLane(l, path, base) {
   log(`${l.name}: worktree ${path} at ${head}; kept ${prior.join(", ") || "none"}`);
   const dev = DEVS[l.key]();
   const gate = `${changedChecks(sha)} && ${GATES_BY_NAME[l.gateName]}`;
-  const r = await runPhase({ ...l, dir: path, ctx: contextFor(path, l.files), gate, endGate: `${gate} && npm run e2e`, points, prior }, dev);
+  const r = await runPhase({ ...l, dir: path, ctx: contextFor(path, l.files), gate, endGate: `${gate} && ${E2E}`, points, prior }, dev);
   return { ...r, done: [...prior, ...r.done], path };
 }
 let mdev = null;
@@ -468,6 +475,7 @@ let main = "not fast-forwarded";
 let dry = null;
 let ci = null;
 let measure = null;
+let n2 = null;
 if (!closed.size) {
   main = "not fast-forwarded: nothing merged";
 } else {
@@ -478,12 +486,14 @@ if (!closed.size) {
     measure: () => agent(prompt(args && args.measurePrompt ? args.measurePrompt : "{ctx}\n\nVisual acceptance of the correctness round: base {base} (main before the round) against head {head}. Do not edit tracked files of any worktree. Create two detached worktrees: git -C {repo} worktree add --detach {m}/base {base} and git -C {repo} worktree add --detach {m}/head {head}; npm ci in each and a bench build of each (npx vite build --mode bench --outDir <worktree>/dist-bench). Run under nice -n 10.\nTraces: the before traces are {w}/wt/verify/traces/<program>.json (main 7f41f99). Regenerate the after traces of the same corpus programs ({w}/wt/verify/corpus/<program>.py) with the HEAD tracer: copy {w}/wt/verify/st_trace.py into {m}/head/verify-scratch/ and run it there with uv run --no-project --python 3.13 (it imports scripts/gen_fixtures.py and tracer/tests/harness.py of the worktree it runs in), output to {m}/after-traces/. Check the step count of each after trace equals the before one; if not, map the steps by line and event and say so.\nShots: adapt {w}/wt/verify/shotscript/st_shots.mjs (a copy in each worktree, never the original) to render a given trace at given steps with that worktree's dist-bench: 1400x1000, Fit pressed, steps reached with Home then ArrowRight. Save the viz pane as {w}/corr-shots/<program>-step<k>-before.png and -after.png, and the full window as -before-full.png / -after-full.png. The steps (tracer steps from 0; the UI shows k+1): 01_trappole_gabriele steps 13, 20, 34; 02 (the crea_contatore program) step 32; 04 and 07 at the step the verify report and {w}/shots/index.json give for their (a) item (defaults for 04, cells for 07); 11 step 7; 16 step 10; 30 step 65; 35 step 33. Add the Python Tutor shot of the same step next to it where {w}/shots/<program>/pt-step<k>.png exists (copy it as -pt.png). Also write {w}/corr-shots/index.md: one line per step with the three paths.\nReview: LOOK at every before/after pair (view_image) and answer per pair: does the after picture show the true state of Python at that step (the program and the oracle state {w}/wt/verify/out/raw/<program>.oracle.json; for the after state the oracle is still the reference); is the trap of the program understandable from the after picture; what changed from before; what is still confusing (concrete: card, row, arrow, value); any regression (overlap, a label cut, an arrow to the wrong card). Especially judge the look of C2 (default arguments section), C3 (remembered variables, the shared cell card, the free-variable tag) and C4 (the exception row): Gabriele approves these from your pairs.\nAt the end remove both worktrees (git -C {repo} worktree remove --force) and the folder {m} (keep {w}/corr-shots). Report one metric per pair: name '<program> step k', before = the before image path, after = the after image path, method = your verdict (true state yes/no, trap understandable yes/no, changes, confusing, regressions). Put general caveats in notes.", { ctx: contextFor(`${M}/head`, "none (measurement only)"), base: BASE_SHA, head, repo: REPO, m: M, w: "/root/.cache/stepscope-work/verify" }), { role: "reviewer", outputSchema: MEASURE_SCHEMA }),
     // Follow-up rounds (14/12): args.noDry skips the release dry run; args.noFf leaves the fast-forward to the orchestrator.
     dry: () => args && args.noDry ? Promise.resolve({ runId: "skipped (noDry)", green: true, items: [] }) : inMerge((path) => agent(prompt("{ctx}\n\nRelease dry run of {int} at {head}. Do not edit tracked files. Check that HEAD of {dir} is {head}, push it with git push -f origin HEAD:refs/heads/release-dry-run/{int}, follow the release.yml run (gh run list --branch release-dry-run/{int} --workflow release.yml, gh run watch <id> --exit-status). If a job fails or is cancelled, NEVER use gh run rerun --failed: the cleanup job always deletes the draft, so a partial rerun cannot rebuild latest.json. Rerun the whole run once instead (gh run rerun <id>, without --failed) after the first attempt has completed; a macOS build that GitHub cancels again with no step run (runner capacity) is accepted: list it. Any other job that is not green makes green false. Check in the logs: every build leg green; check-bundle passed and THIRD-PARTY-NOTICES.md is present in every installer, the latest.json the latest-json job uploads has every platform with only https://github.com/<repo>/releases/download/<tag>/<name> URLs and its check step passed; every smoke leg green; cleanup deleted the draft. Afterwards make sure the dry-run draft release and the branch release-dry-run/{int} are gone. Report one item per check with ok and the quoted evidence.", { ctx: contextFor(path), int: INT, dir: path, head }), { role: "reviewer", outputSchema: ITEMS_SCHEMA })),
+    n2: () => agent(prompt("{ctx}\n\nN2 of the correctness round, measured on the host while the other final checks run on GitHub: base {base} against head {head}. Do not edit tracked files. Create two detached worktrees: git -C {repo} worktree add --detach {m}/n2base {base} and git -C {repo} worktree add --detach {m}/n2head {head}; npm ci in each. Run under nice -n 10, base and head alternating, 3 runs each: (1) STEPSCOPE_N2_REPORT=1 STEPSCOPE_N2_SCALE=1 npm run e2e -- --spec e2e/n2.spec.mjs (the first run of each builds the app; quote the 'N2 in the app' line of every run); (2) STEPSCOPE_N2_SCALE=1 npm run browser-check, the 'cached step' and N2 lines. Record the host load (uptime) before each run. Report the medians of p95 base vs head and whether head is worse beyond the run-to-run spread. At the end remove both worktrees (git -C {repo} worktree remove --force) and their folders.", { ctx: contextFor(`${M}/n2head`, "none (measurement only)"), base: BASE_SHA, head, repo: REPO, m: M }), { role: "tests-expert", outputSchema: MEASURE_SCHEMA }),
     ci: async () => {
       const c = await shell(`REPO=${REPO} bash ${WORK}/s8/relane1/ci-check.sh ${head} ${INT}`, { timeoutMs: 6 * 3600000 });
       return { ok: c.exitCode === 0, out: c.stdout.slice(-2500) };
     },
   });
   measure = fin.measure;
+  n2 = fin.n2;
   dry = fin.dry;
   ci = fin.ci.out;
   if (args && args.noFf) {
@@ -496,6 +506,7 @@ if (!closed.size) {
     await tellCoordinator(`${INT}: final checks not green, main not moved`, `dry run ${dry.runId} green=${dry.green}\n${list((dry.items || []).filter((i) => !i.ok).map((i) => `${i.point}: ${i.evidence}`))}\nCI/native:\n${ci}`);
   }
 }
+const n2text = n2 ? n2.metrics.map((x) => `${x.name}: ${x.before} -> ${x.after} (${x.method.slice(0, 120)})`).join("\n") : "none";
 const mtext = measure ? measure.metrics.map((x) => `${x.name}: ${x.before} -> ${x.after} | ${x.method.slice(0, 300)}`).join("\n") : "none";
-await tellCoordinator(`${INT} ended`, `main: ${main}\nclosed: ${[...closed].join(", ")}\nnot merged: ${JSON.stringify(notMerged)}\nnotices: ${notices.slice(0, 300)}\ndry run: ${dry ? `${dry.runId} green=${dry.green}` : "none"}\nCI/native: ${ci || "none"}\nmeasurements:\n${mtext}`);
-return { lanes: res, merges, notices, measure, dry, ci, closed: [...closed], main };
+await tellCoordinator(`${INT} ended`, `main: ${main}\nclosed: ${[...closed].join(", ")}\nnot merged: ${JSON.stringify(notMerged)}\nnotices: ${notices.slice(0, 300)}\ndry run: ${dry ? `${dry.runId} green=${dry.green}` : "none"}\nCI/native: ${ci || "none"}\nvisual pairs:\n${mtext}\nN2:\n${n2text}`);
+return { lanes: res, merges, notices, measure, n2, dry, ci, closed: [...closed], main };
