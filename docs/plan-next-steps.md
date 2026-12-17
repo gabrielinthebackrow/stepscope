@@ -5147,3 +5147,14 @@ Candidates:
 
 - `src/viz/Viz.tsx` (selection, `vars[selected.name]`): clicking a comprehension row (`comp:x`) highlights its arrow and also its object card; needs a follow-up outside the C1 lane.
 - `docs/ipc.md` does not describe the `comp:` keys of `vars` (outside the C1 lane).
+
+## Corr T1b: comprehension variable order (C1b): status and candidates
+
+Closed: C1, C1b (the `comp:` variables come out in the order of the code, outer loop variable first, on module, class and function frames, whatever `PYTHONHASHSEED`). All points closed. The C1 findings of the earlier run are already listed under "Corr T1" above (the hash-order one is fixed by C1b).
+
+Minor findings:
+
+- The oracle (`verify/ref/oracle.py`) can differ from the tracer in the order of the comprehension variables, and a later diff run must not flag it as a regression. The oracle reads the merged `f_locals`, which follow the slot order, and a frame's slots are shared by all its comprehensions and by its parameters. Corpus 13, line 4 `{i: [i * j for j in range(3)] for i in range(2)}` (3.13 and 3.14): oracle `j, i` (`j` got its slot from the earlier `trasposta` comprehension), tracer `i, j`. Same for `mix(y)` in `fixtures/programs/comprehension.py` (`y` is parameter slot 0). The point's rule (code order) decides for the tracer; the point's named cases (corpus 10 x,y; fixture `nested` i,j) match the oracle.
+- No test compares the order with the oracle (it is not in the repo); `test_comprehension_variables_come_in_the_order_of_the_code_whatever_the_hash_seed` asserts the code order literally.
+
+Candidates: none.
