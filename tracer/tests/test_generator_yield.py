@@ -1,4 +1,10 @@
 """The `yielded` flag of a frame: a return event that is the suspension of a generator (C6)."""
+import sys
+
+# CPython 3.12.3 and 3.12.4 (genobject.c gen_close) close a generator that is suspended outside any try or with
+# without throwing GeneratorExit when a trace function is set: no exception and no return event reach the tracer
+# (docs/known-issues.md). Plain sys.settrace shows the same; every other patch throws it.
+CLOSE_IS_SILENT = (3, 12, 3) <= sys.version_info[:3] < (3, 12, 5)
 
 
 def returns(r, name):
@@ -39,7 +45,8 @@ def test_a_send_resumes_a_generator_that_yields_again(trace_run):
     """)
     assert r.done["status"] == "ok"
     # three yields; close() raises GeneratorExit inside, which leaves the frame by an exception: no value, no flag
-    assert returns(r, "total") == [(4, True, True)] * 3 + [(4, False, False)]
+    closed = [] if CLOSE_IS_SILENT else [(4, False, False)]
+    assert returns(r, "total") == [(4, True, True)] * 3 + closed
 
 
 def test_a_yield_from_suspension_is_a_yield_and_the_delegate_return_is_not(trace_run):

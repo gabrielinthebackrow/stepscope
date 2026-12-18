@@ -36,6 +36,12 @@ GEN_STATES = {"GEN_CREATED": "created", "GEN_RUNNING": "running",
 ADDR = re.compile(r" at 0x[0-9a-fA-F]+")
 MAX_STEPS = 100000
 COMP_PREFIX = "comp:"
+# CPython 3.12.0 to 3.12.9 write the f_locals dict of a module or class body back to the fast locals after a trace
+# call: reading f_locals there while an inlined comprehension runs overwrites its variable with None
+# (docs/known-issues.md). The oracle must not change the program, so on these builds it does not read it there and
+# cannot tell the value.
+WRITE_BACK_BUG = (3, 12) <= sys.version_info[:3] < (3, 12, 10)
+UNREADABLE = "<not readable: f_locals write-back bug>"
 
 
 class Limit(BaseException):
@@ -229,20 +235,23 @@ class Oracle:
         "comp:<name>": the frame's slot of that name is the comprehension's, and the frame's own value of the
         name is not readable from Python (the interpreter keeps it on its value stack)."""
         code = frame.f_code
-        if code.co_flags & inspect.CO_OPTIMIZED:
+        optimized = code.co_flags & inspect.CO_OPTIMIZED
+        if optimized:
             held = dict(frame.f_locals)
         else:
             # A module or class body: the namespace dict, which f_locals no longer is while an inlined
             # comprehension runs (3.13: the proxy shows the fast locals only).
-            held = dict(self.namespaces.get(id(frame), frame.f_locals))
+            held = dict(self.namespaces[id(frame)])
         comp = {}
-        if self.comps is not None:
+        running = self.comps.running(code, frame.f_lasti) if self.comps is not None else ()
+        if running and WRITE_BACK_BUG and not optimized:
+            comp = {COMP_PREFIX + name: UNREADABLE for name in sorted(running)}
+        elif running:
             current = frame.f_locals
-            running = self.comps.running(code, frame.f_lasti)
             for name in current:
                 if name in running:
                     comp[COMP_PREFIX + name] = current[name]
-                    if code.co_flags & inspect.CO_OPTIMIZED or type(current) is dict:  # not a separate slot
+                    if optimized or type(current) is dict:  # not a separate slot
                         held.pop(name, None)
         return {**held, **comp}
 

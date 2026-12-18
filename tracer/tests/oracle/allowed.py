@@ -6,7 +6,8 @@ something else by design is an entry here, with the rule of the PRD/TDD that jus
 An entry accepts the differences (oracle/compare.py Diff) of the programs it names whose kind, loc and what
 match (re.fullmatch) and whose text on either side (stepscope, a newline, oracle) contains the regex `has`.
 `programs` is a space separated list of the two digit prefixes of the corpus files ("17" is 17_yield_from);
-`versions` lists the minor versions of Python 3 that it applies to (empty: all of them).
+`versions` lists the minor versions of Python 3 that it applies to (empty: all of them); `builds` is False where it
+does not apply to this patch release (a range of patches, as Python 3.12.0 to 3.12.9).
 
 An entry that matches no difference in one of its programs, on a version it applies to, fails the test: it is
 stale (the difference is gone, or the entry is wider than the difference it was written for).
@@ -15,14 +16,16 @@ import collections
 import re
 import sys
 
-Entry = collections.namedtuple("Entry", "programs kind loc what has why versions", defaults=("", ()))
+from oracle.oracle import UNREADABLE, WRITE_BACK_BUG
+
+Entry = collections.namedtuple("Entry", "programs kind loc what has why versions builds", defaults=("", (), True))
 
 EVERY = " ".join("%02d" % n for n in range(1, 39))
 CLASSES = "03 12 19 20 21 29 35"
 
 
 def applies(entry):
-    return not entry.versions or sys.version_info[1] in entry.versions
+    return entry.builds and (not entry.versions or sys.version_info[1] in entry.versions)
 
 
 def matches(entry, program, diff):
@@ -75,11 +78,17 @@ ALLOWED = [
           "the hidden argument `.0` (the iterator) of a comprehension frame is not a variable of the program: "
           "TDD 4.4 (the variables are those of the user code)", (9, 10, 11)),
     # C1, C1b, P8: what an inlined comprehension (3.12+) shows.
+    Entry("01 08 09 10 12 13 14 20 24", "var", r"(<module>|\w+@\d+)\.comp:\w+", "presence", r"\Aabsent\n'" + UNREADABLE,
+          "known-issues.md 'A comprehension variable is missing from module and class frames on Python 3.12.0 to "
+          "3.12.9' (LOCALS_WRITE_BACK_BUG): Stepscope never reads f_locals of a module or class body there, and "
+          "the oracle does not either (reading it changes the program), so it can only mark the variable as not "
+          "readable", (), WRITE_BACK_BUG),
     Entry("13", "var", "<module>", "order", r"comp:i, comp:j\n.*comp:j, comp:i\Z",
           "C1b: the comprehension variables come in the order of the code (outer loop variable first): TDD 4.4 "
           "'Comprehension'; the oracle lists them in the slot order of the frame (`f_locals`), which the "
-          "comprehensions of the program share: `j` has its slot from the first comprehension, so it comes before `i`",
-          (12, 13, 14)),
+          "comprehensions of the program share: `j` has its slot from the first comprehension, so it comes before `i`. "
+          "Not on 3.12.0 to 3.12.9: the module's comprehension variables are not shown there", (12, 13, 14),
+          not WRITE_BACK_BUG),
     Entry("11", "var", r"f@\d+\.x", "presence", r"\A100\nabsent\Z",
           "P8: the function's own x stays 100 during `[x for x in ...]`: TDD 4.4 'Comprehension'. The interpreter "
           "keeps it on its value stack and the slot holds the comprehension's x, so Python code cannot read it "
